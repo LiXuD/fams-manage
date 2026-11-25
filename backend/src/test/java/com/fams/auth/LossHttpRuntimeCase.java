@@ -1695,7 +1695,16 @@ class LossHttpRuntimeCase {
                         "SELECT * FROM fams_loan_reminder WHERE loan_id=? AND"
                                 + " reminder_type<>'LOST_LIABILITY' ORDER BY id",
                         loanId));
-        assertEquals(1, ok(get(employee, "/follow-ups")).path("total").asInt());
+        var reportPage = ok(get(employee, "?page=1&pageSize=1"));
+        assertEquals(1, reportPage.path("total").asInt());
+        assertEquals(result, reportPage.path("items").get(0));
+        assertEquals(0, ok(get(other, "")).path("total").asInt());
+        var followUpPage = ok(get(employee, "/follow-ups?page=1&pageSize=1"));
+        assertEquals(1, followUpPage.path("total").asInt());
+        assertEquals(result, followUpPage.path("items").get(0));
+        var nextPage = ok(get(employee, "/follow-ups?page=2&pageSize=1"));
+        assertEquals(1, nextPage.path("total").asInt());
+        assertEquals(0, nextPage.path("items").size());
         assertEquals(0, ok(get(other, "/follow-ups")).path("total").asInt());
         assertEquals(400, get(admin, "/follow-ups?pageSize=101").statusCode());
         assertEquals(

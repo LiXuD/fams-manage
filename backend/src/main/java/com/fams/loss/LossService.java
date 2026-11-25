@@ -40,6 +40,7 @@ import java.util.UUID;
 public class LossService {
     private static final Logger LOG = LoggerFactory.getLogger(LossService.class);
     private final JdbcTemplate db;
+    private final LossReadRepository readRepository;
     private final ObjectMapper json;
     private final Clock clock;
     private final RequisitionActorContext actors;
@@ -57,6 +58,7 @@ public class LossService {
      * Wires the loss service to its database, serialization, time and cross-domain collaborators.
      *
      * @param db JDBC template for loss report, recovery, event, todo, lock and receipt tables
+     * @param readRepository report list and follow-up queries
      * @param json mapper used to serialize snapshots and canonicalize idempotency fingerprints
      * @param clock time source for timestamps and review-date arithmetic
      * @param actors context revalidating the captured actor under pessimistic locking
@@ -72,6 +74,7 @@ public class LossService {
      */
     public LossService(
             JdbcTemplate db,
+            LossReadRepository readRepository,
             ObjectMapper json,
             Clock clock,
             RequisitionActorContext actors,
@@ -85,6 +88,7 @@ public class LossService {
             ObjectProvider<AttachmentRegistry> attachments,
             ObjectProvider<AttachmentEvidencePort> evidence) {
         this.db = db;
+        this.readRepository = readRepository;
         this.json = json;
         this.clock = clock;
         this.actors = actors;
@@ -128,35 +132,11 @@ public class LossService {
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public LossViews.Page<LossViews.LossReport> list(Actor actor, int page, int size) {
         var current = actors.revalidateLocked(actor);
-        String where =
-                " FROM fams_loss_report WHERE (? OR creator_account_id=? OR"
-                    + " responsible_employee_id=? OR shared_responsible_employee_id=? OR (? AND"
-                    + " using_organization_id=?) OR (? AND approval_snapshot_json IS NOT NULL))";
-        Object[] scope = {
-            current.has(Role.ASSET_ADMIN),
-            current.id(),
-            current.employeeId(),
-            current.employeeId(),
-            current.has(Role.DEPARTMENT_ASSET_MANAGER),
-            current.organizationId(),
-            current.has(Role.WAREHOUSE_OPERATOR)
-        };
-        var args = new java.util.ArrayList<Object>(java.util.Arrays.asList(scope));
-        args.add(size);
-        args.add(((long) page - 1) * size);
         LOG.debug("Loss report page requested by actor {} page {} size {}.", actor.id(), page, size);
+        var result = readRepository.reports(current, page, size);
         return new LossViews.Page<>(
-                db
-                        .queryForList(
-                                "SELECT *" + where + " ORDER BY id DESC LIMIT ? OFFSET ?",
-                                args.toArray())
-                        .stream()
-                        .map(row -> LossViews.lossReport(json, row))
-                        .toList(),
-                java.util.Objects.requireNonNull(
-                        db.queryForObject("SELECT COUNT(*)" + where, Long.class, scope)),
-                page,
-                size);
+                result.rows().stream().map(row -> LossViews.lossReport(json, row)).toList(),
+                result.total(), page, size);
     }
 
     /**
@@ -841,39 +821,11 @@ public class LossService {
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public LossViews.Page<LossViews.LossReport> followUps(Actor actor, int page, int size) {
         var current = actors.revalidateLocked(actor);
-        String where =
-                " FROM fams_loss_report r JOIN fams_asset a ON a.id=r.asset_id"
-                        + " WHERE r.report_status='CONFIRMED_LOST' AND a.exception_status='LOST'"
-                        + " AND a.lifecycle_status NOT IN ('SCRAPPED','PENDING_SCRAP') AND (? OR r.creator_account_id=?"
-                        + " OR r.responsible_employee_id=? OR r.shared_responsible_employee_id=?"
-                        + " OR (? AND r.using_organization_id=?) OR ?)";
-        Object[] scope = {
-            current.has(Role.ASSET_ADMIN),
-            current.id(),
-            current.employeeId(),
-            current.employeeId(),
-            current.has(Role.DEPARTMENT_ASSET_MANAGER),
-            current.organizationId(),
-            current.has(Role.WAREHOUSE_OPERATOR)
-        };
-        var args = new java.util.ArrayList<Object>(java.util.Arrays.asList(scope));
-        args.add(size);
-        args.add(((long) page - 1) * size);
         LOG.debug("Loss follow-up page requested by actor {} page {} size {}.", actor.id(), page, size);
+        var result = readRepository.followUps(current, page, size);
         return new LossViews.Page<>(
-                db
-                        .queryForList(
-                                "SELECT r.*"
-                                        + where
-                                        + " ORDER BY r.next_review_date,r.id LIMIT ? OFFSET ?",
-                                args.toArray())
-                        .stream()
-                        .map(row -> LossViews.lossReport(json, row))
-                        .toList(),
-                java.util.Objects.requireNonNull(
-                        db.queryForObject("SELECT COUNT(*)" + where, Long.class, scope)),
-                page,
-                size);
+                result.rows().stream().map(row -> LossViews.lossReport(json, row)).toList(),
+                result.total(), page, size);
     }
 
     /**

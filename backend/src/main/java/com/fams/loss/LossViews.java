@@ -9,6 +9,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.sql.Timestamp;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -199,31 +200,41 @@ public final class LossViews {
 
     /** Verbatim pre-JAVA-11a LossService.view projection of a fams_loss_report header row. */
     static LossReport lossReport(ObjectMapper json, Map<String, Object> row) {
-        var recovery = row.get("recovery_snapshot_json");
-        var recoveryTree = recovery == null ? null : json.readTree(recovery.toString());
+        String reviewDate = date(row, "next_review_date");
+        return lossReport(json, new LossReadRepository.Report(
+                id(row, "id"), id(row, "asset_id"), id(row, "creator_account_id"),
+                num(row, "version"), num(row, "asset_version"), (String) row.get("report_status"),
+                rowTime(row.get("last_seen_at")), (String) row.get("last_location"),
+                (String) row.get("circumstances"), id(row, "processor_account_id"),
+                num(row, "ownership_version"), rowTime(row.get("recovered_at")), rowTime(row.get("confirmed_lost_at")),
+                rowTime(row.get("last_follow_up_at")), reviewDate == null ? null : LocalDate.parse(reviewDate),
+                row.get("source_snapshot_json").toString(),
+                java.util.Objects.toString(row.get("recovery_snapshot_json"), null)));
+    }
+
+    static LossReport lossReport(ObjectMapper json, LossReadRepository.Report row) {
+        var recoveryTree = row.recoverySnapshotJson() == null ? null : json.readTree(row.recoverySnapshotJson());
         var repair = recoveryTree == null ? null : recoveryTree.get("repairId");
         var linkedReturn = recoveryTree == null ? null : recoveryTree.get("returnId");
         var linkedTransfer = recoveryTree == null ? null : recoveryTree.get("transferId");
         return new LossReport(
-                id(row, "id"),
-                id(row, "asset_id"),
-                id(row, "creator_account_id"),
-                num(row, "version"),
-                num(row, "asset_version"),
-                (String) row.get("report_status"),
-                time(row, "last_seen_at"),
-                (String) row.get("last_location"),
-                (String) row.get("circumstances"),
-                id(row, "processor_account_id"),
-                num(row, "ownership_version"),
-                time(row, "recovered_at"),
-                time(row, "confirmed_lost_at"),
-                time(row, "last_follow_up_at"),
-                date(row, "next_review_date"),
-                json.readTree(row.get("source_snapshot_json").toString()),
-                repair == null ? null : repair.asText(),
+                row.id(), row.assetId(), row.creatorAccountId(), row.version(), row.assetVersion(), row.reportStatus(),
+                instantText(row.lastSeenAt()), row.lastLocation(), row.circumstances(), row.processorAccountId(),
+                row.ownershipVersion(), instantText(row.recoveredAt()), instantText(row.confirmedLostAt()),
+                instantText(row.lastFollowUpAt()), java.util.Objects.toString(row.nextReviewDate(), null),
+                json.readTree(row.sourceSnapshotJson()), repair == null ? null : repair.asText(),
                 linkedReturn == null ? null : linkedReturn.asText(),
                 linkedTransfer == null ? null : linkedTransfer.asText());
+    }
+
+    private static LocalDateTime rowTime(Object value) {
+        return value instanceof Timestamp timestamp
+                ? LocalDateTime.ofInstant(timestamp.toInstant(), ZoneOffset.UTC)
+                : (LocalDateTime) value;
+    }
+
+    private static String instantText(LocalDateTime value) {
+        return value == null ? null : value.toInstant(ZoneOffset.UTC).toString();
     }
 
     /** Copy of a loss report with an explicit repairId (the recoverToRepair receipt override). */
