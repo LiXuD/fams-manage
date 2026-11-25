@@ -68,6 +68,8 @@ class InventorySelectionRepository {
     private static final DataClassRowMapper<Receipt> RECEIPT = new DataClassRowMapper<>(Receipt.class);
     private static final DataClassRowMapper<Calibration> CALIBRATION = new DataClassRowMapper<>(Calibration.class);
     private static final DataClassRowMapper<SubjectState> SUBJECT_STATE = new DataClassRowMapper<>(SubjectState.class);
+    private static final DataClassRowMapper<RepairObservation> REPAIR_OBSERVATION =
+            new DataClassRowMapper<>(RepairObservation.class);
 
     private final JdbcTemplate db;
 
@@ -119,6 +121,83 @@ class InventorySelectionRepository {
     List<Subject> subjects(long observationId, boolean lock) {
         return db.query(SUBJECT_COLUMNS + " WHERE observation_id=? ORDER BY dimension"
                 + (lock ? " FOR UPDATE" : " FOR SHARE"), SUBJECT, observationId);
+    }
+
+    List<DifferenceSubject> differenceSubjects(long taskId, int size, int offset) {
+        return db.query("""
+                SELECT s.observation_id, s.dimension, s.task_id, s.item_id, s.recheck_generation,
+                       s.subject_status, s.method, s.reason, s.evidence, s.reviewer_account_id,
+                       s.reviewer_username, s.reviewed_at, s.version, o.client_event_id
+                FROM fams_inventory_review_subject s
+                JOIN fams_inventory_observation o ON o.id=s.observation_id
+                WHERE s.task_id=?
+                ORDER BY s.observation_id,s.dimension LIMIT ? OFFSET ? FOR SHARE
+                """, (rs, rowNum) -> new DifferenceSubject(
+                        SUBJECT.mapRow(rs, rowNum), rs.getString("client_event_id")), taskId, size, offset);
+    }
+
+    long differenceSubjectCount(long taskId) {
+        return Objects.requireNonNull(db.queryForObject(
+                "SELECT COUNT(*) FROM fams_inventory_review_subject WHERE task_id=? FOR SHARE",
+                Long.class, taskId), "INVENTORY_DIFFERENCE_TOTAL_REQUIRED");
+    }
+
+    Observation sharedObservation(long taskId, long observationId) {
+        return db.query(OBSERVATION_COLUMNS + " WHERE task_id=? AND id=? FOR SHARE",
+                OBSERVATION, taskId, observationId).stream().findFirst().orElse(null);
+    }
+
+    boolean hasLockedSubject(long observationId, String dimension) {
+        return !db.queryForList("""
+                SELECT version FROM fams_inventory_review_subject
+                WHERE observation_id=? AND dimension=? FOR UPDATE
+                """, Long.class, observationId, dimension).isEmpty();
+    }
+
+    Subject lockedSubject(long taskId, long observationId, String dimension) {
+        return db.query(SUBJECT_COLUMNS + " WHERE task_id=? AND observation_id=? AND dimension=? FOR UPDATE",
+                SUBJECT, taskId, observationId, dimension).stream().findFirst().orElse(null);
+    }
+
+    RepairObservation repairObservation(long taskId, long observationId) {
+        return db.query("""
+                SELECT outcome, facts_json, raw_observed_at, client_event_id
+                FROM fams_inventory_observation WHERE task_id=? AND id=? FOR SHARE
+                """, REPAIR_OBSERVATION, taskId, observationId).stream().findFirst().orElse(null);
+    }
+
+    long lockedAssetId(long taskId, long itemId) {
+        return Objects.requireNonNull(db.queryForObject("""
+                SELECT asset_id FROM fams_inventory_item WHERE task_id=? AND id=? FOR UPDATE
+                """, Long.class, taskId, itemId));
+    }
+
+    boolean hasSharedRepairLink(long observationId, String dimension) {
+        return !db.queryForList("""
+                SELECT repair_id FROM fams_inventory_review_repair
+                WHERE observation_id=? AND dimension=? LIMIT 1 FOR SHARE
+                """, Long.class, observationId, dimension).isEmpty();
+    }
+
+    boolean hasSharedTransferLink(long observationId, String dimension) {
+        return !db.queryForList("""
+                SELECT transfer_id FROM fams_inventory_review_transfer
+                WHERE observation_id=? AND dimension=? LIMIT 1 FOR SHARE
+                """, Long.class, observationId, dimension).isEmpty();
+    }
+
+    Long latestTransferId(long observationId, String dimension) {
+        return db.queryForList("""
+                SELECT transfer_id FROM fams_inventory_review_transfer WHERE observation_id=? AND dimension=?
+                ORDER BY decision_version DESC LIMIT 1 FOR SHARE
+                """, Long.class, observationId, dimension).stream().findFirst().orElse(null);
+    }
+
+    Long latestConditionRepairId(long observationId) {
+        return db.queryForList("""
+                SELECT repair_id FROM fams_inventory_review_repair WHERE observation_id=? AND dimension='CONDITION'
+                ORDER BY decision_version DESC LIMIT 1 FOR SHARE
+                """, Long.class, observationId).stream().findFirst().orElse(null);
     }
 
     List<SubjectState> subjectStates(long observationId) {
@@ -218,6 +297,10 @@ class InventorySelectionRepository {
             long observationId, String dimension, long taskId, Long itemId, long recheckGeneration,
             String subjectStatus, String method, String reason, String evidence, Long reviewerAccountId,
             String reviewerUsername, LocalDateTime reviewedAt, long version) {}
+
+    record DifferenceSubject(Subject subject, String clientEventId) {}
+
+    record RepairObservation(String outcome, String factsJson, LocalDateTime rawObservedAt, String clientEventId) {}
 
     record Decision(
             long id, long taskId, long observationId, String dimension, long beforeVersion, long afterVersion,

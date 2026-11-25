@@ -793,6 +793,32 @@ public final class SelectionViews {
     }
 
     static DifferenceSubjectRow differenceSubject(
+            InventorySelectionRepository.DifferenceSubject result,
+            List<InventorySelectionRepository.Decision> decisions,
+            List<InventorySelectionRepository.TransferLink> links,
+            List<InventorySelectionRepository.RepairLink> repairLinks) {
+        var row = result.subject();
+        return new DifferenceSubjectRow(
+                Long.toString(row.observationId()),
+                row.dimension(),
+                Long.toString(row.taskId()),
+                Objects.toString(row.itemId(), null),
+                row.recheckGeneration(),
+                row.subjectStatus(),
+                row.method(),
+                row.reason(),
+                row.evidence(),
+                Objects.toString(row.reviewerAccountId(), null),
+                row.reviewerUsername(),
+                timeValue(row.reviewedAt()),
+                row.version(),
+                result.clientEventId(),
+                decisions.stream().map(SelectionViews::decision).toList(),
+                links.stream().map(SelectionViews::transferLink).toList(),
+                repairLinks.stream().map(SelectionViews::repairLink).toList());
+    }
+
+    static DifferenceSubjectRow differenceSubject(
             Map<String, Object> row,
             List<Map<String, Object>> decisionRows,
             List<Map<String, Object>> linkRows,
