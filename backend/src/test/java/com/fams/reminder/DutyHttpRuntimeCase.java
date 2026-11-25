@@ -605,7 +605,8 @@ class DutyHttpRuntimeCase {
         db.update("""
                 INSERT INTO fams_inventory_sealed_evidence (task_id,observation_id,snapshot_json,snapshot_sha256)
                 VALUES (931000,9007199254740993,
-                    '{"subjects":[{"dimension":"LOCATION"},{"dimension":"CONFLICT"}]}',REPEAT('0',64))
+                    '{"subjects":[{"dimension":"LOCATION"},{"dimension":"CONFLICT"}]}',REPEAT('0',64)),
+                    (931000,9007199254740994,'{"subjects":[{"dimension":"NORMAL"}]}',REPEAT('1',64))
                 """);
         db.update("UPDATE fams_inventory_task SET task_status='WAITING_REVIEW',expected_count=2 WHERE id=931001");
         db.update("""

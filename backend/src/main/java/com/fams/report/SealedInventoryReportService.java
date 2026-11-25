@@ -102,8 +102,11 @@ class SealedInventoryReportService {
                         WHERE e.task_id=s.task_id
                         AND JSON_SEARCH(e.snapshot_json,'one','CONFLICT',NULL,'$.subjects[*].dimension') IS NOT NULL)
                         AS conflict_count,
-                    (SELECT COUNT(*) FROM fams_inventory_sealed_evidence e WHERE e.task_id=s.task_id
-                        AND JSON_LENGTH(e.snapshot_json,'$.subjects')>0) AS difference_count
+                    (SELECT COUNT(DISTINCT e.observation_id) FROM fams_inventory_sealed_evidence e
+                        JOIN JSON_TABLE(e.snapshot_json,'$.subjects[*]' COLUMNS (
+                            dimension VARCHAR(32) PATH '$.dimension'
+                        )) subject ON subject.dimension <> 'NORMAL'
+                        WHERE e.task_id=s.task_id) AS difference_count
                 FROM (
                     SELECT task_id,created_at,expected_count,accepted_count,not_observed_count
                     FROM fams_inventory_sealed_report
