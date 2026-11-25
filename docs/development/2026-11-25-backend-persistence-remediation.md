@@ -153,6 +153,12 @@ GitNexus 将详情和主单锁定判为关键风险，分别有 32 个、14 个�
 
 定向验证通过 53 项，含 V40 带数据升级 1 项、封存 HTTP 14 项、封存响应结构 20 项、迟到证据 HTTP 18 项。覆盖封存写入和回滚、复核版本竞争、进程退出后重放、迟到证据与原报告隔离。三个 MySQL 场景独立运行，Checkstyle 为 0。日志为 `.worktrees/backend-persistence-inventory-seal-write-r1.log`。
 
+### 盘点迟到证据复核
+
+`InventoryLateRepository` 具名映射迟到案件、决策历史、维修摘要和历史回执。复核服务复用锁定任务投影，对补盘确认仍校验关联任务版本、资产和封存结论。待补证列表按照原查询锁定顺序及 100 条批次准备，已封存的证据仍被排除。迟到案件快照继续作为存档 JSON 保存和投影。
+
+定向验证通过 47 项，含 V41 带数据升级 1 项、迟到证据 HTTP 18 项、迟到损坏维修 HTTP 8 项和响应结构 20 项。覆盖并发决策、终态任务隔离、原始回执、补盘及损坏维修各自的待办和状态。三个 MySQL 场景独立运行并清理，Checkstyle 为 0。日志为 `.worktrees/backend-persistence-inventory-late-service-r1.log`。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。该本地提交的意图可通过仅移除该区块、保留远端 GitNexus 内容独立整合。

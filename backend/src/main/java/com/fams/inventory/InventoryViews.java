@@ -559,6 +559,51 @@ public final class InventoryViews {
                                 InventoryInput.Range.class)));
     }
 
+    static InventoryLateTaskHeader inventoryLateTaskHeader(ObjectMapper json, InventoryTaskRepository.Task row) {
+        return new InventoryLateTaskHeader(
+                Long.toString(row.id()), row.name(), row.taskStatus(),
+                row.rangeJson() == null ? null : inventoryWire(json, json.readTree(row.rangeJson())),
+                inventoryTime(row.startsAt()), inventoryTime(row.dueAt()), row.timezoneId(),
+                inventoryIdentifier(row.parameterVersionId()), row.expectedCount(), row.capturedResultCount(),
+                row.assignmentVersion(), row.version(), Long.toString(row.creatorAccountId()),
+                inventoryIdentifier(row.publisherAccountId()), inventoryIdentifier(row.copiedFromTaskId()),
+                inventoryTime(row.createdAt()), inventoryTime(row.updatedAt()), inventoryTime(row.publishedAt()),
+                inventoryTime(row.startedAt()), inventoryTime(row.endedAt()), row.endReason());
+    }
+
+    static InventoryLateCaseView inventoryLateCaseView(
+            ObjectMapper json, InventoryLateRepository.LateCase row, InventoryLateRepository.Decision previous,
+            InventoryLateRepository.Damage damage, boolean todoOpen) {
+        return new InventoryLateCaseView(
+                inventoryLateEvidence(json, row),
+                previous == null
+                        ? new InventoryLateReviewPlaceholder(0, row.needsReview() ? "OPEN" : "INFORMATION")
+                        : inventoryLateDecision(previous),
+                damage == null ? new InventoryLateDamageAbsent() : inventoryLateDamage(damage),
+                todoOpen);
+    }
+
+    static InventoryLateCaseEvidence inventoryLateEvidence(ObjectMapper json, InventoryLateRepository.LateCase row) {
+        return new InventoryLateCaseEvidence(
+                Long.toString(row.observationId()), Long.toString(row.taskId()), row.comparisonKind(),
+                row.needsReview(), row.reportSha256(), inventoryIdentifier(row.acceptedObservationId()),
+                inventoryWire(json, json.readTree(row.snapshotJson())), row.snapshotSha256(),
+                inventoryTime(row.createdAt()));
+    }
+
+    static InventoryLateDecisionRow inventoryLateDecision(InventoryLateRepository.Decision row) {
+        return new InventoryLateDecisionRow(
+                Long.toString(row.observationId()), row.decisionVersion(), row.method(), row.result(), row.reason(),
+                row.evidence(), inventoryIdentifier(row.linkedTaskId()), Long.toString(row.actorAccountId()),
+                row.actorUsername(), inventoryTime(row.decidedAt()));
+    }
+
+    static InventoryLateDamageRow inventoryLateDamage(InventoryLateRepository.Damage row) {
+        return new InventoryLateDamageRow(
+                Long.toString(row.observationId()), row.version(), row.damageStatus(), inventoryIdentifier(row.repairId()),
+                row.repairStatus(), inventoryTime(row.createdAt()), inventoryTime(row.updatedAt()));
+    }
+
     /** Verbatim pre-JAVA-17d InventoryLateService.wire projection of a fams_inventory_task row. */
     static InventoryLateTaskHeader inventoryLateTaskHeader(
             ObjectMapper json, Map<String, Object> row) {
