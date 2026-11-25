@@ -121,7 +121,7 @@ public class InventoryDifferenceService {
             if ("EXPIRED".equals(observation.outcome()) || "DUPLICATE".equals(observation.outcome())) {
                 continue;
             }
-            var dimensions = requiredDimensions(taskId, task.publishedAt() == null ? null : instant(task.publishedAt()),
+            var dimensions = requiredDimensions(taskId, task.publishedAt() == null ? null : task.publishedAt().toInstant(java.time.ZoneOffset.UTC),
                     new DimensionEvidence(observation.itemId(), observation.recheckGeneration(),
                             observation.outcome(), observation.receiptJson(), observation.factsJson()));
             for (String dimension : dimensions) {
@@ -153,20 +153,6 @@ public class InventoryDifferenceService {
                 new SelectionViews.DifferencePrepareReply(
                         created, Long.toString(task.id()), versionAfter(version, changed)),
                 changed);
-    }
-
-    /**
-     * Pure derivation used again at final acceptance, including evidence never explicitly listed.
-     */
-    @Transactional(isolation = Isolation.REPEATABLE_READ)
-    public java.util.Set<String> requiredDimensions(
-            Map<String, Object> task, Map<String, Object> observation) {
-        var itemId = (Number) observation.get("item_id");
-        var publishedAt = task.get("published_at");
-        return requiredDimensions(number(task, "id"), publishedAt == null ? null : instant(publishedAt),
-                new DimensionEvidence(itemId == null ? null : itemId.longValue(),
-                        number(observation, "recheck_generation"), observation.get("outcome").toString(),
-                        observation.get("receipt_json").toString(), observation.get("facts_json").toString()));
     }
 
     record DimensionEvidence(Long itemId, long recheckGeneration, String outcome, String receiptJson,
@@ -874,16 +860,6 @@ public class InventoryDifferenceService {
             return list.stream().map(this::canonical).toList();
         }
         return value;
-    }
-
-    private long number(Map<String, Object> row, String name) {
-        return ((Number) row.get(name)).longValue();
-    }
-
-    private java.time.Instant instant(Object value) {
-        return value instanceof Timestamp time
-                ? time.toInstant()
-                : ((java.time.LocalDateTime) value).toInstant(java.time.ZoneOffset.UTC);
     }
 
     private Timestamp now() {

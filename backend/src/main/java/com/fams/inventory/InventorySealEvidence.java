@@ -1,9 +1,12 @@
 package com.fams.inventory;
 
 import com.fams.asset.AssetInventoryReviewPort;
+import com.fams.inventory.InventorySelectionRepository.Observation;
+import com.fams.inventory.InventorySelectionRepository.Review;
+import com.fams.inventory.InventoryTaskRepository.Item;
+import com.fams.inventory.InventoryTaskRepository.Task;
 
 import org.springframework.context.annotation.Profile;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -13,8 +16,6 @@ import tools.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.sql.Timestamp;
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -24,7 +25,8 @@ import java.util.Objects;
 @Profile("fams-product")
 @Transactional(propagation = Propagation.MANDATORY, noRollbackFor = InventoryFailure.class)
 public class InventorySealEvidence {
-    private final JdbcTemplate db;
+    private final InventorySealSourceRepository sources;
+    private final InventorySelectionRepository selection;
     private final ObjectMapper json;
     private final InventoryDifferenceService differences;
 
@@ -33,14 +35,18 @@ public class InventorySealEvidence {
      * service purely for its {@code requiredDimensions} derivation, so the sealing check and the
      * review-time preparation always agree on which dimensions an observation owes.
      *
-     * @param db JDBC template used to read observations, review subjects, selection events and
-     *     unobserved reasons under FOR SHARE
+     * @param sources repository for seal-specific lineage reads
+     * @param selection repository for shared observations, subject states and dispositions
      * @param json mapper used to re-read stored snapshots and to compute the movement digest
      * @param differences source of the authoritative required-dimension derivation
      */
     public InventorySealEvidence(
-            JdbcTemplate db, ObjectMapper json, InventoryDifferenceService differences) {
-        this.db = db;
+            InventorySealSourceRepository sources,
+            InventorySelectionRepository selection,
+            ObjectMapper json,
+            InventoryDifferenceService differences) {
+        this.sources = sources;
+        this.selection = selection;
         this.json = json;
         this.differences = differences;
     }
@@ -57,184 +63,98 @@ public class InventorySealEvidence {
      * @param task locked fams_inventory_task row supplying the task id for the dimension derivation
      * @param item locked fams_inventory_item row whose snapshot_json and recheck_generation are
      *     compared against the live asset context
-     * @param review fams_inventory_item_review row of the current recheck generation, empty when the
+     * @param review fams_inventory_item_review row of the current recheck generation, null when the
      *     item was never reviewed
      * @param context live asset context and movement list read through the asset review port, null
      *     when the asset card is no longer available
      * @throws InventoryFailure with a 409 status and one of the INVENTORY_SEAL_* codes when any part
      *     of the lineage is missing, stale or contradictory
      */
-    public void validate(
-            Map<String, Object> task,
-            Map<String, Object> item,
-            Map<String, Object> review,
-            AssetInventoryReviewPort.Context context) {
-        if (review.isEmpty()) {
+    public void validate(Task task, Item item, Review review, AssetInventoryReviewPort.Context context) {
+        if (review == null) {
             fail("INVENTORY_SEAL_REVIEW_REQUIRED");
         }
         if (context == null) {
             fail("INVENTORY_SEAL_ASSET_UNAVAILABLE");
         }
-        var raw =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_observation WHERE task_id=? AND item_id=?"
-                                + " AND recheck_generation=? ORDER BY id FOR SHARE",
-                        task.get("id"),
-                        item.get("id"),
-                        item.get("recheck_generation"));
-        if ("NOT_OBSERVED".equals(review.get("review_status"))) {
-            var reasons =
-                    db.queryForList(
-                            "SELECT * FROM fams_inventory_unobserved_reason WHERE task_id=? AND"
-                                    + " item_id=? AND recheck_generation=? FOR SHARE",
-                            task.get("id"),
-                            item.get("id"),
-                            item.get("recheck_generation"));
-            if (reasons.isEmpty()
-                    || raw.stream().anyMatch(row -> !"EXPIRED".equals(row.get("outcome")))) {
+        var raw = selection.observations(task.id(), item.id(), item.recheckGeneration());
+        if ("NOT_OBSERVED".equals(review.reviewStatus())) {
+            if (!sources.hasUnobservedReason(task.id(), item.id(), item.recheckGeneration())
+                    || raw.stream().anyMatch(row -> !"EXPIRED".equals(row.outcome()))) {
                 fail("INVENTORY_SEAL_UNOBSERVED_EVIDENCE_CHANGED");
             }
             return;
         }
-        if (!"ACCEPTED".equals(review.get("review_status"))
-                || review.get("verified_observed_at") == null) {
+        if (!"ACCEPTED".equals(review.reviewStatus()) || review.verifiedObservedAt() == null) {
             fail("INVENTORY_SEAL_ACCEPTANCE_REQUIRED");
         }
-        var selected =
-                raw.stream()
-                        .filter(row -> Objects.equals(row.get("id"), review.get("observation_id")))
-                        .findFirst()
-                        .orElseThrow(
-                                () ->
-                                        new InventoryFailure(
-                                                409, "INVENTORY_SEAL_OBSERVATION_REQUIRED"));
-        if (!List.of(
-                        "ACCEPTED",
-                        "DIFFERENCE_REVIEW",
-                        "CONFLICT_REVIEW",
-                        "OLD_ASSIGNMENT_REVIEW",
-                        "TIME_REVIEW")
-                .contains(selected.get("outcome"))) {
+        var selected = raw.stream()
+                .filter(row -> Objects.equals(row.id(), review.observationId()))
+                .findFirst()
+                .orElseThrow(() -> new InventoryFailure(409, "INVENTORY_SEAL_OBSERVATION_REQUIRED"));
+        if (!List.of("ACCEPTED", "DIFFERENCE_REVIEW", "CONFLICT_REVIEW", "OLD_ASSIGNMENT_REVIEW", "TIME_REVIEW")
+                .contains(selected.outcome())) {
             fail("INVENTORY_SEAL_OBSERVATION_INELIGIBLE");
         }
-        var acceptedEvents =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_selection_event WHERE item_id=? AND"
-                                + " recheck_generation=? AND review_version=? AND"
-                                + " review_status='ACCEPTED' FOR SHARE",
-                        item.get("id"),
-                        item.get("recheck_generation"),
-                        review.get("version"));
+        var event = sources.event(item.id(), item.recheckGeneration(), review.version(), "ACCEPTED");
         Long selectedVersion = null;
-        if (acceptedEvents.isEmpty()) {
+        if (event == null) {
             normal(item, review, selected, context);
         } else {
-            var event = acceptedEvents.getFirst();
-            selectedVersion = ((Number) review.get("version")).longValue() - 1;
-            var predecessor =
-                    db.queryForList(
-                            "SELECT * FROM fams_inventory_selection_event WHERE item_id=? AND"
-                                    + " recheck_generation=? AND review_version=? AND"
-                                    + " review_status='SELECTED' FOR SHARE",
-                            item.get("id"),
-                            item.get("recheck_generation"),
-                            selectedVersion);
-            if (predecessor.isEmpty()
-                    || !Objects.equals(
-                            predecessor.getFirst().get("observation_id"),
-                            review.get("observation_id"))
-                    || !Objects.equals(event.get("observation_id"), review.get("observation_id"))
-                    || !instant(event.get("verified_observed_at"))
-                            .equals(instant(review.get("verified_observed_at")))
-                    || !Objects.equals(
-                            event.get("movement_digest"),
-                            predecessor.getFirst().get("movement_digest"))
-                    || !digest(context).equals(event.get("movement_digest"))) {
+            selectedVersion = review.version() - 1;
+            var predecessor = sources.event(item.id(), item.recheckGeneration(), selectedVersion, "SELECTED");
+            if (predecessor == null
+                    || !Objects.equals(predecessor.observationId(), review.observationId())
+                    || !Objects.equals(event.observationId(), review.observationId())
+                    || !event.verifiedObservedAt().equals(review.verifiedObservedAt())
+                    || !Objects.equals(event.movementDigest(), predecessor.movementDigest())
+                    || !digest(context).equals(event.movementDigest())) {
                 fail("INVENTORY_SEAL_ACCEPTED_CONTEXT_CHANGED");
             }
         }
         // Receipt-time acceptance validated retention. Seal wall time must not expire that history.
         for (var observation : raw) {
-            if (List.of("DUPLICATE", "EXPIRED").contains(observation.get("outcome"))) {
+            if (List.of("DUPLICATE", "EXPIRED").contains(observation.outcome())) {
                 continue;
             }
-            if (!Objects.equals(observation.get("id"), review.get("observation_id"))) {
-                if (selectedVersion == null
-                        || db.queryForList(
-                                        "SELECT observation_id FROM"
-                                            + " fams_inventory_evidence_disposition WHERE"
-                                            + " observation_id=? AND counter_observation_id=? AND"
-                                            + " counter_review_version=? FOR SHARE",
-                                        observation.get("id"),
-                                        review.get("observation_id"),
-                                        selectedVersion)
-                                .isEmpty()) {
-                    fail("INVENTORY_SEAL_UNDECIDED_EVIDENCE");
-                }
+            if (!Objects.equals(observation.id(), review.observationId())
+                    && (selectedVersion == null
+                        || !selection.hasCounterDisposition(observation.id(), review.observationId(), selectedVersion))) {
+                fail("INVENTORY_SEAL_UNDECIDED_EVIDENCE");
             }
             subjects(task, observation);
         }
     }
 
     /** Historical and itemless obligations remain independently visible and nonwaivable. */
-    public void subjects(Map<String, Object> task, Map<String, Object> observation) {
-        if (List.of("DUPLICATE", "EXPIRED").contains(observation.get("outcome"))) {
+    public void subjects(Task task, Observation observation) {
+        if (List.of("DUPLICATE", "EXPIRED").contains(observation.outcome())) {
             return;
         }
-        if (observation.get("item_id") == null
-                && "TIME_REVIEW".equals(observation.get("outcome"))) {
-            var links =
-                    db.queryForList(
-                            "SELECT l.counter_observation_id FROM"
-                                + " fams_inventory_finding_recollection l JOIN"
-                                + " fams_inventory_review_subject s ON"
-                                + " s.observation_id=l.observation_id AND s.dimension='TIME' AND"
-                                + " s.version=l.decision_version AND s.subject_status='CLOSED' AND"
-                                + " s.method='RECOLLECTED' WHERE l.observation_id=? FOR SHARE",
-                            observation.get("id"));
-            if (links.isEmpty()) {
-                fail("INVENTORY_SEAL_ITEMLESS_TIME_AND_FINDING_REQUIRED");
-            }
+        if (observation.itemId() == null && "TIME_REVIEW".equals(observation.outcome())
+                && !sources.hasItemlessRecollection(observation.id())) {
+            fail("INVENTORY_SEAL_ITEMLESS_TIME_AND_FINDING_REQUIRED");
         }
-        var rows =
-                db.queryForList(
-                        "SELECT dimension,subject_status FROM fams_inventory_review_subject WHERE"
-                                + " observation_id=? FOR SHARE",
-                        observation.get("id"));
-        var required = differences.requiredDimensions(task, observation);
-        if (!rows.stream()
-                        .map(row -> row.get("dimension").toString())
-                        .collect(java.util.stream.Collectors.toSet())
-                        .containsAll(required)
-                || rows.stream()
-                        .anyMatch(
-                                row ->
-                                        !List.of("CLOSED", "TRANSFERRED")
-                                                .contains(row.get("subject_status")))) {
+        var rows = selection.subjectStates(observation.id());
+        var publishedAt = task.publishedAt() == null ? null : task.publishedAt().toInstant(java.time.ZoneOffset.UTC);
+        var required = differences.requiredDimensions(task.id(), publishedAt,
+                new InventoryDifferenceService.DimensionEvidence(observation.itemId(), observation.recheckGeneration(),
+                        observation.outcome(), observation.receiptJson(), observation.factsJson()));
+        if (!rows.stream().map(InventorySelectionRepository.SubjectState::dimension)
+                        .collect(java.util.stream.Collectors.toSet()).containsAll(required)
+                || rows.stream().anyMatch(row -> !List.of("CLOSED", "TRANSFERRED").contains(row.subjectStatus()))) {
             fail("INVENTORY_SEAL_UNRESOLVED_DIMENSIONS");
         }
     }
 
-    private void normal(
-            Map<String, Object> item,
-            Map<String, Object> review,
-            Map<String, Object> observation,
-            AssetInventoryReviewPort.Context context) {
-        if (!"ACCEPTED".equals(observation.get("outcome"))
-                || observation.get("calibrated_observed_at") == null
-                || !instant(observation.get("calibrated_observed_at"))
-                        .equals(instant(review.get("verified_observed_at")))
+    private void normal(Item item, Review review, Observation observation, AssetInventoryReviewPort.Context context) {
+        if (!"ACCEPTED".equals(observation.outcome()) || observation.calibratedObservedAt() == null
+                || !observation.calibratedObservedAt().equals(review.verifiedObservedAt())
                 || !context.movements().isEmpty()
-                || !physical(json.readTree(item.get("snapshot_json").toString()))
-                        .equals(physical(json.readTree(context.snapshotJson())))) {
+                || !physical(json.readTree(item.snapshotJson())).equals(physical(json.readTree(context.snapshotJson())))) {
             fail("INVENTORY_SEAL_NORMAL_CONTEXT_CHANGED");
         }
-        if (db.queryForList(
-                        "SELECT observation_id FROM fams_inventory_review_subject WHERE"
-                            + " observation_id=? AND dimension='NORMAL' AND subject_status='CLOSED'"
-                            + " AND method='ACCEPT_NORMAL' FOR SHARE",
-                        observation.get("id"))
-                .isEmpty()) {
+        if (!sources.hasNormalAcceptance(observation.id())) {
             fail("INVENTORY_SEAL_NORMAL_LINEAGE_REQUIRED");
         }
     }
@@ -276,12 +196,6 @@ public class InventorySealEvidence {
         } catch (NoSuchAlgorithmException failure) {
             throw new IllegalStateException(failure);
         }
-    }
-
-    private Instant instant(Object value) {
-        return value instanceof Timestamp time
-                ? time.toInstant()
-                : ((java.time.LocalDateTime) value).toInstant(java.time.ZoneOffset.UTC);
     }
 
     private void fail(String code) {

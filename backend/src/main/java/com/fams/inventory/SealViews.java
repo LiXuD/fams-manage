@@ -279,6 +279,18 @@ public final class SealViews {
     }
 
     /** The frozen {@code wire(task)} projection of one fams_inventory_task row. */
+    static TaskRow taskRow(ObjectMapper json, InventoryTaskRepository.Task row) {
+        return new TaskRow(
+                Long.toString(row.id()), row.name(), row.taskStatus(), json.readTree(row.rangeJson()),
+                timeValue(row.startsAt()), timeValue(row.dueAt()), row.timezoneId(),
+                java.util.Objects.toString(row.parameterVersionId(), null), row.expectedCount(),
+                row.capturedResultCount(), row.assignmentVersion(), row.version(), Long.toString(row.creatorAccountId()),
+                java.util.Objects.toString(row.publisherAccountId(), null),
+                java.util.Objects.toString(row.copiedFromTaskId(), null),
+                timeValue(row.createdAt()), timeValue(row.updatedAt()), timeValue(row.publishedAt()),
+                timeValue(row.startedAt()), timeValue(row.endedAt()), row.endReason());
+    }
+
     static TaskRow taskRow(ObjectMapper json, Map<String, Object> row) {
         return new TaskRow(
                 id(row, "id"),
