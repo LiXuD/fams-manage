@@ -6,14 +6,14 @@
 
 `JAVA-18` 的 HTTP 响应、跨域 Port 类型化和 `CONV-05/05b` 的 Repository 边界作为现有基础。应保留项目现有的 JSON 字段形状、历史快照、幂等指纹，以及按方法划定的事务。固定字段的业务查询、写入和结果使用具名类型。动态 JSON、审计载荷和按键索引的集合可继续使用 Map。
 
-基线门禁已从同一提交的干净 `origin-main` 工作树启动，使用 JDK 21 和项目产品门禁 `scripts/verify-product-development.py`。原始日志在共享仓库的 `.worktrees/backend-persistence-baseline-d947f397.log`。门禁包括 Java 质量和真实 MySQL 用例。已在另一份干净的 `d947f397` 工作树独立复验 V87，成功迁移至 V87 后，`WechatSubscriptionHttpRuntimeCase` 的小程序登录仍返回 HTTP 500；异常为 `NoUniqueBeanDefinitionException`，同时匹配 `localMiniWechatIdentity` 与 `wechatIdentityPort`，与原[交接记录](V87-runtime-red-handoff.md)描述一致。复验退出 1，独立数据库已清理，日志为 `.worktrees/backend-persistence-v87-d947f397.log`。完整基线门禁另行继续。
+基线门禁已从同一提交的干净 `origin-main` 工作树启动，使用 JDK 21 和项目产品门禁 `scripts/verify-product-development.py`。原始日志在共享仓库的 `.worktrees/backend-persistence-baseline-d947f397.log`。门禁包括 Java 质量和真实 MySQL 用例。已在另一份干净的 `d947f397` 工作树独立复验 V87，成功迁移至 V87 后，`WechatSubscriptionHttpRuntimeCase` 的小程序登录仍返回 HTTP 500；异常为 `NoUniqueBeanDefinitionException`，同时匹配 `localMiniWechatIdentity` 与 `wechatIdentityPort`，与原[交接记录](V87-runtime-red-handoff.md)描述一致。复验退出 1，独立数据库已清理，日志为 `.worktrees/backend-persistence-v87-d947f397.log`。完整基线门禁也在同一 V87 登录断言退出 1。之前的 P25/V86 用例退出 0，门禁已清理 Compose 并通过干净工作树检查。
 
 ## 批次与复验
 
 | 批次 | 落点与现有调用 | 验收重点 | 当前进度 |
 |---|---|---|---|
-| 0 基线 | 固定 77 个提交和远端 HEAD，复核根工作树独有变更，运行旧代码门禁 | Git 祖先、基线质量与运行时用例、V87 实际结果 | V87 在纯远端基线复现，完整门禁运行中 |
-| 1 资产查询 | `AssetMapper.find/list/count/referenceViews`、`AssetSearchSql`、`AssetReferenceBatchSql` → `AssetRepository` → `AssetService.get/list`、`AssetLedgerExportService.export` | MyBatis XML 共享筛选，验证分页、草稿与取消可见范围、逾期时区、空值、批量引用次数、CSV 字节和审计载荷 | 筛选、列表、计数、详情、批量引用和锁定读取已实现，5 项定向通过，期初链路复验中 |
+| 0 基线 | 固定 77 个提交和远端 HEAD，复核根工作树独有变更，运行旧代码门禁 | Git 祖先、基线质量与运行时用例、V87 实际结果 | V87 独立复现，完整基线门禁在 V87 中止 |
+| 1 资产查询 | `AssetMapper.find/list/count/referenceViews`、`AssetSearchSql`、`AssetReferenceBatchSql` → `AssetRepository` → `AssetService.get/list`、`AssetLedgerExportService.export` | MyBatis XML 共享筛选，验证分页、草稿与取消可见范围、逾期时区、空值、批量引用次数、CSV 字节和审计载荷 | 筛选、列表、计数、详情、批量引用和锁定读取已实现，候选定向 8 项通过 |
 | 2 资产写入 | `AssetMapper.insert/update/insertInitial/lock` → Repository、`AssetService.create/update/copy`、`AssetInitialPublicationPort` | 生成键和版本条件、锁顺序、事务回滚、期初承接、历史快照、幂等回执 | 待执行 |
 | 3 主数据和账号 | `LocationMapper.find/findForUpdate/findByCode/list/listActive`、`IdentityMasterDataMapper` 的组织及员工投影、`AccountAdminMapper` 的账号及授权投影 → 各域 Repository | 复用具名 Row；授权范围、层级、停用及锁语义，打包产物加载 Mapper XML 且映射唯一 | 待执行 |
 | 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 待逐域核对 |
@@ -31,7 +31,7 @@
 
 刷新后的 GitNexus 索引将 `AssetMapper.lock` 标为高风险，直接调用路径为资产 Repository、返厂换新及期初撤销。暂存区检查为中风险，提示的退还流程来自同文件命中，源码 diff 中 `assetIdByTokenHash` 的查询和签名保持一致。候选需覆盖资产 HTTP、50 条批量引用次数、D6-24 盘点日期与逾期时区、返厂换新及期初导入撤销。
 
-候选运行 `AssetHttpTest`、`AssetListReferenceQueryTest`、`DutyHttpRuntimeCase` 及两项 `RepairFactoryHttpRuntimeCase` 换新和迟到审计回滚用例，共 5 项通过，Checkstyle 0。覆盖 50 条查询的批量引用次数、分页筛选和 CSV、返厂换新创建及回滚。期初导入用例单独运行时，在角色种子 SQL 因账号 ID 1 缺失中止，未进入产品路径。已按产品门禁顺序启动任务和导入批次前置用例及期初 HTTP 复验。候选定向原始日志为 `.worktrees/backend-persistence-asset-typed-row-r3.log`。
+候选运行 `AssetHttpTest`、`AssetListReferenceQueryTest`、`DutyHttpRuntimeCase` 及两项 `RepairFactoryHttpRuntimeCase` 换新和迟到审计回滚用例，共 5 项通过，Checkstyle 0。覆盖 50 条查询的批量引用次数、分页筛选和 CSV、返厂换新创建及回滚。期初导入用例单独运行时，在角色种子 SQL 因账号 ID 1 缺失中止，未进入产品路径。按产品门禁顺序先跑任务持久化和导入批次，再跑期初导入 HTTP，3 项均通过，数据库已清理。追加验证绑定候选 `c33d6904`，原始日志为 `.worktrees/backend-persistence-asset-typed-row-r2.log`。候选定向原始日志为 `.worktrees/backend-persistence-asset-typed-row-r3.log`。
 
 前置切片 `cce5490f` 的 D6-24 Duty 运行用例通过。维修改派 18 项在 Node 24 重跑通过，其中首次运行使用旧 Node，原生用例因不能加载 TypeScript 失败。日志分别记录在 `.worktrees/backend-persistence-asset-dynamic-cce5490f.log` 和 `.worktrees/backend-persistence-repair-cce5490f-node24.log`。
 
