@@ -27,7 +27,11 @@ const keyed = (snapshot: Snapshot): Snapshot => snapshot.handover
 const keyedChange = (row: Change): Change => ({ ...row, source_snapshot_json: keyed(row.source_snapshot_json) });
 // Request payloads keep the server shape; the display-only rowKey added above must not leak back.
 const unkeyed = (snapshot: Snapshot): Snapshot => snapshot.handover
-    ? { ...snapshot, handover: snapshot.handover.map(({ rowKey: _rowKey, ...rest }) => rest) } : snapshot;
+    ? { ...snapshot, handover: snapshot.handover.map((row) => {
+        const copy = { ...row };
+        delete copy.rowKey;
+        return copy;
+    }) } : snapshot;
 const empty = (): Data => ({ businessType: "REQUISITION", businessNames: ["领用 / 借用", "调拨", "维修返还"], custodyNames: ["个人使用", "部门公用"],
     rows: [], selected: null, page: 1, total: 0, canApprove: false, canExecute: false, sources: [], sourceId: "", sourcePage: 1,
     sourceTotal: 0, items: [], snapshot: null, organizations: [], owners: [], warehouses: [], locations: [], employees: [], places: [], people: [],
