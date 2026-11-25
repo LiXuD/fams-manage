@@ -1,5 +1,12 @@
 package com.fams.scrap;
 
+import com.fams.scrap.ScrapReadRows.ChoiceRow;
+import com.fams.scrap.ScrapReadRows.CorrectionRow;
+import com.fams.scrap.ScrapReadRows.Details;
+import com.fams.scrap.ScrapReadRows.DispositionRow;
+import com.fams.scrap.ScrapReadRows.RecoveryRow;
+import com.fams.scrap.ScrapReadRows.RequestRow;
+import com.fams.scrap.ScrapReadRows.ReversalRow;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
 
@@ -11,7 +18,6 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -407,80 +413,74 @@ public final class ScrapViews {
     }
 
     /**
-     * Frozen ScrapReadService.view projection: the service supplies the locked row and the
-     * lock/disposition/correction/reversal/recovery query results; role checks keep reading
-     * the raw rows so processor identity comparisons stay numeric, exactly as before.
+     * Projects the stored snapshots and fixed database columns into the scrap request contract.
      */
-    static Request request(Current actor, ObjectMapper json, Map<String, Object> row,
-            List<Map<String, Object>> locks, List<Map<String, Object>> dispositions,
-            List<Map<String, Object>> correctionRows, List<Map<String, Object>> reversalRows,
-            List<Map<String, Object>> recoveryRows, List<HistoryEntry> history) {
-        long id = ((Number) row.get("id")).longValue();
-        var source = json.readTree(row.get("source_snapshot_json").toString());
-        var decision = row.get("decision_snapshot_json") == null
-                ? null : json.readTree(row.get("decision_snapshot_json").toString());
+    static Request request(Current actor, ObjectMapper json, RequestRow row, Details details,
+            List<HistoryEntry> history) {
+        var source = json.readTree(row.sourceSnapshotJson());
+        var decision = row.decisionSnapshotJson() == null ? null : json.readTree(row.decisionSnapshotJson());
         if (decision instanceof tools.jackson.databind.node.ObjectNode object) {
             object.remove("attachmentEvidence");
         }
-        boolean lossSource = "LOSS".equals(row.get("source_type"));
-        boolean factory = "FACTORY_REPLACEMENT".equals(row.get("source_type"));
+        boolean lossSource = "LOSS".equals(row.sourceType());
+        boolean factory = "FACTORY_REPLACEMENT".equals(row.sourceType());
         String factoryDisposition = null;
         String initialFactoryDispositionAt = null;
         if (factory) {
             var context = source.path("repairEvidence").path("context");
             factoryDisposition = context.path("method").asText();
-            if (row.get("initial_batch_id") != null) {
+            if (row.initialBatchId() != null) {
                 initialFactoryDispositionAt = context.path("occurredAt").asText();
             }
         }
-        var execution = row.get("execution_snapshot_json") == null
-                ? null : json.readTree(row.get("execution_snapshot_json").toString());
+        var execution = row.executionSnapshotJson() == null
+                ? null : json.readTree(row.executionSnapshotJson());
         var executionWire = lossSource && execution != null
                 ? json.createObjectNode().put("writtenOffAt", execution.path("writtenOffAt").asText()) : execution;
-        Long lockVersion = locks.isEmpty() ? null : ((Number) locks.getFirst().get("lock_version")).longValue();
+        Long lockVersion = details.lockVersion();
         boolean owner = actor.has(Role.WAREHOUSE_OPERATOR)
-                && Objects.equals(actor.id(), row.get("processor_account_id"));
-        var dispositionRow = dispositions.isEmpty() ? null : dispositions.getFirst();
+                && Objects.equals(actor.id(), row.processorAccountId());
+        var dispositionRow = details.disposition();
         boolean canDispose = dispositionRow != null && actor.has(Role.WAREHOUSE_OPERATOR)
-                && Objects.equals(dispositionRow.get("processor_account_id"), actor.id())
-                && "EXECUTED".equals(row.get("request_status"))
-                && ScrapReviewService.physicalSource(row.get("source_type"))
-                && "PENDING_DISPOSITION".equals(dispositionRow.get("disposition_status"));
+                && Objects.equals(dispositionRow.processorAccountId(), actor.id())
+                && "EXECUTED".equals(row.requestStatus())
+                && ScrapReviewService.physicalSource(row.sourceType())
+                && "PENDING_DISPOSITION".equals(dispositionRow.dispositionStatus());
         var disposition = dispositionRow == null ? null
                 : disposition(json, dispositionRow, lossSource || factory, factory);
-        var correction = correctionRows.isEmpty() ? null : correction(correctionRows.getFirst());
-        var reversal = reversalRows.isEmpty() ? null : reversal(reversalRows.getFirst());
-        var recovery = recoveryRows.isEmpty() ? null : recovery(recoveryRows.getFirst());
+        var correction = details.correction() == null ? null : correction(details.correction());
+        var reversal = details.reversal() == null ? null : reversal(details.reversal());
+        var recovery = details.recovery() == null ? null : recovery(details.recovery());
         boolean writtenOff = dispositionRow != null
-                && "LOSS_WRITTEN_OFF".equals(dispositionRow.get("disposition_status"));
+                && "LOSS_WRITTEN_OFF".equals(dispositionRow.dispositionStatus());
         boolean pendingDisposal = dispositionRow != null
-                && "PENDING_DISPOSITION".equals(dispositionRow.get("disposition_status"));
+                && "PENDING_DISPOSITION".equals(dispositionRow.dispositionStatus());
         boolean correctionPending = correction != null && "PENDING_ADMIN_DECISION".equals(correction.status());
         boolean correctionClaimable = correction != null && "WAITING_WAREHOUSE_CLAIM".equals(correction.status());
         boolean correctionProcessor = correction != null && actor.has(Role.WAREHOUSE_OPERATOR)
-                && !correctionRows.isEmpty() && Objects.equals(actor.id(),
-                        correctionRows.getFirst().get("processor_account_id"));
-        boolean decide = actor.has(Role.ASSET_ADMIN) && "PENDING_ADMIN_DECISION".equals(row.get("request_status"));
-        boolean executeFactory = owner && "PROCESSING".equals(row.get("request_status")) && factory;
+                && Objects.equals(actor.id(), details.correction().processorAccountId());
+        boolean decide = actor.has(Role.ASSET_ADMIN) && "PENDING_ADMIN_DECISION".equals(row.requestStatus());
+        boolean executeFactory = owner && "PROCESSING".equals(row.requestStatus()) && factory;
         // The evidence key is decided before audit-only denial flattens the actions, exactly as before.
         String initialFactoryDispositionEvidence = null;
-        if (factory && row.get("initial_batch_id") != null && (decide || executeFactory)) {
+        if (factory && row.initialBatchId() != null && (decide || executeFactory)) {
             initialFactoryDispositionEvidence =
                     source.path("repairEvidence").path("context").path("evidence").asText();
         }
         var actions = new Actions(
                 decide,
-                !locks.isEmpty() && ScrapReviewService.mayCancel(actor, row),
+                lockVersion != null && ScrapReviewService.mayCancel(actor, row.sourceType(),
+                        row.requestStatus(), row.creatorAccountId()),
                 actor.has(Role.WAREHOUSE_OPERATOR)
-                        && "WAITING_WAREHOUSE_CLAIM".equals(row.get("request_status")),
-                owner && "PROCESSING".equals(row.get("request_status"))
-                        && ScrapReviewService.physicalSource(row.get("source_type")),
-                owner && "PROCESSING".equals(row.get("request_status")) && lossSource,
+                        && "WAITING_WAREHOUSE_CLAIM".equals(row.requestStatus()),
+                owner && "PROCESSING".equals(row.requestStatus())
+                        && ScrapReviewService.physicalSource(row.sourceType()),
+                owner && "PROCESSING".equals(row.requestStatus()) && lossSource,
                 executeFactory,
                 canDispose,
                 actor.has(Role.ASSET_ADMIN)
-                        && "RESTORE_REQUIRED".equals(row.get("request_status"))
-                        && "STANDALONE".equals(row.get("source_type")) && correction == null,
+                        && "RESTORE_REQUIRED".equals(row.requestStatus())
+                        && "STANDALONE".equals(row.sourceType()) && correction == null,
                 correctionPending && actor.has(Role.ASSET_ADMIN),
                 correctionClaimable && actor.has(Role.WAREHOUSE_OPERATOR),
                 correctionProcessor && "PROCESSING".equals(correction.status()),
@@ -491,7 +491,7 @@ public final class ScrapViews {
                 reversal != null
                         && "WAITING_WAREHOUSE_CLAIM".equals(reversal.status()) && actor.has(Role.WAREHOUSE_OPERATOR),
                 reversal != null && actor.has(Role.WAREHOUSE_OPERATOR)
-                        && Objects.equals(actor.id(), reversalRows.getFirst().get("processor_account_id"))
+                        && Objects.equals(actor.id(), details.reversal().processorAccountId())
                         && "PROCESSING".equals(reversal.status()),
                 recovery == null && writtenOff && ScrapReadService.mayRequestRecovery(actor, row),
                 recovery != null
@@ -499,24 +499,24 @@ public final class ScrapViews {
                 recovery != null
                         && "WAITING_WAREHOUSE_CLAIM".equals(recovery.status()) && actor.has(Role.WAREHOUSE_OPERATOR),
                 recovery != null && actor.has(Role.WAREHOUSE_OPERATOR)
-                        && Objects.equals(actor.id(), recoveryRows.getFirst().get("processor_account_id"))
+                        && Objects.equals(actor.id(), details.recovery().processorAccountId())
                         && "PROCESSING".equals(recovery.status()));
         if (ScrapReadService.auditOnly(actor)) {
             actions = denied();
         }
         return new Request(
-                Long.toString(id),
-                row.get("asset_id").toString(),
-                (String) row.get("source_type"),
-                row.get("source_business_id") == null ? null : row.get("source_business_id").toString(),
-                ((Number) row.get("version")).longValue(),
-                ((Number) row.get("asset_version")).longValue(),
-                ((Number) row.get("ownership_version")).longValue(),
-                row.get("processor_account_id") == null ? null : row.get("processor_account_id").toString(),
-                (String) row.get("request_status"),
-                (String) row.get("reason"),
-                (String) row.get("observed_condition"),
-                (String) row.get("proposed_disposition"),
+                Long.toString(row.id()),
+                Long.toString(row.assetId()),
+                row.sourceType(),
+                nullableId(row.sourceBusinessId()),
+                row.version(),
+                row.assetVersion(),
+                row.ownershipVersion(),
+                nullableId(row.processorAccountId()),
+                row.requestStatus(),
+                row.reason(),
+                row.observedCondition(),
+                row.proposedDisposition(),
                 source(source),
                 initialSource(row),
                 decision,
@@ -543,16 +543,17 @@ public final class ScrapViews {
                 source.path("serial_number").asText(""));
     }
 
-    static InitialSource initialSource(Map<String, Object> row) {
-        return row.get("initial_batch_id") == null ? null
-                : new InitialSource(row.get("initial_batch_id").toString(), num(row, "initial_sheet_row"));
+    private static InitialSource initialSource(RequestRow row) {
+        return row.initialBatchId() == null ? null
+                : new InitialSource(row.initialBatchId(), row.initialSheetRow());
     }
 
-    static Disposition disposition(ObjectMapper json, Map<String, Object> row, boolean hideCustody, boolean factory) {
+    private static Disposition disposition(ObjectMapper json, DispositionRow row, boolean hideCustody,
+            boolean factory) {
         Completion completion = null;
-        Object raw = row.get("completion_snapshot_json");
-        if (raw != null && "DISPOSED".equals(row.get("disposition_status"))) {
-            var snapshot = json.readTree(raw.toString());
+        String raw = row.completionSnapshotJson();
+        if (raw != null && "DISPOSED".equals(row.dispositionStatus())) {
+            var snapshot = json.readTree(raw);
             var facts = snapshot.path("facts");
             completion = factory
                     ? new Completion(facts.path("occurredAt").asText(), facts.path("method").asText(), null, null)
@@ -560,82 +561,67 @@ public final class ScrapViews {
                             facts.path("recipient").asText(), snapshot.path("operatorName").asText());
         }
         return new Disposition(
-                (String) row.get("disposition_status"),
-                (String) row.get("due_date"),
-                num(row, "version"),
-                hideCustody ? null : (String) row.get("custody_snapshot_json"),
+                row.dispositionStatus(),
+                row.dueDate(),
+                row.version(),
+                hideCustody ? null : row.custodySnapshotJson(),
                 completion);
     }
 
-    static Correction correction(Map<String, Object> row) {
+    private static Correction correction(CorrectionRow row) {
         return new Correction(
-                row.get("id").toString(),
-                (String) row.get("correction_status"),
-                num(row, "version"),
-                num(row, "asset_version"),
-                numOrNull(row, "lock_version"),
-                row.get("target_location_id").toString(),
-                num(row, "target_location_version"),
-                (String) row.get("target_location_name"),
-                num(row, "ownership_version"),
-                id(row, "processor_account_id"),
-                (String) row.get("reason"));
+                Long.toString(row.id()),
+                row.correctionStatus(),
+                row.version(),
+                row.assetVersion(),
+                row.lockVersion(),
+                Long.toString(row.targetLocationId()),
+                row.targetLocationVersion(),
+                row.targetLocationName(),
+                row.ownershipVersion(),
+                nullableId(row.processorAccountId()),
+                row.reason());
     }
 
-    static Reversal reversal(Map<String, Object> row) {
+    private static Reversal reversal(ReversalRow row) {
         return new Reversal(
-                row.get("id").toString(),
-                (String) row.get("reversal_status"),
-                num(row, "version"),
-                num(row, "asset_version"),
-                row.get("target_location_id").toString(),
-                num(row, "target_location_version"),
-                (String) row.get("target_location_name"),
-                num(row, "ownership_version"),
-                id(row, "processor_account_id"),
-                (String) row.get("reason"));
+                Long.toString(row.id()),
+                row.reversalStatus(),
+                row.version(),
+                row.assetVersion(),
+                Long.toString(row.targetLocationId()),
+                row.targetLocationVersion(),
+                row.targetLocationName(),
+                row.ownershipVersion(),
+                nullableId(row.processorAccountId()),
+                row.reason());
     }
 
-    static Recovery recovery(Map<String, Object> row) {
+    private static Recovery recovery(RecoveryRow row) {
         return new Recovery(
-                row.get("id").toString(),
-                (String) row.get("recovery_status"),
-                num(row, "version"),
-                num(row, "asset_version"),
-                (String) row.get("found_at"),
-                row.get("temporary_location_id").toString(),
-                num(row, "temporary_location_version"),
-                (String) row.get("temporary_location_name"),
-                row.get("temporary_custodian_employee_id").toString(),
-                (String) row.get("temporary_custodian_name"),
-                row.get("target_location_id").toString(),
-                num(row, "target_location_version"),
-                (String) row.get("target_location_name"),
-                num(row, "ownership_version"),
-                id(row, "processor_account_id"),
-                (String) row.get("reason"));
+                Long.toString(row.id()),
+                row.recoveryStatus(),
+                row.version(),
+                row.assetVersion(),
+                row.foundAt(),
+                Long.toString(row.temporaryLocationId()),
+                row.temporaryLocationVersion(),
+                row.temporaryLocationName(),
+                Long.toString(row.temporaryCustodianEmployeeId()),
+                row.temporaryCustodianName(),
+                Long.toString(row.targetLocationId()),
+                row.targetLocationVersion(),
+                row.targetLocationName(),
+                row.ownershipVersion(),
+                nullableId(row.processorAccountId()),
+                row.reason());
     }
 
-    static HistoryEntry historyEntry(Map<String, Object> row) {
-        return new HistoryEntry(num(row, "id"), (String) row.get("action"),
-                (String) row.get("actor_username"), row.get("occurred_at"));
+    static Choice choice(ChoiceRow row) {
+        return new Choice(Long.toString(row.id()), row.name(), row.version());
     }
 
-    static Choice choice(Map<String, Object> row) {
-        return new Choice(row.get("id").toString(), (String) row.get("name"), num(row, "version"));
-    }
-
-    private static String id(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        return value == null ? null : value.toString();
-    }
-
-    private static long num(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
-    }
-
-    private static Long numOrNull(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        return value == null ? null : ((Number) value).longValue();
+    private static String nullableId(Long id) {
+        return id == null ? null : id.toString();
     }
 }

@@ -7,6 +7,14 @@ import com.fams.attachment.AttachmentEvidencePort;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
 
+import com.fams.scrap.ScrapReadRows.ChoiceRow;
+import com.fams.scrap.ScrapReadRows.CorrectionRow;
+import com.fams.scrap.ScrapReadRows.Details;
+import com.fams.scrap.ScrapReadRows.DispositionRow;
+import com.fams.scrap.ScrapReadRows.RecoveryRow;
+import com.fams.scrap.ScrapReadRows.RequestRow;
+import com.fams.scrap.ScrapReadRows.ReversalRow;
+
 import org.junit.jupiter.api.Test;
 
 import tools.jackson.databind.ObjectMapper;
@@ -18,13 +26,14 @@ import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
  * JAVA-03 wire equivalence: every typed scrap view must serialize exactly like the frozen
  * pre-refactor projections. legacyView is ScrapReadService.view verbatim (its five
- * db.queryForList call sites are replaced by the supplied row lists, which is exactly what
- * the refactored service passes into ScrapViews.request); legacyCorrectionView,
+ * db.queryForList call sites are replaced by the supplied legacy row lists). The typed
+ * request adapter constructs the JDBC projections from those fixtures; legacyCorrectionView,
  * legacyReversalView and legacyRecoveryView are the deleted private helpers verbatim.
  * legacyEligibleEnvelope freezes the pre-JAVA-07 AssetScrapPort.eligible Map assembly; the
  * typed side now uses the port-owned EligibleAsset/EligiblePage records (JAVA-07).
@@ -47,11 +56,11 @@ class ScrapWireShapeTest {
         var locks = List.of(lockRow());
         for (Current actor : List.of(ADMIN, WAREHOUSE, CREATOR, AUDIT)) {
             assertWireEquals(legacyView(actor, row, locks, List.of(), List.of(), List.of(), List.of()),
-                    ScrapViews.request(actor, JSON, row, locks, List.of(), List.of(), List.of(), List.of(), null));
+                    typedRequest(actor, JSON, row, locks, List.of(), List.of(), List.of(), List.of(), null));
         }
         // Without an active lock the cancel action and lockVersion key change together.
         assertWireEquals(legacyView(ADMIN, row, List.of(), List.of(), List.of(), List.of(), List.of()),
-                ScrapViews.request(ADMIN, JSON, row, List.of(), List.of(), List.of(), List.of(), List.of(), null));
+                typedRequest(ADMIN, JSON, row, List.of(), List.of(), List.of(), List.of(), List.of(), null));
     }
 
     @Test
@@ -62,17 +71,17 @@ class ScrapWireShapeTest {
         var dispositions = List.of(dispositionRow("PENDING_DISPOSITION", "2026-12-01", null));
         for (Current actor : List.of(ADMIN, WAREHOUSE, OTHER_WAREHOUSE, CREATOR, AUDIT)) {
             assertWireEquals(legacyView(actor, row, List.of(), dispositions, List.of(), List.of(), List.of()),
-                    ScrapViews.request(actor, JSON, row, List.of(), dispositions, List.of(), List.of(), List.of(), null));
+                    typedRequest(actor, JSON, row, List.of(), dispositions, List.of(), List.of(), List.of(), null));
         }
         // An open reversal suppresses initiateReversal and enables the decision/claim/execute chain.
         var pending = List.of(reversalRow("PENDING_ADMIN_DECISION", null));
         assertWireEquals(legacyView(ADMIN, row, List.of(), dispositions, List.of(), pending, List.of()),
-                ScrapViews.request(ADMIN, JSON, row, List.of(), dispositions, List.of(), pending, List.of(), null));
+                typedRequest(ADMIN, JSON, row, List.of(), dispositions, List.of(), pending, List.of(), null));
         var processing = List.of(reversalRow("PROCESSING", 13L));
         assertWireEquals(legacyView(WAREHOUSE, row, List.of(), dispositions, List.of(), processing, List.of()),
-                ScrapViews.request(WAREHOUSE, JSON, row, List.of(), dispositions, List.of(), processing, List.of(), null));
+                typedRequest(WAREHOUSE, JSON, row, List.of(), dispositions, List.of(), processing, List.of(), null));
         assertWireEquals(legacyView(OTHER_WAREHOUSE, row, List.of(), dispositions, List.of(), processing, List.of()),
-                ScrapViews.request(OTHER_WAREHOUSE, JSON, row, List.of(), dispositions, List.of(), processing, List.of(), null));
+                typedRequest(OTHER_WAREHOUSE, JSON, row, List.of(), dispositions, List.of(), processing, List.of(), null));
     }
 
     @Test
@@ -83,17 +92,17 @@ class ScrapWireShapeTest {
                 + "\"recipient\":\"回收商\"},\"operatorName\":\"ops\"}";
         var disposed = List.of(dispositionRow("DISPOSED", "2026-12-01", completion));
         assertWireEquals(legacyView(WAREHOUSE, row, List.of(), disposed, List.of(), List.of(), List.of()),
-                ScrapViews.request(WAREHOUSE, JSON, row, List.of(), disposed, List.of(), List.of(), List.of(), null));
+                typedRequest(WAREHOUSE, JSON, row, List.of(), disposed, List.of(), List.of(), List.of(), null));
 
         // completion_snapshot_json present but status not DISPOSED: the completion key must stay absent.
         var pendingWithSnapshot = List.of(dispositionRow("PENDING_DISPOSITION", "2026-12-01", completion));
         assertWireEquals(legacyView(WAREHOUSE, row, List.of(), pendingWithSnapshot, List.of(), List.of(), List.of()),
-                ScrapViews.request(WAREHOUSE, JSON, row, List.of(), pendingWithSnapshot, List.of(), List.of(), List.of(), null));
+                typedRequest(WAREHOUSE, JSON, row, List.of(), pendingWithSnapshot, List.of(), List.of(), List.of(), null));
 
         // DISPOSED without a completion snapshot also omits the key.
         var disposedWithoutSnapshot = List.of(dispositionRow("DISPOSED", "2026-12-01", null));
         assertWireEquals(legacyView(WAREHOUSE, row, List.of(), disposedWithoutSnapshot, List.of(), List.of(), List.of()),
-                ScrapViews.request(WAREHOUSE, JSON, row, List.of(), disposedWithoutSnapshot, List.of(), List.of(), List.of(), null));
+                typedRequest(WAREHOUSE, JSON, row, List.of(), disposedWithoutSnapshot, List.of(), List.of(), List.of(), null));
 
         // Factory completions carry only occurredAt/method and hide the custody snapshot.
         var factory = requestRow("FACTORY_REPLACEMENT", "EXECUTED");
@@ -105,7 +114,7 @@ class ScrapWireShapeTest {
                 "{\"facts\":{\"occurredAt\":\"2026-11-10T02:00:00Z\",\"method\":\"FACTORY_DESTROYED\","
                         + "\"recipient\":\"provider\",\"recordedBy\":13},\"verifiedBy\":13}"));
         assertWireEquals(legacyView(WAREHOUSE, factory, List.of(), factoryDisposed, List.of(), List.of(), List.of()),
-                ScrapViews.request(WAREHOUSE, JSON, factory, List.of(), factoryDisposed, List.of(), List.of(), List.of(), null));
+                typedRequest(WAREHOUSE, JSON, factory, List.of(), factoryDisposed, List.of(), List.of(), List.of(), null));
     }
 
     @Test
@@ -121,19 +130,19 @@ class ScrapWireShapeTest {
         // No recovery yet: administrators, warehouse operators and the applicant may initiate one.
         for (Current actor : List.of(ADMIN, WAREHOUSE, CREATOR, AUDIT)) {
             assertWireEquals(legacyView(actor, row, List.of(), dispositions, List.of(), List.of(), List.of()),
-                    ScrapViews.request(actor, JSON, row, List.of(), dispositions, List.of(), List.of(), List.of(), null));
+                    typedRequest(actor, JSON, row, List.of(), dispositions, List.of(), List.of(), List.of(), null));
         }
         var pending = List.of(recoveryRow("PENDING_ADMIN_DECISION", null));
         assertWireEquals(legacyView(ADMIN, row, List.of(), dispositions, List.of(), List.of(), pending),
-                ScrapViews.request(ADMIN, JSON, row, List.of(), dispositions, List.of(), List.of(), pending, null));
+                typedRequest(ADMIN, JSON, row, List.of(), dispositions, List.of(), List.of(), pending, null));
         var processing = List.of(recoveryRow("PROCESSING", 13L));
         assertWireEquals(legacyView(WAREHOUSE, row, List.of(), dispositions, List.of(), List.of(), processing),
-                ScrapViews.request(WAREHOUSE, JSON, row, List.of(), dispositions, List.of(), List.of(), processing, null));
+                typedRequest(WAREHOUSE, JSON, row, List.of(), dispositions, List.of(), List.of(), processing, null));
         assertWireEquals(legacyView(OTHER_WAREHOUSE, row, List.of(), dispositions, List.of(), List.of(), processing),
-                ScrapViews.request(OTHER_WAREHOUSE, JSON, row, List.of(), dispositions, List.of(), List.of(), processing, null));
+                typedRequest(OTHER_WAREHOUSE, JSON, row, List.of(), dispositions, List.of(), List.of(), processing, null));
         var completed = List.of(recoveryRow("COMPLETED", 13L));
         assertWireEquals(legacyView(WAREHOUSE, row, List.of(), dispositions, List.of(), List.of(), completed),
-                ScrapViews.request(WAREHOUSE, JSON, row, List.of(), dispositions, List.of(), List.of(), completed, null));
+                typedRequest(WAREHOUSE, JSON, row, List.of(), dispositions, List.of(), List.of(), completed, null));
     }
 
     @Test
@@ -149,16 +158,16 @@ class ScrapWireShapeTest {
                 + "\"decidedAt\":\"2026-11-12T02:00:00Z\",\"attachmentEvidence\":[{\"objectId\":\"x\"}]}");
         // The processor sees executeFactory and the imported evidence; the admin does not.
         assertWireEquals(legacyView(WAREHOUSE, row, List.of(), List.of(), List.of(), List.of(), List.of()),
-                ScrapViews.request(WAREHOUSE, JSON, row, List.of(), List.of(), List.of(), List.of(), List.of(), null));
+                typedRequest(WAREHOUSE, JSON, row, List.of(), List.of(), List.of(), List.of(), List.of(), null));
         assertWireEquals(legacyView(ADMIN, row, List.of(), List.of(), List.of(), List.of(), List.of()),
-                ScrapViews.request(ADMIN, JSON, row, List.of(), List.of(), List.of(), List.of(), List.of(), null));
+                typedRequest(ADMIN, JSON, row, List.of(), List.of(), List.of(), List.of(), List.of(), null));
 
         // Pending decision: the admin decides and still receives the imported evidence key.
         var pending = new LinkedHashMap<>(row);
         pending.put("request_status", "PENDING_ADMIN_DECISION");
         pending.put("processor_account_id", null);
         assertWireEquals(legacyView(ADMIN, pending, List.of(lockRow()), List.of(), List.of(), List.of(), List.of()),
-                ScrapViews.request(ADMIN, JSON, pending, List.of(lockRow()), List.of(), List.of(), List.of(), List.of(), null));
+                typedRequest(ADMIN, JSON, pending, List.of(lockRow()), List.of(), List.of(), List.of(), List.of(), null));
 
         // Non-initial factory rows never carry the initial* keys.
         var plain = requestRow("FACTORY_REPLACEMENT", "PROCESSING");
@@ -167,7 +176,7 @@ class ScrapWireShapeTest {
         plain.put("processor_account_id", 13L);
         plain.put("source_snapshot_json", factorySource(false));
         assertWireEquals(legacyView(WAREHOUSE, plain, List.of(), List.of(), List.of(), List.of(), List.of()),
-                ScrapViews.request(WAREHOUSE, JSON, plain, List.of(), List.of(), List.of(), List.of(), List.of(), null));
+                typedRequest(WAREHOUSE, JSON, plain, List.of(), List.of(), List.of(), List.of(), List.of(), null));
     }
 
     @Test
@@ -180,9 +189,9 @@ class ScrapWireShapeTest {
                 + "\"attachmentEvidence\":[{\"objectId\":\"x\"}]}");
         var locks = List.of(lockRow());
         assertWireEquals(legacyView(WAREHOUSE, row, locks, List.of(), List.of(), List.of(), List.of()),
-                ScrapViews.request(WAREHOUSE, JSON, row, locks, List.of(), List.of(), List.of(), List.of(), null));
+                typedRequest(WAREHOUSE, JSON, row, locks, List.of(), List.of(), List.of(), List.of(), null));
         assertWireEquals(legacyView(OTHER_WAREHOUSE, row, locks, List.of(), List.of(), List.of(), List.of()),
-                ScrapViews.request(OTHER_WAREHOUSE, JSON, row, locks, List.of(), List.of(), List.of(), List.of(), null));
+                typedRequest(OTHER_WAREHOUSE, JSON, row, locks, List.of(), List.of(), List.of(), List.of(), null));
     }
 
     @Test
@@ -190,21 +199,21 @@ class ScrapWireShapeTest {
         var row = requestRow("STANDALONE", "RESTORE_REQUIRED");
         // No correction yet: the admin may initiate one.
         assertWireEquals(legacyView(ADMIN, row, List.of(lockRow()), List.of(), List.of(), List.of(), List.of()),
-                ScrapViews.request(ADMIN, JSON, row, List.of(lockRow()), List.of(), List.of(), List.of(), List.of(), null));
+                typedRequest(ADMIN, JSON, row, List.of(lockRow()), List.of(), List.of(), List.of(), List.of(), null));
         var pending = List.of(correctionRow("PENDING_ADMIN_DECISION", null));
         assertWireEquals(legacyView(ADMIN, row, List.of(lockRow()), List.of(), pending, List.of(), List.of()),
-                ScrapViews.request(ADMIN, JSON, row, List.of(lockRow()), List.of(), pending, List.of(), List.of(), null));
+                typedRequest(ADMIN, JSON, row, List.of(lockRow()), List.of(), pending, List.of(), List.of(), null));
         var claimable = List.of(correctionRow("WAITING_WAREHOUSE_CLAIM", null));
         assertWireEquals(legacyView(WAREHOUSE, row, List.of(lockRow()), List.of(), claimable, List.of(), List.of()),
-                ScrapViews.request(WAREHOUSE, JSON, row, List.of(lockRow()), List.of(), claimable, List.of(), List.of(), null));
+                typedRequest(WAREHOUSE, JSON, row, List.of(lockRow()), List.of(), claimable, List.of(), List.of(), null));
         var processing = List.of(correctionRow("PROCESSING", 13L));
         assertWireEquals(legacyView(WAREHOUSE, row, List.of(lockRow()), List.of(), processing, List.of(), List.of()),
-                ScrapViews.request(WAREHOUSE, JSON, row, List.of(lockRow()), List.of(), processing, List.of(), List.of(), null));
+                typedRequest(WAREHOUSE, JSON, row, List.of(lockRow()), List.of(), processing, List.of(), List.of(), null));
         assertWireEquals(legacyView(OTHER_WAREHOUSE, row, List.of(lockRow()), List.of(), processing, List.of(), List.of()),
-                ScrapViews.request(OTHER_WAREHOUSE, JSON, row, List.of(lockRow()), List.of(), processing, List.of(), List.of(), null));
+                typedRequest(OTHER_WAREHOUSE, JSON, row, List.of(lockRow()), List.of(), processing, List.of(), List.of(), null));
         var completed = List.of(correctionRow("COMPLETED", 13L));
         assertWireEquals(legacyView(WAREHOUSE, row, List.of(), List.of(), completed, List.of(), List.of()),
-                ScrapViews.request(WAREHOUSE, JSON, row, List.of(), List.of(), completed, List.of(), List.of(), null));
+                typedRequest(WAREHOUSE, JSON, row, List.of(), List.of(), completed, List.of(), List.of(), null));
     }
 
     @Test
@@ -216,7 +225,7 @@ class ScrapWireShapeTest {
         var reversals = List.of(reversalRow("PROCESSING", 13L));
         var recoveries = List.of(recoveryRow("PROCESSING", 13L));
         var legacy = legacyView(AUDIT, row, List.of(), dispositions, corrections, reversals, recoveries);
-        var typed = ScrapViews.request(AUDIT, JSON, row, List.of(), dispositions, corrections, reversals, recoveries, null);
+        var typed = typedRequest(AUDIT, JSON, row, List.of(), dispositions, corrections, reversals, recoveries, null);
         assertWireEquals(legacy, typed);
         @SuppressWarnings("unchecked")
         var actions = (Map<String, Object>) legacy.get("actions");
@@ -232,19 +241,19 @@ class ScrapWireShapeTest {
         var timestampHistory = List.of(historyRow(Timestamp.from(Instant.parse("2026-11-01T02:00:00Z"))));
         var legacy = new LinkedHashMap<>(legacyView(ADMIN, row, List.of(lockRow()), List.of(), List.of(), List.of(), List.of()));
         legacy.put("history", timestampHistory);
-        assertWireEquals(legacy, ScrapViews.request(ADMIN, JSON, row, List.of(lockRow()), List.of(), List.of(),
-                List.of(), List.of(), timestampHistory.stream().map(ScrapViews::historyEntry).toList()));
+        assertWireEquals(legacy, typedRequest(ADMIN, JSON, row, List.of(lockRow()), List.of(), List.of(),
+                List.of(), List.of(), timestampHistory.stream().map(ScrapWireShapeTest::typedHistory).toList()));
 
         var localDateTimeHistory = List.of(historyRow(LocalDateTime.of(2026, 11, 1, 2, 0, 0)));
         var legacyLocal = new LinkedHashMap<>(legacyView(ADMIN, row, List.of(lockRow()), List.of(), List.of(), List.of(), List.of()));
         legacyLocal.put("history", localDateTimeHistory);
-        assertWireEquals(legacyLocal, ScrapViews.request(ADMIN, JSON, row, List.of(lockRow()), List.of(), List.of(),
-                List.of(), List.of(), localDateTimeHistory.stream().map(ScrapViews::historyEntry).toList()));
+        assertWireEquals(legacyLocal, typedRequest(ADMIN, JSON, row, List.of(lockRow()), List.of(), List.of(),
+                List.of(), List.of(), localDateTimeHistory.stream().map(ScrapWireShapeTest::typedHistory).toList()));
 
         // get() always carries the history key, even when empty.
         var legacyEmpty = new LinkedHashMap<>(legacyView(ADMIN, row, List.of(lockRow()), List.of(), List.of(), List.of(), List.of()));
         legacyEmpty.put("history", List.of());
-        assertWireEquals(legacyEmpty, ScrapViews.request(ADMIN, JSON, row, List.of(lockRow()), List.of(), List.of(),
+        assertWireEquals(legacyEmpty, typedRequest(ADMIN, JSON, row, List.of(lockRow()), List.of(), List.of(),
                 List.of(), List.of(), List.of()));
     }
 
@@ -255,14 +264,14 @@ class ScrapWireShapeTest {
         var legacyList = Map.of("items", List.of(legacyView(ADMIN, row, locks, List.of(), List.of(), List.of(), List.of())),
                 "total", 1L, "page", 1, "pageSize", 20, "canListOverdueDispositions", true);
         assertWireEquals(legacyList, new ScrapViews.RequestPage(
-                List.of(ScrapViews.request(ADMIN, JSON, row, locks, List.of(), List.of(), List.of(), List.of(), null)),
+                List.of(typedRequest(ADMIN, JSON, row, locks, List.of(), List.of(), List.of(), List.of(), null)),
                 1, 1, 20, true, null));
 
         var today = LocalDate.of(2026, 11, 20);
         var legacyOverdue = Map.of("items", List.of(legacyView(ADMIN, row, locks, List.of(), List.of(), List.of(), List.of())),
                 "total", 1L, "page", 1, "pageSize", 20, "businessDate", today, "canListOverdueDispositions", true);
         assertWireEquals(legacyOverdue, new ScrapViews.RequestPage(
-                List.of(ScrapViews.request(ADMIN, JSON, row, locks, List.of(), List.of(), List.of(), List.of(), null)),
+                List.of(typedRequest(ADMIN, JSON, row, locks, List.of(), List.of(), List.of(), List.of(), null)),
                 1, 1, 20, true, today));
 
         var catalogRow = new LinkedHashMap<String, Object>();
@@ -272,7 +281,7 @@ class ScrapWireShapeTest {
         var legacyCatalogItem = Map.of("id", catalogRow.get("id").toString(), "name", catalogRow.get("name"),
                 "version", catalogRow.get("version"));
         var legacyCatalog = Map.of("items", List.of(legacyCatalogItem), "total", 1L, "page", 1, "pageSize", 100);
-        assertWireEquals(legacyCatalog, new ScrapViews.ChoicePage(List.of(ScrapViews.choice(catalogRow)), 1, 1, 100));
+        assertWireEquals(legacyCatalog, new ScrapViews.ChoicePage(List.of(ScrapViews.choice(new ChoiceRow(9L, "bin-a", 1L))), 1, 1, 100));
 
         // Frozen pre-JAVA-07 AssetScrapPort.eligible assembly; the port now returns the typed page directly.
         var assetRow = new LinkedHashMap<String, Object>();
@@ -346,6 +355,118 @@ class ScrapWireShapeTest {
         assertEquals(
                 JSON.readTree(JSON.writeValueAsString(legacy)),
                 JSON.readTree(JSON.writeValueAsString(typed)));
+    }
+
+    private static ScrapViews.Request typedRequest(Current actor, ObjectMapper json, Map<String, Object> request,
+            List<Map<String, Object>> locks, List<Map<String, Object>> dispositions,
+            List<Map<String, Object>> corrections, List<Map<String, Object>> reversals,
+            List<Map<String, Object>> recoveries, List<ScrapViews.HistoryEntry> history) {
+        var facts = new Details(locks.isEmpty() ? null : nullableLong(locks.getFirst(), "lock_version"),
+                dispositions.isEmpty() ? null : typedDisposition(dispositions.getFirst()),
+                corrections.isEmpty() ? null : typedCorrection(corrections.getFirst()),
+                reversals.isEmpty() ? null : typedReversal(reversals.getFirst()),
+                recoveries.isEmpty() ? null : typedRecovery(recoveries.getFirst()));
+        return ScrapViews.request(actor, json, typedRequestRow(request), facts, history);
+    }
+
+    private static ScrapViews.HistoryEntry typedHistory(Map<String, Object> row) {
+        return new ScrapViews.HistoryEntry(nullableLong(row, "id"), (String) row.get("action"),
+                (String) row.get("actor_username"), row.get("occurred_at"));
+    }
+
+    private static Long nullableLong(Map<String, Object> row, String key) {
+        return row.get(key) instanceof Number value ? value.longValue() : null;
+    }
+
+    private static boolean legacyMayCancel(Current actor, Map<String, Object> row) {
+        if (!"STANDALONE".equals(row.get("source_type"))) { return false; }
+        Object status = row.get("request_status");
+        if ("PENDING_ADMIN_DECISION".equals(status)) {
+            return actor.has(Role.ASSET_ADMIN) || Objects.equals(actor.id(), row.get("creator_account_id"));
+        }
+        return actor.has(Role.ASSET_ADMIN)
+                && List.of("WAITING_WAREHOUSE_CLAIM", "PROCESSING").contains(status);
+    }
+
+    private static RequestRow typedRequestRow(Map<String, Object> row) {
+        return new RequestRow(
+                nullableLong(row, "id"),
+                nullableLong(row, "asset_id"),
+                nullableLong(row, "creator_account_id"),
+                nullableLong(row, "processor_account_id"),
+                (String) row.get("source_type"),
+                nullableLong(row, "source_business_id"),
+                (String) row.get("source_snapshot_json"),
+                (String) row.get("reason"),
+                (String) row.get("observed_condition"),
+                (String) row.get("proposed_disposition"),
+                (String) row.get("request_status"),
+                (String) row.get("decision_snapshot_json"),
+                (String) row.get("execution_snapshot_json"),
+                nullableLong(row, "asset_version"),
+                nullableLong(row, "ownership_version"),
+                nullableLong(row, "version"),
+                (String) row.get("initial_batch_id"),
+                nullableLong(row, "initial_sheet_row"));
+    }
+
+    private static DispositionRow typedDisposition(Map<String, Object> row) {
+        return new DispositionRow(
+                (String) row.get("disposition_status"),
+                (String) row.get("due_date"),
+                nullableLong(row, "version"),
+                (String) row.get("custody_snapshot_json"),
+                (String) row.get("completion_snapshot_json"),
+                nullableLong(row, "processor_account_id"));
+    }
+
+    private static CorrectionRow typedCorrection(Map<String, Object> row) {
+        return new CorrectionRow(
+                nullableLong(row, "id"),
+                (String) row.get("correction_status"),
+                nullableLong(row, "processor_account_id"),
+                nullableLong(row, "asset_version"),
+                nullableLong(row, "lock_version"),
+                nullableLong(row, "target_location_id"),
+                nullableLong(row, "target_location_version"),
+                nullableLong(row, "ownership_version"),
+                nullableLong(row, "version"),
+                (String) row.get("reason"),
+                (String) row.get("target_location_name"));
+    }
+
+    private static ReversalRow typedReversal(Map<String, Object> row) {
+        return new ReversalRow(
+                nullableLong(row, "id"),
+                (String) row.get("reversal_status"),
+                nullableLong(row, "processor_account_id"),
+                nullableLong(row, "asset_version"),
+                nullableLong(row, "target_location_id"),
+                nullableLong(row, "target_location_version"),
+                nullableLong(row, "ownership_version"),
+                nullableLong(row, "version"),
+                (String) row.get("reason"),
+                (String) row.get("target_location_name"));
+    }
+
+    private static RecoveryRow typedRecovery(Map<String, Object> row) {
+        return new RecoveryRow(
+                nullableLong(row, "id"),
+                (String) row.get("recovery_status"),
+                nullableLong(row, "processor_account_id"),
+                nullableLong(row, "asset_version"),
+                (String) row.get("reason"),
+                (String) row.get("found_at"),
+                nullableLong(row, "temporary_location_id"),
+                nullableLong(row, "temporary_location_version"),
+                (String) row.get("temporary_location_name"),
+                nullableLong(row, "temporary_custodian_employee_id"),
+                (String) row.get("temporary_custodian_name"),
+                nullableLong(row, "target_location_id"),
+                nullableLong(row, "target_location_version"),
+                (String) row.get("target_location_name"),
+                nullableLong(row, "ownership_version"),
+                nullableLong(row, "version"));
     }
 
     private static Map<String, Object> requestRow(String sourceType, String status) {
@@ -564,7 +685,7 @@ class ScrapWireShapeTest {
                         correctionRows.getFirst().get("processor_account_id"));
         var actions = new LinkedHashMap<String, Object>();
         actions.put("decide", actor.has(Role.ASSET_ADMIN) && "PENDING_ADMIN_DECISION".equals(row.get("request_status")));
-        actions.put("cancel", !locks.isEmpty() && ScrapReviewService.mayCancel(actor, row));
+        actions.put("cancel", !locks.isEmpty() && legacyMayCancel(actor, row));
         actions.put("claim", actor.has(Role.WAREHOUSE_OPERATOR)
                 && "WAITING_WAREHOUSE_CLAIM".equals(row.get("request_status")));
         actions.put("execute", owner && "PROCESSING".equals(row.get("request_status"))

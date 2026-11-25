@@ -185,13 +185,12 @@ public class ScrapReviewService {
     public record Receipt(String id, String assetId, long version, long assetVersion,
             long ownershipVersion, String status, String processorAccountId) {}
 
-    static boolean mayCancel(Current current, Map<String, Object> request) {
-        if (!"STANDALONE".equals(request.get("source_type"))) {
+    static boolean mayCancel(Current current, String sourceType, String status, long creatorAccountId) {
+        if (!"STANDALONE".equals(sourceType)) {
             return false;
         }
-        Object status = request.get("request_status");
         if ("PENDING_ADMIN_DECISION".equals(status)) {
-            return current.has(Role.ASSET_ADMIN) || Objects.equals(current.id(), request.get("creator_account_id"));
+            return current.has(Role.ASSET_ADMIN) || current.id() == creatorAccountId;
         }
         return current.has(Role.ASSET_ADMIN)
                 && List.of("WAITING_WAREHOUSE_CLAIM", "PROCESSING").contains(status);
@@ -248,7 +247,8 @@ public class ScrapReviewService {
         if (prior != null) {
             return prior;
         }
-        if (!mayCancel(current, request) || number(request, "version") != version
+        if (!mayCancel(current, (String) request.get("source_type"), (String) request.get("request_status"),
+                number(request, "creator_account_id")) || number(request, "version") != version
                 || number(request, "asset_version") != input.assetVersion()) {
             throw new AssetHandoverPort.Failure("SCRAP_CANCEL_NOT_ALLOWED", 409);
         }
