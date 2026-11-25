@@ -69,6 +69,13 @@ class InventoryTaskRepository {
                 .stream().findFirst().orElse(null);
     }
 
+    Task lockedReviewTask(long id) {
+        return db.query(TASK_COLUMNS + TASK_FROM + " WHERE t.id=? AND t.task_status NOT IN ('DRAFT','DELETED')"
+                        + " FOR UPDATE", TASK, id)
+                .stream().findFirst()
+                .orElseThrow(() -> new InventoryFailure(404, "INVENTORY_REVIEW_TASK_NOT_FOUND"));
+    }
+
     Item sharedItem(long taskId, long itemId) {
         return db.queryForObject(ITEM_COLUMNS + ITEM_FROM + " WHERE i.task_id=? AND i.id=? FOR SHARE",
                 ITEM, taskId, itemId);

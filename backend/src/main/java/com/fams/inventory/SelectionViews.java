@@ -866,6 +866,41 @@ public final class SelectionViews {
                 num(row, "version"));
     }
 
+    static UnobservedReasonRow unobservedReason(InventoryReadinessRepository.Reason row) {
+        return new UnobservedReasonRow(
+                Long.toString(row.id()),
+                Long.toString(row.taskId()),
+                Long.toString(row.itemId()),
+                row.recheckGeneration(),
+                row.reasonKind(),
+                row.reason(),
+                row.evidence(),
+                row.reviewedAssetVersion(),
+                Long.toString(row.actorAccountId()),
+                row.actorUsername(),
+                timeValue(row.recordedAt()));
+    }
+
+    static TaskRow taskRow(ObjectMapper json, InventoryTaskRepository.Task row) {
+        return new TaskRow(
+                Long.toString(row.id()), row.name(), row.taskStatus(), json.readTree(row.rangeJson()),
+                timeValue(row.startsAt()), timeValue(row.dueAt()), row.timezoneId(),
+                Objects.toString(row.parameterVersionId(), null), row.expectedCount(), row.capturedResultCount(),
+                row.assignmentVersion(), row.version(), Long.toString(row.creatorAccountId()),
+                Objects.toString(row.publisherAccountId(), null), Objects.toString(row.copiedFromTaskId(), null),
+                timeValue(row.createdAt()), timeValue(row.updatedAt()), timeValue(row.publishedAt()),
+                timeValue(row.startedAt()), timeValue(row.endedAt()), row.endReason());
+    }
+
+    static ReadinessItemRow readinessItemRow(ObjectMapper json, InventoryReadinessRepository.ItemReadiness row) {
+        return new ReadinessItemRow(
+                Long.toString(row.id()), Long.toString(row.taskId()), Long.toString(row.assetId()),
+                row.assetVersion(), json.readTree(row.snapshotJson()), Objects.toString(row.executorAccountId(), null),
+                row.assignmentVersion(), row.resultCount(), row.recheckGeneration(), row.reviewStatus(),
+                row.reviewVersion(), row.reasonKind(), row.reason(), row.evidence(), row.actorUsername(),
+                timeValue(row.recordedAt()), row.validRawCount());
+    }
+
     static List<UnobservedReasonRow> unobservedReasons(List<Map<String, Object>> rows) {
         return rows.stream().map(SelectionViews::unobservedReason).toList();
     }

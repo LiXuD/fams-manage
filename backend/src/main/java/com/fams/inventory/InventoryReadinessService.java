@@ -62,6 +62,9 @@ public class InventoryReadinessService {
             @NotBlank @Size(min = 10, max = 2000) String circumstances) {}
 
     private final JdbcTemplate db;
+    private final InventoryReadinessRepository readiness;
+    private final InventoryTaskRepository tasks;
+    private final InventorySelectionRepository selection;
     private final ObjectMapper json;
     private final RequisitionActorContext actors;
     private final AssetInventoryReviewPort assets;
@@ -73,7 +76,10 @@ public class InventoryReadinessService {
      * stays one transaction, and the clock stamps every review, reason, receipt and audit row with
      * the same millisecond-truncated instant.
      *
-     * @param db JDBC template for the readiness reads and the review/reason/receipt/audit writes
+     * @param db JDBC template for the review, reason, receipt and audit writes
+     * @param readiness repository for readiness rows, counts and receipt reads
+     * @param tasks repository for locked task and item reads
+     * @param selection repository for locked review reads
      * @param json mapper used to build idempotency digests and to re-read stored snapshot payloads
      * @param actors actor context that revalidates the caller and enforces the ASSET_ADMIN role
      * @param assets port that supplies the live asset context and version checks
@@ -82,11 +88,17 @@ public class InventoryReadinessService {
      */
     public InventoryReadinessService(
             JdbcTemplate db,
+            InventoryReadinessRepository readiness,
+            InventoryTaskRepository tasks,
+            InventorySelectionRepository selection,
             ObjectMapper json,
             RequisitionActorContext actors,
             AssetInventoryReviewPort assets,
             Clock clock, InventoryLossPort losses) {
         this.db = db;
+        this.readiness = readiness;
+        this.tasks = tasks;
+        this.selection = selection;
         this.json = json;
         this.actors = actors;
         this.assets = assets;
@@ -116,102 +128,53 @@ public class InventoryReadinessService {
     public SelectionViews.ReadinessView detail(
             Actor actor, long taskId, int page, int size) {
         admin(actor);
-        var task = task(taskId);
-        var items =
-                db.queryForList(
-                        "SELECT i.*,r.review_status,r.version AS review_version,"
-                            + "n.reason_kind,n.reason,n.evidence,n.actor_username,n.recorded_at,(SELECT"
-                            + " COUNT(*) FROM fams_inventory_observation o WHERE"
-                            + " o.task_id=i.task_id AND o.item_id=i.id AND"
-                            + " o.recheck_generation=i.recheck_generation AND o.outcome<>'EXPIRED')"
-                            + " AS valid_raw_count FROM fams_inventory_item i LEFT JOIN"
-                            + " fams_inventory_item_review r ON r.item_id=i.id AND"
-                            + " r.recheck_generation=i.recheck_generation LEFT JOIN"
-                            + " fams_inventory_unobserved_reason n ON n.item_id=i.id AND"
-                            + " n.recheck_generation=i.recheck_generation WHERE i.task_id=? ORDER"
-                            + " BY i.asset_id LIMIT ? OFFSET ?",
-                        taskId,
-                        size,
-                        (page - 1) * size);
-        var contexts =
-                assets.contexts(
-                        items.stream().map(row -> number(row, "asset_id")).toList(),
-                        instant(task.get("published_at")));
-        var missingReasons = items.isEmpty() ? List.<Map<String, Object>>of()
-                : new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(db).queryForList("""
-                    SELECT id,item_id,recheck_generation,reason FROM fams_inventory_unobserved_reason
-                    WHERE task_id=:task AND item_id IN (:items) AND reason_kind='ASSET_NOT_FOUND'
-                    ORDER BY item_id,recheck_generation
-                    """, Map.of("task", taskId, "items",
-                        items.stream().map(row -> number(row, "id")).toList()));
-        var progress = losses.progress(missingReasons.stream().map(row -> number(row, "id")).toList());
+        var task = tasks.lockedReviewTask(taskId);
+        var items = readiness.items(taskId, size, (page - 1) * size);
+        var contexts = assets.contexts(
+                items.stream().map(InventoryReadinessRepository.ItemReadiness::assetId).toList(),
+                instant(task.publishedAt()));
+        var missingReasons = readiness.missingReasons(
+                taskId, items.stream().map(InventoryReadinessRepository.ItemReadiness::id).toList());
+        var progress = losses.progress(missingReasons.stream().map(InventoryReadinessRepository.MissingReason::id)
+                .toList());
         var byItem = missingReasons.stream().collect(java.util.stream.Collectors.groupingBy(
-                row -> number(row, "item_id")));
-        var rows =
-                items.stream()
-                        .map(
-                                row -> {
-                                    var context = contexts.get(number(row, "asset_id"));
-                                    var reasons = byItem.getOrDefault(number(row, "id"), List.of());
-                                    return new SelectionViews.ReadinessItem(
-                                            row.get("id").toString(),
-                                            SelectionViews.readinessItemRow(json, row),
-                                            context == null
-                                                    ? null
-                                                    : json.readTree(context.snapshotJson()),
-                                            context != null
-                                                    && "IN_PROGRESS".equals(task.get("task_status"))
-                                                    && row.get("review_status") == null
-                                                    && number(row, "valid_raw_count") == 0,
-                                            reasons.stream()
-                                                    .anyMatch(
-                                                            reason -> {
-                                                                var report =
-                                                                        progress.get(
-                                                                                number(
-                                                                                        reason,
-                                                                                        "id"));
-                                                                return report == null
-                                                                        || !report.transferred();
-                                                            }),
-                                            reasons.stream()
-                                                    .map(
-                                                            reason -> {
-                                                                var report =
-                                                                        progress.get(
-                                                                                number(
-                                                                                        reason,
-                                                                                        "id"));
-                                                                return new SelectionViews
-                                                                                .MissingLossRow(
-                                                                        reason.get("id").toString(),
-                                                                        number(reason,
-                                                                                "recheck_generation"),
-                                                                        (String) reason.get("reason"),
-                                                                        report,
-                                                                        context != null
-                                                                                && List.of(
-                                                                                                "IN_PROGRESS",
-                                                                                                "WAITING_REVIEW")
-                                                                                        .contains(
-                                                                                                task.get(
-                                                                                                        "task_status"))
-                                                                                && (report == null
-                                                                                        || report
-                                                                                                .canRetry()));
-                                                            })
-                                                    .toList());
-                                })
-                        .toList();
+                InventoryReadinessRepository.MissingReason::itemId));
+        String status = task.taskStatus();
+        boolean inProgress = "IN_PROGRESS".equals(status);
+        boolean canRetry = inProgress || "WAITING_REVIEW".equals(status);
+        var rows = items.stream().map(row -> {
+            var context = contexts.get(row.assetId());
+            var reasons = byItem.getOrDefault(row.id(), List.of());
+            boolean unresolvedMissing = reasons.stream().anyMatch(reason -> {
+                var report = progress.get(reason.id());
+                return report == null || !report.transferred();
+            });
+            var reports = reasons.stream().map(reason -> {
+                var report = progress.get(reason.id());
+                return new SelectionViews.MissingLossRow(
+                        Long.toString(reason.id()),
+                        reason.recheckGeneration(),
+                        reason.reason(),
+                        report,
+                        context != null && canRetry && (report == null || report.canRetry()));
+            }).toList();
+            return new SelectionViews.ReadinessItem(
+                    Long.toString(row.id()),
+                    SelectionViews.readinessItemRow(json, row),
+                    context == null ? null : json.readTree(context.snapshotJson()),
+                    context != null && inProgress && row.reviewStatus() == null && row.validRawCount() == 0,
+                    unresolvedMissing,
+                    reports);
+        }).toList();
         LOG.debug("Readiness view requested for task {} page {} size {}.", taskId, page, size);
         return new SelectionViews.ReadinessView(
                 SelectionViews.taskRow(json, task),
                 rows,
-                count(taskId),
+                readiness.itemCount(taskId),
                 page,
                 size,
-                missing(taskId),
-                notObserved(taskId));
+                readiness.incompleteCount(taskId),
+                readiness.unobservedCount(taskId));
     }
 
     /**
@@ -235,27 +198,13 @@ public class InventoryReadinessService {
     public SelectionViews.UnobservedHistoryPage history(
             Actor actor, long taskId, long itemId, int page, int size) {
         admin(actor);
-        task(taskId);
-        item(taskId, itemId);
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_unobserved_reason WHERE task_id=? AND"
-                                + " item_id=? ORDER BY recheck_generation DESC LIMIT ? OFFSET ?",
-                        taskId,
-                        itemId,
-                        size,
-                        (page - 1) * size);
-        long total =
-                Objects.requireNonNull(
-                        db.queryForObject(
-                                "SELECT COUNT(*) FROM fams_inventory_unobserved_reason WHERE"
-                                        + " task_id=? AND item_id=?",
-                                Long.class,
-                                taskId,
-                                itemId));
+        tasks.lockedReviewTask(taskId);
+        tasks.lockedItem(taskId, itemId);
+        var rows = readiness.reasonHistory(taskId, itemId, size, (page - 1) * size);
+        long total = readiness.reasonCount(taskId, itemId);
         LOG.debug("Unobserved history requested for task {} item {} page {} size {}.", taskId, itemId, page, size);
         return new SelectionViews.UnobservedHistoryPage(
-                SelectionViews.unobservedReasons(rows), total, page, size);
+                rows.stream().map(SelectionViews::unobservedReason).toList(), total, page, size);
     }
 
     /**
@@ -298,7 +247,7 @@ public class InventoryReadinessService {
             UUID key,
             InventoryReadinessInput.Unobserved input) {
         var current = admin(actor);
-        var task = task(taskId);
+        var task = tasks.lockedReviewTask(taskId);
         String operation = "UNOBSERVED:" + itemId;
         String digest = hash(version + ":" + itemId + ":" + json.writeValueAsString(input));
         var prior =
@@ -313,20 +262,15 @@ public class InventoryReadinessService {
         if (prior != null) {
             return prior;
         }
-        var item = item(taskId, itemId);
-        var review =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_item_review WHERE item_id=? AND"
-                                + " recheck_generation=? FOR UPDATE",
-                        itemId,
-                        item.get("recheck_generation"));
-        if (!review.isEmpty()) {
-            conflict(actor, current, task, "INVENTORY_REVIEW_VERSION_CONFLICT", review.getFirst());
+        var item = tasks.lockedItem(taskId, itemId);
+        var review = selection.review(itemId, item.recheckGeneration());
+        if (review != null) {
+            conflict(actor, current, task, "INVENTORY_REVIEW_VERSION_CONFLICT", review);
         }
-        if (number(task, "version") != version
-                || !"IN_PROGRESS".equals(task.get("task_status"))
-                || number(item, "recheck_generation") != input.recheckGeneration()) {
-            conflict(actor, current, task, "INVENTORY_READINESS_CONTEXT_CHANGED", Map.of());
+        if (task.version() != version
+                || !"IN_PROGRESS".equals(task.taskStatus())
+                || item.recheckGeneration() != input.recheckGeneration()) {
+            conflict(actor, current, task, "INVENTORY_READINESS_CONTEXT_CHANGED", null);
         }
         if (!List.of("UNABLE_TO_OBSERVE", "EVIDENCE_UNAVAILABLE", "ASSET_NOT_FOUND")
                 .contains(input.kind())) {
@@ -335,27 +279,12 @@ public class InventoryReadinessService {
         if (input.reason().strip().length() < 3 || input.evidence().strip().length() < 10) {
             throw new InventoryFailure(400, "INVENTORY_UNOBSERVED_BASIS_REQUIRED");
         }
-        long observations =
-                Objects.requireNonNull(
-                        db.queryForObject(
-                                "SELECT COUNT(*) FROM fams_inventory_observation WHERE task_id=?"
-                                        + " AND item_id=? AND recheck_generation=? AND"
-                                        + " outcome<>'EXPIRED'",
-                                Long.class,
-                                taskId,
-                                itemId,
-                                input.recheckGeneration()));
-        if (observations > 0
-                || !db.queryForList(
-                                "SELECT item_id FROM fams_inventory_round_result WHERE item_id=?"
-                                        + " AND recheck_generation=?",
-                                itemId,
-                                input.recheckGeneration())
-                        .isEmpty()) {
+        long observations = readiness.observationCount(taskId, itemId, input.recheckGeneration());
+        if (observations > 0 || readiness.hasRoundResult(itemId, input.recheckGeneration())) {
             throw new InventoryFailure(409, "INVENTORY_OBSERVATION_ALREADY_PRESENT");
         }
-        if (!assets.matchesVersion(number(item, "asset_id"), input.assetVersion())) {
-            conflict(actor, current, task, "INVENTORY_REVIEW_ASSET_CHANGED", Map.of());
+        if (!assets.matchesVersion(item.assetId(), input.assetVersion())) {
+            conflict(actor, current, task, "INVENTORY_REVIEW_ASSET_CHANGED", null);
         }
         var now = now();
         db.update(
@@ -448,7 +377,7 @@ public class InventoryReadinessService {
             UUID key,
             MissingLossInput input) {
         var current = admin(actor);
-        var task = task(taskId);
+        var task = tasks.lockedReviewTask(taskId);
         String operation = "MISSING_LOSS:" + reasonId;
         String digest = hash(version + ":" + itemId + ":" + json.writeValueAsString(input));
         var prior =
@@ -463,15 +392,12 @@ public class InventoryReadinessService {
         if (prior != null) {
             return prior;
         }
-        if (number(task, "version") != version
-                || !List.of("IN_PROGRESS", "WAITING_REVIEW").contains(task.get("task_status"))) {
-            conflict(actor, current, task, "INVENTORY_READINESS_CONTEXT_CHANGED", Map.of());
+        if (task.version() != version
+                || !List.of("IN_PROGRESS", "WAITING_REVIEW").contains(task.taskStatus())) {
+            conflict(actor, current, task, "INVENTORY_READINESS_CONTEXT_CHANGED", null);
         }
-        var reasons = db.queryForList("""
-                SELECT recheck_generation FROM fams_inventory_unobserved_reason
-                WHERE id=? AND task_id=? AND item_id=? AND reason_kind='ASSET_NOT_FOUND' FOR SHARE
-                """, reasonId, taskId, itemId);
-        if (reasons.isEmpty()) {
+        var generation = readiness.missingReasonGeneration(reasonId, taskId, itemId);
+        if (generation == null) {
             throw new InventoryFailure(404, "INVENTORY_MISSING_REASON_NOT_FOUND");
         }
         var report = losses.progress(List.of(reasonId)).get(reasonId);
@@ -482,11 +408,11 @@ public class InventoryReadinessService {
             throw new InventoryFailure(400, "INVENTORY_MISSING_LOSS_BASIS_REQUIRED");
         }
         var source = new InventoryLossPort.Source(taskId, itemId, reasonId,
-                number(reasons.getFirst(), "recheck_generation"));
+                generation);
         String reportId;
         try {
             reportId = losses.submit(actor, source, new LossInput.Submission(
-                    number(item(taskId, itemId), "asset_id"), input.assetVersion(), input.lastSeenAt(),
+                    tasks.lockedItem(taskId, itemId).assetId(), input.assetVersion(), input.lastSeenAt(),
                     input.lastLocation(), input.circumstances()));
         } catch (LossFailure failure) {
             throw new InventoryFailure(failure.status(), failure.getMessage());
@@ -541,7 +467,7 @@ public class InventoryReadinessService {
             UUID key,
             InventoryReadinessInput.Waiting input) {
         var current = admin(actor);
-        var task = task(taskId);
+        var task = tasks.lockedReviewTask(taskId);
         String operation = "WAITING_REVIEW";
         String digest = hash(version + ":" + json.writeValueAsString(input));
         var prior =
@@ -556,14 +482,14 @@ public class InventoryReadinessService {
         if (prior != null) {
             return prior;
         }
-        if (number(task, "version") != version || !"IN_PROGRESS".equals(task.get("task_status"))) {
-            conflict(actor, current, task, "INVENTORY_READINESS_CONTEXT_CHANGED", Map.of());
+        if (task.version() != version || !"IN_PROGRESS".equals(task.taskStatus())) {
+            conflict(actor, current, task, "INVENTORY_READINESS_CONTEXT_CHANGED", null);
         }
         if (input.reason().strip().length() < 3) {
             throw new InventoryFailure(400, "INVENTORY_WAITING_REASON_REQUIRED");
         }
-        long total = count(taskId), missing = missing(taskId);
-        if (total == 0 || total != number(task, "expected_count") || missing > 0) {
+        long total = readiness.itemCount(taskId), missing = readiness.incompleteCount(taskId);
+        if (total == 0 || total != task.expectedCount() || missing > 0) {
             throw new InventoryFailure(409, "INVENTORY_RESULTS_OR_REASONS_REQUIRED");
         }
         db.update(
@@ -573,7 +499,7 @@ public class InventoryReadinessService {
                 taskId);
         var response =
                 new SelectionViews.WaitingReply(
-                        Long.toString(taskId), version + 1, "WAITING_REVIEW", notObserved(taskId));
+                        Long.toString(taskId), version + 1, "WAITING_REVIEW", readiness.unobservedCount(taskId));
         audit(
                 actor,
                 current,
@@ -586,40 +512,6 @@ public class InventoryReadinessService {
         return response;
     }
 
-    private long missing(long task) {
-        return Objects.requireNonNull(
-                db.queryForObject(
-                        "SELECT COUNT(*) FROM fams_inventory_item i LEFT JOIN"
-                                + " fams_inventory_round_result r ON r.item_id=i.id AND"
-                                + " r.recheck_generation=i.recheck_generation LEFT JOIN"
-                                + " fams_inventory_item_review v ON v.item_id=i.id AND"
-                                + " v.recheck_generation=i.recheck_generation LEFT JOIN"
-                                + " fams_inventory_unobserved_reason n ON n.item_id=i.id AND"
-                                + " n.recheck_generation=i.recheck_generation WHERE i.task_id=? AND"
-                                + " r.observation_id IS NULL AND (v.review_status IS NULL OR"
-                                + " v.review_status<>'NOT_OBSERVED' OR n.id IS NULL)",
-                        Long.class,
-                        task));
-    }
-
-    private long notObserved(long task) {
-        return Objects.requireNonNull(
-                db.queryForObject(
-                        "SELECT COUNT(*) FROM fams_inventory_item i JOIN"
-                                + " fams_inventory_unobserved_reason n ON n.item_id=i.id AND"
-                                + " n.recheck_generation=i.recheck_generation WHERE i.task_id=?",
-                        Long.class,
-                        task));
-    }
-
-    private long count(long task) {
-        return Objects.requireNonNull(
-                db.queryForObject(
-                        "SELECT COUNT(*) FROM fams_inventory_item WHERE task_id=?",
-                        Long.class,
-                        task));
-    }
-
     private Current admin(Actor actor) {
         var current = actors.revalidateLocked(actor);
         if (!current.has(Role.ASSET_ADMIN)) {
@@ -628,55 +520,23 @@ public class InventoryReadinessService {
         return current;
     }
 
-    private Map<String, Object> task(long id) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_task WHERE id=? AND task_status NOT IN"
-                                + " ('DRAFT','DELETED') FOR UPDATE",
-                        id);
-        if (rows.isEmpty()) {
-            throw new InventoryFailure(404, "INVENTORY_REVIEW_TASK_NOT_FOUND");
-        }
-        return rows.getFirst();
-    }
-
-    private Map<String, Object> item(long task, long item) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_item WHERE task_id=? AND id=? FOR UPDATE",
-                        task,
-                        item);
-        if (rows.isEmpty()) {
-            throw new InventoryFailure(404, "INVENTORY_ITEM_NOT_FOUND");
-        }
-        return rows.getFirst();
-    }
-
     /** Replays a stored receipt into the typed exit of its own operation (JAVA-16a blueprint). */
     private <T> T original(
             Actor actor,
             Current current,
-            Map<String, Object> task,
+            InventoryTaskRepository.Task task,
             String operation,
             UUID key,
             String hash,
             Class<T> type) {
-        var rows =
-                db.queryForList(
-                        "SELECT payload_sha256,CAST(response_json AS CHAR) AS response FROM"
-                                + " fams_inventory_review_receipt WHERE task_id=? AND"
-                                + " actor_account_id=? AND operation=? AND request_id=?",
-                        task.get("id"),
-                        current.id(),
-                        operation,
-                        key.toString());
-        if (rows.isEmpty()) {
+        var receipt = readiness.receipt(task.id(), current.id(), operation, key);
+        if (receipt == null) {
             return null;
         }
-        if (!hash.equals(rows.getFirst().get("payload_sha256"))) {
-            conflict(actor, current, task, "INVENTORY_REVIEW_IDEMPOTENCY_CONFLICT", Map.of());
+        if (!hash.equals(receipt.payloadSha256())) {
+            conflict(actor, current, task, "INVENTORY_REVIEW_IDEMPOTENCY_CONFLICT", null);
         }
-        return json.readValue(rows.getFirst().get("response").toString(), type);
+        return json.readValue(receipt.responseJson(), type);
     }
 
     private void save(
@@ -698,18 +558,18 @@ public class InventoryReadinessService {
     private void conflict(
             Actor actor,
             Current current,
-            Map<String, Object> task,
+            InventoryTaskRepository.Task task,
             String code,
-            Map<String, Object> review) {
+            InventorySelectionRepository.Review review) {
         var fields = new LinkedHashMap<String, String>();
-        fields.put("taskVersion", task.get("version").toString());
-        fields.put("readOnlyUrl", InventoryReviewLinks.task(actor, number(task, "id")));
-        if (review.get("reviewer_username") != null) {
-            fields.put("processedBy", review.get("reviewer_username").toString());
-            fields.put("processedByAccountId", review.get("reviewer_account_id").toString());
-            fields.put("processedAt", instant(review.get("reviewed_at")).toString());
-            fields.put("result", review.get("review_status").toString());
-            fields.put("reviewVersion", review.get("version").toString());
+        fields.put("taskVersion", Long.toString(task.version()));
+        fields.put("readOnlyUrl", InventoryReviewLinks.task(actor, task.id()));
+        if (review != null && review.reviewerUsername() != null) {
+            fields.put("processedBy", review.reviewerUsername());
+            fields.put("processedByAccountId", Long.toString(review.reviewerAccountId()));
+            fields.put("processedAt", instant(review.reviewedAt()).toString());
+            fields.put("result", review.reviewStatus());
+            fields.put("reviewVersion", Long.toString(review.version()));
             fields.put("method", reviewMethod(review));
         }
         audit(
@@ -717,7 +577,7 @@ public class InventoryReadinessService {
                 current,
                 task,
                 "INVENTORY_READINESS_CONFLICT_REJECTED",
-                number(task, "version"),
+                task.version(),
                 Map.of("code", code, "fields", fields));
         throw new InventoryReviewConflict(code, fields);
     }
@@ -725,7 +585,7 @@ public class InventoryReadinessService {
     private void audit(
             Actor actor,
             Current current,
-            Map<String, Object> task,
+            InventoryTaskRepository.Task task,
             String action,
             long after,
             Object detail) {
@@ -735,7 +595,7 @@ public class InventoryReadinessService {
                 "INSERT INTO"
                     + " fams_inventory_task_event(task_id,actor_account_id,action,detail_json,occurred_at)"
                     + " VALUES (?,?,?,?,?)",
-                task.get("id"),
+                task.id(),
                 current.id(),
                 action,
                 value,
@@ -748,43 +608,31 @@ public class InventoryReadinessService {
                 actor.requestId().toString(),
                 current.id(),
                 action,
-                task.get("id"),
-                task.get("version"),
+                task.id(),
+                task.version(),
                 after,
                 now,
                 value);
     }
 
-    private String reviewMethod(Map<String, Object> review) {
-        if ("SELECTED".equals(review.get("review_status"))) {
+    private String reviewMethod(InventorySelectionRepository.Review review) {
+        if ("SELECTED".equals(review.reviewStatus())) {
             return "SELECT_EVIDENCE";
         }
-        if (!"ACCEPTED".equals(review.get("review_status"))) {
+        if (!"ACCEPTED".equals(review.reviewStatus())) {
             return "NOT_OBSERVED";
         }
-        return db.queryForList(
-                                "SELECT item_id FROM fams_inventory_selection_event WHERE item_id=?"
-                                    + " AND recheck_generation=? AND review_status='ACCEPTED' LIMIT"
-                                    + " 1",
-                                review.get("item_id"),
-                                review.get("recheck_generation"))
-                        .isEmpty()
-                ? "ACCEPT_NORMAL"
-                : "ACCEPT_SELECTED";
+        return readiness.hasAcceptedSelection(review.itemId(), review.recheckGeneration())
+                ? "ACCEPT_SELECTED"
+                : "ACCEPT_NORMAL";
     }
 
     private Timestamp now() {
         return Timestamp.from(clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
     }
 
-    private static Instant instant(Object value) {
-        return value instanceof Timestamp time
-                ? time.toInstant()
-                : ((java.time.LocalDateTime) value).toInstant(java.time.ZoneOffset.UTC);
-    }
-
-    private static long number(Map<String, Object> row, String name) {
-        return ((Number) row.get(name)).longValue();
+    private static Instant instant(java.time.LocalDateTime value) {
+        return value.toInstant(java.time.ZoneOffset.UTC);
     }
 
     private static String hash(String value) {
