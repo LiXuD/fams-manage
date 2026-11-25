@@ -183,6 +183,12 @@ GitNexus 将详情和主单锁定判为关键风险，分别有 32 个、14 个�
 
 定向验证通过 16 项，含隔离 MySQL 的职责与报表 HTTP 综合用例 1 项及报表响应结构 15 项。覆盖入库时效及业务异常的筛选、列表和 CSV，Checkstyle 为 0。日志为 `.worktrees/backend-persistence-report-explicit-projections-r1.log`。
 
+### 资产流水维修来源
+
+独立纳入根工作树的资产流水维修来源增量。普通维修的资产事件写入 `repairId`，列表和 CSV 共用的查询用同资产维修单确认其业务来源。无效历史标识保留原资产来源，返厂事件继续按原轮次关联。
+
+定向验证通过 16 项，含隔离 MySQL 的职责与报表 HTTP 综合用例及报表响应结构。夹具验证了普通维修来源、返厂轮次、异常历史标识、游标分页和 CSV 业务单号。Checkstyle 为 0。日志为 `.worktrees/backend-persistence-report-asset-timeline-r1.log`。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。
@@ -192,6 +198,8 @@ GitNexus 将详情和主单锁定判为关键风险，分别有 32 个、14 个�
 远端已有 `V86__create_notification_channel_config.sql` 和 `V87__create_wechat_subscription_grants.sql`。本地未跟踪的 `V86__create_notification_channel_settings.sql` 与远端 V86 的版本号冲突。操作日志及微信订阅在远端也有独立入口。整合时逐项比较业务契约和存储差异，以远端已入库迁移为基础处理确有欠缺的增量。
 
 封存差异证据口径已从根工作树单独核对。根工作树改动的 `SealedInventoryReportService` 中，列表和 CSV 应与执行人报表使用相同的差异定义，只统计拥有非 `NORMAL` 主题的封存观察，每条观察最多计一次。远端执行人查询已有该规则，任务明细查询仍按主题数组非空计数。将根工作树这一修正及对应 HTTP 夹具独立合入，`DutyHttpRuntimeCase` 同路径的其他本地改动继续逐项核对。
+
+资产流水已核对 `AssetRepairPort` 的实际事件类型和 `repairId`，根工作树的普通维修关联已独立纳入。仅整合了 `DutyHttpRuntimeCase` 对应的资产流水夹具和断言，其余本地变更继续复核。
 
 ### 已被远端修改的路径（21）
 

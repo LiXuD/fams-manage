@@ -61,8 +61,9 @@ class AssetTimelineReportService {
         var id = before == null ? null : Long.valueOf(before.eventId());
         return db.query("""
                 SELECT e.id,e.event_type,e.occurred_at,a.asset_code,
-                    CASE WHEN f.id IS NULL THEN e.business_type ELSE 'REPAIR' END AS business_type,
-                    COALESCE(f.repair_id,e.business_id) AS business_id, f.id AS factory_round_id,
+                    CASE WHEN f.id IS NOT NULL OR r.id IS NOT NULL THEN 'REPAIR'
+                         ELSE e.business_type END AS business_type,
+                    COALESCE(f.repair_id,r.id,e.business_id) AS business_id, f.id AS factory_round_id,
                     CASE WHEN JSON_TYPE(JSON_EXTRACT(e.summary_json,'$.summary'))='STRING'
                          THEN JSON_UNQUOTE(JSON_EXTRACT(e.summary_json,'$.summary')) ELSE '' END AS summary
                 FROM fams_asset_timeline_event e JOIN fams_asset a ON a.id=e.asset_id
@@ -71,6 +72,12 @@ class AssetTimelineReportService {
                     AND f.id=JSON_VALUE(e.summary_json,'$.roundId' RETURNING UNSIGNED NULL ON ERROR)
                     AND f.repair_id=JSON_VALUE(e.summary_json,'$.repairId' RETURNING UNSIGNED NULL ON ERROR)
                     AND f.asset_id=e.asset_id
+                LEFT JOIN fams_repair_request r
+                    ON e.business_type='ASSET'
+                    AND e.event_type IN ('REPAIR_ACCEPTED','REPAIR_RESTORED_IN_PLACE','REPAIR_ACCEPTED_AWAY',
+                                         'REPAIR_COMPLETED_INBOUND','REPAIR_RETURN_RECEIVED','REPAIR_PROXY_RETURN_RECEIVED')
+                    AND r.id=JSON_VALUE(e.summary_json,'$.repairId' RETURNING UNSIGNED NULL ON ERROR)
+                    AND r.asset_id=e.asset_id
                 WHERE e.asset_id=? AND a.card_stage IN ('ACTIVE','PENDING_INBOUND')
                     AND (? IS NULL OR e.event_type=?)
                     AND (? IS NULL OR e.occurred_at<? OR (e.occurred_at=? AND e.id<?))

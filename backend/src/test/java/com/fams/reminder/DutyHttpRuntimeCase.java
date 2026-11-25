@@ -1224,12 +1224,14 @@ class DutyHttpRuntimeCase {
                 VALUES
                     (9007199254740993,9007199254740993,'ASSET_UPDATED','ASSET',9007199254740993,
                      '2026-11-01',JSON_OBJECT('summary','=1+1','privateField','private fixture'),931004),
-                    (9007199254740994,9007199254740993,'REPAIR_ACCEPTED_IN_PLACE','REPAIR',931001,
-                     '2026-11-01',JSON_OBJECT('summary','Repair accepted'),931004),
+                    (9007199254740994,9007199254740993,'REPAIR_ACCEPTED','ASSET',9007199254740993,
+                     '2026-11-01',JSON_OBJECT('repairId','931001','summary','Repair accepted'),931004),
                     (9007199254740995,9007199254740994,'ASSET_DRAFT_CREATED','ASSET',9007199254740994,
                      '2026-11-01',JSON_OBJECT('summary','Draft'),931004),
                     (9007199254740996,9007199254740993,'REPAIR_FACTORY_DISPATCHED','ASSET',9007199254740993,
-                     '2026-11-01',JSON_OBJECT('repairId','931001','roundId','9007199254740995'),931004)
+                     '2026-11-01',JSON_OBJECT('repairId','931001','roundId','9007199254740995'),931004),
+                    (9007199254740997,9007199254740993,'REPAIR_ACCEPTED_AWAY','ASSET',9007199254740993,
+                     '2026-10-31',JSON_OBJECT('repairId','malformed'),931004)
                 """);
         var endpoint = "/operations-reports/asset-timeline";
         var asset = "?assetId=9007199254740993";
@@ -1248,7 +1250,15 @@ class DutyHttpRuntimeCase {
         var next = ok(get(administrator, endpoint + asset + "&beforeAt=" + cursor.path("occurredAt").asText()
                 + "&beforeId=" + cursor.path("eventId").asText()));
         assertEquals("9007199254740994", next.path("items").get(0).path("eventId").asText());
+        assertEquals("REPAIR", next.path("items").get(0).path("businessType").asText());
+        assertEquals("931001", next.path("items").get(0).path("businessId").asText());
+        assertTrue(next.path("items").get(0).path("factoryRoundId").isNull());
         assertEquals("=1+1", next.path("items").get(1).path("summary").asText());
+        assertEquals("ASSET", next.path("items").get(2).path("businessType").asText());
+        assertEquals("9007199254740993", next.path("items").get(2).path("businessId").asText());
+        var repairCsv = get(administrator, endpoint + ".csv" + asset + "&eventType=REPAIR_ACCEPTED");
+        assertEquals(200, code(repairCsv));
+        assertTrue(repairCsv.body().contains("\"REPAIR\",931001,"));
         assertEquals(0, ok(get(administrator, endpoint + "?assetId=9007199254740994")).path("items").size());
         var csv = get(administrator, endpoint + ".csv" + asset + "&eventType=ASSET_UPDATED");
         assertEquals(200, code(csv));
