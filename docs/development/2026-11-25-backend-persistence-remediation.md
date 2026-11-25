@@ -15,7 +15,7 @@
 | 0 基线 | 固定 77 个提交和远端 HEAD，复核根工作树独有变更，运行旧代码门禁 | Git 祖先、基线质量与运行时用例、V87 实际结果 | V87 独立复现，完整基线门禁在 V87 中止 |
 | 1 资产查询 | `AssetMapper.find/list/count/referenceViews`、`AssetSearchSql`、`AssetReferenceBatchSql` → `AssetRepository` → `AssetService.get/list`、`AssetLedgerExportService.export` | MyBatis XML 共享筛选，验证分页、草稿与取消可见范围、逾期时区、空值、批量引用次数、CSV 字节和审计载荷 | 筛选、列表、计数、详情、批量引用和锁定读取已实现，候选定向 8 项通过 |
 | 2 资产写入 | `AssetMapper.insert/update/insertInitial/lock` → Repository、`AssetService.create/update/copy`、`AssetInitialPublicationPort` | 生成键和版本条件、锁顺序、事务回滚、期初承接、历史快照、幂等回执 | 具名写入和生成键回填已实现，7 项定向通过 |
-| 3 主数据和账号 | `LocationMapper.find/findForUpdate/findByCode/list/listActive`、`IdentityMasterDataMapper` 的组织及员工投影、`AccountAdminMapper` 的账号及授权投影 → 各域 Repository | 复用具名 Row；授权范围、层级、停用及锁语义，打包产物加载 Mapper XML 且映射唯一 | 待执行 |
+| 3 主数据和账号 | `LocationMapper.find/findForUpdate/findByCode/list/listActive`、`IdentityMasterDataMapper` 的组织及员工投影、`AccountAdminMapper` 的账号及授权投影 → 各域 Repository | 复用具名 Row；授权范围、层级、停用及锁语义，打包产物加载 Mapper XML 且映射唯一 | 20 条 SQL 已迁移，32 项 HTTP 用例和包启动验证通过 |
 | 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 待逐域核对 |
 | 5 门禁与交付 | 现有架构约束和产品门禁，最终提交比对 | 远端最新祖先、全量门禁、独立复核，按实际证据登记 CI 和 QA | 待执行 |
 
@@ -40,6 +40,12 @@
 草稿创建和复制、资产更正、期初导入分别使用 `AssetWrite.Draft`、`AssetWrite.Correction`、`AssetWrite.Initial`。Repository 检查写入行数并返回 MyBatis 回填的主键。创建、更正、期初发布 SQL 已迁到资产 Mapper XML。按绑定路径归一化后的三条 SQL 与迁移前的列、值和谓词一致。入库引用的锁定查询改用 `AssetLockedReference`。选择未归属任何仓库的位置时，沿用「位置不属于指定仓库」的冲突码并返回 HTTP 409，避免空值转换触发 500。
 
 GitNexus 把 `AssetMapper.insertInitial` 标为高风险，期初发布是直接调用方，导入和提醒域亦受影响。由隔离 MySQL 定向覆盖创建、更正、幂等与版本、持久任务、导入批次、期初 HTTP 发布和撤销。首轮 5 项通过，期初复验实际执行报废审批和执行、维修/返厂承接、报失及报废原路回滚。原始日志为 `.worktrees/backend-persistence-asset-write-r1.log`。最终轮 4 项通过，其中资产 HTTP 和 50 条批量引用为复跑，新增了位置空仓库的 409 断言，另有两项返厂换新及迟到审计回滚用例。合计覆盖 7 项不同的定向用例，两轮 Checkstyle 均为 0，隔离数据库均已清理。最终轮日志为 `.worktrees/backend-persistence-asset-write-final.log`。候选完整门禁和独立复核尚待执行。
+
+### 主数据和账号映射
+
+库位的 7 条 SQL、组织员工的 6 条 SQL、账号授权的 7 条 SQL 已迁入各自命名空间的 Mapper XML。展开公共 SQL 片段后逐条和基线比对，20 条语句的列、联表、条件、分页和锁子句均一致。复用现有具名 Row，应用显式构造器映射。GitNexus 将账号会话使用的有效授权、数据范围及组织仓库引用查询标为高风险，直接调用方涉及 `MyBatisAuthAccountStore` 和 `AccountAdminRepository`。
+
+隔离 MySQL 的 `IdentityMasterDataHttpTest` 24 项、`SystemSettingsHttpRuntimeCase` 1 项、`AuthHttpTest` 7 项分别通过，覆盖组织库位关系、停用限制、账号授权与会话失效。日志位于 `.worktrees/backend-persistence-masterdata-mapper.log` 和 `.worktrees/backend-persistence-account-mapper.log`。后端可执行 JAR 中三个 Mapper XML 各收录一次。用隔离 MySQL 启动 JAR 的 `fams-product` profile，Actuator 健康为 `UP`，并完成数据库清理。原始日志为 `.worktrees/backend-persistence-mapper-jar-smoke.log`。
 
 ## 根工作树独有变更
 

@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.fams.auth.AccountAdminMapper">
+    <resultMap id="accountRow" type="com.fams.auth.SystemAccountAdminRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="username" javaType="java.lang.String"/>
+            <arg column="employee_id" javaType="_long"/>
+            <arg column="status" javaType="com.fams.auth.AccountStatus"/>
+            <arg column="version" javaType="_long"/>
+            <arg column="initial_password_required" javaType="_boolean"/>
+            <arg column="failed_attempts" javaType="_int"/>
+            <arg column="created_at" javaType="java.time.Instant"/>
+            <arg column="updated_at" javaType="java.time.Instant"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="authorizationRow" type="com.fams.auth.AuthorizationAdminRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="account_id" javaType="_long"/>
+            <arg column="role_code" javaType="com.fams.auth.Role"/>
+            <arg column="authorization_status" javaType="java.lang.String"/>
+            <arg column="generation_no" javaType="_long"/>
+            <arg column="created_at" javaType="java.time.Instant"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="scopeRow" type="com.fams.auth.AuthorizationScopeRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="scope_type" javaType="com.fams.auth.DataScope"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="versionedReference" type="com.fams.auth.VersionedReferenceRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="version" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="accountProjection">
+        SELECT id, username, employee_id, status, version, initial_password_required,
+               failed_attempts, created_at, updated_at
+        FROM fams_system_account
+    </sql>
+
+    <select id="listAccounts" resultMap="accountRow">
+        <include refid="accountProjection"/>
+        ORDER BY id
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="findAccount" resultMap="accountRow">
+        <include refid="accountProjection"/>
+        WHERE id = #{accountId}
+    </select>
+
+    <select id="findCurrentAuthorization" resultMap="authorizationRow">
+        SELECT id, account_id, role_code, authorization_status, generation_no, created_at
+        FROM fams_account_authorization
+        WHERE account_id = #{accountId} AND role_code = #{role} AND superseded_at IS NULL
+    </select>
+
+    <select id="findScopes" resultMap="scopeRow">
+        SELECT id, scope_type
+        FROM fams_account_data_scope
+        WHERE authorization_id = #{authorizationId}
+        ORDER BY scope_type
+    </select>
+
+    <select id="findOrganizationReferences" resultMap="versionedReference">
+        SELECT organization_id AS id, organization_version_at_grant AS version
+        FROM fams_account_scope_organization
+        WHERE data_scope_id = #{scopeId}
+        ORDER BY organization_id
+    </select>
+
+    <select id="findWarehouseReferences" resultMap="versionedReference">
+        SELECT warehouse_id AS id, warehouse_version_at_grant AS version
+        FROM fams_account_scope_warehouse
+        WHERE data_scope_id = #{scopeId}
+        ORDER BY warehouse_id
+    </select>
+
+    <select id="findActiveAuthorizations" resultMap="authorizationRow">
+        SELECT authorization.id, authorization.account_id, authorization.role_code,
+               authorization.authorization_status, authorization.generation_no,
+               authorization.created_at
+        FROM fams_account_authorization authorization
+        JOIN fams_account_role role
+          ON role.account_id = authorization.account_id
+         AND role.role_code = authorization.role_code
+        WHERE authorization.account_id = #{accountId}
+          AND authorization.superseded_at IS NULL
+          AND authorization.authorization_status = 'ACTIVE'
+        ORDER BY authorization.role_code
+    </select>
+</mapper>
