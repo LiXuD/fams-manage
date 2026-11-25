@@ -16,7 +16,7 @@
 | 1 资产查询 | `AssetMapper.find/list/count/referenceViews`、`AssetSearchSql`、`AssetReferenceBatchSql` → `AssetRepository` → `AssetService.get/list`、`AssetLedgerExportService.export` | MyBatis XML 共享筛选，验证分页、草稿与取消可见范围、逾期时区、空值、批量引用次数、CSV 字节和审计载荷 | 筛选、列表、计数、详情、批量引用和锁定读取已实现，候选定向 8 项通过 |
 | 2 资产写入 | `AssetMapper.insert/update/insertInitial/lock` → Repository、`AssetService.create/update/copy`、`AssetInitialPublicationPort` | 生成键和版本条件、锁顺序、事务回滚、期初承接、历史快照、幂等回执 | 具名写入和生成键回填已实现，7 项定向通过 |
 | 3 主数据和账号 | `LocationMapper.find/findForUpdate/findByCode/list/listActive`、`IdentityMasterDataMapper` 的组织及员工投影、`AccountAdminMapper` 的账号及授权投影 → 各域 Repository | 复用具名 Row；授权范围、层级、停用及锁语义，打包产物加载 Mapper XML 且映射唯一 | 20 条 SQL 已迁移，32 项 HTTP 用例和包启动验证通过 |
-| 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 报废和维修读取分别通过 26 项和 88 项定向验证；报失列表、详情及写入前的锁定读取均已类型化，继续调拨 |
+| 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 报废和维修读取分别通过 26 项和 88 项定向验证；报失列表、详情及锁定读取均已类型化；调拨分页、目录和人员交接已类型化，接续调拨详情与事务读取 |
 | 5 门禁与交付 | 现有架构约束和产品门禁，最终提交比对 | 远端最新祖先、全量门禁、独立复核，按实际证据登记 CI 和 QA | 待执行 |
 
 每批开始和送审前刷新远端，记录候选 SHA、调用影响和复验结果。确认最终候选同时包含 `d947f397` 和最新 `origin/main`。远端推进时先整合新增提交，再复验受影响路径。
@@ -90,6 +90,14 @@ GitNexus 将详情判为关键风险（5 个直接调用、6 个受影响流程�
 `LossReadRepository` 承接报失主行、找回记录、事件履历、业务锁及幂等回执。报失 Service 和报失转报废 Port 共用同一锁定主行投影，固定字段直接参与可见性、来源资格、处理人、版本及状态校验。详情的事件与找回数量限制、排序及计数规则沿用原 SQL。找回保留先定位父单，再锁父单、找回单与业务锁的顺序；幂等重放仍先锁回执，再重验报失详情权限。JSON 业务快照和已存回执格式保持兼容。
 
 GitNexus 将详情、主行锁定、权限与确认遗失来源判为关键风险。详情为 39 个直接引用、31 条流程，主行锁定为 23 个直接引用、31 条流程。隔离 MySQL 上通过报失 HTTP 45 项、线形等价 7 项、关联报废 HTTP 13 项，共 65 项。用例覆盖权限拒绝、并发确认、迟到审计回滚、跨维修/返厂/归还/调拨找回、历史回执及报失转关联报废。另外在独立 MySQL 上顺序通过 V56、V57、V58 带数据升级与重复迁移验证 3 项，覆盖历史事件、回执与快照保留。各轮 Checkstyle 0，隔离资源已清理。原始日志为 `.worktrees/backend-persistence-loss-detail-r1.log` 和 `.worktrees/backend-persistence-loss-detail-upgrade-r1.log`。
+
+### 调拨列表、目录和人员交接
+
+`TransferReadRepository` 持有调拨申请列表、可调拨资产、待签收、目标目录和人员交接查询。可调拨资产及调拨申请的列表和计数共用可见条件，并绑定账号、组织和员工参数。待签收保留接收人、签收状态和可选单项筛选，沿用原分页顺序及总数口径。人员交接的七组事实分别使用具名投影，保留借用日期的既有驱动值及 HTTP 字段。调拨详情、写入前的锁定读取、改派和幂等回执仍待迁移。
+
+最终候选定向通过 23 项，其中 HTTP 5 项、线形等价 17 项、日历 1 项。HTTP 核对列表分页、创建人范围、五类目录、人员交接授权及待签收，另覆盖改派回滚、并发签收和拒收恢复。Checkstyle 0，隔离 MySQL 资源已清理。定向日志为 `.worktrees/backend-persistence-transfer-read-focused.log`。
+
+隔离 MySQL 上另运行交接 HTTP 全套、调拨线形和日历用例。第二轮合计 110 项，85 项通过、18 项按用例开关跳过、7 项失败。全部 7 项失败在干净的 `origin/main` 再次复现，小程序登录发现两个 `MiniWechatIdentityPort` 候选 `localMiniWechatIdentity` 和 `requisitionWechatFixture`，导致 HTTP 500。这个测试装配问题与 V87 的重复身份 Bean 来源相同。日志为 `.worktrees/backend-persistence-transfer-read-r2.log` 和 `.worktrees/backend-persistence-transfer-remote-baseline.log`。
 
 ## 根工作树独有变更
 

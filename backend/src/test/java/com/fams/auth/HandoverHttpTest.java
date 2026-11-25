@@ -2590,6 +2590,11 @@ class HandoverHttpTest {
     void transferActualTargetReceiptUpdatesAllFieldsOnceWithoutEarlyCustodyOrOtherWarehouseWrites()
             throws Exception {
         personalTransferFixture();
+        var eligiblePage = transferCall(employee, "GET", "/eligible-assets?pageSize=1", null, null, null);
+        assertEquals(200, eligiblePage.statusCode(), eligiblePage.body());
+        var eligible = JSON.readTree(eligiblePage.body());
+        assertEquals(1, eligible.path("total").asInt());
+        assertEquals(Long.toString(base + 50), eligible.path("items").get(0).path("id").asText());
         var row =
                 claimedTransfer(
                         transferDraft(false, false, base + 15, base + 1, base, 0), employee);
@@ -2621,6 +2626,18 @@ class HandoverHttpTest {
                         "SELECT COUNT(*) FROM fams_asset_business_lock WHERE asset_id=? AND"
                                 + " released_at IS NULL",
                         base + 50));
+        var firstPage = transferCall(employee, "GET", "?pageSize=1", null, null, null);
+        assertEquals(200, firstPage.statusCode(), firstPage.body());
+        var listed = JSON.readTree(firstPage.body());
+        assertEquals(1, listed.path("total").asInt());
+        assertEquals(row.path("id"), listed.path("items").get(0).path("id"));
+        assertEquals(row.path("version"), listed.path("items").get(0).path("version"));
+        var secondPage = transferCall(employee, "GET", "?page=2&pageSize=1", null, null, null);
+        assertEquals(200, secondPage.statusCode(), secondPage.body());
+        assertEquals(0, JSON.readTree(secondPage.body()).path("items").size());
+        var otherPage = transferCall(login(base + 15), "GET", "", null, null, null);
+        assertEquals(200, otherPage.statusCode(), otherPage.body());
+        assertEquals(0, JSON.readTree(otherPage.body()).path("total").asInt());
         var target = login(base + 15);
         assertEquals(
                 0,
@@ -3219,6 +3236,15 @@ class HandoverHttpTest {
                         null);
         assertEquals(200, response.statusCode(), response.body());
         assertTrue(!response.body().contains("phone"));
+        for (String kind : List.of("organization", "warehouse", "location")) {
+            var catalog = transferCall(employee, "GET", "/catalog/" + kind + "?pageSize=1", null, null, null);
+            assertEquals(200, catalog.statusCode(), catalog.body());
+            assertTrue(JSON.readTree(catalog.body()).path("items").get(0).path("id").isString());
+        }
+        var personnel = transferCall(admin, "GET", "/catalog/personnel?pageSize=1", null, null, null);
+        assertEquals(200, personnel.statusCode(), personnel.body());
+        assertTrue(JSON.readTree(personnel.body()).path("items").get(0).path("status").isString());
+        assertEquals(403, transferCall(employee, "GET", "/catalog/personnel", null, null, null).statusCode());
         assertEquals(
                 400,
                 transferCall(employee, "GET", "/catalog/employee", null, null, null).statusCode());

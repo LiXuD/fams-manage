@@ -14,6 +14,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Typed wire shapes of the transfer domain, mirroring contracts/fams-core-v1.yaml.
@@ -310,6 +311,18 @@ public final class TransferViews {
                 num(row, "ownership_version"));
     }
 
+    static Summary summary(TransferReadRepository.Summary row) {
+        return new Summary(
+                Long.toString(row.id()), Long.toString(row.creatorAccountId()), row.reason(), row.requestStatus(),
+                row.version(), Objects.toString(row.decidedBy(), null), row.decisionReason(), row.approvedVersion(),
+                Objects.toString(row.processorAccountId(), null), time(row.createdAt()), time(row.updatedAt()),
+                time(row.decidedAt()), row.ownershipVersion());
+    }
+
+    private static String time(LocalDateTime value) {
+        return value == null ? null : value.toInstant(ZoneOffset.UTC).toString();
+    }
+
     static Detail detail(
             Map<String, Object> request, List<Item> items, List<Event> events, long sourceGroups, long targetGroups) {
         var header = summary(request);
@@ -373,96 +386,96 @@ public final class TransferViews {
                 json.readTree(row.get("detail_json").toString()));
     }
 
-    static EligibleAsset eligibleAsset(Map<String, Object> row) {
+    static EligibleAsset eligibleAsset(TransferReadRepository.Asset row) {
         return new EligibleAsset(
-                id(row, "id"),
-                (String) row.get("asset_code"),
-                (String) row.get("name"),
-                num(row, "version"),
-                (String) row.get("lifecycle_status"),
-                (String) row.get("custody_type"),
-                id(row, "owning_organization_id"),
-                id(row, "using_organization_id"),
-                id(row, "responsible_employee_id"),
-                id(row, "department_responsible_employee_id"),
-                id(row, "storage_warehouse_id"),
-                id(row, "current_location_id"));
+                Long.toString(row.id()),
+                row.assetCode(),
+                row.name(),
+                row.version(),
+                row.lifecycleStatus(),
+                row.custodyType(),
+                Objects.toString(row.owningOrganizationId(), null),
+                Objects.toString(row.usingOrganizationId(), null),
+                Objects.toString(row.responsibleEmployeeId(), null),
+                Objects.toString(row.departmentResponsibleEmployeeId(), null),
+                Objects.toString(row.storageWarehouseId(), null),
+                Objects.toString(row.currentLocationId(), null));
     }
 
-    static PendingReceipt pendingReceipt(Map<String, Object> row) {
+    static PendingReceipt pendingReceipt(TransferReadRepository.Pending row) {
         return new PendingReceipt(
-                id(row, "id"),
-                id(row, "request_id"),
-                (String) row.get("item_status"),
-                num(row, "version"),
-                (String) row.get("destination"),
-                time(row, "delivered_at"),
-                time(row, "receipt_deadline_at"),
-                (String) row.get("asset_code"),
-                (String) row.get("name"),
-                num(row, "request_version"));
+                Long.toString(row.id()),
+                Long.toString(row.requestId()),
+                row.itemStatus(),
+                row.version(),
+                row.destination(),
+                time(row.deliveredAt()),
+                time(row.receiptDeadlineAt()),
+                row.assetCode(),
+                row.name(),
+                row.requestVersion());
     }
 
-    static CatalogChoice catalogChoice(String kind, Map<String, Object> row) {
+    static CatalogChoice catalogChoice(String kind, TransferReadRepository.Catalog row) {
         return switch (kind) {
             case "personnel" -> new PersonnelChoice(
-                    id(row, "id"), (String) row.get("name"), num(row, "version"),
-                    (String) row.get("status"), id(row, "organization_id"));
+                    Long.toString(row.id()), row.name(), row.version(),
+                    row.status(), Objects.toString(row.organizationId(), null));
             case "organization" -> new OrganizationChoice(
-                    id(row, "id"), (String) row.get("name"), num(row, "version"));
+                    Long.toString(row.id()), row.name(), row.version());
             case "warehouse" -> new WarehouseChoice(
-                    id(row, "id"), (String) row.get("name"), num(row, "version"));
+                    Long.toString(row.id()), row.name(), row.version());
             case "location" -> new LocationChoice(
-                    id(row, "id"), (String) row.get("name"), num(row, "version"),
-                    id(row, "warehouse_id"), (String) row.get("location_type"));
+                    Long.toString(row.id()), row.name(), row.version(),
+                    Objects.toString(row.warehouseId(), null), row.locationType());
             case "employee" -> new EmployeeChoice(
-                    id(row, "id"), (String) row.get("name"), num(row, "version"),
-                    id(row, "organization_id"), num(row, "shared_eligible"));
+                    Long.toString(row.id()), row.name(), row.version(),
+                    Objects.toString(row.organizationId(), null), row.sharedEligible());
             default -> throw new TransferFailure("TRANSFER_CATALOG_NOT_FOUND", 404);
         };
     }
 
-    static EmployeeRef employeeRef(Map<String, Object> row) {
+    static EmployeeRef employeeRef(TransferReadRepository.Employee row) {
         return new EmployeeRef(
-                id(row, "id"), (String) row.get("name"), (String) row.get("status"), id(row, "organization_id"));
+                Long.toString(row.id()), row.name(), row.status(), Objects.toString(row.organizationId(), null));
     }
 
-    static HandoverAsset handoverAsset(Map<String, Object> row) {
+    static HandoverAsset handoverAsset(TransferReadRepository.HandoverAsset row) {
         return new HandoverAsset(
-                id(row, "id"),
-                (String) row.get("asset_code"),
-                (String) row.get("name"),
-                (String) row.get("lifecycle_status"),
-                (String) row.get("exception_status"),
-                (String) row.get("custody_type"),
-                num(row, "version"),
-                id(row, "current_location_id"),
-                id(row, "using_organization_id"),
-                (String) row.get("business_type"),
-                id(row, "business_id"));
+                Long.toString(row.id()),
+                row.assetCode(),
+                row.name(),
+                row.lifecycleStatus(),
+                row.exceptionStatus(),
+                row.custodyType(),
+                row.version(),
+                Objects.toString(row.currentLocationId(), null),
+                Objects.toString(row.usingOrganizationId(), null),
+                row.businessType(),
+                Objects.toString(row.businessId(), null));
     }
 
-    static PendingReceiptRef pendingReceiptRef(Map<String, Object> row) {
-        return new PendingReceiptRef(id(row, "id"), id(row, "request_id"), (String) row.get("item_status"));
+    static PendingReceiptRef pendingReceiptRef(TransferReadRepository.ReceiptRef row) {
+        return new PendingReceiptRef(Long.toString(row.id()), Long.toString(row.requestId()), row.itemStatus());
     }
 
-    static ProcessingTransferRef processingTransferRef(Map<String, Object> row) {
-        return new ProcessingTransferRef(id(row, "id"), (String) row.get("request_status"));
+    static ProcessingTransferRef processingTransferRef(TransferReadRepository.Processing row) {
+        return new ProcessingTransferRef(Long.toString(row.id()), row.requestStatus());
     }
 
-    static OpenLoanRef openLoanRef(Map<String, Object> row) {
+    static OpenLoanRef openLoanRef(TransferReadRepository.Loan row) {
         return new OpenLoanRef(
-                id(row, "id"), id(row, "asset_id"),
-                row.get("expected_return_date"), (String) row.get("relation_status"));
+                Long.toString(row.id()), Long.toString(row.assetId()),
+                row.expectedReturnDate(), row.relationStatus());
     }
 
-    static OpenReturnRef openReturnRef(Map<String, Object> row) {
-        return new OpenReturnRef(id(row, "id"), id(row, "asset_id"), (String) row.get("return_status"));
+    static OpenReturnRef openReturnRef(TransferReadRepository.Return row) {
+        return new OpenReturnRef(Long.toString(row.id()), Long.toString(row.assetId()), row.returnStatus());
     }
 
-    static OpenRequisitionRef openRequisitionRef(Map<String, Object> row) {
-        return new OpenRequisitionRef(id(row, "id"), (String) row.get("request_no"),
-                (String) row.get("request_status"));
+    static OpenRequisitionRef openRequisitionRef(TransferReadRepository.Requisition row) {
+        return new OpenRequisitionRef(Long.toString(row.id()), row.requestNo(),
+                row.requestStatus());
     }
 
     static Operator operator(Map<String, Object> row) {

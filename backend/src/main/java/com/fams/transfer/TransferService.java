@@ -41,6 +41,7 @@ class TransferService {
     private static final Logger LOG = LoggerFactory.getLogger(TransferService.class);
     private static final SecureRandom RANDOM = new SecureRandom();
     private final JdbcTemplate db;
+    private final TransferReadRepository reads;
     private final ObjectMapper json;
     private final Clock clock;
     private final RequisitionActorContext actors;
@@ -49,12 +50,14 @@ class TransferService {
 
     TransferService(
             JdbcTemplate db,
+            TransferReadRepository reads,
             ObjectMapper json,
             Clock clock,
             RequisitionActorContext actors,
             AssetTransferPort assets,
             AssetHandoverPort handover) {
         this.db = db;
+        this.reads = reads;
         this.json = json;
         this.clock = clock;
         this.actors = actors;
@@ -65,29 +68,10 @@ class TransferService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TransferViews.Page<TransferViews.EligibleAsset> eligible(Actor actor, int page, int size) {
         var current = actors.revalidateLocked(actor);
-        String predicate = sourceScope(current, "a");
-        String from =
-                " FROM fams_asset a WHERE a.card_stage='ACTIVE' AND a.exception_status='NORMAL'"
-                        + " AND a.lifecycle_status IN ('IN_STOCK','IN_USE') AND ("
-                        + predicate
-                        + ") AND NOT EXISTS (SELECT 1 FROM fams_asset_business_lock b WHERE"
-                        + " b.asset_id=a.id AND b.released_at IS NULL)";
-        var rows =
-                db.queryForList(
-                        "SELECT"
-                            + " a.id,a.asset_code,a.name,a.version,a.lifecycle_status,a.custody_type,"
-                            + "a.owning_organization_id,a.using_organization_id,"
-                            + "a.responsible_employee_id,a.department_responsible_employee_id,"
-                            + "a.storage_warehouse_id,a.current_location_id"
-                                + from
-                                + " ORDER BY a.id LIMIT ? OFFSET ?",
-                        size,
-                        (page - 1) * size);
-        long count =
-                Objects.requireNonNull(db.queryForObject("SELECT COUNT(*)" + from, Long.class));
+        var rows = reads.eligible(current, page, size);
         LOG.debug("Transfer eligible assets requested page {} size {}.", page, size);
         return new TransferViews.Page<>(
-                rows.stream().map(TransferViews::eligibleAsset).toList(), count, page, size);
+                rows.items().stream().map(TransferViews::eligibleAsset).toList(), rows.total(), page, size);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -96,38 +80,12 @@ class TransferService {
         if ("personnel".equals(kind)) {
             role(current, Role.ASSET_ADMIN);
         }
-        String sql =
-                switch (kind) {
-                    case "personnel" ->
-                            "SELECT id,name,version,status,organization_id FROM fams_employee";
-                    case "organization" ->
-                            "SELECT id,name,version FROM fams_organization WHERE status='ACTIVE'";
-                    case "warehouse" ->
-                            "SELECT id,name,version FROM fams_warehouse WHERE status='ACTIVE'";
-                    case "location" ->
-                            "SELECT id,name,version,warehouse_id,location_type FROM fams_location"
-                                    + " WHERE status='ACTIVE'";
-                    case "employee" ->
-                            "SELECT e.id,e.name,e.version,e.organization_id,EXISTS (SELECT 1 FROM"
-                                + " fams_system_account a JOIN fams_account_role r ON"
-                                + " r.account_id=a.id WHERE a.employee_id=e.id AND"
-                                + " a.status='ENABLED' AND r.role_code='DEPARTMENT_ASSET_MANAGER')"
-                                + " AS shared_eligible FROM fams_employee e JOIN fams_organization"
-                                + " o ON o.id=e.organization_id WHERE e.status='ACTIVE' AND"
-                                + " o.status='ACTIVE' AND e.organization_id="
-                                    + requireOrganization(organization);
-                    default -> throw new TransferFailure("TRANSFER_CATALOG_NOT_FOUND", 404);
-                };
+        Long filter = "employee".equals(kind) ? Long.valueOf(requireOrganization(organization)) : null;
         LOG.debug("Transfer catalog kind {} page {} size {} requested.", kind, page, size);
         return new TransferViews.CatalogPage(
-                db
-                        .queryForList(
-                                sql + " ORDER BY id LIMIT ? OFFSET ?", size, (page - 1) * size)
-                        .stream()
-                        .map(row -> TransferViews.catalogChoice(kind, row))
-                        .toList(),
-                page,
-                size);
+                reads.catalog(kind, filter, page, size).stream()
+                        .map(row -> TransferViews.catalogChoice(kind, row)).toList(),
+                page, size);
     }
 
     private long requireOrganization(Long id) {
@@ -141,68 +99,17 @@ class TransferService {
     public TransferViews.PersonnelHandover personnel(Actor actor, long employee) {
         var current = actors.revalidateLocked(actor);
         role(current, Role.ASSET_ADMIN);
-        var person =
-                one(
-                        "SELECT id,name,status,organization_id FROM fams_employee WHERE id=?",
-                        employee);
-        var rows =
-                db.queryForList(
-                        "SELECT"
-                            + " a.id,a.asset_code,a.name,a.lifecycle_status,a.exception_status,a.custody_type,"
-                            + "a.version,a.current_location_id,a.using_organization_id,b.business_type,b.business_id"
-                            + " FROM fams_asset a LEFT JOIN fams_asset_business_lock b ON"
-                            + " b.asset_id=a.id AND b.released_at IS NULL WHERE"
-                            + " a.responsible_employee_id=? OR"
-                            + " a.department_responsible_employee_id=? ORDER BY a.id",
-                        employee,
-                        employee);
-        var receipts =
-                db.queryForList(
-                        "SELECT id,request_id,item_status FROM fams_transfer_item WHERE"
-                                + " receiver_employee_id=? AND item_status IN"
-                                + " ('DELIVERED','REFUSED','RECOVERY_PENDING')",
-                        employee);
-        var processing =
-                db.queryForList(
-                        "SELECT t.id,t.request_status FROM fams_transfer t JOIN fams_system_account"
-                                + " a ON a.id=t.processor_account_id WHERE a.employee_id=? AND"
-                                + " t.request_status IN ('PROCESSING','WAITING_HANDOVER')",
-                        employee);
-        var loans =
-                db.queryForList(
-                        "SELECT id,asset_id,expected_return_date,relation_status FROM fams_loan"
-                            + " WHERE borrower_employee_id=? AND relation_status='OPEN' ORDER BY"
-                            + " id",
-                        employee);
-        var returns =
-                db.queryForList(
-                        "SELECT r.id,r.asset_id,r.return_status FROM fams_asset_return r LEFT JOIN"
-                            + " fams_system_account a ON a.id=r.processor_account_id WHERE"
-                            + " (r.responsible_employee_id=? OR a.employee_id=?) AND"
-                            + " r.return_status IN"
-                            + " ('PENDING_APPROVAL','WAITING_WAREHOUSE_CLAIM','WAREHOUSE_PROCESSING')"
-                            + " ORDER BY r.id",
-                        employee,
-                        employee);
-        var requisitions =
-                db.queryForList(
-                        "SELECT DISTINCT r.id,r.request_no,r.request_status FROM fams_requisition r"
-                            + " LEFT JOIN fams_requisition_demand d ON d.request_id=r.id LEFT JOIN"
-                            + " fams_requisition_ownership o ON o.request_id=r.id AND o.archived_at"
-                            + " IS NULL LEFT JOIN fams_system_account a ON"
-                            + " a.id=o.processor_account_id WHERE (d.target_employee_id=? OR"
-                            + " d.target_department_employee_id=? OR a.employee_id=?) AND"
-                            + " r.request_status IN"
-                            + " ('PENDING_ADMIN_DECISION','WAITING_WAREHOUSE_CLAIM',"
-                            + "'WAREHOUSE_PROCESSING','WAITING_HANDOVER')"
-                            + " ORDER BY r.id",
-                        employee,
-                        employee,
-                        employee);
+        var person = reads.employee(employee);
+        var assets = reads.handoverAssets(employee);
+        var receipts = reads.receiptRefs(employee);
+        var processing = reads.processing(employee);
+        var loans = reads.openLoans(employee);
+        var returns = reads.openReturns(employee);
+        var requisitions = reads.openRequisitions(employee);
         LOG.debug("Personnel handover snapshot requested employee {}.", employee);
         return new TransferViews.PersonnelHandover(
                 TransferViews.employeeRef(person),
-                rows.stream().map(TransferViews::handoverAsset).toList(),
+                assets.stream().map(TransferViews::handoverAsset).toList(),
                 receipts.stream().map(TransferViews::pendingReceiptRef).toList(),
                 processing.stream().map(TransferViews::processingTransferRef).toList(),
                 loans.stream().map(TransferViews::openLoanRef).toList(),
@@ -213,27 +120,10 @@ class TransferService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TransferViews.Page<TransferViews.Summary> list(Actor actor, int page, int size) {
         var current = actors.revalidateLocked(actor);
-        String predicate = current.globalApplicant() ? "1=1" : "creator_account_id=" + current.id();
-        long total =
-                Objects.requireNonNull(
-                        db.queryForObject(
-                                "SELECT COUNT(*) FROM fams_transfer WHERE " + predicate,
-                                Long.class));
+        var rows = reads.requests(current, page, size);
         LOG.debug("Transfer requests listed by actor {} page {} size {}.", actor.id(), page, size);
         return new TransferViews.Page<>(
-                db
-                        .queryForList(
-                                "SELECT * FROM fams_transfer WHERE "
-                                        + predicate
-                                        + " ORDER BY id DESC LIMIT ? OFFSET ?",
-                                size,
-                                (page - 1) * size)
-                        .stream()
-                        .map(TransferViews::summary)
-                        .toList(),
-                total,
-                page,
-                size);
+                rows.items().stream().map(TransferViews::summary).toList(), rows.total(), page, size);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -614,29 +504,10 @@ class TransferService {
     @Transactional(propagation = Propagation.REQUIRED, isolation = Isolation.READ_COMMITTED)
     public TransferViews.Page<TransferViews.PendingReceipt> pending(Actor actor, int page, int size, Long itemId) {
         var current = actors.revalidateLocked(actor);
-        String scope = " WHERE i.receiver_employee_id=? AND i.item_status='DELIVERED' AND (? IS NULL OR i.id=?)";
-        var rows =
-                db.queryForList(
-                        "SELECT"
-                            + " i.id,i.request_id,i.item_status,i.version,i.destination,i.delivered_at,"
-                            + "i.receipt_deadline_at,a.asset_code,a.name,t.version"
-                            + " AS request_version FROM fams_transfer_item i JOIN fams_transfer t"
-                            + " ON t.id=i.request_id JOIN fams_asset a ON a.id=i.asset_id" + scope
-                            + " ORDER BY i.id LIMIT ? OFFSET ?",
-                        current.employeeId(),
-                        itemId,
-                        itemId,
-                        size,
-                        ((long) page - 1) * size);
-        long total =
-                Objects.requireNonNull(
-                        db.queryForObject(
-                                "SELECT COUNT(*) FROM fams_transfer_item i" + scope,
-                                Long.class,
-                                current.employeeId(), itemId, itemId));
+        var rows = reads.pending(current.employeeId(), itemId, page, size);
         LOG.debug("Pending transfer receipts requested page {} size {}.", page, size);
         return new TransferViews.Page<>(
-                rows.stream().map(TransferViews::pendingReceipt).toList(), total, page, size);
+                rows.items().stream().map(TransferViews::pendingReceipt).toList(), rows.total(), page, size);
     }
 
     @Transactional(
@@ -1234,21 +1105,6 @@ class TransferService {
         Object value = item.get("receipt_required");
         return Boolean.TRUE.equals(value)
                 || value instanceof Number number && number.longValue() == 1;
-    }
-
-    private String sourceScope(Current current, String alias) {
-        if (current.globalApplicant()) {
-            return "1=1";
-        }
-        return "COALESCE("
-                + alias
-                + ".responsible_employee_id,"
-                + alias
-                + ".department_responsible_employee_id)="
-                + current.employeeId()
-                + (current.has(Role.DEPARTMENT_ASSET_MANAGER)
-                        ? " OR " + alias + ".using_organization_id=" + current.organizationId()
-                        : "");
     }
 
     private void sourceAllowed(Current current, AssetTransferPort.Snapshot source) {

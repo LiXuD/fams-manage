@@ -32,7 +32,7 @@ class TransferWireShapeTest {
 
     @Test
     void summaryMatchesLegacyProjection() {
-        assertWireEquals(legacyWire(requestRow), TransferViews.summary(requestRow));
+        assertWireEquals(legacyWire(requestRow), TransferViews.summary(toSummary(requestRow)));
     }
 
     @Test
@@ -95,7 +95,7 @@ class TransferWireShapeTest {
         row.put("department_responsible_employee_id", null);
         row.put("storage_warehouse_id", 2L);
         row.put("current_location_id", 9L);
-        assertWireEquals(legacyWire(row), TransferViews.eligibleAsset(row));
+        assertWireEquals(legacyWire(row), TransferViews.eligibleAsset(toAsset(row)));
     }
 
     @Test
@@ -111,7 +111,7 @@ class TransferWireShapeTest {
         row.put("asset_code", "FA-1");
         row.put("name", "laptop");
         row.put("request_version", 6L);
-        assertWireEquals(legacyWire(row), TransferViews.pendingReceipt(row));
+        assertWireEquals(legacyWire(row), TransferViews.pendingReceipt(toPending(row)));
     }
 
     @Test
@@ -122,14 +122,14 @@ class TransferWireShapeTest {
         personnel.put("version", 0L);
         personnel.put("status", "ACTIVE");
         personnel.put("organization_id", null);
-        assertWireEquals(legacyWire(personnel), TransferViews.catalogChoice("personnel", personnel));
+        assertWireEquals(legacyWire(personnel), TransferViews.catalogChoice("personnel", toCatalog(personnel)));
 
         var organization = new LinkedHashMap<String, Object>();
         organization.put("id", 1L);
         organization.put("name", "hq");
         organization.put("version", 2L);
-        assertWireEquals(legacyWire(organization), TransferViews.catalogChoice("organization", organization));
-        assertWireEquals(legacyWire(organization), TransferViews.catalogChoice("warehouse", organization));
+        assertWireEquals(legacyWire(organization), TransferViews.catalogChoice("organization", toCatalog(organization)));
+        assertWireEquals(legacyWire(organization), TransferViews.catalogChoice("warehouse", toCatalog(organization)));
 
         var location = new LinkedHashMap<String, Object>();
         location.put("id", 9L);
@@ -137,7 +137,7 @@ class TransferWireShapeTest {
         location.put("version", 1L);
         location.put("warehouse_id", 2L);
         location.put("location_type", "BIN");
-        assertWireEquals(legacyWire(location), TransferViews.catalogChoice("location", location));
+        assertWireEquals(legacyWire(location), TransferViews.catalogChoice("location", toCatalog(location)));
 
         var employee = new LinkedHashMap<String, Object>();
         employee.put("id", 3L);
@@ -145,7 +145,7 @@ class TransferWireShapeTest {
         employee.put("version", 1L);
         employee.put("organization_id", 1L);
         employee.put("shared_eligible", 1L);
-        assertWireEquals(legacyWire(employee), TransferViews.catalogChoice("employee", employee));
+        assertWireEquals(legacyWire(employee), TransferViews.catalogChoice("employee", toCatalog(employee)));
     }
 
     @Test
@@ -155,7 +155,7 @@ class TransferWireShapeTest {
         employee.put("name", "bob");
         employee.put("status", "ACTIVE");
         employee.put("organization_id", 1L);
-        assertWireEquals(legacyWire(employee), TransferViews.employeeRef(employee));
+        assertWireEquals(legacyWire(employee), TransferViews.employeeRef(toEmployee(employee)));
 
         var asset = new LinkedHashMap<String, Object>();
         asset.put("id", 5L);
@@ -169,40 +169,40 @@ class TransferWireShapeTest {
         asset.put("using_organization_id", 1L);
         asset.put("business_type", null);
         asset.put("business_id", null);
-        assertWireEquals(legacyWire(asset), TransferViews.handoverAsset(asset));
+        assertWireEquals(legacyWire(asset), TransferViews.handoverAsset(toHandoverAsset(asset)));
 
         var receipt = new LinkedHashMap<String, Object>();
         receipt.put("id", 5L);
         receipt.put("request_id", 2L);
         receipt.put("item_status", "DELIVERED");
-        assertWireEquals(legacyWire(receipt), TransferViews.pendingReceiptRef(receipt));
+        assertWireEquals(legacyWire(receipt), TransferViews.pendingReceiptRef(toReceiptRef(receipt)));
 
         var processing = new LinkedHashMap<String, Object>();
         processing.put("id", 2L);
         processing.put("request_status", "PROCESSING");
-        assertWireEquals(legacyWire(processing), TransferViews.processingTransferRef(processing));
+        assertWireEquals(legacyWire(processing), TransferViews.processingTransferRef(toProcessing(processing)));
 
         var loan = new LinkedHashMap<String, Object>();
         loan.put("id", 8L);
         loan.put("asset_id", 5L);
         loan.put("expected_return_date", java.sql.Date.valueOf("2026-12-01"));
         loan.put("relation_status", "OPEN");
-        assertWireEquals(legacyWire(loan), TransferViews.openLoanRef(loan));
+        assertWireEquals(legacyWire(loan), TransferViews.openLoanRef(toLoan(loan)));
         var localDateLoan = new LinkedHashMap<>(loan);
         localDateLoan.put("expected_return_date", java.time.LocalDate.of(2026, 12, 1));
-        assertWireEquals(legacyWire(localDateLoan), TransferViews.openLoanRef(localDateLoan));
+        assertWireEquals(legacyWire(localDateLoan), TransferViews.openLoanRef(toLoan(localDateLoan)));
 
         var returned = new LinkedHashMap<String, Object>();
         returned.put("id", 8L);
         returned.put("asset_id", 5L);
         returned.put("return_status", "PENDING_APPROVAL");
-        assertWireEquals(legacyWire(returned), TransferViews.openReturnRef(returned));
+        assertWireEquals(legacyWire(returned), TransferViews.openReturnRef(toReturn(returned)));
 
         var requisition = new LinkedHashMap<String, Object>();
         requisition.put("id", 8L);
         requisition.put("request_no", "REQ-8");
         requisition.put("request_status", "WAITING_HANDOVER");
-        assertWireEquals(legacyWire(requisition), TransferViews.openRequisitionRef(requisition));
+        assertWireEquals(legacyWire(requisition), TransferViews.openRequisitionRef(toRequisition(requisition)));
 
         var operator = new LinkedHashMap<String, Object>();
         operator.put("id", 12L);
@@ -340,6 +340,98 @@ class TransferWireShapeTest {
         assertEquals(
                 JSON.readTree(JSON.writeValueAsString(snapshot)),
                 JSON.readTree(JSON.writeValueAsString(viaHttp)));
+    }
+
+    private static TransferReadRepository.Summary toSummary(Map<String, Object> row) {
+        return new TransferReadRepository.Summary(
+                ((Number) row.get("id")).longValue(), ((Number) row.get("creator_account_id")).longValue(),
+                (String) row.get("reason"), (String) row.get("request_status"),
+                ((Number) row.get("version")).longValue(), nullableLong(row.get("decided_by")),
+                (String) row.get("decision_reason"), nullableLong(row.get("approved_version")),
+                nullableLong(row.get("processor_account_id")), localTime(row.get("created_at")),
+                localTime(row.get("updated_at")), localTime(row.get("decided_at")),
+                ((Number) row.get("ownership_version")).longValue());
+    }
+
+    private static TransferReadRepository.Asset toAsset(Map<String, Object> row) {
+        return new TransferReadRepository.Asset(
+                ((Number) row.get("id")).longValue(), (String) row.get("asset_code"), (String) row.get("name"),
+                ((Number) row.get("version")).longValue(), (String) row.get("lifecycle_status"),
+                (String) row.get("custody_type"), nullableLong(row.get("owning_organization_id")),
+                nullableLong(row.get("using_organization_id")), nullableLong(row.get("responsible_employee_id")),
+                nullableLong(row.get("department_responsible_employee_id")),
+                nullableLong(row.get("storage_warehouse_id")), nullableLong(row.get("current_location_id")));
+    }
+
+    private static TransferReadRepository.Pending toPending(Map<String, Object> row) {
+        return new TransferReadRepository.Pending(
+                ((Number) row.get("id")).longValue(), ((Number) row.get("request_id")).longValue(),
+                (String) row.get("item_status"), ((Number) row.get("version")).longValue(),
+                (String) row.get("destination"), localTime(row.get("delivered_at")),
+                localTime(row.get("receipt_deadline_at")), (String) row.get("asset_code"), (String) row.get("name"),
+                ((Number) row.get("request_version")).longValue());
+    }
+
+    private static TransferReadRepository.Catalog toCatalog(Map<String, Object> row) {
+        return new TransferReadRepository.Catalog(
+                ((Number) row.get("id")).longValue(), (String) row.get("name"),
+                ((Number) row.get("version")).longValue(), (String) row.get("status"),
+                nullableLong(row.get("organization_id")), nullableLong(row.get("warehouse_id")),
+                (String) row.get("location_type"), nullableLong(row.get("shared_eligible")));
+    }
+
+    private static TransferReadRepository.Employee toEmployee(Map<String, Object> row) {
+        return new TransferReadRepository.Employee(
+                ((Number) row.get("id")).longValue(), (String) row.get("name"), (String) row.get("status"),
+                nullableLong(row.get("organization_id")));
+    }
+
+    private static TransferReadRepository.HandoverAsset toHandoverAsset(Map<String, Object> row) {
+        return new TransferReadRepository.HandoverAsset(
+                ((Number) row.get("id")).longValue(), (String) row.get("asset_code"), (String) row.get("name"),
+                (String) row.get("lifecycle_status"), (String) row.get("exception_status"),
+                (String) row.get("custody_type"), ((Number) row.get("version")).longValue(),
+                nullableLong(row.get("current_location_id")), nullableLong(row.get("using_organization_id")),
+                (String) row.get("business_type"), nullableLong(row.get("business_id")));
+    }
+
+    private static TransferReadRepository.ReceiptRef toReceiptRef(Map<String, Object> row) {
+        return new TransferReadRepository.ReceiptRef(
+                ((Number) row.get("id")).longValue(), ((Number) row.get("request_id")).longValue(),
+                (String) row.get("item_status"));
+    }
+
+    private static TransferReadRepository.Processing toProcessing(Map<String, Object> row) {
+        return new TransferReadRepository.Processing(
+                ((Number) row.get("id")).longValue(), (String) row.get("request_status"));
+    }
+
+    private static TransferReadRepository.Loan toLoan(Map<String, Object> row) {
+        return new TransferReadRepository.Loan(
+                ((Number) row.get("id")).longValue(), ((Number) row.get("asset_id")).longValue(),
+                row.get("expected_return_date"), (String) row.get("relation_status"));
+    }
+
+    private static TransferReadRepository.Return toReturn(Map<String, Object> row) {
+        return new TransferReadRepository.Return(
+                ((Number) row.get("id")).longValue(), ((Number) row.get("asset_id")).longValue(),
+                (String) row.get("return_status"));
+    }
+
+    private static TransferReadRepository.Requisition toRequisition(Map<String, Object> row) {
+        return new TransferReadRepository.Requisition(
+                ((Number) row.get("id")).longValue(), (String) row.get("request_no"),
+                (String) row.get("request_status"));
+    }
+
+    private static Long nullableLong(Object value) {
+        return value == null ? null : ((Number) value).longValue();
+    }
+
+    private static LocalDateTime localTime(Object value) {
+        return value instanceof Timestamp timestamp
+                ? LocalDateTime.ofInstant(timestamp.toInstant(), ZoneOffset.UTC)
+                : (LocalDateTime) value;
     }
 
     private static void assertWireEquals(Object legacy, Object typed) {
