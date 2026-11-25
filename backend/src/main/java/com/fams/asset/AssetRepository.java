@@ -23,15 +23,15 @@ class AssetRepository {
         return mapper.factoryReplacement(id);
     }
 
-    Map<String, Object> find(long id) {
+    AssetLedgerRow find(long id) {
         return mapper.find(id);
     }
 
-    Map<String, Object> lock(long id) {
+    AssetLedgerRow lock(long id) {
         return mapper.lock(id);
     }
 
-    List<Map<String, Object>> list(long actorId, AssetSearchQuery filters, int limit, int offset) {
+    List<AssetLedgerRow> list(long actorId, AssetSearchQuery filters, int limit, int offset) {
         return mapper.list(actorId, filters, limit, offset);
     }
 
@@ -43,7 +43,7 @@ class AssetRepository {
         return mapper.candidateLoanTimezones(earliest, latest);
     }
 
-    List<Map<String, Object>> referenceViews(String kind, List<Long> ids) {
+    List<AssetReferenceRow> referenceViews(String kind, List<Long> ids) {
         return mapper.referenceViews(kind, ids);
     }
 
@@ -67,7 +67,7 @@ class AssetRepository {
         return mapper.category(id);
     }
 
-    Map<String, Object> categoryView(long id) {
+    AssetReferenceRow categoryView(long id) {
         return mapper.categoryView(id);
     }
 
@@ -79,7 +79,7 @@ class AssetRepository {
         return mapper.organization(id);
     }
 
-    Map<String, Object> organizationView(long id) {
+    AssetReferenceRow organizationView(long id) {
         return mapper.organizationView(id);
     }
 
@@ -87,7 +87,7 @@ class AssetRepository {
         return mapper.warehouse(id);
     }
 
-    Map<String, Object> warehouseView(long id) {
+    AssetReferenceRow warehouseView(long id) {
         return mapper.warehouseView(id);
     }
 
@@ -95,7 +95,7 @@ class AssetRepository {
         return mapper.location(id);
     }
 
-    Map<String, Object> locationView(long id) {
+    AssetReferenceRow locationView(long id) {
         return mapper.locationView(id);
     }
 
@@ -103,7 +103,7 @@ class AssetRepository {
         return mapper.brand(id);
     }
 
-    Map<String, Object> brandView(long id) {
+    AssetReferenceRow brandView(long id) {
         return mapper.brandView(id);
     }
 
@@ -111,11 +111,11 @@ class AssetRepository {
         return mapper.manufacturer(id);
     }
 
-    Map<String, Object> manufacturerView(long id) {
+    AssetReferenceRow manufacturerView(long id) {
         return mapper.manufacturerView(id);
     }
 
-    Map<String, Object> employee(long id) {
+    AssetReferenceRow employee(long id) {
         return mapper.employee(id);
     }
 

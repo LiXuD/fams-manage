@@ -2,6 +2,57 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.fams.asset.AssetMapper">
+    <resultMap id="ledgerRow" type="com.fams.asset.AssetLedgerRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="asset_code" javaType="java.lang.String"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="category_id" javaType="java.lang.Long"/>
+            <arg column="model" javaType="java.lang.String"/>
+            <arg column="unit" javaType="java.lang.String"/>
+            <arg column="lifecycle_status" javaType="java.lang.String"/>
+            <arg column="exception_status" javaType="java.lang.String"/>
+            <arg column="card_stage" javaType="java.lang.String"/>
+            <arg column="version" javaType="_long"/>
+            <arg column="created_business_date" javaType="java.time.LocalDate"/>
+            <arg column="created_at" javaType="java.time.LocalDateTime"/>
+            <arg column="parameter_version_id" javaType="_long"/>
+            <arg column="owning_organization_id" javaType="java.lang.Long"/>
+            <arg column="planned_inbound_warehouse_id" javaType="java.lang.Long"/>
+            <arg column="planned_inbound_location_id" javaType="java.lang.Long"/>
+            <arg column="brand_id" javaType="java.lang.Long"/>
+            <arg column="manufacturer_id" javaType="java.lang.Long"/>
+            <arg column="serial_number" javaType="java.lang.String"/>
+            <arg column="acquisition_date" javaType="java.time.LocalDate"/>
+            <arg column="warranty_expiry_date" javaType="java.time.LocalDate"/>
+            <arg column="service_provider" javaType="java.lang.String"/>
+            <arg column="service_contact" javaType="java.lang.String"/>
+            <arg column="source_text" javaType="java.lang.String"/>
+            <arg column="notes" javaType="java.lang.String"/>
+            <arg column="extension_values_json" javaType="java.lang.String"/>
+            <arg column="creator_account_id" javaType="_long"/>
+            <arg column="creator_username_snapshot" javaType="java.lang.String"/>
+            <arg column="custody_type" javaType="java.lang.String"/>
+            <arg column="current_location_id" javaType="java.lang.Long"/>
+            <arg column="storage_warehouse_id" javaType="java.lang.Long"/>
+            <arg column="using_organization_id" javaType="java.lang.Long"/>
+            <arg column="responsible_employee_id" javaType="java.lang.Long"/>
+            <arg column="department_responsible_employee_id" javaType="java.lang.Long"/>
+            <arg column="inbound_business_date" javaType="java.time.LocalDate"/>
+            <arg column="last_inventory_business_date" javaType="java.time.LocalDate"/>
+            <arg column="serial_number_normalized" javaType="java.lang.String"/>
+            <arg column="service_phone_ciphertext" javaType="_byte[]"/>
+            <arg column="physical_destination_json" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="referenceRow" type="com.fams.asset.AssetReferenceRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="version" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
     <sql id="physicalDestination">
         (SELECT JSON_OBJECT('allocationId',CAST(x.id AS CHAR),'requestId',CAST(x.request_id AS CHAR),
             'status',x.allocation_status,'destination',h.destination_text,
@@ -154,16 +205,35 @@
         </if>
     </sql>
 
-    <select id="list" resultType="map">
-        SELECT a.id, a.asset_code, a.name, a.category_id, a.model, a.unit, a.lifecycle_status,
-               a.exception_status, a.card_stage, a.version, a.created_business_date, a.created_at,
-               a.parameter_version_id, a.owning_organization_id, a.planned_inbound_warehouse_id,
-               a.planned_inbound_location_id, a.brand_id, a.manufacturer_id, a.serial_number, a.acquisition_date,
-               a.warranty_expiry_date, a.service_provider, a.service_contact, a.source_text, a.notes,
-               a.extension_values_json, a.creator_account_id, a.creator_username_snapshot, a.custody_type,
-               a.current_location_id, a.storage_warehouse_id, a.using_organization_id, a.responsible_employee_id,
-               a.department_responsible_employee_id, a.inbound_business_date, a.last_inventory_business_date,
-               <include refid="physicalDestination"/>
+    <sql id="ledgerColumns">
+        a.id, a.asset_code, a.name, a.category_id, a.model, a.unit, a.lifecycle_status, a.exception_status,
+        a.card_stage, a.version, a.created_business_date, a.created_at, a.parameter_version_id,
+        a.owning_organization_id, a.planned_inbound_warehouse_id, a.planned_inbound_location_id, a.brand_id,
+        a.manufacturer_id, a.serial_number, a.acquisition_date, a.warranty_expiry_date, a.service_provider,
+        a.service_contact, a.source_text, a.notes, a.extension_values_json, a.creator_account_id,
+        a.creator_username_snapshot, a.custody_type, a.current_location_id, a.storage_warehouse_id,
+        a.using_organization_id, a.responsible_employee_id, a.department_responsible_employee_id,
+        a.inbound_business_date, a.last_inventory_business_date
+    </sql>
+
+    <select id="find" resultMap="ledgerRow">
+        SELECT <include refid="ledgerColumns"/>, NULL AS serial_number_normalized,
+               NULL AS service_phone_ciphertext, <include refid="physicalDestination"/>
+        FROM fams_asset a
+        WHERE a.id = #{id}
+    </select>
+
+    <select id="lock" resultMap="ledgerRow">
+        SELECT <include refid="ledgerColumns"/>, a.serial_number_normalized, a.service_phone_ciphertext,
+               NULL AS physical_destination_json
+        FROM fams_asset a
+        WHERE a.id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="list" resultMap="ledgerRow">
+        SELECT <include refid="ledgerColumns"/>, NULL AS serial_number_normalized,
+               NULL AS service_phone_ciphertext, <include refid="physicalDestination"/>
         <include refid="ledgerCriteria"/>
         ORDER BY a.id DESC
         LIMIT #{limit} OFFSET #{offset}

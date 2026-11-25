@@ -9,6 +9,7 @@ import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.ResultMap;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.SelectProvider;
 import org.apache.ibatis.annotations.Update;
@@ -18,13 +19,11 @@ interface AssetMapper {
     @Select("SELECT COUNT(*) FROM fams_asset_factory_replacement_origin WHERE asset_id=#{id}")
     long factoryReplacement(@Param("id") long id);
 
-    @Select("SELECT a.*, " + AssetPhysicalSql.PROJECTION + " FROM fams_asset a WHERE a.id = #{id}")
-    Map<String, Object> find(@Param("id") long id);
+    AssetLedgerRow find(@Param("id") long id);
 
-    @Select("SELECT * FROM fams_asset WHERE id = #{id} FOR UPDATE")
-    Map<String, Object> lock(@Param("id") long id);
+    AssetLedgerRow lock(@Param("id") long id);
 
-    List<Map<String, Object>> list(@Param("actorId") long actorId,
+    List<AssetLedgerRow> list(@Param("actorId") long actorId,
             @Param("filters") AssetSearchQuery filters,
             @Param("limit") int limit, @Param("offset") int offset);
 
@@ -40,7 +39,8 @@ interface AssetMapper {
     List<String> candidateLoanTimezones(@Param("earliest") LocalDate earliest, @Param("latest") LocalDate latest);
 
     @SelectProvider(type = AssetReferenceBatchSql.class, method = "select")
-    List<Map<String, Object>> referenceViews(@Param("kind") String kind,
+    @ResultMap("referenceRow")
+    List<AssetReferenceRow> referenceViews(@Param("kind") String kind,
             @Param("ids") List<Long> ids);
 
     @Insert("""
@@ -131,8 +131,9 @@ interface AssetMapper {
     @Select("SELECT id, version, status FROM fams_asset_category WHERE id = #{id} FOR UPDATE")
     Map<String, Object> category(@Param("id") long id);
 
-    @Select("SELECT id, version, status FROM fams_asset_category WHERE id = #{id}")
-    Map<String, Object> categoryView(@Param("id") long id);
+    @Select("SELECT id, version FROM fams_asset_category WHERE id = #{id}")
+    @ResultMap("referenceRow")
+    AssetReferenceRow categoryView(@Param("id") long id);
 
     @Select("SELECT extension_template_json FROM fams_asset_category WHERE id = #{id}")
     String categoryTemplate(@Param("id") long id);
@@ -140,35 +141,41 @@ interface AssetMapper {
     @Select("SELECT id, version, status FROM fams_organization WHERE id = #{id} FOR UPDATE")
     Map<String, Object> organization(@Param("id") long id);
 
-    @Select("SELECT id, version, status FROM fams_organization WHERE id = #{id}")
-    Map<String, Object> organizationView(@Param("id") long id);
+    @Select("SELECT id, version FROM fams_organization WHERE id = #{id}")
+    @ResultMap("referenceRow")
+    AssetReferenceRow organizationView(@Param("id") long id);
 
     @Select("SELECT id, version, status FROM fams_warehouse WHERE id = #{id} FOR UPDATE")
     Map<String, Object> warehouse(@Param("id") long id);
 
-    @Select("SELECT id, version, status FROM fams_warehouse WHERE id = #{id}")
-    Map<String, Object> warehouseView(@Param("id") long id);
+    @Select("SELECT id, version FROM fams_warehouse WHERE id = #{id}")
+    @ResultMap("referenceRow")
+    AssetReferenceRow warehouseView(@Param("id") long id);
 
     @Select("SELECT id, version, status, warehouse_id FROM fams_location WHERE id = #{id} FOR UPDATE")
     Map<String, Object> location(@Param("id") long id);
 
-    @Select("SELECT id, version, status, warehouse_id FROM fams_location WHERE id = #{id}")
-    Map<String, Object> locationView(@Param("id") long id);
+    @Select("SELECT id, version FROM fams_location WHERE id = #{id}")
+    @ResultMap("referenceRow")
+    AssetReferenceRow locationView(@Param("id") long id);
 
     @Select("SELECT id, version, status FROM fams_brand WHERE id = #{id} FOR UPDATE")
     Map<String, Object> brand(@Param("id") long id);
 
-    @Select("SELECT id, version, status FROM fams_brand WHERE id = #{id}")
-    Map<String, Object> brandView(@Param("id") long id);
+    @Select("SELECT id, version FROM fams_brand WHERE id = #{id}")
+    @ResultMap("referenceRow")
+    AssetReferenceRow brandView(@Param("id") long id);
 
     @Select("SELECT id, version, status FROM fams_manufacturer WHERE id = #{id} FOR UPDATE")
     Map<String, Object> manufacturer(@Param("id") long id);
 
-    @Select("SELECT id, version, status FROM fams_manufacturer WHERE id = #{id}")
-    Map<String, Object> manufacturerView(@Param("id") long id);
+    @Select("SELECT id, version FROM fams_manufacturer WHERE id = #{id}")
+    @ResultMap("referenceRow")
+    AssetReferenceRow manufacturerView(@Param("id") long id);
 
-    @Select("SELECT id, version, status FROM fams_employee WHERE id = #{id}")
-    Map<String, Object> employee(@Param("id") long id);
+    @Select("SELECT id, version FROM fams_employee WHERE id = #{id}")
+    @ResultMap("referenceRow")
+    AssetReferenceRow employee(@Param("id") long id);
 
     @Select("SELECT token_hash, token_ciphertext, tag_version, issued_at FROM fams_asset_tag WHERE asset_id = #{id}")
     Map<String, Object> tag(@Param("id") long assetId);

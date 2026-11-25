@@ -6,14 +6,14 @@
 
 `JAVA-18` 的 HTTP 响应、跨域 Port 类型化和 `CONV-05/05b` 的 Repository 边界作为现有基础。应保留项目现有的 JSON 字段形状、历史快照、幂等指纹，以及按方法划定的事务。固定字段的业务查询、写入和结果使用具名类型。动态 JSON、审计载荷和按键索引的集合可继续使用 Map。
 
-基线门禁已从同一提交的干净 `origin-main` 工作树启动，使用 JDK 21 和项目产品门禁 `scripts/verify-product-development.py`。原始日志在共享仓库的 `.worktrees/backend-persistence-baseline-d947f397.log`。门禁包括 Java 质量和真实 MySQL 用例，V87 结果以后续实际退出和用例报告为准。
+基线门禁已从同一提交的干净 `origin-main` 工作树启动，使用 JDK 21 和项目产品门禁 `scripts/verify-product-development.py`。原始日志在共享仓库的 `.worktrees/backend-persistence-baseline-d947f397.log`。门禁包括 Java 质量和真实 MySQL 用例。已在另一份干净的 `d947f397` 工作树独立复验 V87，成功迁移至 V87 后，`WechatSubscriptionHttpRuntimeCase` 的小程序登录仍返回 HTTP 500；异常为 `NoUniqueBeanDefinitionException`，同时匹配 `localMiniWechatIdentity` 与 `wechatIdentityPort`，与原[交接记录](V87-runtime-red-handoff.md)描述一致。复验退出 1，独立数据库已清理，日志为 `.worktrees/backend-persistence-v87-d947f397.log`。完整基线门禁另行继续。
 
 ## 批次与复验
 
 | 批次 | 落点与现有调用 | 验收重点 | 当前进度 |
 |---|---|---|---|
-| 0 基线 | 固定 77 个提交和远端 HEAD，复核根工作树独有变更，运行旧代码门禁 | Git 祖先、基线质量与运行时用例、V87 实际结果 | 验证运行中 |
-| 1 资产查询 | `AssetMapper.find/list/count/referenceViews`、`AssetSearchSql`、`AssetReferenceBatchSql` → `AssetRepository` → `AssetService.get/list`、`AssetLedgerExportService.export` | MyBatis XML 共享筛选，验证分页、草稿与取消可见范围、逾期时区、空值、批量引用次数、CSV 字节和审计载荷 | 筛选入参和列表、计数 XML 已定向验证，结果投影、详情和批量引用仍在本批 |
+| 0 基线 | 固定 77 个提交和远端 HEAD，复核根工作树独有变更，运行旧代码门禁 | Git 祖先、基线质量与运行时用例、V87 实际结果 | V87 在纯远端基线复现，完整门禁运行中 |
+| 1 资产查询 | `AssetMapper.find/list/count/referenceViews`、`AssetSearchSql`、`AssetReferenceBatchSql` → `AssetRepository` → `AssetService.get/list`、`AssetLedgerExportService.export` | MyBatis XML 共享筛选，验证分页、草稿与取消可见范围、逾期时区、空值、批量引用次数、CSV 字节和审计载荷 | 筛选、列表、计数、详情、批量引用和锁定读取已实现，5 项定向通过，期初链路复验中 |
 | 2 资产写入 | `AssetMapper.insert/update/insertInitial/lock` → Repository、`AssetService.create/update/copy`、`AssetInitialPublicationPort` | 生成键和版本条件、锁顺序、事务回滚、期初承接、历史快照、幂等回执 | 待执行 |
 | 3 主数据和账号 | `LocationMapper.find/findForUpdate/findByCode/list/listActive`、`IdentityMasterDataMapper` 的组织及员工投影、`AccountAdminMapper` 的账号及授权投影 → 各域 Repository | 复用具名 Row；授权范围、层级、停用及锁语义，打包产物加载 Mapper XML 且映射唯一 | 待执行 |
 | 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 待逐域核对 |
@@ -23,13 +23,23 @@
 
 ## 已验证切片
 
-列表、计数和 CSV 导出已改用同一个 `AssetSearchQuery`。原有可见范围、盘点日期、逾期时区和流程筛选已迁到 `AssetMapper.xml`，列表和计数共用 XML 条件。GitNexus 对列表/计数的 Mapper 和 Repository，以及导出调用点判为低风险，源码核对覆盖导出及 Service。独立 MySQL 上执行 `./mvnw -pl backend -Pquality -Dd6.06.asset.runtime=true -Dtest=AssetHttpTest,AssetListReferenceQueryTest test`，2 项通过，Checkstyle 0，任务容器和数据卷已清理。HTTP 用例覆盖按名称、序列号和类别筛选，草稿详情可见范围，CSV 字段、转义和其他人的草稿排除。原始日志在共享仓库的 `.worktrees/backend-persistence-asset-query.log`。结果映射、详情与批量引用的具名输出以及其余动态分支仍待验证。
+列表、计数和 CSV 导出已改用同一个 `AssetSearchQuery`。原有可见范围、盘点日期、逾期时区和流程筛选已迁到 `AssetMapper.xml`，列表和计数共用 XML 条件。GitNexus 对列表/计数的 Mapper 和 Repository，以及导出调用点判为低风险，源码核对覆盖导出及 Service。独立 MySQL 上执行 `./mvnw -pl backend -Pquality -Dd6.06.asset.runtime=true -Dtest=AssetHttpTest,AssetListReferenceQueryTest test`，2 项通过，Checkstyle 0，任务容器和数据卷已清理。HTTP 用例覆盖按名称、序列号和类别筛选，草稿详情可见范围，CSV 字段、转义和其他人的草稿排除。原始日志在共享仓库的 `.worktrees/backend-persistence-asset-query.log`。此处证据绑定首个筛选切片，查询结果映射的后续证据见下。
+
+### 资产查询结果映射
+
+列表、详情和写入前的行锁统一返回 `AssetLedgerRow`，读侧引用返回 `AssetReferenceRow`。XML 声明显式列和构造器映射，读侧的列表与详情只取展示字段，锁定读取另取编辑所需的归一化序列号和密文。Service、导出、返厂换新及期初撤销通过具名访问器读取字段。SQL 保留列表排序、分页条件、详情物理去向和原行锁谓词。
+
+刷新后的 GitNexus 索引将 `AssetMapper.lock` 标为高风险，直接调用路径为资产 Repository、返厂换新及期初撤销。暂存区检查为中风险，提示的退还流程来自同文件命中，源码 diff 中 `assetIdByTokenHash` 的查询和签名保持一致。候选需覆盖资产 HTTP、50 条批量引用次数、D6-24 盘点日期与逾期时区、返厂换新及期初导入撤销。
+
+候选运行 `AssetHttpTest`、`AssetListReferenceQueryTest`、`DutyHttpRuntimeCase` 及两项 `RepairFactoryHttpRuntimeCase` 换新和迟到审计回滚用例，共 5 项通过，Checkstyle 0。覆盖 50 条查询的批量引用次数、分页筛选和 CSV、返厂换新创建及回滚。期初导入用例单独运行时，在角色种子 SQL 因账号 ID 1 缺失中止，未进入产品路径。已按产品门禁顺序启动任务和导入批次前置用例及期初 HTTP 复验。候选定向原始日志为 `.worktrees/backend-persistence-asset-typed-row-r3.log`。
+
+前置切片 `cce5490f` 的 D6-24 Duty 运行用例通过。维修改派 18 项在 Node 24 重跑通过，其中首次运行使用旧 Node，原生用例因不能加载 TypeScript 失败。日志分别记录在 `.worktrees/backend-persistence-asset-dynamic-cce5490f.log` 和 `.worktrees/backend-persistence-repair-cce5490f-node24.log`。
 
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。远端工作树缺少 `.aoci` 目录，此配置变化需与远端 GitNexus 元数据逐段核对。
 
-根工作树共有 33 个已跟踪文件的未提交改动和 13 个未跟踪文件。以下为路径层面的初步分组，未据此判断两边行为相同或不同。需要纳入的功能和文档分别核对来源后独立整合。
+根工作树共有 33 个已跟踪文件的未提交改动和 13 个未跟踪文件。以下为路径层面的初步分组，未据此判断两边行为相同或不同。需要纳入的功能和文档分别核对来源后独立整合。对 33 个已跟踪文件以 `6a273bf` 为共同祖先做只读三方比较，12 个有文本冲突，8 个可作文本合并，12 个在远端区间内未改，1 个（`apps/web/src/router.test.ts`）的文本变化已由远端覆盖。文本合并结果仅用于定位，功能是否重复仍需使用各自的接口、持久化和用例证据。
 
 远端已有 `V86__create_notification_channel_config.sql` 和 `V87__create_wechat_subscription_grants.sql`。本地未跟踪的 `V86__create_notification_channel_settings.sql` 与远端 V86 的版本号冲突。操作日志及微信订阅在远端也有独立入口。整合时逐项比较业务契约和存储差异，以远端已入库迁移为基础处理确有欠缺的增量。
 

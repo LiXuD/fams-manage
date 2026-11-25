@@ -12,6 +12,7 @@ import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Service
 @Profile("fams-product")
@@ -48,8 +49,12 @@ class AssetLedgerExportService {
         var rows = assetRepository.list(actor.id(), filters, MAX_ROWS, 0);
         var csv = new StringBuilder("\uFEFF").append(String.join(",", COLUMNS)).append("\r\n");
         for (var row : rows) {
-            csv.append(COLUMNS.stream().map(column -> cell(row.get(column)))
-                    .collect(Collectors.joining(","))).append("\r\n");
+            csv.append(Stream.of(row.id(), row.assetCode(), row.name(), row.categoryId(), row.model(),
+                    row.lifecycleStatus(), row.exceptionStatus(), row.cardStage(), row.custodyType(),
+                    row.owningOrganizationId(), row.usingOrganizationId(), row.responsibleEmployeeId(),
+                    row.departmentResponsibleEmployeeId(), row.storageWarehouseId(), row.currentLocationId(),
+                    row.inboundBusinessDate(), row.lastInventoryBusinessDate())
+                    .map(AssetLedgerExportService::cell).collect(Collectors.joining(","))).append("\r\n");
         }
         assetRepository.audit(actor.id(), "ASSET_LEDGER_EXPORTED", actor.requestId().toString(), clock.instant(),
                 json.writeValueAsString(Map.of("filterFields", filters.filterFields(), "rows", rows.size())));

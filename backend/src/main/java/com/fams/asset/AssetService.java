@@ -1,6 +1,5 @@
 package com.fams.asset;
 
-import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
@@ -86,8 +85,8 @@ class AssetService {
         }
         int offset = Math.toIntExact((long) (page - 1) * pageSize);
         AssetSearchQuery filters = filters(query);
-        List<Map<String, Object>> rows = assetRepository.list(actor.id(), filters, pageSize, offset);
-        Map<String, Map<Long, Map<String, Object>>> references = listReferences(rows);
+        List<AssetLedgerRow> rows = assetRepository.list(actor.id(), filters, pageSize, offset);
+        Map<String, Map<Long, AssetReferenceRow>> references = listReferences(rows);
         List<Asset> items = rows.stream().map(row -> toAsset(row, (id, kind) ->
                 id == null ? null : references.getOrDefault(kind, Map.of()).get(id))).toList();
         return new PageAsset(page, pageSize,
@@ -230,16 +229,16 @@ class AssetService {
                 + json.writeValueAsString(request));
         Asset replay = replay(actor.id(), operation, key, digest, Asset.class);
         if (replay != null) { return replay; }
-        Map<String, Object> current = visible(actor, id, true);
+        AssetLedgerRow current = visible(actor, id, true);
         checkVersion(current, expectedVersion);
         if (assetRepository.factoryReplacement(id) != 0
                 && (request.getSource() != null && !"FACTORY_REPLACEMENT".equals(request.getSource())
                     || request.getSerialNumber() != null && !java.util.Objects.equals(
-                            optional(request.getSerialNumber(), 128), text(current, "serial_number")))) {
+                            optional(request.getSerialNumber(), 128), current.serialNumber()))) {
             throw AssetOperationException.conflict("ASSET_REPLACEMENT_ORIGIN_IMMUTABLE",
                     "Replacement source and registered serial are immutable.");
         }
-        String stage = text(current, "card_stage");
+        String stage = current.cardStage();
         if ("PENDING_INBOUND".equals(stage)) {
             throw AssetOperationException.conflict("ASSET_PENDING_INBOUND",
                     "A submitted card cannot be directly edited.");
@@ -247,7 +246,7 @@ class AssetService {
         if ("CANCELLED".equals(stage)) {
             throw AssetOperationException.conflict("ASSET_NOT_DRAFT", "A cancelled card is immutable.");
         }
-        if ("DRAFT".equals(stage) && number(current, "creator_account_id") != actor.id()) {
+        if ("DRAFT".equals(stage) && current.creatorAccountId() != actor.id()) {
             throw AssetOperationException.notFound();
         }
         if ("ACTIVE".equals(stage) && (request.getCategory() != null
@@ -318,27 +317,27 @@ class AssetService {
         return result;
     }
 
-    private Map<String, Object> updateValues(Map<String, Object> current) {
+    private Map<String, Object> updateValues(AssetLedgerRow current) {
         Map<String, Object> values = new HashMap<>();
-        values.put("name", text(current, "name"));
-        values.put("categoryId", numberOrNull(current, "category_id"));
-        values.put("organizationId", numberOrNull(current, "owning_organization_id"));
-        values.put("warehouseId", numberOrNull(current, "planned_inbound_warehouse_id"));
-        values.put("locationId", numberOrNull(current, "planned_inbound_location_id"));
-        values.put("brandId", numberOrNull(current, "brand_id"));
-        values.put("manufacturerId", numberOrNull(current, "manufacturer_id"));
-        values.put("model", text(current, "model"));
-        values.put("unit", text(current, "unit"));
-        values.put("serial", text(current, "serial_number"));
-        values.put("serialNormalized", text(current, "serial_number_normalized"));
-        values.put("acquisitionDate", date(current, "acquisition_date"));
-        values.put("warrantyDate", date(current, "warranty_expiry_date"));
-        values.put("provider", text(current, "service_provider"));
-        values.put("contact", text(current, "service_contact"));
-        values.put("phoneCiphertext", current.get("service_phone_ciphertext"));
-        values.put("source", text(current, "source_text"));
-        values.put("notes", text(current, "notes"));
-        values.put("extensionJson", text(current, "extension_values_json"));
+        values.put("name", current.name());
+        values.put("categoryId", current.categoryId());
+        values.put("organizationId", current.owningOrganizationId());
+        values.put("warehouseId", current.plannedInboundWarehouseId());
+        values.put("locationId", current.plannedInboundLocationId());
+        values.put("brandId", current.brandId());
+        values.put("manufacturerId", current.manufacturerId());
+        values.put("model", current.model());
+        values.put("unit", current.unit());
+        values.put("serial", current.serialNumber());
+        values.put("serialNormalized", current.serialNumberNormalized());
+        values.put("acquisitionDate", current.acquisitionDate());
+        values.put("warrantyDate", current.warrantyExpiryDate());
+        values.put("provider", current.serviceProvider());
+        values.put("contact", current.serviceContact());
+        values.put("phoneCiphertext", current.servicePhoneCiphertext());
+        values.put("source", current.sourceText());
+        values.put("notes", current.notes());
+        values.put("extensionJson", current.extensionValuesJson());
         return values;
     }
 
@@ -372,24 +371,24 @@ class AssetService {
         if (quantity < 1 || quantity > 100) {
             throw AssetOperationException.invalid("ASSET_COPY_QUANTITY_INVALID", "Quantity must be 1 through 100.");
         }
-        Map<String, Object> source = visible(actor, sourceId, true);
+        AssetLedgerRow source = visible(actor, sourceId, true);
         checkVersion(source, expectedVersion);
-        if ("CANCELLED".equals(text(source, "card_stage"))) {
+        if ("CANCELLED".equals(source.cardStage())) {
             throw AssetOperationException.conflict("ASSET_SOURCE_CANCELLED", "The source card was cancelled.");
         }
         validateReferences(source);
-        Long categoryId = numberOrNull(source, "category_id");
+        Long categoryId = source.categoryId();
         List<AssetMasterDataPort.AllocatedAssetCode> codes = masterData.reserveAssetCodes(categoryId, quantity);
         List<Asset> created = new ArrayList<>();
         for (var code : codes) {
-            AssetCreateRequest template = new AssetCreateRequest(text(source, "name"));
+            AssetCreateRequest template = new AssetCreateRequest(source.name());
             template.setCategory(reference(categoryId, refRow(categoryId, "category")));
-            template.setBrand(reference(numberOrNull(source, "brand_id"),
-                    refRow(numberOrNull(source, "brand_id"), "brand")));
-            template.setManufacturer(reference(numberOrNull(source, "manufacturer_id"),
-                    refRow(numberOrNull(source, "manufacturer_id"), "manufacturer")));
-            template.setModel(text(source, "model"));
-            template.setUnit(text(source, "unit"));
+            template.setBrand(reference(source.brandId(),
+                    refRow(source.brandId(), "brand")));
+            template.setManufacturer(reference(source.manufacturerId(),
+                    refRow(source.manufacturerId(), "manufacturer")));
+            template.setModel(source.model());
+            template.setUnit(source.unit());
             template.setExtensionValues(extensionValues(source));
             Map<String, Object> values = draftValues(actor, template, sourceId);
             values.put("code", code.code());
@@ -412,12 +411,12 @@ class AssetService {
         String digest = digest(operation, id + ":" + expectedVersion + ":" + reason);
         Asset replay = replay(actor.id(), operation, key, digest, Asset.class);
         if (replay != null) { return replay; }
-        Map<String, Object> row = visible(actor, id, true);
+        AssetLedgerRow row = visible(actor, id, true);
         checkVersion(row, expectedVersion);
-        if (!"DRAFT".equals(text(row, "card_stage"))) {
+        if (!"DRAFT".equals(row.cardStage())) {
             throw AssetOperationException.conflict("ASSET_NOT_DRAFT", "Only a draft can be cancelled.");
         }
-        if (number(row, "creator_account_id") != actor.id()) {
+        if (row.creatorAccountId() != actor.id()) {
             throw AssetOperationException.conflict("ASSET_NOT_CREATOR", "Only the creator can cancel the draft.");
         }
         if (assetRepository.activeLock(id) != 0) {
@@ -448,11 +447,11 @@ class AssetService {
 
     @Transactional(propagation = Propagation.REQUIRED, readOnly = true)
     public AssetTag tag(Actor actor, long id) {
-        Map<String, Object> row = visible(actor, id, false);
+        AssetLedgerRow row = visible(actor, id, false);
         Map<String, Object> tag = assetRepository.tag(id);
         if (tag == null) { throw AssetOperationException.notFound(); }
         String token = codec.decrypt((byte[]) tag.get("token_ciphertext"));
-        return new AssetTag(enterpriseName, text(row, "name"), text(row, "asset_code"), token, token);
+        return new AssetTag(enterpriseName, row.name(), row.assetCode(), token, token);
     }
 
     @Transactional(propagation = Propagation.REQUIRED, readOnly = true)
@@ -472,12 +471,12 @@ class AssetService {
         String operation = "confirmAssetTagPlacement";
         String hash = codec.hash(token);
         String digest = digest(operation, id + ":" + expectedVersion + ":" + hash);
-        Map<String, Object> asset = visible(actor, id, true);
+        AssetLedgerRow asset = visible(actor, id, true);
         var prior = replay(actor.id(), operation, key, digest, TagPlacement.class);
         if (prior != null) { return prior; }
         checkVersion(asset, expectedVersion);
-        if (!"ACTIVE".equals(text(asset, "card_stage")) || List.of("WAITING_INBOUND", "SCRAPPED")
-                .contains(text(asset, "lifecycle_status"))) {
+        if (!"ACTIVE".equals(asset.cardStage()) || List.of("WAITING_INBOUND", "SCRAPPED")
+                .contains(asset.lifecycleStatus())) {
             throw AssetOperationException.conflict("ASSET_TAG_NOT_ELIGIBLE",
                     "The asset is not eligible for placement.");
         }
@@ -513,9 +512,9 @@ class AssetService {
         AssetTagReplacementResult replay = replay(actor.id(), operation, key, digest,
                 AssetTagReplacementResult.class);
         if (replay != null) { return replay; }
-        Map<String, Object> asset = visible(actor, id, true);
+        AssetLedgerRow asset = visible(actor, id, true);
         checkVersion(asset, expectedVersion);
-        if (!"ACTIVE".equals(text(asset, "card_stage"))) {
+        if (!"ACTIVE".equals(asset.cardStage())) {
             throw AssetOperationException.conflict("ASSET_TAG_NOT_PRINTABLE",
                     "Only published assets have printable tags.");
         }
@@ -545,10 +544,10 @@ class AssetService {
         String digest = digest(operation, id + ":" + expectedVersion + ":" + reason);
         AssetTagPrintJob replay = replay(actor.id(), operation, key, digest, AssetTagPrintJob.class);
         if (replay != null) { return replay; }
-        Map<String, Object> asset = printable(actor, id, expectedVersion);
+        AssetLedgerRow asset = printable(actor, id, expectedVersion);
         long jobId = createPrintJob(actor.id(), List.of(asset), "SINGLE");
         AssetTagPrintJob result = new AssetTagPrintJob(Long.toString(jobId),
-                AssetTagPrintJobStatus.COMPLETED, text(asset, "asset_code"));
+                AssetTagPrintJobStatus.COMPLETED, asset.assetCode());
         result.setTag(tag(actor, id));
         event(actor, id, "ASSET_TAG_REPRINT_REQUESTED", "Tag reprinted", expectedVersion, expectedVersion);
         record(actor.id(), operation, key, digest, 202, result, id, expectedVersion);
@@ -566,7 +565,7 @@ class AssetService {
                 || request.getAssets().size() > 100) {
             throw AssetOperationException.invalid("ASSET_TAG_BATCH_INVALID", "Select 1 through 100 assets.");
         }
-        List<Map<String, Object>> assets = new ArrayList<>();
+        List<AssetLedgerRow> assets = new ArrayList<>();
         java.util.Set<Long> seen = new java.util.HashSet<>();
         for (var selection : request.getAssets()) {
             long id = parseId(selection.getAssetId());
@@ -577,11 +576,11 @@ class AssetService {
         }
         long jobId = createPrintJob(actor.id(), assets, "BATCH");
         List<AssetTagBatchPrintItem> items = assets.stream().map(asset -> {
-            long id = number(asset, "id");
+            long id = asset.id();
             AssetTagBatchPrintItem item = new AssetTagBatchPrintItem(Long.toString(id),
-                    text(asset, "asset_code"));
+                    asset.assetCode());
             item.setTag(tag(actor, id));
-            long version = number(asset, "version");
+            long version = asset.version();
             event(actor, id, "ASSET_TAG_BATCH_PRINT_REQUESTED", "Tag printed in batch", version, version);
             return item;
         }).toList();
@@ -623,30 +622,30 @@ class AssetService {
                 text(item, "asset_code_snapshot"), token, token);
     }
 
-    private Map<String, Object> printable(Actor actor, long id, long expectedVersion) {
-        Map<String, Object> asset = visible(actor, id, true);
-        if (number(asset, "version") != expectedVersion) {
+    private AssetLedgerRow printable(Actor actor, long id, long expectedVersion) {
+        AssetLedgerRow asset = visible(actor, id, true);
+        if (asset.version() != expectedVersion) {
             throw AssetOperationException.conflict("ASSET_TAG_VERSION_CONFLICT", "The asset version changed.");
         }
-        if (!"ACTIVE".equals(text(asset, "card_stage"))) {
+        if (!"ACTIVE".equals(asset.cardStage())) {
             throw AssetOperationException.conflict("ASSET_TAG_NOT_PRINTABLE", "The asset is not published.");
         }
         return asset;
     }
 
-    private long createPrintJob(long actorId, List<Map<String, Object>> assets, String jobType) {
+    private long createPrintJob(long actorId, List<AssetLedgerRow> assets, String jobType) {
         Map<String, Object> values = new HashMap<>();
         values.put("actorId", actorId);
         values.put("jobType", jobType);
         values.put("now", now());
         assetRepository.insertPrintJob(values);
         long id = ((Number) values.get("id")).longValue();
-        for (Map<String, Object> asset : assets) {
-            Map<String, Object> tag = assetRepository.tag(number(asset, "id"));
+        for (AssetLedgerRow asset : assets) {
+            Map<String, Object> tag = assetRepository.tag(asset.id());
             if (tag == null) { throw AssetOperationException.notFound(); }
-            assetRepository.insertPrintItem(id, number(asset, "id"), number(asset, "version"),
-                    number(tag, "tag_version"), text(asset, "asset_code"),
-                    text(asset, "name"), (byte[]) tag.get("token_ciphertext"));
+            assetRepository.insertPrintItem(id, asset.id(), asset.version(),
+                    number(tag, "tag_version"), asset.assetCode(),
+                    asset.name(), (byte[]) tag.get("token_ciphertext"));
         }
         return id;
     }
@@ -737,11 +736,11 @@ class AssetService {
         }
     }
 
-    private void validateReferences(Map<String, Object> source) {
-        for (String kind : List.of("category", "brand", "manufacturer")) {
-            Long id = numberOrNull(source, kind.equals("category") ? "category_id"
-                    : kind.equals("brand") ? "brand_id" : "manufacturer_id");
-            if (id != null) { assertReference(refRow(id, kind), null); }
+    private void validateReferences(AssetLedgerRow source) {
+        if (source.categoryId() != null) { assertReference(refRow(source.categoryId(), "category"), null); }
+        if (source.brandId() != null) { assertReference(refRow(source.brandId(), "brand"), null); }
+        if (source.manufacturerId() != null) {
+            assertReference(refRow(source.manufacturerId(), "manufacturer"), null);
         }
     }
 
@@ -780,7 +779,7 @@ class AssetService {
         };
     }
 
-    private Map<String, Object> refViewRow(Long id, String kind) {
+    private AssetReferenceRow refViewRow(Long id, String kind) {
         if (id == null) { return null; }
         return switch (kind) {
             case "category" -> assetRepository.categoryView(id);
@@ -794,26 +793,22 @@ class AssetService {
         };
     }
 
-    private Map<String, Map<Long, Map<String, Object>>> listReferences(List<Map<String, Object>> rows) {
+    private Map<String, Map<Long, AssetReferenceRow>> listReferences(List<AssetLedgerRow> rows) {
         Map<String, Set<Long>> ids = new HashMap<>();
         for (var row : rows) {
-            collectReference(ids, "category", row, "category_id");
-            collectReference(ids, "organization", row, "owning_organization_id",
-                    "using_organization_id");
-            collectReference(ids, "warehouse", row, "planned_inbound_warehouse_id",
-                    "storage_warehouse_id");
-            collectReference(ids, "location", row, "planned_inbound_location_id",
-                    "current_location_id");
-            collectReference(ids, "brand", row, "brand_id");
-            collectReference(ids, "manufacturer", row, "manufacturer_id");
-            collectReference(ids, "employee", row, "responsible_employee_id",
-                    "department_responsible_employee_id");
+            collectReference(ids, "category", row.categoryId());
+            collectReference(ids, "organization", row.owningOrganizationId(), row.usingOrganizationId());
+            collectReference(ids, "warehouse", row.plannedInboundWarehouseId(), row.storageWarehouseId());
+            collectReference(ids, "location", row.plannedInboundLocationId(), row.currentLocationId());
+            collectReference(ids, "brand", row.brandId());
+            collectReference(ids, "manufacturer", row.manufacturerId());
+            collectReference(ids, "employee", row.responsibleEmployeeId(), row.departmentResponsibleEmployeeId());
         }
-        Map<String, Map<Long, Map<String, Object>>> result = new HashMap<>();
+        Map<String, Map<Long, AssetReferenceRow>> result = new HashMap<>();
         for (var entry : ids.entrySet()) {
-            Map<Long, Map<String, Object>> byId = new HashMap<>();
+            Map<Long, AssetReferenceRow> byId = new HashMap<>();
             for (var value : assetRepository.referenceViews(entry.getKey(), List.copyOf(entry.getValue()))) {
-                byId.put(number(value, "id"), value);
+                byId.put(value.id(), value);
             }
             result.put(entry.getKey(), byId);
         }
@@ -821,9 +816,8 @@ class AssetService {
     }
 
     private void collectReference(Map<String, Set<Long>> ids, String kind,
-            Map<String, Object> row, String... columns) {
-        for (String column : columns) {
-            Long id = numberOrNull(row, column);
+            Long... references) {
+        for (Long id : references) {
             if (id != null) { ids.computeIfAbsent(kind, ignored -> new HashSet<>()).add(id); }
         }
     }
@@ -837,106 +831,106 @@ class AssetService {
         }
     }
 
-    private Map<String, Object> visible(Actor actor, long id, boolean lock) {
-        Map<String, Object> row = lock ? assetRepository.lock(id) : assetRepository.find(id);
-        if (row == null || (("DRAFT".equals(text(row, "card_stage"))
-                || "CANCELLED".equals(text(row, "card_stage")))
-                && number(row, "creator_account_id") != actor.id())) {
+    private AssetLedgerRow visible(Actor actor, long id, boolean lock) {
+        AssetLedgerRow row = lock ? assetRepository.lock(id) : assetRepository.find(id);
+        if (row == null || (("DRAFT".equals(row.cardStage())
+                || "CANCELLED".equals(row.cardStage()))
+                && row.creatorAccountId() != actor.id())) {
             throw AssetOperationException.notFound();
         }
         return row;
     }
 
-    private Asset toAsset(Map<String, Object> row) {
+    private Asset toAsset(AssetLedgerRow row) {
         return toAsset(row, this::refViewRow);
     }
 
     @FunctionalInterface
     private interface ReferenceLookup {
-        Map<String, Object> get(Long id, String kind);
+        AssetReferenceRow get(Long id, String kind);
     }
 
-    private Asset toAsset(Map<String, Object> row, ReferenceLookup references) {
-        Asset result = new Asset(Long.toString(number(row, "id")), text(row, "asset_code"),
-                text(row, "name"), AssetLifecycle.valueOf(text(row, "lifecycle_status")),
-                AssetException.valueOf(text(row, "exception_status")),
-                AssetCardStage.valueOf(text(row, "card_stage")), number(row, "version"),
-                date(row, "created_business_date"), instant(row, "created_at").atOffset(ZoneOffset.UTC),
-                Long.toString(number(row, "parameter_version_id")));
-        Long category = numberOrNull(row, "category_id");
-        Long org = numberOrNull(row, "owning_organization_id");
-        result.setCategory(reference(category, references.get(category, "category")));
+    private Asset toAsset(AssetLedgerRow row, ReferenceLookup references) {
+        Asset result = new Asset(Long.toString(row.id()), row.assetCode(),
+                row.name(), AssetLifecycle.valueOf(row.lifecycleStatus()),
+                AssetException.valueOf(row.exceptionStatus()),
+                AssetCardStage.valueOf(row.cardStage()), row.version(),
+                row.createdBusinessDate(), row.createdAt().atOffset(ZoneOffset.UTC),
+                Long.toString(row.parameterVersionId()));
+        Long category = row.categoryId();
+        Long org = row.owningOrganizationId();
+        result.setCategory(catalogReference(references.get(category, "category")));
         if (org != null) { result.setOrganization(new OrganizationReference(org.toString(),
-                number(references.get(org, "organization"), "version"))); }
-        result.setPlannedInboundWarehouse(reference(numberOrNull(row, "planned_inbound_warehouse_id"),
-                references.get(numberOrNull(row, "planned_inbound_warehouse_id"), "warehouse")));
-        result.setPlannedInboundLocation(reference(numberOrNull(row, "planned_inbound_location_id"),
-                references.get(numberOrNull(row, "planned_inbound_location_id"), "location")));
-        result.setBrand(reference(numberOrNull(row, "brand_id"),
-                references.get(numberOrNull(row, "brand_id"), "brand")));
-        result.setManufacturer(reference(numberOrNull(row, "manufacturer_id"),
-                references.get(numberOrNull(row, "manufacturer_id"), "manufacturer")));
-        result.setModel(text(row, "model"));
-        result.setUnit(text(row, "unit"));
-        result.setSerialNumber(text(row, "serial_number"));
-        result.setAcquisitionDate(date(row, "acquisition_date"));
-        result.setWarrantyExpiryDate(date(row, "warranty_expiry_date"));
-        result.setServiceProvider(text(row, "service_provider"));
-        result.setServiceContact(text(row, "service_contact"));
-        result.setSource(text(row, "source_text"));
-        result.setNotes(text(row, "notes"));
+                references.get(org, "organization").version())); }
+        result.setPlannedInboundWarehouse(catalogReference(references.get(row.plannedInboundWarehouseId(), "warehouse")));
+        result.setPlannedInboundLocation(catalogReference(references.get(row.plannedInboundLocationId(), "location")));
+        result.setBrand(catalogReference(references.get(row.brandId(), "brand")));
+        result.setManufacturer(catalogReference(references.get(row.manufacturerId(), "manufacturer")));
+        result.setModel(row.model());
+        result.setUnit(row.unit());
+        result.setSerialNumber(row.serialNumber());
+        result.setAcquisitionDate(row.acquisitionDate());
+        result.setWarrantyExpiryDate(row.warrantyExpiryDate());
+        result.setServiceProvider(row.serviceProvider());
+        result.setServiceContact(row.serviceContact());
+        result.setSource(row.sourceText());
+        result.setNotes(row.notes());
         result.setExtensionValues(extensionValues(row));
-        result.setCreator(new AssetCreatorReference(Long.toString(number(row, "creator_account_id")),
-                text(row, "creator_username_snapshot")));
-        String custody = text(row, "custody_type");
-        Long currentLocation = numberOrNull(row, "current_location_id");
+        result.setCreator(new AssetCreatorReference(Long.toString(row.creatorAccountId()),
+                row.creatorUsernameSnapshot()));
+        String custody = row.custodyType();
+        Long currentLocation = row.currentLocationId();
         if ("STORAGE".equals(custody)) {
-            Long storage = numberOrNull(row, "storage_warehouse_id");
+            Long storage = row.storageWarehouseId();
             result.setCurrentCustody(new AssetCustodySummaryOneOf(
                     AssetCustodySummaryOneOf.CustodyTypeEnum.STORAGE,
-                    reference(storage, references.get(storage, "warehouse")),
-                    reference(currentLocation, references.get(currentLocation, "location"))));
+                    catalogReference(references.get(storage, "warehouse")),
+                    catalogReference(references.get(currentLocation, "location"))));
         } else if ("PERSONAL".equals(custody)) {
-            Long using = numberOrNull(row, "using_organization_id");
-            Long employee = numberOrNull(row, "responsible_employee_id");
+            Long using = row.usingOrganizationId();
+            Long employee = row.responsibleEmployeeId();
             result.setUsageMode(UsageMode.PERSONAL);
             result.setCurrentCustody(new AssetCustodySummaryOneOf1(
                     AssetCustodySummaryOneOf1.CustodyTypeEnum.PERSONAL,
                     organizationReference(using, references), employeeReference(employee, references),
-                    reference(currentLocation, references.get(currentLocation, "location"))));
+                    catalogReference(references.get(currentLocation, "location"))));
         } else if ("SHARED".equals(custody)) {
-            Long using = numberOrNull(row, "using_organization_id");
-            Long employee = numberOrNull(row, "department_responsible_employee_id");
+            Long using = row.usingOrganizationId();
+            Long employee = row.departmentResponsibleEmployeeId();
             result.setUsageMode(UsageMode.SHARED);
             result.setCurrentCustody(new AssetCustodySummaryOneOf2(
                     AssetCustodySummaryOneOf2.CustodyTypeEnum.SHARED,
                     organizationReference(using, references), employeeReference(employee, references),
-                    reference(currentLocation, references.get(currentLocation, "location"))));
+                    catalogReference(references.get(currentLocation, "location"))));
         }
-        if (row.get("physical_destination_json") != null) {
-            result.setPhysicalDestination(json.readValue(row.get("physical_destination_json").toString(),
+        if (row.physicalDestinationJson() != null) {
+            result.setPhysicalDestination(json.readValue(row.physicalDestinationJson(),
                     com.fams.product.contract.model.AssetPhysicalDestination.class));
         }
-        result.setInboundBusinessDate(date(row, "inbound_business_date"));
-        result.setLastInventoryBusinessDate(date(row, "last_inventory_business_date"));
+        result.setInboundBusinessDate(row.inboundBusinessDate());
+        result.setLastInventoryBusinessDate(row.lastInventoryBusinessDate());
         return result;
     }
 
     private OrganizationReference organizationReference(Long id, ReferenceLookup references) {
         return id == null ? null : new OrganizationReference(id.toString(),
-                number(references.get(id, "organization"), "version"));
+                references.get(id, "organization").version());
     }
 
     private EmployeeReference employeeReference(Long id, ReferenceLookup references) {
         return id == null ? null : new EmployeeReference(id.toString(),
-                number(references.get(id, "employee"), "version"));
+                references.get(id, "employee").version());
     }
 
     @SuppressWarnings("unchecked")
-    private Map<String, Object> extensionValues(Map<String, Object> row) {
-        String content = text(row, "extension_values_json");
+    private Map<String, Object> extensionValues(AssetLedgerRow row) {
+        String content = row.extensionValuesJson();
         if (content == null) { return Map.of(); }
         return json.readValue(content, Map.class);
+    }
+
+    private CatalogReference catalogReference(AssetReferenceRow row) {
+        return row == null ? null : new CatalogReference(Long.toString(row.id()), row.version());
     }
 
     private CatalogReference reference(Long id, Map<String, Object> row) {
@@ -1000,8 +994,8 @@ class AssetService {
             throw AssetOperationException.invalid("ASSET_FIELD_INVALID", "A field is too long."); }
         return value.strip();
     }
-    private void checkVersion(Map<String, Object> row, long version) {
-        if (number(row, "version") != version) { throw versionConflict(); }
+    private void checkVersion(AssetLedgerRow row, long version) {
+        if (row.version() != version) { throw versionConflict(); }
     }
     private AssetOperationException versionConflict() {
         return AssetOperationException.conflict("ASSET_VERSION_CONFLICT", "The asset version changed.");
@@ -1011,16 +1005,6 @@ class AssetService {
         return row.get(key).toString();
     }
     private long number(Map<String, Object> row, String key) { return ((Number) row.get(key)).longValue(); }
-    private Long numberOrNull(Map<String, Object> row, String key) {
-        return row.get(key) == null ? null : number(row, key);
-    }
-    private LocalDate date(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        if (value == null) { return null; }
-        if (value instanceof LocalDate date) { return date; }
-        if (value instanceof Date date) { return date.toLocalDate(); }
-        return LocalDate.parse(value.toString());
-    }
     private Instant instant(Map<String, Object> row, String key) {
         Object value = row.get(key);
         if (value instanceof Instant instant) { return instant; }

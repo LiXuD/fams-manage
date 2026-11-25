@@ -277,10 +277,10 @@ public class AssetInitialPublicationPort {
      *     final cancellation did not affect exactly one row
      */
     public void cancel(long assetId, UUID batchId, long actorId, String reason, Instant now) {
-        Map<String, Object> asset = mapper.lock(assetId);
-        if (asset == null || !"ACTIVE".equals(asset.get("card_stage"))
-                || !"INITIAL_IMPORT".equals(asset.get("source_text"))
-                || ((Number) asset.get("version")).longValue() != 0) {
+        AssetLedgerRow asset = mapper.lock(assetId);
+        if (asset == null || !"ACTIVE".equals(asset.cardStage())
+                || !"INITIAL_IMPORT".equals(asset.sourceText())
+                || asset.version() != 0) {
             throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_DOWNSTREAM");
         }
         Map<String, Object> tag = mapper.tag(assetId);

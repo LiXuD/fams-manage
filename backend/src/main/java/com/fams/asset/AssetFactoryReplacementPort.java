@@ -136,16 +136,16 @@ public class AssetFactoryReplacementPort {
             throw AssetOperationException.invalid("ASSET_REPLACEMENT_WAREHOUSE_REQUIRED", "Warehouse required.");
         }
         var old = mapper.lock(oldAsset);
-        if (old == null || ((Number) old.get("version")).longValue() != oldVersion
-                || !"ACTIVE".equals(old.get("card_stage"))
-                || !"NORMAL".equals(old.get("exception_status"))
-                || !List.of("UNDER_REPAIR", "FACTORY_REPAIR").contains(old.get("lifecycle_status"))) {
+        if (old == null || old.version() != oldVersion
+                || !"ACTIVE".equals(old.cardStage())
+                || !"NORMAL".equals(old.exceptionStatus())
+                || !List.of("UNDER_REPAIR", "FACTORY_REPAIR").contains(old.lifecycleStatus())) {
             throw AssetOperationException.conflict("ASSET_REPLACEMENT_ORIGINAL_CHANGED", "Original changed.");
         }
         String serial = input.getSerialNumber();
         if (serial == null || serial.isBlank() || serial.length() > 128
-                || old.get("serial_number") != null
-                && serial.strip().equalsIgnoreCase(old.get("serial_number").toString().strip())) {
+                || old.serialNumber() != null
+                && serial.strip().equalsIgnoreCase(old.serialNumber().strip())) {
             throw AssetOperationException.conflict("ASSET_REPLACEMENT_NEW_SERIAL_REQUIRED",
                     "Distinct new serial required.");
         }
@@ -163,8 +163,8 @@ public class AssetFactoryReplacementPort {
         db.update("INSERT INTO fams_asset_factory_replacement_origin(source_id,asset_id,"
                         + "original_asset_id,repair_id,round_id,original_code,original_serial,"
                         + "replacement_serial,recorded_by,recorded_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                source.toString(), asset, oldAsset, repair, round, old.get("asset_code"),
-                old.get("serial_number"), serial.strip(), current.id(), now);
+                source.toString(), asset, oldAsset, repair, round, old.assetCode(),
+                old.serialNumber(), serial.strip(), current.id(), now);
         mapper.event(asset, "FACTORY_REPLACEMENT_ORIGIN", now,
                 json.writeValueAsString(Map.of("sourceId", source.toString(), "originalAssetId",
                         Long.toString(oldAsset), "repairId", Long.toString(repair),
