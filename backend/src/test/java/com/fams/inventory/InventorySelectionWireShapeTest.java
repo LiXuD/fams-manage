@@ -9,7 +9,6 @@ import com.fams.loss.InventoryLossPort;
 
 import org.junit.jupiter.api.Test;
 
-import org.springframework.jdbc.core.JdbcTemplate;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -681,27 +680,25 @@ class InventorySelectionWireShapeTest {
     // ================= JAVA-17b consumption freeze =================
 
     @Test
-    void sealEvidenceConsumptionSurfaceStaysUnchanged() throws Exception {
-        // 17b calls these two public methods; their signatures are frozen word for word.
+    void sealEvidenceUsesTypedInputsAndKeepsControllerResponsesTyped() throws Exception {
         assertEquals(
                 void.class,
                 InventorySealEvidence.class
                         .getMethod(
                                 "validate",
-                                Map.class,
-                                Map.class,
-                                Map.class,
+                                InventoryTaskRepository.Task.class,
+                                InventoryTaskRepository.Item.class,
+                                InventorySelectionRepository.Review.class,
                                 AssetInventoryReviewPort.Context.class)
                         .getReturnType());
-        assertEquals(void.class, InventorySealEvidence.class.getMethod("subjects", Map.class, Map.class).getReturnType());
-        assertEquals(
-                List.of(JdbcTemplate.class, ObjectMapper.class, InventoryDifferenceService.class),
-                List.of(InventorySealEvidence.class.getConstructors()[0].getParameterTypes()));
-        // The one DifferenceService value SealEvidence reads is the internal-row Set, not a Map exit.
+        assertEquals(void.class, InventorySealEvidence.class.getMethod(
+                "subjects", InventoryTaskRepository.Task.class, InventorySelectionRepository.Observation.class)
+                .getReturnType());
         assertEquals(
                 java.util.Set.class,
                 InventoryDifferenceService.class
-                        .getMethod("requiredDimensions", Map.class, Map.class)
+                        .getMethod("requiredDimensions", long.class, Instant.class,
+                                InventoryDifferenceService.DimensionEvidence.class)
                         .getReturnType());
         // The three controllers expose no Map return type any more (HTTP exits are all typed).
         var exits = new ArrayList<java.lang.reflect.Method>();

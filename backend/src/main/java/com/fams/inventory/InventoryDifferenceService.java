@@ -159,7 +159,7 @@ public class InventoryDifferenceService {
             String factsJson) {}
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
-    java.util.Set<String> requiredDimensions(long taskId, Instant publishedAt, DimensionEvidence observation) {
+    public java.util.Set<String> requiredDimensions(long taskId, Instant publishedAt, DimensionEvidence observation) {
         var dimensions = new LinkedHashSet<String>();
         var receipt = json.readTree(observation.receiptJson());
         for (var dimension : receipt.path("differences")) {

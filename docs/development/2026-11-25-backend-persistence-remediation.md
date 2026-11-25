@@ -17,7 +17,7 @@
 | 2 资产写入 | `AssetMapper.insert/update/insertInitial/lock` → Repository、`AssetService.create/update/copy`、`AssetInitialPublicationPort` | 生成键和版本条件、锁顺序、事务回滚、期初承接、历史快照、幂等回执 | 具名写入和生成键回填已实现，7 项定向通过 |
 | 3 主数据和账号 | `LocationMapper.find/findForUpdate/findByCode/list/listActive`、`IdentityMasterDataMapper` 的组织及员工投影、`AccountAdminMapper` 的账号及授权投影 → 各域 Repository | 复用具名 Row；授权范围、层级、停用及锁语义，打包产物加载 Mapper XML 且映射唯一 | 20 条 SQL 已迁移，32 项 HTTP 用例和包启动验证通过 |
 | 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 报废和维修读取分别通过 26 项和 88 项定向验证；报失列表、详情及锁定读取均已类型化；调拨分页、详情和事务读取已类型化；盘点任务、范围、观察采集、选择、证据处置、差异复核、就绪、封存、迟到复核、迟到损坏维修及终态补证登记已类型化，接续报表口径核对 |
-| 5 门禁与交付 | 现有架构约束和产品门禁，最终提交比对 | 远端最新祖先、全量门禁、独立复核，按实际证据登记 CI 和 QA | 待执行 |
+| 5 门禁与交付 | 现有架构约束和产品门禁，最终提交比对 | 远端最新祖先、全量门禁、独立复核，按实际证据登记 CI 和 QA | 持久层防回退检查和全仓 lint 通过，完整产品门禁与独立复核待完成 |
 
 每批开始和送审前刷新远端，记录候选 SHA、调用影响和复验结果。确认最终候选同时包含 `d947f397` 和最新 `origin/main`。远端推进时先整合新增提交，再复验受影响路径。
 
@@ -194,6 +194,14 @@ GitNexus 将详情和主单锁定判为关键风险，分别有 32 个、14 个�
 远端已有三个具名查询端点，根工作树另外提供对应的 CSV 下载。已整合 CSV 契约、Web 入口及后端实现，导出复用已有查询所用的具名结果，并统一使用现有 CSV 响应处理。每次下载重验资管角色与 `BULK_EXPORT`，保留公式安全处理、导出行数限制及审计。
 
 隔离 MySQL 的职责与报表 HTTP 综合用例及响应结构共 16 项通过，覆盖库管拒绝、仅查询资管拒绝下载、带导出权限的资管下载和审计落库。Web 测试 424 项、Web 类型和 lint 通过。全仓 lint 发现远端基线已有的小程序未使用变量，另行核对。日志为 `.worktrees/backend-persistence-root-report-summary-csv-r1.log` 及 `.worktrees/backend-persistence-root-report-summary-web-*.log`。
+
+### 质量检查与持久层防回退
+
+全仓 lint 在远端基线的小程序改址页发现未使用变量。改为复制交接行并去除展示键后，全仓 lint、小程序类型检查和 359 项小程序测试通过，提交为 `46d62464`。
+
+新增架构检查覆盖 20 个 Mapper 和 Repository 的具名入参与返回类型。另用 MyBatis 配置实际加载 4 个 Mapper 的 27 条已迁移 XML 语句。资产标签、流水、回执、打印和保存筛选仍有 11 个既有方法返回或接受 Map，作为待收敛清单保留；封存的两处动态快照投影单列。
+
+初次架构复验发现具名差异维度方法的事务可见性需恢复为公开。已调整为公开方法，并将旧的 Map 签名断言更新为具名签名断言。复验通过架构、持久层检查和封存响应结构共 31 项。日志为 `.worktrees/backend-persistence-guard-r1.log`。完整产品门禁继续验证。
 
 ## 根工作树独有变更
 
