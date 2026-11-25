@@ -37,6 +37,8 @@ public class InventoryPhotoService {
     private final RequisitionActorContext actors;
     private final InventoryIdentityPort identities;
     private final JdbcTemplate db;
+    private final InventoryTaskRepository tasks;
+    private final InventoryObservationRepository observations;
     private final Clock clock;
     private final ObjectMapper json;
 
@@ -48,7 +50,9 @@ public class InventoryPhotoService {
      * @param storage deletes the quarantined bytes of an attempt that turned out to be an exact replay
      * @param actors revalidates the caller session inside the writer callback
      * @param identities resolves the device binding id behind the caller session
-     * @param db locks the task, checks participation and writes the scope, receipt and audit rows
+     * @param db writes the scope, receipt and audit rows
+     * @param tasks locks the task and checks participation
+     * @param observations reads the upload scope and photo receipt
      * @param clock stamps the scope creation and the audit event
      * @param json serializes the audit detail of the upload
      */
@@ -59,6 +63,8 @@ public class InventoryPhotoService {
             RequisitionActorContext actors,
             InventoryIdentityPort identities,
             JdbcTemplate db,
+            InventoryTaskRepository tasks,
+            InventoryObservationRepository observations,
             Clock clock,
             ObjectMapper json) {
         this.writer = writer;
@@ -67,6 +73,8 @@ public class InventoryPhotoService {
         this.actors = actors;
         this.identities = identities;
         this.db = db;
+        this.tasks = tasks;
+        this.observations = observations;
         this.clock = clock;
         this.json = json;
     }
@@ -125,25 +133,11 @@ public class InventoryPhotoService {
                             newlyReceived.set(attachment.file().id());
                             var current = actors.revalidateLocked(actor);
                             Long binding = identities.bindingId(actor);
-                            var tasks =
-                                    db.queryForList(
-                                            "SELECT version,task_status FROM fams_inventory_task"
-                                                    + " WHERE id=? FOR UPDATE",
-                                            taskId);
-                            if (tasks.isEmpty()) {
-                                throw new InventoryFailure(404, "INVENTORY_TASK_NOT_FOUND");
-                            }
-                            if (db.queryForList(
-                                            "SELECT account_id FROM fams_inventory_participant"
-                                                + " WHERE task_id=? AND account_id=? AND revoked_at"
-                                                + " IS NULL",
-                                            taskId,
-                                            current.id())
-                                    .isEmpty()) {
+                            var task = tasks.task(taskId, true);
+                            if (!tasks.activeParticipant(taskId, current.id())) {
                                 throw new InventoryFailure(403, "INVENTORY_PARTICIPATION_REQUIRED");
                             }
-                            if (java.util.List.of("DRAFT", "READY", "DELETED")
-                                    .contains(tasks.getFirst().get("task_status").toString())) {
+                            if (java.util.List.of("DRAFT", "READY", "DELETED").contains(task.taskStatus())) {
                                 throw new InventoryFailure(409, "INVENTORY_NOT_COLLECTING");
                             }
                             if (attachment.scanResult()
@@ -157,15 +151,8 @@ public class InventoryPhotoService {
                             if (!attachment.format().image()) {
                                 throw new InventoryFailure(400, "INVENTORY_PHOTO_IMAGE_REQUIRED");
                             }
-                            var scopes =
-                                    db.queryForList(
-                                            "SELECT"
-                                                + " id,actor_account_id,binding_id,device_id,discarded_at"
-                                                + " FROM fams_inventory_upload_scope WHERE"
-                                                + " task_id=? AND client_event_id=? FOR UPDATE",
-                                            taskId,
-                                            eventId.toString());
-                            if (scopes.isEmpty()) {
+                            var scope = observations.uploadScope(taskId, eventId.toString(), true);
+                            if (scope == null) {
                                 db.update(
                                         "INSERT INTO"
                                             + " fams_inventory_upload_scope(task_id,client_event_id,actor_account_id,"
@@ -177,57 +164,26 @@ public class InventoryPhotoService {
                                         binding,
                                         deviceId.toString(),
                                         clock.instant());
-                                scopes =
-                                        db.queryForList(
-                                                "SELECT"
-                                                    + " id,actor_account_id,binding_id,device_id,discarded_at"
-                                                    + " FROM fams_inventory_upload_scope WHERE"
-                                                    + " task_id=? AND client_event_id=?",
-                                                taskId,
-                                                eventId.toString());
+                                scope = observations.uploadScope(taskId, eventId.toString(), false);
                             }
-                            var scope = scopes.getFirst();
-                            if (scope.get("discarded_at") != null) {
+                            if (scope.discardedAt() != null) {
                                 throw new InventoryFailure(410, "INVENTORY_PHOTO_EXPIRED");
                             }
-                            long id = ((Number) scope.get("id")).longValue();
-                            Long originalBinding =
-                                    scope.get("binding_id") == null
-                                            ? null
-                                            : ((Number) scope.get("binding_id")).longValue();
-                            if (((Number) scope.get("actor_account_id")).longValue() != current.id()
-                                    || !Objects.equals(binding, originalBinding)
-                                    || !deviceId.toString().equals(scope.get("device_id"))) {
+                            long id = scope.id();
+                            if (scope.actorAccountId() != current.id() || !Objects.equals(binding, scope.bindingId())
+                                    || !deviceId.toString().equals(scope.deviceId())) {
                                 throw new InventoryFailure(403, "INVENTORY_PHOTO_IDENTITY");
                             }
-                            var prior =
-                                    db.queryForList(
-                                            "SELECT object_id,content_sha256,original_filename FROM"
-                                                + " fams_inventory_photo_receipt WHERE scope_id=?"
-                                                + " AND client_photo_id=?",
-                                            id,
-                                            photoId.toString());
-                            if (!prior.isEmpty()) {
-                                if (!attachment
-                                                .file()
-                                                .sha256()
-                                                .equals(prior.getFirst().get("content_sha256"))
-                                        || !filename.equals(
-                                                prior.getFirst().get("original_filename"))) {
+                            var prior = observations.photoReceipt(id, photoId.toString());
+                            if (prior != null) {
+                                if (!attachment.file().sha256().equals(prior.contentSha256())
+                                        || !filename.equals(prior.originalFilename())) {
                                     throw new InventoryFailure(409, "INVENTORY_PHOTO_KEY_CONFLICT");
                                 }
-                                return new FindingViews.PhotoReceipt(
-                                        prior.getFirst().get("object_id").toString(),
-                                        photoId.toString());
+                                return new FindingViews.PhotoReceipt(prior.objectId(), photoId.toString());
                             }
-                            if (!db.queryForList(
-                                            "SELECT id FROM fams_inventory_observation WHERE"
-                                                    + " task_id=? AND client_event_id=?",
-                                            taskId,
-                                            eventId.toString())
-                                    .isEmpty()) {
-                                throw new InventoryFailure(
-                                        409, "INVENTORY_EVENT_ALREADY_SUBMITTED");
+                            if (observations.hasObservation(taskId, eventId.toString())) {
+                                throw new InventoryFailure(409, "INVENTORY_EVENT_ALREADY_SUBMITTED");
                             }
                             registry.register(
                                     "INVENTORY_EVENT", id, 0, current.id(), filename, attachment);
@@ -256,8 +212,8 @@ public class InventoryPhotoService {
                                             .findFirst()
                                             .orElseThrow(),
                                     taskId,
-                                    ((Number) tasks.getFirst().get("version")).longValue(),
-                                    ((Number) tasks.getFirst().get("version")).longValue(),
+                                    task.version(),
+                                    task.version(),
                                     clock.instant(),
                                     json.writeValueAsString(
                                             Map.of(

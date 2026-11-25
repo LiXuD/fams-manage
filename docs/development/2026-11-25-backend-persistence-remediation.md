@@ -16,7 +16,7 @@
 | 1 资产查询 | `AssetMapper.find/list/count/referenceViews`、`AssetSearchSql`、`AssetReferenceBatchSql` → `AssetRepository` → `AssetService.get/list`、`AssetLedgerExportService.export` | MyBatis XML 共享筛选，验证分页、草稿与取消可见范围、逾期时区、空值、批量引用次数、CSV 字节和审计载荷 | 筛选、列表、计数、详情、批量引用和锁定读取已实现，候选定向 8 项通过 |
 | 2 资产写入 | `AssetMapper.insert/update/insertInitial/lock` → Repository、`AssetService.create/update/copy`、`AssetInitialPublicationPort` | 生成键和版本条件、锁顺序、事务回滚、期初承接、历史快照、幂等回执 | 具名写入和生成键回填已实现，7 项定向通过 |
 | 3 主数据和账号 | `LocationMapper.find/findForUpdate/findByCode/list/listActive`、`IdentityMasterDataMapper` 的组织及员工投影、`AccountAdminMapper` 的账号及授权投影 → 各域 Repository | 复用具名 Row；授权范围、层级、停用及锁语义，打包产物加载 Mapper XML 且映射唯一 | 20 条 SQL 已迁移，32 项 HTTP 用例和包启动验证通过 |
-| 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 报废和维修读取分别通过 26 项和 88 项定向验证；报失列表、详情及锁定读取均已类型化；调拨分页、详情和事务读取已类型化；盘点任务、范围和分配已类型化，接续盘点观察与选择 |
+| 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 报废和维修读取分别通过 26 项和 88 项定向验证；报失列表、详情及锁定读取均已类型化；调拨分页、详情和事务读取已类型化；盘点任务、范围与观察采集已类型化，接续盘点选择与证据处置 |
 | 5 门禁与交付 | 现有架构约束和产品门禁，最终提交比对 | 远端最新祖先、全量门禁、独立复核，按实际证据登记 CI 和 QA | 待执行 |
 
 每批开始和送审前刷新远端，记录候选 SHA、调用影响和复验结果。确认最终候选同时包含 `d947f397` 和最新 `origin/main`。远端推进时先整合新增提交，再复验受影响路径。
@@ -114,6 +114,12 @@ GitNexus 将详情和主单锁定判为关键风险，分别有 32 个、14 个�
 最终候选在隔离 MySQL 上通过 30 项，涵盖 V31 带数据升级与重复迁移 1 项、盘点任务 HTTP 8 项、主档响应等价 20 项、观察终止与工作台 1 项。Checkstyle 0，隔离容器和数据卷均已清理。任务用例覆盖管理员与执行人可见范围、发布摘要漂移回滚、分配历史、定时并发和大整数标识。定向日志为 `.worktrees/backend-persistence-inventory-task-focused.log`。
 
 综合运行 82 项，79 项通过，其余 3 项均在干净远端基线复现。2 项为小程序身份 Bean 重复，另一项为复核与观察测试共用数据库时工作台用例统计到其他夹具，断言期望 1 条、实际 14 条；在隔离数据库单独复测已通过。综合日志为 `.worktrees/backend-persistence-inventory-task-r1.log`，基线对照为 `.worktrees/backend-persistence-inventory-task-remote-baseline.log` 及 `.worktrees/backend-persistence-inventory-shared-db-baseline.log`。
+
+### 盘点观察、校准与照片采集
+
+`InventoryObservationRepository` 读取时钟校准、事件回执、盘点轮次指纹、上传范围、照片回执及冻结范围人员。观察和照片采集共用任务、明细、参与人及上传范围投影。继续先锁定任务并重验参与资格，再读取历史回执；校准仍核对账号、绑定和设备。照片处理继续在写入回调中锁定上传范围，保留已上传字节重放、过期处置和终态迟到证据的原条件与事务边界。
+
+隔离验证通过 75 项，其中 V32 带数据升级 1 项、观察 HTTP 28 项、校准时间 2 项、复核 HTTP 24 项、盘点封存响应等价 20 项。覆盖身份撤销、旧分配、计数竞争、过期照片、回执重放和迟到证据转复核。观测与复核使用独立 MySQL，Checkstyle 0，容器和数据卷均已清理。原始日志为 `.worktrees/backend-persistence-inventory-observation-r2.log`。已在纯远端复现身份 Bean 冲突的原生采集登录用例未纳入本轮定向运行。
 
 ## 根工作树独有变更
 

@@ -46,6 +46,7 @@ class InventoryTaskRepository {
             """;
     private static final DataClassRowMapper<Task> TASK = new DataClassRowMapper<>(Task.class);
     private static final DataClassRowMapper<Item> ITEM = new DataClassRowMapper<>(Item.class);
+    private static final DataClassRowMapper<Participant> PARTICIPANT = new DataClassRowMapper<>(Participant.class);
     private static final DataClassRowMapper<DueTask> DUE = new DataClassRowMapper<>(DueTask.class);
     private static final DataClassRowMapper<Receipt> RECEIPT = new DataClassRowMapper<>(Receipt.class);
 
@@ -100,6 +101,23 @@ class InventoryTaskRepository {
                 .stream().findFirst().orElseThrow(() -> new InventoryFailure(404, "INVENTORY_ITEM_NOT_FOUND"));
     }
 
+    Item itemForAsset(long taskId, String assetId) {
+        return db.query(ITEM_COLUMNS + ITEM_FROM + " WHERE i.task_id=? AND i.asset_id=?", ITEM, taskId, assetId)
+                .stream().findFirst().orElse(null);
+    }
+
+    Participant participant(long taskId, long accountId) {
+        return db.query("SELECT revoked_at FROM fams_inventory_participant WHERE task_id=? AND account_id=?",
+                PARTICIPANT, taskId, accountId).stream().findFirst().orElse(null);
+    }
+
+    boolean activeParticipant(long taskId, long accountId) {
+        return !db.queryForList("""
+                SELECT account_id FROM fams_inventory_participant
+                WHERE task_id=? AND account_id=? AND revoked_at IS NULL
+                """, Long.class, taskId, accountId).isEmpty();
+    }
+
     boolean hasReview(long taskId) {
         return !db.queryForList("SELECT item_id FROM fams_inventory_item_review WHERE task_id=? LIMIT 1",
                 Long.class, taskId).isEmpty();
@@ -142,7 +160,8 @@ class InventoryTaskRepository {
         var args = new ArrayList<Object>();
         args.add(taskId);
         args.addAll(predicate.args());
-        // InnoDB REPEATABLE READ INSERT SELECT holds shared source locks until commit. Import rollback locks assets first.
+        // InnoDB REPEATABLE READ INSERT SELECT holds shared source locks until commit.
+        // Import rollback locks assets first.
         db.update("INSERT INTO fams_inventory_item(task_id,asset_id,asset_version,snapshot_json)"
                 + " SELECT ?,asset_id,asset_version,snapshot_json FROM "
                 + InventoryRange.SOURCE + predicate.sql() + " ORDER BY asset_id", args.toArray());
@@ -177,6 +196,8 @@ class InventoryTaskRepository {
 
     record Item(long id, long taskId, long assetId, long assetVersion, String snapshotJson, Long executorAccountId,
             long assignmentVersion, long resultCount, long recheckGeneration) {}
+
+    record Participant(LocalDateTime revokedAt) {}
 
     record DueTask(long id, long version, long publisherAccountId) {}
 
