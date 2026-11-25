@@ -14,6 +14,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Typed wire shapes of the inventory selection/difference/readiness HTTP exits (JAVA-17a). Every
@@ -547,6 +548,128 @@ public final class SelectionViews {
     public record WaitingReply(String taskId, long version, String status, long notObservedCount) {}
 
     // ================= row factories =================
+
+    static ReviewChip reviewChip(InventorySelectionRepository.Review review) {
+        return review == null ? new NoReview(0) : reviewState(review);
+    }
+
+    static ReviewState reviewState(InventorySelectionRepository.Review row) {
+        return new ReviewState(
+                Objects.toString(row.itemId(), null),
+                row.recheckGeneration(),
+                Objects.toString(row.taskId(), null),
+                Objects.toString(row.observationId(), null),
+                row.reviewStatus(),
+                timeValue(row.verifiedObservedAt()),
+                row.reviewedAssetVersion(),
+                row.reason(),
+                row.evidence(),
+                Objects.toString(row.reviewerAccountId(), null),
+                row.reviewerUsername(),
+                timeValue(row.reviewedAt()),
+                row.version());
+    }
+
+    static SelectionEventRow selectionEvent(ObjectMapper json, InventorySelectionRepository.Event row) {
+        return new SelectionEventRow(
+                Objects.toString(row.itemId(), null),
+                row.recheckGeneration(),
+                row.reviewVersion(),
+                Objects.toString(row.taskId(), null),
+                Objects.toString(row.observationId(), null),
+                row.reviewStatus(),
+                timeValue(row.verifiedObservedAt()),
+                row.timeSource(),
+                row.reviewedAssetVersion(),
+                row.physicalSnapshotJson() == null ? null : json.readTree(row.physicalSnapshotJson()),
+                row.movementDigest(),
+                row.movementCount(),
+                row.reason(),
+                row.evidence(),
+                Objects.toString(row.actorAccountId(), null),
+                row.actorUsername(),
+                timeValue(row.recordedAt()));
+    }
+
+    static DecisionRow decision(InventorySelectionRepository.Decision row) {
+        return new DecisionRow(
+                Objects.toString(row.id(), null),
+                Objects.toString(row.taskId(), null),
+                Objects.toString(row.observationId(), null),
+                row.dimension(),
+                row.beforeVersion(),
+                row.afterVersion(),
+                row.method(),
+                row.subjectStatus(),
+                row.reason(),
+                row.evidence(),
+                row.reviewedAssetVersion(),
+                Objects.toString(row.actorAccountId(), null),
+                row.actorUsername(),
+                timeValue(row.occurredAt()));
+    }
+
+    static TransferLinkRow transferLink(InventorySelectionRepository.TransferLink row) {
+        return new TransferLinkRow(
+                Objects.toString(row.observationId(), null),
+                row.dimension(),
+                row.decisionVersion(),
+                Objects.toString(row.transferId(), null),
+                Objects.toString(row.transferItemId(), null),
+                timeValue(row.createdAt()));
+    }
+
+    static RepairLinkRow repairLink(InventorySelectionRepository.RepairLink row) {
+        return new RepairLinkRow(
+                Objects.toString(row.observationId(), null),
+                row.dimension(),
+                row.decisionVersion(),
+                Objects.toString(row.repairId(), null),
+                timeValue(row.createdAt()));
+    }
+
+    static EvidenceSubjectRow evidenceSubject(
+            InventorySelectionRepository.Subject row,
+            List<InventorySelectionRepository.Decision> decisionRows,
+            List<InventorySelectionRepository.TransferLink> linkRows,
+            List<InventorySelectionRepository.RepairLink> repairRows) {
+        return new EvidenceSubjectRow(
+                Objects.toString(row.observationId(), null),
+                row.dimension(),
+                Objects.toString(row.taskId(), null),
+                Objects.toString(row.itemId(), null),
+                row.recheckGeneration(),
+                row.subjectStatus(),
+                row.method(),
+                row.reason(),
+                row.evidence(),
+                Objects.toString(row.reviewerAccountId(), null),
+                row.reviewerUsername(),
+                timeValue(row.reviewedAt()),
+                row.version(),
+                decisionRows.stream().map(SelectionViews::decision).toList(),
+                linkRows.stream().map(SelectionViews::transferLink).toList(),
+                repairRows.stream().map(SelectionViews::repairLink).toList());
+    }
+
+    static EvidenceDispositionRow evidenceDisposition(InventorySelectionRepository.Disposition row) {
+        return new EvidenceDispositionRow(
+                Objects.toString(row.observationId(), null),
+                Objects.toString(row.taskId(), null),
+                Objects.toString(row.itemId(), null),
+                row.recheckGeneration(),
+                Objects.toString(row.counterObservationId(), null),
+                row.counterReviewVersion(),
+                row.disposition(),
+                row.reviewedAssetVersion(),
+                row.contextDigest(),
+                row.reason(),
+                row.evidence(),
+                Objects.toString(row.actorAccountId(), null),
+                row.actorUsername(),
+                timeValue(row.recordedAt()),
+                row.version());
+    }
 
     /** The detail exit's chip: the single-key marker for an absent row, the full row otherwise. */
     static ReviewChip reviewChip(Map<String, Object> review) {

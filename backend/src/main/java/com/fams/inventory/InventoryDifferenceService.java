@@ -20,6 +20,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -34,6 +35,7 @@ import java.util.UUID;
 public class InventoryDifferenceService {
     private static final Logger LOG = LoggerFactory.getLogger(InventoryDifferenceService.class);
     private final JdbcTemplate db;
+    private final InventoryTaskRepository tasks;
     private final ObjectMapper json;
     private final RequisitionActorContext actors;
     private final AssetInventoryReviewPort assets;
@@ -43,6 +45,7 @@ public class InventoryDifferenceService {
 
     public InventoryDifferenceService(
             JdbcTemplate db,
+            InventoryTaskRepository tasks,
             ObjectMapper json,
             RequisitionActorContext actors,
             AssetInventoryReviewPort assets,
@@ -50,6 +53,7 @@ public class InventoryDifferenceService {
             InventoryRepairPort repairs,
             Clock clock) {
         this.db = db;
+        this.tasks = tasks;
         this.json = json;
         this.actors = actors;
         this.assets = assets;
@@ -200,14 +204,26 @@ public class InventoryDifferenceService {
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public java.util.Set<String> requiredDimensions(
             Map<String, Object> task, Map<String, Object> observation) {
-        long taskId = number(task, "id");
+        var itemId = (Number) observation.get("item_id");
+        var publishedAt = task.get("published_at");
+        return requiredDimensions(number(task, "id"), publishedAt == null ? null : instant(publishedAt),
+                new DimensionEvidence(itemId == null ? null : itemId.longValue(),
+                        number(observation, "recheck_generation"), observation.get("outcome").toString(),
+                        observation.get("receipt_json").toString(), observation.get("facts_json").toString()));
+    }
+
+    record DimensionEvidence(Long itemId, long recheckGeneration, String outcome, String receiptJson,
+            String factsJson) {}
+
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    java.util.Set<String> requiredDimensions(long taskId, Instant publishedAt, DimensionEvidence observation) {
         var dimensions = new LinkedHashSet<String>();
-        var receipt = json.readTree(observation.get("receipt_json").toString());
+        var receipt = json.readTree(observation.receiptJson());
         for (var dimension : receipt.path("differences")) {
             dimensions.add(dimension.asText());
         }
         String special =
-                switch (observation.get("outcome").toString()) {
+                switch (observation.outcome()) {
                     case "CONFLICT_REVIEW" -> "CONFLICT";
                     case "OLD_ASSIGNMENT_REVIEW" -> "OLD_ASSIGNMENT";
                     case "TIME_REVIEW" -> "TIME";
@@ -218,17 +234,12 @@ public class InventoryDifferenceService {
         if (special != null) {
             dimensions.add(special);
         }
-        if (observation.get("item_id") == null
-                && "TIME_REVIEW".equals(observation.get("outcome"))) {
+        if (observation.itemId() == null
+                && "TIME_REVIEW".equals(observation.outcome())) {
             dimensions.add("FINDING");
         }
-        if (observation.get("item_id") != null) {
-            var item =
-                    db.queryForMap(
-                            "SELECT * FROM fams_inventory_item WHERE task_id=? AND id=? FOR"
-                                    + " SHARE",
-                            taskId,
-                            observation.get("item_id"));
+        if (observation.itemId() != null) {
+            var item = tasks.sharedItem(taskId, observation.itemId());
             Long variants =
                     db.queryForObject(
                             "SELECT COUNT(DISTINCT fact_sha256) FROM fams_inventory_observation"
@@ -237,13 +248,13 @@ public class InventoryDifferenceService {
                                     + " SHARE",
                             Long.class,
                             taskId,
-                            item.get("id"),
-                            observation.get("recheck_generation"));
+                            item.id(),
+                            observation.recheckGeneration());
             if (variants != null && variants > 1) {
                 dimensions.add("CONFLICT");
             }
-            var book = json.readTree(item.get("snapshot_json").toString());
-            var actual = json.readTree(observation.get("facts_json").toString()).path("actual");
+            var book = json.readTree(item.snapshotJson());
+            var actual = json.readTree(observation.factsJson()).path("actual");
             if (!Objects.equals(
                     scalar(book.path("locationId")), scalar(actual.path("locationId")))) {
                 dimensions.add("LOCATION");
@@ -268,9 +279,9 @@ public class InventoryDifferenceService {
             }
             var context =
                     assets.contexts(
-                                    List.of(number(item, "asset_id")),
-                                    instant(task.get("published_at")))
-                            .get(number(item, "asset_id"));
+                                    List.of(item.assetId()),
+                                    publishedAt)
+                            .get(item.assetId());
             if (context == null || !context.movements().isEmpty()) {
                 dimensions.add("PERIOD_MOVEMENT");
             }

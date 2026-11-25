@@ -16,7 +16,7 @@
 | 1 资产查询 | `AssetMapper.find/list/count/referenceViews`、`AssetSearchSql`、`AssetReferenceBatchSql` → `AssetRepository` → `AssetService.get/list`、`AssetLedgerExportService.export` | MyBatis XML 共享筛选，验证分页、草稿与取消可见范围、逾期时区、空值、批量引用次数、CSV 字节和审计载荷 | 筛选、列表、计数、详情、批量引用和锁定读取已实现，候选定向 8 项通过 |
 | 2 资产写入 | `AssetMapper.insert/update/insertInitial/lock` → Repository、`AssetService.create/update/copy`、`AssetInitialPublicationPort` | 生成键和版本条件、锁顺序、事务回滚、期初承接、历史快照、幂等回执 | 具名写入和生成键回填已实现，7 项定向通过 |
 | 3 主数据和账号 | `LocationMapper.find/findForUpdate/findByCode/list/listActive`、`IdentityMasterDataMapper` 的组织及员工投影、`AccountAdminMapper` 的账号及授权投影 → 各域 Repository | 复用具名 Row；授权范围、层级、停用及锁语义，打包产物加载 Mapper XML 且映射唯一 | 20 条 SQL 已迁移，32 项 HTTP 用例和包启动验证通过 |
-| 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 报废和维修读取分别通过 26 项和 88 项定向验证；报失列表、详情及锁定读取均已类型化；调拨分页、详情和事务读取已类型化；盘点任务、范围与观察采集已类型化，接续盘点选择与证据处置 |
+| 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 报废和维修读取分别通过 26 项和 88 项定向验证；报失列表、详情及锁定读取均已类型化；调拨分页、详情和事务读取已类型化；盘点任务、范围、观察采集、选择与证据处置已类型化，接续差异复核和封存链路 |
 | 5 门禁与交付 | 现有架构约束和产品门禁，最终提交比对 | 远端最新祖先、全量门禁、独立复核，按实际证据登记 CI 和 QA | 待执行 |
 
 每批开始和送审前刷新远端，记录候选 SHA、调用影响和复验结果。确认最终候选同时包含 `d947f397` 和最新 `origin/main`。远端推进时先整合新增提交，再复验受影响路径。
@@ -120,6 +120,12 @@ GitNexus 将详情和主单锁定判为关键风险，分别有 32 个、14 个�
 `InventoryObservationRepository` 读取时钟校准、事件回执、盘点轮次指纹、上传范围、照片回执及冻结范围人员。观察和照片采集共用任务、明细、参与人及上传范围投影。继续先锁定任务并重验参与资格，再读取历史回执；校准仍核对账号、绑定和设备。照片处理继续在写入回调中锁定上传范围，保留已上传字节重放、过期处置和终态迟到证据的原条件与事务边界。
 
 隔离验证通过 75 项，其中 V32 带数据升级 1 项、观察 HTTP 28 项、校准时间 2 项、复核 HTTP 24 项、盘点封存响应等价 20 项。覆盖身份撤销、旧分配、计数竞争、过期照片、回执重放和迟到证据转复核。观测与复核使用独立 MySQL，Checkstyle 0，容器和数据卷均已清理。原始日志为 `.worktrees/backend-persistence-inventory-observation-r2.log`。已在纯远端复现身份 Bean 冲突的原生采集登录用例未纳入本轮定向运行。
+
+### 盘点选择与证据处置
+
+`InventorySelectionRepository` 显式映射复核状态、选择历史、观察、回执、校准与证据处置，并复用任务与明细投影。服务使用具名字段检查轮次版本、复核资格、处置结果和跨域单据关联。原加锁顺序、回执指纹、已选证据接受及历史审计继续使用既有规则。差异维度共用具名证据入参，差异与封存尚待迁移的调用继续使用兼容入口。动态物理快照沿用已落库 JSON 契约。
+
+通过 51 项定向验证，含 V35 和 V36 带数据升级各 1 项、复核 HTTP 24 项、响应结构 19 项、封存和就绪各 3 项。MySQL 场景分别隔离，覆盖历史回执、轮次冲突、处置后接受、封存阻断及重新收集。Checkstyle 为 0。日志为 `.worktrees/backend-persistence-inventory-selection-r2.log` 和 `.worktrees/backend-persistence-inventory-selection-cross-r1.log`。GitNexus 暂存检测报告低风险，0 条已索引流程受影响，运行时范围以实际用例为准。
 
 ## 根工作树独有变更
 

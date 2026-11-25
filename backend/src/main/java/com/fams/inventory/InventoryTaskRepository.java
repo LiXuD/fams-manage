@@ -57,8 +57,21 @@ class InventoryTaskRepository {
     }
 
     Task task(long id, boolean lock) {
+        var task = findTask(id, lock);
+        if (task == null) {
+            throw new InventoryFailure(404, "INVENTORY_TASK_NOT_FOUND");
+        }
+        return task;
+    }
+
+    Task findTask(long id, boolean lock) {
         return db.query(TASK_COLUMNS + TASK_FROM + " WHERE t.id=?" + (lock ? " FOR UPDATE" : ""), TASK, id)
-                .stream().findFirst().orElseThrow(() -> new InventoryFailure(404, "INVENTORY_TASK_NOT_FOUND"));
+                .stream().findFirst().orElse(null);
+    }
+
+    Item sharedItem(long taskId, long itemId) {
+        return db.queryForObject(ITEM_COLUMNS + ITEM_FROM + " WHERE i.task_id=? AND i.id=? FOR SHARE",
+                ITEM, taskId, itemId);
     }
 
     Rows<Task> visibleTasks(boolean admin, long accountId, int page, int size) {
