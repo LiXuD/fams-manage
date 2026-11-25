@@ -256,88 +256,78 @@ class AssetService {
             throw AssetOperationException.conflict("ASSET_FIELD_NOT_EDITABLE",
                     "Identity and custody changes require a formal business process.");
         }
-        Map<String, Object> values = updateValues(current);
+        AssetWrite.Card values = updateValues(current);
         if (request.getName() != null) {
-            values.put("name", required(request.getName(), 256, "ASSET_NAME_REQUIRED")); }
+            values.name = required(request.getName(), 256, "ASSET_NAME_REQUIRED"); }
         if (request.getCategory() != null) {
-            putReference(values, "categoryId", request.getCategory(), "category"); }
+            values.categoryId = validatedReference(request.getCategory(), "category"); }
         if (request.getOrganization() != null) {
-            putReference(values, "organizationId", request.getOrganization(), "organization"); }
+            values.organizationId = validatedReference(request.getOrganization(), "organization"); }
         if (request.getPlannedInboundWarehouse() != null) {
-            putReference(values, "warehouseId", request.getPlannedInboundWarehouse(), "warehouse"); }
+            values.warehouseId = validatedReference(request.getPlannedInboundWarehouse(), "warehouse"); }
         if (request.getPlannedInboundLocation() != null) {
-            putReference(values, "locationId", request.getPlannedInboundLocation(), "location"); }
+            values.locationId = validatedReference(request.getPlannedInboundLocation(), "location"); }
         if (request.getBrand() != null) {
-            putReference(values, "brandId", request.getBrand(), "brand"); }
+            values.brandId = validatedReference(request.getBrand(), "brand"); }
         if (request.getManufacturer() != null) {
-            putReference(values, "manufacturerId", request.getManufacturer(), "manufacturer"); }
-        if (request.getModel() != null) { values.put("model", optional(request.getModel(), 128)); }
-        if (request.getUnit() != null) { values.put("unit", optional(request.getUnit(), 32)); }
+            values.manufacturerId = validatedReference(request.getManufacturer(), "manufacturer"); }
+        if (request.getModel() != null) { values.model = optional(request.getModel(), 128); }
+        if (request.getUnit() != null) { values.unit = optional(request.getUnit(), 32); }
         if (request.getSerialNumber() != null) {
             String serial = optional(request.getSerialNumber(), 128);
-            values.put("serial", serial);
-            values.put("serialNormalized", serial == null ? null : serial.toUpperCase(Locale.ROOT));
+            values.serial = serial;
+            values.serialNormalized = serial == null ? null : serial.toUpperCase(Locale.ROOT);
         }
         if (request.getAcquisitionDate() != null) {
-            values.put("acquisitionDate", request.getAcquisitionDate()); }
+            values.acquisitionDate = request.getAcquisitionDate(); }
         if (request.getWarrantyExpiryDate() != null) {
-            values.put("warrantyDate", request.getWarrantyExpiryDate()); }
+            values.warrantyDate = request.getWarrantyExpiryDate(); }
         if (request.getServiceProvider() != null) {
-            values.put("provider", optional(request.getServiceProvider(), 256)); }
+            values.provider = optional(request.getServiceProvider(), 256); }
         if (request.getServiceContact() != null) {
-            values.put("contact", optional(request.getServiceContact(), 128)); }
+            values.contact = optional(request.getServiceContact(), 128); }
         if (request.getServicePhone() != null) {
-            values.put("phoneCiphertext", codec.encrypt(optional(request.getServicePhone(), 32))); }
-        if (request.getSource() != null) { values.put("source", optional(request.getSource(), 128)); }
-        if (request.getNotes() != null) { values.put("notes", optional(request.getNotes(), 2000)); }
+            values.phoneCiphertext = codec.encrypt(optional(request.getServicePhone(), 32)); }
+        if (request.getSource() != null) { values.source = optional(request.getSource(), 128); }
+        if (request.getNotes() != null) { values.notes = optional(request.getNotes(), 2000); }
         if (request.getExtensionValues() != null && !request.getExtensionValues().isEmpty()) {
-            validateExtensions((Long) values.get("categoryId"), request.getExtensionValues());
-            values.put("extensionJson", json.writeValueAsString(request.getExtensionValues()));
+            validateExtensions(values.categoryId, request.getExtensionValues());
+            values.extensionJson = json.writeValueAsString(request.getExtensionValues());
         }
         if (request.getAttachments() != null && !request.getAttachments().isEmpty()) {
             throw AssetOperationException.invalid("ASSET_ATTACHMENT_UNAVAILABLE",
                     "Attachments require the D6-09 storage adapter.");
         }
-        Long locationId = (Long) values.get("locationId");
-        Long warehouseId = (Long) values.get("warehouseId");
-        Map<String, Object> location = locationId == null ? null : assetRepository.location(locationId);
-        if (locationId != null && (location == null || warehouseId == null
-                || number(location, "warehouse_id") != warehouseId)) {
-            throw AssetOperationException.conflict("ASSET_MASTER_DATA_DISABLED",
-                    "The planned location is outside its warehouse.");
-        }
-        values.put("id", id);
-        values.put("version", expectedVersion);
-        values.put("actorId", actor.id());
-        values.put("now", now());
-        if (assetRepository.update(values) != 1) { throw versionConflict(); }
+        validatePlannedLocation(values.warehouseId, values.locationId);
+        var correction = new AssetWrite.Correction(id, expectedVersion, values, actor.id(), now());
+        if (assetRepository.update(correction) != 1) { throw versionConflict(); }
         event(actor, id, "ASSET_UPDATED", "Asset card corrected", expectedVersion, expectedVersion + 1);
         Asset result = get(actor, id);
         record(actor.id(), operation, key, digest, 200, result, id, result.getVersion());
         return result;
     }
 
-    private Map<String, Object> updateValues(AssetLedgerRow current) {
-        Map<String, Object> values = new HashMap<>();
-        values.put("name", current.name());
-        values.put("categoryId", current.categoryId());
-        values.put("organizationId", current.owningOrganizationId());
-        values.put("warehouseId", current.plannedInboundWarehouseId());
-        values.put("locationId", current.plannedInboundLocationId());
-        values.put("brandId", current.brandId());
-        values.put("manufacturerId", current.manufacturerId());
-        values.put("model", current.model());
-        values.put("unit", current.unit());
-        values.put("serial", current.serialNumber());
-        values.put("serialNormalized", current.serialNumberNormalized());
-        values.put("acquisitionDate", current.acquisitionDate());
-        values.put("warrantyDate", current.warrantyExpiryDate());
-        values.put("provider", current.serviceProvider());
-        values.put("contact", current.serviceContact());
-        values.put("phoneCiphertext", current.servicePhoneCiphertext());
-        values.put("source", current.sourceText());
-        values.put("notes", current.notes());
-        values.put("extensionJson", current.extensionValuesJson());
+    private AssetWrite.Card updateValues(AssetLedgerRow current) {
+        AssetWrite.Card values = new AssetWrite.Card();
+        values.name = current.name();
+        values.categoryId = current.categoryId();
+        values.organizationId = current.owningOrganizationId();
+        values.warehouseId = current.plannedInboundWarehouseId();
+        values.locationId = current.plannedInboundLocationId();
+        values.brandId = current.brandId();
+        values.manufacturerId = current.manufacturerId();
+        values.model = current.model();
+        values.unit = current.unit();
+        values.serial = current.serialNumber();
+        values.serialNormalized = current.serialNumberNormalized();
+        values.acquisitionDate = current.acquisitionDate();
+        values.warrantyDate = current.warrantyExpiryDate();
+        values.provider = current.serviceProvider();
+        values.contact = current.serviceContact();
+        values.phoneCiphertext = current.servicePhoneCiphertext();
+        values.source = current.sourceText();
+        values.notes = current.notes();
+        values.extensionJson = current.extensionValuesJson();
         return values;
     }
 
@@ -347,14 +337,11 @@ class AssetService {
         String digest = digest(operation, json.writeValueAsString(request));
         Asset replay = replay(actor.id(), operation, key, digest, Asset.class);
         if (replay != null) { return replay; }
-        Map<String, Object> values = draftValues(actor, request, null);
-        Long categoryId = (Long) values.get("categoryId");
-        var allocated = masterData.reserveAssetCodes(categoryId, 1).getFirst();
-        values.put("code", allocated.code());
-        assetRepository.insert(values);
-        long id = ((Number) values.get("id")).longValue();
+        AssetWrite.Draft draft = draftValues(actor, request, null);
+        var allocated = masterData.reserveAssetCodes(draft.card().categoryId, 1).getFirst();
+        long id = assetRepository.insert(allocated.code(), draft);
         masterData.markUsed(allocated.reservationId());
-        issueTag(id, (Instant) values.get("now"));
+        issueTag(id, draft.now());
         event(actor, id, "ASSET_DRAFT_CREATED", "Draft created", null, 0L);
         Asset result = get(actor, id);
         record(actor.id(), operation, key, digest, 201, result, id, result.getVersion());
@@ -390,12 +377,10 @@ class AssetService {
             template.setModel(source.model());
             template.setUnit(source.unit());
             template.setExtensionValues(extensionValues(source));
-            Map<String, Object> values = draftValues(actor, template, sourceId);
-            values.put("code", code.code());
-            assetRepository.insert(values);
-            long id = ((Number) values.get("id")).longValue();
+            AssetWrite.Draft draft = draftValues(actor, template, sourceId);
+            long id = assetRepository.insert(code.code(), draft);
             masterData.markUsed(code.reservationId());
-            issueTag(id, (Instant) values.get("now"));
+            issueTag(id, draft.now());
             event(actor, id, "ASSET_DRAFT_COPIED", "Draft copied from " + sourceId, null, 0L);
             created.add(get(actor, id));
         }
@@ -650,51 +635,47 @@ class AssetService {
         return id;
     }
 
-    private Map<String, Object> draftValues(Actor actor, AssetCreateRequest request, Long sourceId) {
-        Map<String, Object> values = new HashMap<>();
-        values.put("name", required(request.getName(), 256, "ASSET_NAME_REQUIRED"));
-        putReference(values, "categoryId", request.getCategory(), "category");
-        putReference(values, "organizationId", request.getOrganization(), "organization");
-        putReference(values, "warehouseId", request.getPlannedInboundWarehouse(), "warehouse");
-        putReference(values, "locationId", request.getPlannedInboundLocation(), "location");
-        putReference(values, "brandId", request.getBrand(), "brand");
-        putReference(values, "manufacturerId", request.getManufacturer(), "manufacturer");
-        Long warehouse = (Long) values.get("warehouseId");
-        Long location = (Long) values.get("locationId");
-        Map<String, Object> locationRow = location == null ? null : assetRepository.location(location);
-        if (location != null && (locationRow == null || warehouse == null
-                || number(locationRow, "warehouse_id") != warehouse)) {
-            throw AssetOperationException.conflict("ASSET_MASTER_DATA_DISABLED",
-                    "The planned location is outside its warehouse.");
-        }
-        values.put("model", optional(request.getModel(), 128));
-        values.put("unit", optional(request.getUnit(), 32));
-        values.put("serial", optional(request.getSerialNumber(), 128));
-        values.put("serialNormalized", values.get("serial") == null ? null
-                : ((String) values.get("serial")).toUpperCase(Locale.ROOT));
-        values.put("acquisitionDate", request.getAcquisitionDate());
-        values.put("warrantyDate", request.getWarrantyExpiryDate());
-        values.put("provider", optional(request.getServiceProvider(), 256));
-        values.put("contact", optional(request.getServiceContact(), 128));
-        values.put("phoneCiphertext", codec.encrypt(optional(request.getServicePhone(), 32)));
-        values.put("source", optional(request.getSource(), 128));
-        values.put("notes", optional(request.getNotes(), 2000));
+    private AssetWrite.Draft draftValues(Actor actor, AssetCreateRequest request, Long sourceId) {
+        var values = new AssetWrite.Card();
+        values.name = required(request.getName(), 256, "ASSET_NAME_REQUIRED");
+        values.categoryId = validatedReference(request.getCategory(), "category");
+        values.organizationId = validatedReference(request.getOrganization(), "organization");
+        values.warehouseId = validatedReference(request.getPlannedInboundWarehouse(), "warehouse");
+        values.locationId = validatedReference(request.getPlannedInboundLocation(), "location");
+        values.brandId = validatedReference(request.getBrand(), "brand");
+        values.manufacturerId = validatedReference(request.getManufacturer(), "manufacturer");
+        validatePlannedLocation(values.warehouseId, values.locationId);
+        values.model = optional(request.getModel(), 128);
+        values.unit = optional(request.getUnit(), 32);
+        values.serial = optional(request.getSerialNumber(), 128);
+        values.serialNormalized = values.serial == null ? null : values.serial.toUpperCase(Locale.ROOT);
+        values.acquisitionDate = request.getAcquisitionDate();
+        values.warrantyDate = request.getWarrantyExpiryDate();
+        values.provider = optional(request.getServiceProvider(), 256);
+        values.contact = optional(request.getServiceContact(), 128);
+        values.phoneCiphertext = codec.encrypt(optional(request.getServicePhone(), 32));
+        values.source = optional(request.getSource(), 128);
+        values.notes = optional(request.getNotes(), 2000);
         Map<String, Object> extensions = request.getExtensionValues();
-        validateExtensions((Long) values.get("categoryId"), extensions);
-        values.put("extensionJson", extensions == null || extensions.isEmpty()
-                ? null : json.writeValueAsString(extensions));
+        validateExtensions(values.categoryId, extensions);
+        values.extensionJson = extensions == null || extensions.isEmpty()
+                ? null : json.writeValueAsString(extensions);
         if (request.getAttachments() != null && !request.getAttachments().isEmpty()) {
             throw AssetOperationException.invalid("ASSET_ATTACHMENT_UNAVAILABLE",
                     "Attachments require the D6-09 storage adapter.");
         }
         Instant timestamp = now();
-        values.put("now", timestamp);
-        values.put("businessDate", LocalDate.ofInstant(timestamp, masterData.currentZone()));
-        values.put("parameterId", masterData.currentParameterVersionId());
-        values.put("actorId", actor.id());
-        values.put("username", actor.username());
-        values.put("sourceAssetId", sourceId);
-        return values;
+        return new AssetWrite.Draft(values, LocalDate.ofInstant(timestamp, masterData.currentZone()),
+                masterData.currentParameterVersionId(), actor.id(), actor.username(), sourceId, timestamp);
+    }
+
+    private void validatePlannedLocation(Long warehouseId, Long locationId) {
+        if (locationId == null) { return; }
+        AssetLockedReference location = assetRepository.location(locationId);
+        if (location == null || warehouseId == null || !warehouseId.equals(location.warehouseId())) {
+            throw AssetOperationException.conflict("ASSET_MASTER_DATA_DISABLED",
+                    "The planned location is outside its warehouse.");
+        }
     }
 
     private void validateExtensions(Long categoryId, Map<String, Object> extensions) {
@@ -744,29 +725,21 @@ class AssetService {
         }
     }
 
-    private void putReference(Map<String, Object> target, String field,
-            CatalogReference reference, String kind) {
-        if (reference == null) {
-            target.put(field, null);
-            return;
-        }
-        long id = parseId(reference.getId());
-        assertReference(refRow(id, kind), reference.getVersion());
-        target.put(field, id);
+    private Long validatedReference(CatalogReference reference, String kind) {
+        return reference == null ? null : validatedReference(reference.getId(), reference.getVersion(), kind);
     }
 
-    private void putReference(Map<String, Object> target, String field,
-            OrganizationReference reference, String kind) {
-        if (reference == null) {
-            target.put(field, null);
-            return;
-        }
-        long id = parseId(reference.getId());
-        assertReference(refRow(id, kind), reference.getVersion());
-        target.put(field, id);
+    private Long validatedReference(OrganizationReference reference, String kind) {
+        return reference == null ? null : validatedReference(reference.getId(), reference.getVersion(), kind);
     }
 
-    private Map<String, Object> refRow(Long id, String kind) {
+    private long validatedReference(String reference, Long version, String kind) {
+        long id = parseId(reference);
+        assertReference(refRow(id, kind), version);
+        return id;
+    }
+
+    private AssetLockedReference refRow(Long id, String kind) {
         if (id == null) { return null; }
         return switch (kind) {
             case "category" -> assetRepository.category(id);
@@ -822,11 +795,11 @@ class AssetService {
         }
     }
 
-    private void assertReference(Map<String, Object> row, Long expectedVersion) {
-        if (row == null || !"ACTIVE".equals(text(row, "status"))) {
+    private void assertReference(AssetLockedReference row, Long expectedVersion) {
+        if (row == null || !"ACTIVE".equals(row.status())) {
             throw AssetOperationException.conflict("ASSET_MASTER_DATA_DISABLED", "A referenced record is unavailable.");
         }
-        if (expectedVersion != null && number(row, "version") != expectedVersion) {
+        if (expectedVersion != null && row.version() != expectedVersion) {
             throw AssetOperationException.conflict("ASSET_REFERENCE_VERSION_CONFLICT", "A reference version changed.");
         }
     }
@@ -933,9 +906,9 @@ class AssetService {
         return row == null ? null : new CatalogReference(Long.toString(row.id()), row.version());
     }
 
-    private CatalogReference reference(Long id, Map<String, Object> row) {
+    private CatalogReference reference(Long id, AssetLockedReference row) {
         return id == null || row == null ? null
-                : new CatalogReference(id.toString(), number(row, "version"));
+                : new CatalogReference(id.toString(), row.version());
     }
 
     private void issueTag(long id, Instant timestamp) {

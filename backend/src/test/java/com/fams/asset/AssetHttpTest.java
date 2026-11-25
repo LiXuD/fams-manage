@@ -231,6 +231,16 @@ class AssetHttpTest {
                  "servicePhone":"12345678901","source":"Purchase",
                  "extensionValues":{"color":"black"}}
                 """;
+        jdbc.update("""
+                INSERT INTO fams_location (id,code,code_normalized,name,location_type,status,version,
+                    created_at,updated_at) VALUES (2,'SITE','SITE','Site','AREA','ACTIVE',0,NOW(),NOW())
+                """);
+        String unassignedLocation = richBody.replace("\"plannedInboundLocation\":{\"id\":\"1\"",
+                "\"plannedInboundLocation\":{\"id\":\"2\"");
+        var invalidLocation = request("POST", "/api/v1/assets", unassignedLocation, warehouse,
+                writeHeaders(warehouse, "6a333333-3333-4333-8333-333333333332", null));
+        assertEquals(409, invalidLocation.statusCode(), invalidLocation.body());
+        assertEquals("ASSET_MASTER_DATA_DISABLED", JSON.readTree(invalidLocation.body()).path("code").asText());
         HttpResponse<String> richCreated = request("POST", "/api/v1/assets", richBody,
                 warehouse, writeHeaders(warehouse, "6a333333-3333-4333-8333-333333333333", null));
         assertEquals(201, richCreated.statusCode(), richCreated.body());

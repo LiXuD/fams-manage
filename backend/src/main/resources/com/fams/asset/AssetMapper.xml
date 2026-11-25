@@ -53,6 +53,14 @@
         </constructor>
     </resultMap>
 
+    <resultMap id="lockedReference" type="com.fams.asset.AssetLockedReference">
+        <constructor>
+            <arg column="version" javaType="_long"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="warehouse_id" javaType="java.lang.Long"/>
+        </constructor>
+    </resultMap>
+
     <sql id="physicalDestination">
         (SELECT JSON_OBJECT('allocationId',CAST(x.id AS CHAR),'requestId',CAST(x.request_id AS CHAR),
             'status',x.allocation_status,'destination',h.destination_text,
@@ -243,4 +251,63 @@
         SELECT COUNT(*)
         <include refid="ledgerCriteria"/>
     </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="key.id" keyColumn="id">
+        INSERT INTO fams_asset
+          (asset_code, name, category_id, model, unit, owning_organization_id,
+           planned_inbound_warehouse_id, planned_inbound_location_id, brand_id,
+           manufacturer_id, serial_number, serial_number_normalized,
+           acquisition_date, warranty_expiry_date, service_provider, service_contact,
+           service_phone_ciphertext,
+           source_text, notes, extension_values_json, lifecycle_status,
+           exception_status, card_stage, created_business_date, parameter_version_id,
+           creator_account_id, creator_username_snapshot, source_asset_id,
+           version, created_at, updated_at, created_by, updated_by)
+        VALUES
+          (#{code}, #{draft.card.name}, #{draft.card.categoryId}, #{draft.card.model}, #{draft.card.unit},
+           #{draft.card.organizationId}, #{draft.card.warehouseId}, #{draft.card.locationId},
+           #{draft.card.brandId}, #{draft.card.manufacturerId}, #{draft.card.serial}, #{draft.card.serialNormalized},
+           #{draft.card.acquisitionDate}, #{draft.card.warrantyDate}, #{draft.card.provider}, #{draft.card.contact},
+           #{draft.card.phoneCiphertext}, #{draft.card.source}, #{draft.card.notes}, #{draft.card.extensionJson},
+           'WAITING_INBOUND', 'NORMAL', 'DRAFT', #{draft.businessDate}, #{draft.parameterId},
+           #{draft.actorId}, #{draft.username}, #{draft.sourceAssetId}, 0, #{draft.now}, #{draft.now},
+           #{draft.actorId}, #{draft.actorId})
+    </insert>
+
+    <insert id="insertInitial" useGeneratedKeys="true" keyProperty="key.id" keyColumn="id">
+        INSERT INTO fams_asset
+          (asset_code,name,category_id,model,unit,owning_organization_id,
+           serial_number,serial_number_normalized,lifecycle_status,exception_status,
+           card_stage,custody_type,storage_warehouse_id,current_location_id,
+           using_organization_id,responsible_employee_id,department_responsible_employee_id,
+           created_business_date,inbound_business_date,parameter_version_id,
+           creator_account_id,creator_username_snapshot,source_text,version,
+           created_at,updated_at,created_by,updated_by)
+        VALUES
+          (#{initial.code},#{initial.name},#{initial.categoryId},#{initial.model},#{initial.unit},#{initial.organizationId},
+           #{initial.serial},#{initial.serialNormalized},#{initial.lifecycle},'NORMAL',
+           'ACTIVE',#{initial.custody},#{initial.warehouseId},#{initial.locationId},
+           #{initial.usingOrganizationId},#{initial.employeeId},#{initial.departmentEmployeeId},
+           #{initial.businessDate},#{initial.businessDate},#{initial.parameterId},
+           #{initial.actorId},#{initial.username},'INITIAL_IMPORT',0,
+           #{initial.now},#{initial.now},#{initial.actorId},#{initial.actorId})
+    </insert>
+
+    <update id="update">
+        UPDATE fams_asset
+           SET name = #{correction.card.name}, category_id = #{correction.card.categoryId},
+               model = #{correction.card.model}, unit = #{correction.card.unit},
+               owning_organization_id = #{correction.card.organizationId},
+               planned_inbound_warehouse_id = #{correction.card.warehouseId},
+               planned_inbound_location_id = #{correction.card.locationId}, brand_id = #{correction.card.brandId},
+               manufacturer_id = #{correction.card.manufacturerId}, serial_number = #{correction.card.serial},
+               serial_number_normalized = #{correction.card.serialNormalized},
+               acquisition_date = #{correction.card.acquisitionDate}, warranty_expiry_date = #{correction.card.warrantyDate},
+               service_provider = #{correction.card.provider}, service_contact = #{correction.card.contact},
+               service_phone_ciphertext = #{correction.card.phoneCiphertext},
+               source_text = #{correction.card.source}, notes = #{correction.card.notes},
+               extension_values_json = #{correction.card.extensionJson}, version = version + 1,
+               updated_at = #{correction.now}, updated_by = #{correction.actorId}
+         WHERE id = #{correction.id} AND version = #{correction.version}
+    </update>
 </mapper>

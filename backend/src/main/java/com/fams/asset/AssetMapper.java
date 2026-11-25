@@ -43,66 +43,13 @@ interface AssetMapper {
     List<AssetReferenceRow> referenceViews(@Param("kind") String kind,
             @Param("ids") List<Long> ids);
 
-    @Insert("""
-            INSERT INTO fams_asset
-              (asset_code, name, category_id, model, unit, owning_organization_id,
-               planned_inbound_warehouse_id, planned_inbound_location_id, brand_id,
-               manufacturer_id, serial_number, serial_number_normalized,
-               acquisition_date, warranty_expiry_date, service_provider, service_contact,
-               service_phone_ciphertext,
-               source_text, notes, extension_values_json, lifecycle_status,
-               exception_status, card_stage, created_business_date, parameter_version_id,
-               creator_account_id, creator_username_snapshot, source_asset_id,
-               version, created_at, updated_at, created_by, updated_by)
-            VALUES
-              (#{code}, #{name}, #{categoryId}, #{model}, #{unit}, #{organizationId},
-               #{warehouseId}, #{locationId}, #{brandId}, #{manufacturerId},
-               #{serial}, #{serialNormalized}, #{acquisitionDate}, #{warrantyDate},
-               #{provider}, #{contact}, #{phoneCiphertext}, #{source}, #{notes}, #{extensionJson},
-               'WAITING_INBOUND', 'NORMAL', 'DRAFT', #{businessDate}, #{parameterId},
-               #{actorId}, #{username}, #{sourceAssetId}, 0, #{now}, #{now},
-               #{actorId}, #{actorId})
-            """)
-    @Options(useGeneratedKeys = true, keyProperty = "id")
-    int insert(Map<String, Object> values);
+    int insert(@Param("code") String code, @Param("draft") AssetWrite.Draft draft,
+            @Param("key") AssetWrite.GeneratedKey key);
 
-    @Insert("""
-            INSERT INTO fams_asset
-              (asset_code,name,category_id,model,unit,owning_organization_id,
-               serial_number,serial_number_normalized,lifecycle_status,exception_status,
-               card_stage,custody_type,storage_warehouse_id,current_location_id,
-               using_organization_id,responsible_employee_id,department_responsible_employee_id,
-               created_business_date,inbound_business_date,parameter_version_id,
-               creator_account_id,creator_username_snapshot,source_text,version,
-               created_at,updated_at,created_by,updated_by)
-            VALUES
-              (#{code},#{name},#{categoryId},#{model},#{unit},#{organizationId},
-               #{serial},#{serialNormalized},#{lifecycle},'NORMAL',
-               'ACTIVE',#{custody},#{warehouseId},#{locationId},
-               #{usingOrganizationId},#{employeeId},#{departmentEmployeeId},
-               #{businessDate},#{businessDate},#{parameterId},
-               #{actorId},#{username},'INITIAL_IMPORT',0,
-               #{now},#{now},#{actorId},#{actorId})
-            """)
-    @Options(useGeneratedKeys = true, keyProperty = "id")
-    int insertInitial(Map<String, Object> values);
+    int insertInitial(@Param("initial") AssetWrite.Initial initial,
+            @Param("key") AssetWrite.GeneratedKey key);
 
-    @Update("""
-            UPDATE fams_asset SET name = #{name}, category_id = #{categoryId},
-              model = #{model}, unit = #{unit}, owning_organization_id = #{organizationId},
-              planned_inbound_warehouse_id = #{warehouseId},
-              planned_inbound_location_id = #{locationId}, brand_id = #{brandId},
-              manufacturer_id = #{manufacturerId}, serial_number = #{serial},
-              serial_number_normalized = #{serialNormalized},
-              acquisition_date = #{acquisitionDate}, warranty_expiry_date = #{warrantyDate},
-              service_provider = #{provider}, service_contact = #{contact},
-              service_phone_ciphertext = #{phoneCiphertext},
-              source_text = #{source}, notes = #{notes},
-              extension_values_json = #{extensionJson}, version = version + 1,
-              updated_at = #{now}, updated_by = #{actorId}
-             WHERE id = #{id} AND version = #{version}
-            """)
-    int update(Map<String, Object> values);
+    int update(@Param("correction") AssetWrite.Correction correction);
 
     @Update("""
             UPDATE fams_asset SET card_stage = 'CANCELLED', cancelled_at = #{now},
@@ -128,8 +75,9 @@ interface AssetMapper {
     @Select("SELECT COUNT(*) FROM fams_asset_business_lock WHERE asset_id = #{id} AND released_at IS NULL")
     int activeLock(@Param("id") long assetId);
 
-    @Select("SELECT id, version, status FROM fams_asset_category WHERE id = #{id} FOR UPDATE")
-    Map<String, Object> category(@Param("id") long id);
+    @Select("SELECT version, status, NULL AS warehouse_id FROM fams_asset_category WHERE id = #{id} FOR UPDATE")
+    @ResultMap("lockedReference")
+    AssetLockedReference category(@Param("id") long id);
 
     @Select("SELECT id, version FROM fams_asset_category WHERE id = #{id}")
     @ResultMap("referenceRow")
@@ -138,36 +86,41 @@ interface AssetMapper {
     @Select("SELECT extension_template_json FROM fams_asset_category WHERE id = #{id}")
     String categoryTemplate(@Param("id") long id);
 
-    @Select("SELECT id, version, status FROM fams_organization WHERE id = #{id} FOR UPDATE")
-    Map<String, Object> organization(@Param("id") long id);
+    @Select("SELECT version, status, NULL AS warehouse_id FROM fams_organization WHERE id = #{id} FOR UPDATE")
+    @ResultMap("lockedReference")
+    AssetLockedReference organization(@Param("id") long id);
 
     @Select("SELECT id, version FROM fams_organization WHERE id = #{id}")
     @ResultMap("referenceRow")
     AssetReferenceRow organizationView(@Param("id") long id);
 
-    @Select("SELECT id, version, status FROM fams_warehouse WHERE id = #{id} FOR UPDATE")
-    Map<String, Object> warehouse(@Param("id") long id);
+    @Select("SELECT version, status, NULL AS warehouse_id FROM fams_warehouse WHERE id = #{id} FOR UPDATE")
+    @ResultMap("lockedReference")
+    AssetLockedReference warehouse(@Param("id") long id);
 
     @Select("SELECT id, version FROM fams_warehouse WHERE id = #{id}")
     @ResultMap("referenceRow")
     AssetReferenceRow warehouseView(@Param("id") long id);
 
-    @Select("SELECT id, version, status, warehouse_id FROM fams_location WHERE id = #{id} FOR UPDATE")
-    Map<String, Object> location(@Param("id") long id);
+    @Select("SELECT version, status, warehouse_id FROM fams_location WHERE id = #{id} FOR UPDATE")
+    @ResultMap("lockedReference")
+    AssetLockedReference location(@Param("id") long id);
 
     @Select("SELECT id, version FROM fams_location WHERE id = #{id}")
     @ResultMap("referenceRow")
     AssetReferenceRow locationView(@Param("id") long id);
 
-    @Select("SELECT id, version, status FROM fams_brand WHERE id = #{id} FOR UPDATE")
-    Map<String, Object> brand(@Param("id") long id);
+    @Select("SELECT version, status, NULL AS warehouse_id FROM fams_brand WHERE id = #{id} FOR UPDATE")
+    @ResultMap("lockedReference")
+    AssetLockedReference brand(@Param("id") long id);
 
     @Select("SELECT id, version FROM fams_brand WHERE id = #{id}")
     @ResultMap("referenceRow")
     AssetReferenceRow brandView(@Param("id") long id);
 
-    @Select("SELECT id, version, status FROM fams_manufacturer WHERE id = #{id} FOR UPDATE")
-    Map<String, Object> manufacturer(@Param("id") long id);
+    @Select("SELECT version, status, NULL AS warehouse_id FROM fams_manufacturer WHERE id = #{id} FOR UPDATE")
+    @ResultMap("lockedReference")
+    AssetLockedReference manufacturer(@Param("id") long id);
 
     @Select("SELECT id, version FROM fams_manufacturer WHERE id = #{id}")
     @ResultMap("referenceRow")

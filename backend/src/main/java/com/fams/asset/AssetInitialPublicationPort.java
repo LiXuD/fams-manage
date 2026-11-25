@@ -7,7 +7,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -63,7 +62,7 @@ public class AssetInitialPublicationPort {
                                InitialScrapPort.FactoryDisposition factoryDisposition) { }
     /**
      * Execution context shared by every row of one import batch. It is read component-by-component
-     * into the insert map and the event summary, so no component name reaches storage except through
+     * into the insert input and the event summary, so no component name reaches storage except through
      * the explicit {@code batchId}/{@code sheetRow} event keys. {@code timezone} is the frozen zone
      * of the batch parameter version and is used to compare sheet dates against acceptance instants;
      * {@code now} is the single instant stamped on the card, tag and event.
@@ -92,6 +91,7 @@ public class AssetInitialPublicationPort {
     public record Created(long id, String code) { }
 
     private final AssetMapper mapper;
+    private final AssetRepository assetRepository;
     private final AssetMasterDataPort masterData;
     private final AssetSecretCodec codec;
     private final ObjectMapper json;
@@ -100,11 +100,12 @@ public class AssetInitialPublicationPort {
     private final InitialRepairPort repairs;
     private final java.util.List<AssetDownstreamUsePort> downstream;
 
-    AssetInitialPublicationPort(AssetMapper mapper, AssetMasterDataPort masterData,
+    AssetInitialPublicationPort(AssetMapper mapper, AssetRepository assetRepository, AssetMasterDataPort masterData,
             AssetSecretCodec codec, ObjectMapper json, com.fams.business.InitialBorrowingPort loans,
             com.fams.business.InitialScrapPort scraps, InitialRepairPort repairs,
             java.util.List<AssetDownstreamUsePort> downstream) {
         this.mapper = mapper;
+        this.assetRepository = assetRepository;
         this.masterData = masterData;
         this.codec = codec;
         this.json = json;
@@ -172,33 +173,18 @@ public class AssetInitialPublicationPort {
             case "在用公用" -> "SHARED";
             default -> throw new IllegalArgumentException("ASSET_IMPORT_ROW_INVALID");
         };
-        Map<String, Object> values = new HashMap<>();
-        values.put("code", code);
-        values.put("name", asset.name().strip());
-        values.put("categoryId", asset.categoryId());
-        values.put("organizationId", asset.organizationId());
-        values.put("model", asset.model());
-        values.put("unit", asset.unit());
-        values.put("serial", asset.serial() == null || asset.serial().isBlank()
-                ? null : asset.serial().strip());
-        values.put("serialNormalized", values.get("serial") == null ? null
-                : ((String) values.get("serial")).toUpperCase(Locale.ROOT));
+        String serial = asset.serial() == null || asset.serial().isBlank() ? null : asset.serial().strip();
         String custodyLifecycle = "STORAGE".equals(custody) ? "IN_STOCK" : "借出".equals(opening) ? "BORROWED" : "IN_USE";
-        values.put("lifecycle", pendingScrap && !repairOpening && !lossOpening ? "PENDING_SCRAP" : custodyLifecycle);
-        values.put("custody", custody);
-        values.put("warehouseId", "STORAGE".equals(custody) ? asset.warehouseId() : null);
-        values.put("locationId", asset.locationId());
-        values.put("usingOrganizationId", "STORAGE".equals(custody) ? null
-                : asset.usingOrganizationId());
-        values.put("employeeId", "PERSONAL".equals(custody) ? asset.employeeId() : null);
-        values.put("departmentEmployeeId", "SHARED".equals(custody) ? asset.employeeId() : null);
-        values.put("businessDate", context.businessDate());
-        values.put("parameterId", context.parameterId());
-        values.put("actorId", context.actorId());
-        values.put("username", context.username());
-        values.put("now", context.now());
-        mapper.insertInitial(values);
-        long id = ((Number) values.get("id")).longValue();
+        String lifecycle = pendingScrap && !repairOpening && !lossOpening ? "PENDING_SCRAP" : custodyLifecycle;
+        boolean storage = "STORAGE".equals(custody);
+        var initial = new AssetWrite.Initial(code, asset.name().strip(), asset.categoryId(), asset.model(),
+                asset.unit(), asset.organizationId(), serial, serial == null ? null : serial.toUpperCase(Locale.ROOT),
+                lifecycle, custody, storage ? asset.warehouseId() : null, asset.locationId(),
+                storage ? null : asset.usingOrganizationId(),
+                "PERSONAL".equals(custody) ? asset.employeeId() : null,
+                "SHARED".equals(custody) ? asset.employeeId() : null,
+                context.businessDate(), context.parameterId(), context.actorId(), context.username(), context.now());
+        long id = assetRepository.insertInitial(initial);
         if (reservationId != null) { masterData.markUsed(reservationId); }
         String token = codec.token();
         mapper.insertTag(id, codec.encrypt(token), codec.hash(token), context.now());
@@ -211,7 +197,7 @@ public class AssetInitialPublicationPort {
                     context.businessDate(), context.parameterId(), context.now());
         }
         if (repairOpening) {
-            repairs.open(new InitialRepairPort.Opening(id, (String) values.get("serial"), asset.repairFacts(),
+            repairs.open(new InitialRepairPort.Opening(id, serial, asset.repairFacts(),
                     context.batchId(), context.sheetRow(), context.actorId(), context.username(),
                     context.administratorId(), context.timezone(), context.now()));
         }

@@ -47,12 +47,18 @@ class AssetRepository {
         return mapper.referenceViews(kind, ids);
     }
 
-    int insert(Map<String, Object> values) {
-        return mapper.insert(values);
+    long insert(String code, AssetWrite.Draft draft) {
+        var key = new AssetWrite.GeneratedKey();
+        return key.requiredId(mapper.insert(code, draft, key));
     }
 
-    int update(Map<String, Object> values) {
-        return mapper.update(values);
+    long insertInitial(AssetWrite.Initial initial) {
+        var key = new AssetWrite.GeneratedKey();
+        return key.requiredId(mapper.insertInitial(initial, key));
+    }
+
+    int update(AssetWrite.Correction correction) {
+        return mapper.update(correction);
     }
 
     int cancel(long id, long version, String reason, long actorId, Instant now) {
@@ -63,7 +69,7 @@ class AssetRepository {
         return mapper.activeLock(assetId);
     }
 
-    Map<String, Object> category(long id) {
+    AssetLockedReference category(long id) {
         return mapper.category(id);
     }
 
@@ -75,7 +81,7 @@ class AssetRepository {
         return mapper.categoryTemplate(id);
     }
 
-    Map<String, Object> organization(long id) {
+    AssetLockedReference organization(long id) {
         return mapper.organization(id);
     }
 
@@ -83,7 +89,7 @@ class AssetRepository {
         return mapper.organizationView(id);
     }
 
-    Map<String, Object> warehouse(long id) {
+    AssetLockedReference warehouse(long id) {
         return mapper.warehouse(id);
     }
 
@@ -91,7 +97,7 @@ class AssetRepository {
         return mapper.warehouseView(id);
     }
 
-    Map<String, Object> location(long id) {
+    AssetLockedReference location(long id) {
         return mapper.location(id);
     }
 
@@ -99,7 +105,7 @@ class AssetRepository {
         return mapper.locationView(id);
     }
 
-    Map<String, Object> brand(long id) {
+    AssetLockedReference brand(long id) {
         return mapper.brand(id);
     }
 
@@ -107,7 +113,7 @@ class AssetRepository {
         return mapper.brandView(id);
     }
 
-    Map<String, Object> manufacturer(long id) {
+    AssetLockedReference manufacturer(long id) {
         return mapper.manufacturer(id);
     }
 
