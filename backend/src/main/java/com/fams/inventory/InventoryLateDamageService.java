@@ -5,6 +5,9 @@ import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
+import com.fams.inventory.InventoryLateRepository.Damage;
+import com.fams.inventory.InventoryLateRepository.DamageOrigin;
+import com.fams.inventory.InventoryTaskRepository.Task;
 import com.fams.repair.InventoryRepairPort;
 
 import org.slf4j.Logger;
@@ -27,7 +30,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 
 /** Damage and the existing supplemental recheck have independent versions, histories and todos. */
@@ -37,6 +39,8 @@ public class InventoryLateDamageService {
     private static final Logger LOG = LoggerFactory.getLogger(InventoryLateDamageService.class);
     private static final String OPERATION = "LATE_DAMAGE_REPAIR";
     private final JdbcTemplate db;
+    private final InventoryLateRepository late;
+    private final InventoryTaskRepository tasks;
     private final ObjectMapper json;
     private final RequisitionActorContext actors;
     private final AssetInventoryReviewPort assets;
@@ -46,7 +50,9 @@ public class InventoryLateDamageService {
     /**
      * Injects the collaborators the late damage repair flow needs.
      *
-     * @param db reads and writes the late case, damage state, damage decision, todo and receipt tables
+     * @param db writes damage state, decisions, todos, receipts and audits
+     * @param late reads damage provenance, decisions and receipts
+     * @param tasks reads locked terminal tasks
      * @param json projects the recursive late wire, validates the frozen snapshot and serializes
      *     receipts
      * @param actors revalidates the caller session and proves the ASSET_ADMIN role
@@ -56,12 +62,16 @@ public class InventoryLateDamageService {
      */
     public InventoryLateDamageService(
             JdbcTemplate db,
+            InventoryLateRepository late,
+            InventoryTaskRepository tasks,
             ObjectMapper json,
             RequisitionActorContext actors,
             AssetInventoryReviewPort assets,
             InventoryRepairPort repairs,
             Clock clock) {
         this.db = db;
+        this.late = late;
+        this.tasks = tasks;
         this.json = json;
         this.actors = actors;
         this.assets = assets;
@@ -105,36 +115,22 @@ public class InventoryLateDamageService {
         // Legacy read order: task, case+observation source, damage state FOR UPDATE, asset
         // contexts, the decision page rows, then its COUNT, then recheck result, then the todo
         // probe. The page materializes here only so the two queries keep running in that order.
-        var history =
-                new InventoryViews.InventoryLateDamageDecisionPage(
-                        InventoryViews.inventoryLateDamageDecisions(
-                                db.queryForList(
-                                        "SELECT * FROM fams_inventory_late_damage_decision WHERE"
-                                            + " observation_id=? ORDER BY after_version LIMIT ?"
-                                            + " OFFSET ? FOR SHARE",
-                                        observation,
-                                        size,
-                                        (page - 1) * size)),
-                        page,
-                        size,
-                        Objects.requireNonNull(
-                                db.queryForObject(
-                                        "SELECT COUNT(*) FROM fams_inventory_late_damage_decision"
-                                                + " WHERE observation_id=?",
-                                        Long.class,
-                                        observation)));
+        var decisions = late.damageDecisions(observation, size, (page - 1) * size);
+        var history = new InventoryViews.InventoryLateDamageDecisionPage(
+                decisions.stream().map(InventoryViews::inventoryLateDamageDecision).toList(),
+                page, size, late.damageDecisionCount(observation));
         LOG.debug("Late damage detail requested for observation {} page {} size {}.", observation, page, size);
         return new InventoryViews.InventoryLateDamageDetail(
                 Long.toString(taskId),
-                number(task, "version"),
+                task.version(),
                 Long.toString(observation),
                 Long.toString(asset),
                 context == null ? null : json.readTree(context.snapshotJson()),
                 InventoryViews.inventoryLateDamage(state),
-                json.readTree(source.get("snapshot_json").toString()),
+                json.readTree(source.snapshotJson()),
                 history,
-                recheckResult(observation),
-                todoOpen(observation),
+                late.recheckResult(observation),
+                late.todoOpen(observation),
                 true,
                 false);
     }
@@ -190,32 +186,17 @@ public class InventoryLateDamageService {
         var current = admin(actor);
         var task = task(taskId);
         String fingerprint = hash(json.writeValueAsString(List.of(observation, version, input)));
-        var prior =
-                db.queryForList(
-                        "SELECT payload_sha256,response_json FROM fams_inventory_review_receipt"
-                            + " WHERE task_id=? AND actor_account_id=? AND operation=? AND"
-                            + " request_id=? FOR SHARE",
-                        taskId,
-                        current.id(),
-                        OPERATION,
-                        key.toString());
-        if (!prior.isEmpty()) {
-            if (!fingerprint.equals(prior.getFirst().get("payload_sha256"))) {
-                conflict(
-                        actor,
-                        current,
-                        task,
-                        observation,
-                        "INVENTORY_LATE_DAMAGE_IDEMPOTENCY_CONFLICT");
+        var prior = late.receipt(taskId, current.id(), OPERATION, key);
+        if (prior != null) {
+            if (!fingerprint.equals(prior.payloadSha256())) {
+                conflict(actor, current, task, observation, "INVENTORY_LATE_DAMAGE_IDEMPOTENCY_CONFLICT");
             }
-            return json.readValue(
-                    prior.getFirst().get("response_json").toString(),
-                    InventoryViews.InventoryLateDamageDecisionReceipt.class);
+            return json.readValue(prior.responseJson(), InventoryViews.InventoryLateDamageDecisionReceipt.class);
         }
         var source = source(taskId, observation);
         var state = state(observation);
         long asset = asset(source);
-        if (number(state, "version") != version || "CLOSED".equals(state.get("damage_status"))) {
+        if (state.version() != version || "CLOSED".equals(state.damageStatus())) {
             conflict(actor, current, task, observation, "INVENTORY_LATE_DAMAGE_VERSION_CONFLICT");
         }
         if (input.method() == null
@@ -226,7 +207,7 @@ public class InventoryLateDamageService {
             throw new InventoryFailure(400, "INVENTORY_LATE_DAMAGE_INPUT_INVALID");
         }
         boolean refresh = "REFRESH_REPAIR".equals(input.method());
-        if (!refresh && !"OPEN".equals(state.get("damage_status"))) {
+        if (!refresh && !"OPEN".equals(state.damageStatus())) {
             throw new InventoryFailure(409, "INVENTORY_REPAIR_PROGRESS_REQUIRED");
         }
         if (!refresh && !assets.matchesVersion(asset, input.assetVersion())) {
@@ -235,10 +216,10 @@ public class InventoryLateDamageService {
         InventoryRepairPort.Link linked;
         try {
             if (refresh) {
-                if (state.get("repair_id") == null) {
+                if (state.repairId() == null) {
                     throw new InventoryFailure(409, "INVENTORY_REPAIR_LINK_REQUIRED");
                 }
-                linked = repairs.progress(actor, number(state, "repair_id"), asset);
+                linked = repairs.progress(actor, state.repairId(), asset);
             } else {
                 var damage = input.repair();
                 if (damage == null
@@ -254,7 +235,7 @@ public class InventoryLateDamageService {
                 }
                 var photos = new ArrayList<UUID>();
                 for (var photo :
-                        json.readTree(source.get("facts_json").toString()).path("photoIds")) {
+                        json.readTree(source.factsJson()).path("photoIds")) {
                     photos.add(UUID.fromString(photo.asText()));
                 }
                 if (photos.isEmpty()) {
@@ -265,10 +246,10 @@ public class InventoryLateDamageService {
                                 "LATE",
                                 Long.toString(taskId),
                                 Long.toString(observation),
-                                source.get("client_event_id").toString(),
+                                source.clientEventId(),
                                 photos,
-                                instant(source.get("raw_observed_at")),
-                                source.get("facts_json").toString(),
+                                SelectionViews.timeValue(source.rawObservedAt()),
+                                source.factsJson(),
                                 damage.verifiedDiscoveryAt(),
                                 input.evidence().strip());
                 if ("FORMAL_REPAIR".equals(input.method())) {
@@ -385,8 +366,8 @@ public class InventoryLateDamageService {
                         status,
                         linked.repairId(),
                         linked.status(),
-                        recheckResult(observation),
-                        todoOpen(observation),
+                        late.recheckResult(observation),
+                        late.todoOpen(observation),
                         current.username(),
                         now.toInstant().toString(),
                         true,
@@ -408,61 +389,43 @@ public class InventoryLateDamageService {
         return response;
     }
 
-    private Map<String, Object> source(long task, long observation) {
-        var rows =
-                db.queryForList(
-                        "SELECT"
-                            + " c.*,o.client_event_id,o.item_id,o.raw_observed_at,o.facts_json,o.outcome"
-                            + " FROM fams_inventory_late_case c JOIN fams_inventory_observation o"
-                            + " ON o.id=c.observation_id AND o.task_id=c.task_id WHERE c.task_id=?"
-                            + " AND c.observation_id=? FOR SHARE",
-                        task,
-                        observation);
-        if (rows.isEmpty()) {
+    private DamageOrigin source(long taskId, long observationId) {
+        var row = late.damageOrigin(taskId, observationId);
+        if (row == null) {
             throw new InventoryFailure(404, "INVENTORY_LATE_CASE_NOT_FOUND");
         }
-        var row = rows.getFirst();
-        var packet = json.readTree(row.get("snapshot_json").toString());
-        var facts = json.readTree(row.get("facts_json").toString());
-        if (!hash(row.get("snapshot_json").toString()).equals(row.get("snapshot_sha256"))
+        var packet = json.readTree(row.snapshotJson());
+        var facts = json.readTree(row.factsJson());
+        if (!hash(row.snapshotJson()).equals(row.snapshotSha256())
                 || !facts.equals(packet.path("facts"))
                 || !"DAMAGED".equals(facts.path("actual").path("condition").asText())
-                || !List.of("LATE_REVIEW", "TIME_REVIEW").contains(row.get("outcome"))
-                || row.get("item_id") == null) {
+                || !List.of("LATE_REVIEW", "TIME_REVIEW").contains(row.outcome())
+                || row.itemId() == null) {
             throw new InventoryFailure(409, "INVENTORY_LATE_DAMAGE_SOURCE_CHANGED");
         }
         long asset = asset(row);
-        var items =
-                db.queryForList(
-                        "SELECT asset_id FROM fams_inventory_item WHERE task_id=? AND id=? FOR"
-                            + " SHARE",
-                        task,
-                        row.get("item_id"));
-        if (items.isEmpty() || number(items.getFirst(), "asset_id") != asset) {
+        var currentAsset = late.sharedAssetId(taskId, row.itemId());
+        if (currentAsset == null || currentAsset != asset) {
             throw new InventoryFailure(409, "INVENTORY_LATE_DAMAGE_SOURCE_CHANGED");
         }
         return row;
     }
 
-    private long asset(Map<String, Object> source) {
+    private long asset(DamageOrigin source) {
         String asset =
-                json.readTree(source.get("snapshot_json").toString()).path("assetId").asText();
+                json.readTree(source.snapshotJson()).path("assetId").asText();
         if (!asset.matches("[1-9][0-9]{0,18}")) {
             throw new InventoryFailure(409, "INVENTORY_LATE_DAMAGE_ASSET_REQUIRED");
         }
         return Long.parseLong(asset);
     }
 
-    private Map<String, Object> state(long observation) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_late_damage WHERE observation_id=? FOR"
-                            + " UPDATE",
-                        observation);
-        if (rows.isEmpty()) {
+    private Damage state(long observationId) {
+        var row = late.damage(observationId, true);
+        if (row == null) {
             throw new InventoryFailure(404, "INVENTORY_LATE_DAMAGE_NOT_REQUIRED");
         }
-        return rows.getFirst();
+        return row;
     }
 
     private Current admin(Actor actor) {
@@ -473,60 +436,34 @@ public class InventoryLateDamageService {
         return current;
     }
 
-    private Map<String, Object> task(long id) {
-        var rows = db.queryForList("SELECT * FROM fams_inventory_task WHERE id=? FOR UPDATE", id);
-        if (rows.isEmpty()) {
+    private Task task(long id) {
+        var row = tasks.findTask(id, true);
+        if (row == null) {
             throw new InventoryFailure(404, "INVENTORY_REVIEW_TASK_NOT_FOUND");
         }
-        if (!List.of("COMPLETED", "CANCELLED", "TERMINATED")
-                .contains(rows.getFirst().get("task_status"))) {
+        if (!List.of("COMPLETED", "CANCELLED", "TERMINATED").contains(row.taskStatus())) {
             throw new InventoryFailure(409, "INVENTORY_LATE_TERMINAL_TASK_REQUIRED");
         }
-        return rows.getFirst();
-    }
-
-    private String recheckResult(long observation) {
-        var rows =
-                db.queryForList(
-                        "SELECT result FROM fams_inventory_late_decision WHERE observation_id=?"
-                            + " ORDER BY decision_version DESC LIMIT 1 FOR SHARE",
-                        observation);
-        return rows.isEmpty() ? "OPEN" : rows.getFirst().get("result").toString();
-    }
-
-    private boolean todoOpen(long observation) {
-        return !db.queryForList(
-                        "SELECT id FROM fams_todo WHERE business_type='INVENTORY_LATE' AND"
-                            + " business_id=? AND todo_type IN"
-                            + " ('LATE_EVIDENCE_REVIEW','LATE_DAMAGE_REPAIR') AND closed_at IS NULL"
-                            + " FOR SHARE",
-                        observation)
-                .isEmpty();
+        return row;
     }
 
     private void conflict(
-            Actor actor, Current current, Map<String, Object> task, long observation, String code) {
+            Actor actor, Current current, Task task, long observation, String code) {
         var fields = new LinkedHashMap<String, String>();
         fields.put(
                 "readOnlyUrl",
                 (actor.miniToken() == null ? "/api/v1" : "/api/v1/mini")
                         + "/inventory-late/tasks/"
-                        + task.get("id")
+                        + task.id()
                         + "/observations/"
                         + observation
                         + "/damage-repair");
-        var rows =
-                db.queryForList(
-                        "SELECT after_version,damage_status,actor_username,decided_at FROM"
-                            + " fams_inventory_late_damage_decision WHERE observation_id=? ORDER BY"
-                            + " after_version DESC LIMIT 1 FOR SHARE",
-                        observation);
-        if (!rows.isEmpty()) {
-            var row = rows.getFirst();
-            fields.put("decisionVersion", row.get("after_version").toString());
-            fields.put("result", row.get("damage_status").toString());
-            fields.put("processedBy", row.get("actor_username").toString());
-            fields.put("processedAt", instant(row.get("decided_at")));
+        var decision = late.latestDamageDecision(observation);
+        if (decision != null) {
+            fields.put("decisionVersion", Long.toString(decision.afterVersion()));
+            fields.put("result", decision.damageStatus());
+            fields.put("processedBy", decision.actorUsername());
+            fields.put("processedAt", SelectionViews.timeValue(decision.decidedAt()));
         }
         audit(
                 actor,
@@ -544,14 +481,14 @@ public class InventoryLateDamageService {
     }
 
     private void audit(
-            Actor actor, Current current, Map<String, Object> task, String action, Object details) {
+            Actor actor, Current current, Task task, String action, Object details) {
         String value = json.writeValueAsString(details);
         var now = now();
         db.update(
                 "INSERT INTO"
                     + " fams_inventory_task_event(task_id,actor_account_id,action,detail_json,occurred_at)"
                     + " VALUES (?,?,?,?,?)",
-                task.get("id"),
+                task.id(),
                 current.id(),
                 action,
                 value,
@@ -564,26 +501,15 @@ public class InventoryLateDamageService {
                 actor.requestId().toString(),
                 current.id(),
                 action,
-                task.get("id"),
-                task.get("version"),
-                task.get("version"),
+                task.id(),
+                task.version(),
+                task.version(),
                 now,
                 value);
     }
 
-    private long number(Map<String, Object> row, String field) {
-        return ((Number) row.get(field)).longValue();
-    }
-
     private Timestamp now() {
         return Timestamp.from(clock.instant().truncatedTo(ChronoUnit.MILLIS));
-    }
-
-    private String instant(Object value) {
-        return (value instanceof Timestamp timestamp
-                        ? timestamp.toInstant()
-                        : ((java.time.LocalDateTime) value).toInstant(java.time.ZoneOffset.UTC))
-                .toString();
     }
 
     private String hash(String value) {

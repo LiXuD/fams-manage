@@ -16,7 +16,7 @@
 | 1 资产查询 | `AssetMapper.find/list/count/referenceViews`、`AssetSearchSql`、`AssetReferenceBatchSql` → `AssetRepository` → `AssetService.get/list`、`AssetLedgerExportService.export` | MyBatis XML 共享筛选，验证分页、草稿与取消可见范围、逾期时区、空值、批量引用次数、CSV 字节和审计载荷 | 筛选、列表、计数、详情、批量引用和锁定读取已实现，候选定向 8 项通过 |
 | 2 资产写入 | `AssetMapper.insert/update/insertInitial/lock` → Repository、`AssetService.create/update/copy`、`AssetInitialPublicationPort` | 生成键和版本条件、锁顺序、事务回滚、期初承接、历史快照、幂等回执 | 具名写入和生成键回填已实现，7 项定向通过 |
 | 3 主数据和账号 | `LocationMapper.find/findForUpdate/findByCode/list/listActive`、`IdentityMasterDataMapper` 的组织及员工投影、`AccountAdminMapper` 的账号及授权投影 → 各域 Repository | 复用具名 Row；授权范围、层级、停用及锁语义，打包产物加载 Mapper XML 且映射唯一 | 20 条 SQL 已迁移，32 项 HTTP 用例和包启动验证通过 |
-| 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 报废和维修读取分别通过 26 项和 88 项定向验证；报失列表、详情及锁定读取均已类型化；调拨分页、详情和事务读取已类型化；盘点任务、范围、观察采集、选择、证据处置、差异复核、就绪及封存链路已类型化，接续迟到证据 |
+| 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 报废和维修读取分别通过 26 项和 88 项定向验证；报失列表、详情及锁定读取均已类型化；调拨分页、详情和事务读取已类型化；盘点任务、范围、观察采集、选择、证据处置、差异复核、就绪、封存、迟到复核及迟到损坏维修已类型化，接续终态证据登记 |
 | 5 门禁与交付 | 现有架构约束和产品门禁，最终提交比对 | 远端最新祖先、全量门禁、独立复核，按实际证据登记 CI 和 QA | 待执行 |
 
 每批开始和送审前刷新远端，记录候选 SHA、调用影响和复验结果。确认最终候选同时包含 `d947f397` 和最新 `origin/main`。远端推进时先整合新增提交，再复验受影响路径。
@@ -158,6 +158,12 @@ GitNexus 将详情和主单锁定判为关键风险，分别有 32 个、14 个�
 `InventoryLateRepository` 具名映射迟到案件、决策历史、维修摘要和历史回执。复核服务复用锁定任务投影，对补盘确认仍校验关联任务版本、资产和封存结论。待补证列表按照原查询锁定顺序及 100 条批次准备，已封存的证据仍被排除。迟到案件快照继续作为存档 JSON 保存和投影。
 
 定向验证通过 47 项，含 V41 带数据升级 1 项、迟到证据 HTTP 18 项、迟到损坏维修 HTTP 8 项和响应结构 20 项。覆盖并发决策、终态任务隔离、原始回执、补盘及损坏维修各自的待办和状态。三个 MySQL 场景独立运行并清理，Checkstyle 为 0。日志为 `.worktrees/backend-persistence-inventory-late-service-r1.log`。
+
+### 盘点迟到损坏维修
+
+迟到损坏维修复用迟到证据仓储中的锁定损坏状态、任务和回执投影，历史、来源观察及决策冲突使用具名字段。来源校验仍比较原快照摘要、事实、结果和资产对应关系，保留与普通补盘各自独立的版本、待办以及既有维修关联事务。
+
+定向验证通过 47 项，含 V51 带数据升级 1 项、迟到损坏维修 HTTP 8 项、迟到证据 HTTP 18 项和响应结构 20 项。覆盖与补盘分别收口、同资产正式维修关联、并发、审计写入失败回滚和原生照片访问。三个 MySQL 场景独立运行并清理，Checkstyle 为 0。日志为 `.worktrees/backend-persistence-inventory-late-damage-r1.log`。
 
 ## 根工作树独有变更
 

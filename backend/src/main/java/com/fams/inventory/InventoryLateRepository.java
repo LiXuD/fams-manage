@@ -28,9 +28,17 @@ class InventoryLateRepository {
             SELECT observation_id, version, damage_status, repair_id, repair_status, created_at, updated_at
             FROM fams_inventory_late_damage
             """;
+    private static final String DAMAGE_DECISION_COLUMNS = """
+            SELECT observation_id, before_version, after_version, method, damage_status, repair_id, repair_status,
+                   reviewed_asset_version, reason, evidence, actor_account_id, actor_username, decided_at
+            FROM fams_inventory_late_damage_decision
+            """;
     private static final DataClassRowMapper<LateCase> CASE = new DataClassRowMapper<>(LateCase.class);
     private static final DataClassRowMapper<Decision> DECISION = new DataClassRowMapper<>(Decision.class);
     private static final DataClassRowMapper<Damage> DAMAGE = new DataClassRowMapper<>(Damage.class);
+    private static final DataClassRowMapper<DamageDecision> DAMAGE_DECISION =
+            new DataClassRowMapper<>(DamageDecision.class);
+    private static final DataClassRowMapper<DamageOrigin> DAMAGE_ORIGIN = new DataClassRowMapper<>(DamageOrigin.class);
     private static final DataClassRowMapper<InventorySelectionRepository.Receipt> RECEIPT =
             new DataClassRowMapper<>(InventorySelectionRepository.Receipt.class);
     private final JdbcTemplate db;
@@ -73,6 +81,46 @@ class InventoryLateRepository {
     Damage damage(long observationId, boolean exclusive) {
         return db.query(DAMAGE_COLUMNS + " WHERE observation_id=?" + (exclusive ? " FOR UPDATE" : " FOR SHARE"),
                 DAMAGE, observationId).stream().findFirst().orElse(null);
+    }
+
+    DamageOrigin damageOrigin(long taskId, long observationId) {
+        return db.query("""
+                SELECT c.snapshot_json, c.snapshot_sha256, o.client_event_id, o.item_id,
+                       o.raw_observed_at, o.facts_json, o.outcome
+                FROM fams_inventory_late_case c JOIN fams_inventory_observation o
+                  ON o.id=c.observation_id AND o.task_id=c.task_id
+                WHERE c.task_id=? AND c.observation_id=? FOR SHARE
+                """, DAMAGE_ORIGIN, taskId, observationId).stream().findFirst().orElse(null);
+    }
+
+    Long sharedAssetId(long taskId, long itemId) {
+        return db.queryForList("""
+                SELECT asset_id FROM fams_inventory_item WHERE task_id=? AND id=? FOR SHARE
+                """, Long.class, taskId, itemId).stream().findFirst().orElse(null);
+    }
+
+    List<DamageDecision> damageDecisions(long observationId, int size, int offset) {
+        return db.query(DAMAGE_DECISION_COLUMNS
+                + " WHERE observation_id=? ORDER BY after_version LIMIT ? OFFSET ? FOR SHARE",
+                DAMAGE_DECISION, observationId, size, offset);
+    }
+
+    long damageDecisionCount(long observationId) {
+        return Objects.requireNonNull(db.queryForObject("""
+                SELECT COUNT(*) FROM fams_inventory_late_damage_decision WHERE observation_id=?
+                """, Long.class, observationId));
+    }
+
+    DamageDecision latestDamageDecision(long observationId) {
+        return db.query(DAMAGE_DECISION_COLUMNS + " WHERE observation_id=? ORDER BY after_version DESC LIMIT 1 FOR SHARE",
+                DAMAGE_DECISION, observationId).stream().findFirst().orElse(null);
+    }
+
+    String recheckResult(long observationId) {
+        return db.queryForList("""
+                SELECT result FROM fams_inventory_late_decision
+                WHERE observation_id=? ORDER BY decision_version DESC LIMIT 1 FOR SHARE
+                """, String.class, observationId).stream().findFirst().orElse("OPEN");
     }
 
     boolean todoOpen(long observationId) {
@@ -119,4 +167,11 @@ class InventoryLateRepository {
 
     record Damage(long observationId, long version, String damageStatus, Long repairId, String repairStatus,
             LocalDateTime createdAt, LocalDateTime updatedAt) {}
+
+    record DamageOrigin(String snapshotJson, String snapshotSha256, String clientEventId, Long itemId,
+            LocalDateTime rawObservedAt, String factsJson, String outcome) {}
+
+    record DamageDecision(long observationId, long beforeVersion, long afterVersion, String method,
+            String damageStatus, long repairId, String repairStatus, Long reviewedAssetVersion, String reason,
+            String evidence, long actorAccountId, String actorUsername, LocalDateTime decidedAt) {}
 }

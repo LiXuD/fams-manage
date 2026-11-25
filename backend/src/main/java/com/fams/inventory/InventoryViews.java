@@ -694,6 +694,14 @@ public final class InventoryViews {
                 inventoryTime(row, "updated_at"));
     }
 
+    static InventoryLateDamageDecisionRow inventoryLateDamageDecision(InventoryLateRepository.DamageDecision row) {
+        return new InventoryLateDamageDecisionRow(
+                Long.toString(row.observationId()), row.beforeVersion(), row.afterVersion(), row.method(),
+                row.damageStatus(), Long.toString(row.repairId()), row.repairStatus(), row.reviewedAssetVersion(),
+                row.reason(), row.evidence(), Long.toString(row.actorAccountId()), row.actorUsername(),
+                inventoryTime(row.decidedAt()));
+    }
+
     static InventoryLateDamageDecisionRow inventoryLateDamageDecision(Map<String, Object> row) {
         return new InventoryLateDamageDecisionRow(
                 inventoryId(row, "observation_id"),
