@@ -189,6 +189,12 @@ GitNexus 将详情和主单锁定判为关键风险，分别有 32 个、14 个�
 
 定向验证通过 16 项，含隔离 MySQL 的职责与报表 HTTP 综合用例及报表响应结构。夹具验证了普通维修来源、返厂轮次、异常历史标识、游标分页和 CSV 业务单号。Checkstyle 为 0。日志为 `.worktrees/backend-persistence-report-asset-timeline-r1.log`。
 
+### 盘点进度、资产分布和移动趋势导出
+
+远端已有三个具名查询端点，根工作树另外提供对应的 CSV 下载。已整合 CSV 契约、Web 入口及后端实现，导出复用已有查询所用的具名结果，并统一使用现有 CSV 响应处理。每次下载重验资管角色与 `BULK_EXPORT`，保留公式安全处理、导出行数限制及审计。
+
+隔离 MySQL 的职责与报表 HTTP 综合用例及响应结构共 16 项通过，覆盖库管拒绝、仅查询资管拒绝下载、带导出权限的资管下载和审计落库。Web 测试 424 项、Web 类型和 lint 通过。全仓 lint 发现远端基线已有的小程序未使用变量，另行核对。日志为 `.worktrees/backend-persistence-root-report-summary-csv-r1.log` 及 `.worktrees/backend-persistence-root-report-summary-web-*.log`。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。
@@ -200,6 +206,8 @@ GitNexus 将详情和主单锁定判为关键风险，分别有 32 个、14 个�
 封存差异证据口径已从根工作树单独核对。根工作树改动的 `SealedInventoryReportService` 中，列表和 CSV 应与执行人报表使用相同的差异定义，只统计拥有非 `NORMAL` 主题的封存观察，每条观察最多计一次。远端执行人查询已有该规则，任务明细查询仍按主题数组非空计数。将根工作树这一修正及对应 HTTP 夹具独立合入，`DutyHttpRuntimeCase` 同路径的其他本地改动继续逐项核对。
 
 资产流水已核对 `AssetRepairPort` 的实际事件类型和 `repairId`，根工作树的普通维修关联已独立纳入。仅整合了 `DutyHttpRuntimeCase` 对应的资产流水夹具和断言，其余本地变更继续复核。
+
+盘点进度、资产分布和移动趋势的三个 CSV 路径在远端缺失。已纳入根工作树的两个后端类及三个报表面板的下载入口。契约和职责 HTTP 综合用例只纳入对应三个端点及授权、审计断言，其余同文件改动继续核对。
 
 ### 已被远端修改的路径（21）
 

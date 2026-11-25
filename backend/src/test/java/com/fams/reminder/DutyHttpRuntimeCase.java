@@ -525,6 +525,32 @@ class DutyHttpRuntimeCase {
         verifySealedInventoryTasks(restored, reportWarehouse);
         verifyOverdueReassignment(restored);
         verifyExceptionDiscovery(restored, reportWarehouse);
+        verifyReportSummaryExports(restored, reportWarehouse);
+    }
+
+    private void verifyReportSummaryExports(Session administrator, Session warehouse) throws Exception {
+        String root = "/operations-reports/";
+        db.update("UPDATE fams_employee SET status='ACTIVE' WHERE id=?", ADMIN_ONE);
+        var queryOnly = login("duty2");
+        var endpoints = java.util.Map.of(
+                "inventory-progress", "taskId,name,status,dueAt,expected,accepted",
+                "asset-distribution", "dimension,key,name,count",
+                "movement-trend", "from,toExclusive,kind,count");
+        for (var entry : endpoints.entrySet()) {
+            String path = root + entry.getKey() + ".csv";
+            assertEquals(403, code(get(warehouse, path)));
+            assertEquals(200, code(get(queryOnly, root + entry.getKey())));
+            assertEquals(403, code(get(queryOnly, path)));
+            var exported = get(administrator, path);
+            assertEquals(200, code(exported), exported.body());
+            assertTrue(exported.headers().firstValue("Content-Disposition").orElseThrow().contains(entry.getKey()));
+            assertTrue(exported.body().startsWith("\uFEFF" + entry.getValue() + "\r\n"));
+        }
+        assertEquals(3, db.queryForObject("""
+                SELECT COUNT(*) FROM fams_audit_event WHERE actor_account_id = 931003
+                  AND action = 'OPERATIONS_REPORT_EXPORTED' AND resource_type IN (
+                    'INVENTORY_PROGRESS_REPORT','ASSET_DISTRIBUTION_REPORT','ASSET_MOVEMENT_TREND_REPORT')
+                """, Integer.class));
     }
 
     private void verifyExceptionDiscovery(Session administrator, Session warehouse) throws Exception {

@@ -9378,6 +9378,23 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /operations-reports/asset-distribution.csv:
+    get:
+      tags: [Reports]
+      operationId: downloadAssetDistribution
+      summary: Export effective asset distribution and custody quality with an audit event.
+      x-actor: { required: true, roles: [ASSET_ADMIN] }
+      x-data-scope: Requires an active BULK_EXPORT field grant.
+      responses:
+        '200':
+          description: UTF-8 CSV with dimension, key, name and count; names are formula-safe.
+          content:
+            text/csv:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: More than 10000 grouped rows. }
+
   /operations-reports/assets:
     get:
       tags: [Reports]
@@ -9504,6 +9521,22 @@ paths:
                         properties:
                           kind: { type: string, enum: [INBOUND, REQUISITION, TRANSFER, REPAIR, SCRAP] }
                           count: { type: integer, format: int64, minimum: 0 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /operations-reports/movement-trend.csv:
+    get:
+      tags: [Reports]
+      operationId: downloadAssetMovementTrend
+      summary: Export the current six UTC months of movement counts with an audit event.
+      x-actor: { required: true, roles: [ASSET_ADMIN] }
+      x-data-scope: Requires an active BULK_EXPORT field grant.
+      responses:
+        '200':
+          description: UTF-8 CSV with inclusive from, exclusive toExclusive, kind and count.
+          content:
+            text/csv:
+              schema: { type: string }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
@@ -10223,6 +10256,23 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+
+  /operations-reports/inventory-progress.csv:
+    get:
+      tags: [Reports]
+      operationId: downloadInventoryProgress
+      summary: Export current unsealed published inventory progress with an audit event.
+      x-actor: { required: true, roles: [ASSET_ADMIN] }
+      x-data-scope: Requires an active BULK_EXPORT field grant.
+      responses:
+        '200':
+          description: Formula-safe UTF-8 CSV containing tasks and their expected and accepted counts.
+          content:
+            text/csv:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: More than 10000 matching tasks. }
 
   /operations-reports/inventory/{taskId}/executors:
     get:
