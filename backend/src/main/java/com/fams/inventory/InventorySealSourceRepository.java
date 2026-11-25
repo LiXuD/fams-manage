@@ -32,7 +32,7 @@ class InventorySealSourceRepository {
     private static final String REVIEW = """
             SELECT item_id, recheck_generation, task_id, observation_id, review_status, verified_observed_at,
                    reviewed_asset_version, reason, evidence, reviewer_account_id, reviewer_username, reviewed_at, version
-            FROM fams_inventory_item_review WHERE item_id=? AND recheck_generation=? FOR SHARE
+            FROM fams_inventory_item_review
             """;
     private static final String OBSERVATIONS = """
             SELECT id, task_id, client_event_id, actor_account_id, binding_id, device_id, item_id, assignment_version,
@@ -85,7 +85,14 @@ class InventorySealSourceRepository {
     }
 
     Source<InventorySelectionRepository.Review> review(long itemId, long generation) {
-        return db.query(REVIEW, REVIEW_SOURCE, itemId, generation).stream().findFirst().orElse(null);
+        return db.query(REVIEW + " WHERE item_id=? AND recheck_generation=? FOR SHARE",
+                REVIEW_SOURCE, itemId, generation).stream().findFirst().orElse(null);
+    }
+
+    Source<InventorySelectionRepository.Review> acceptedReview(long taskId, long itemId) {
+        return db.query(REVIEW + " WHERE task_id=? AND item_id=? AND review_status='ACCEPTED'"
+                + " ORDER BY recheck_generation DESC LIMIT 1 FOR SHARE", REVIEW_SOURCE, taskId, itemId)
+                .stream().findFirst().orElse(null);
     }
 
     List<Source<InventorySelectionRepository.Observation>> observations(long taskId) {

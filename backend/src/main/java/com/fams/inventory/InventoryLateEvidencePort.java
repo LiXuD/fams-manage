@@ -33,9 +33,7 @@ public class InventoryLateEvidencePort {
      */
     public record Task(long id, String taskStatus, long version) {
         /**
-         * Projects the three identity columns out of a raw fams_inventory_task row so callers keep
-         * passing whole {@code Map<String,Object>} rows around without widening the stored-shape
-         * contract. The BIGINT id and version are narrowed to long exactly as the previous raw-row
+         * Projects the three identity columns when replaying a historical task fixture. The BIGINT id and version are narrowed to long exactly as the previous raw-row
          * reads did, and task_status stays the literal column value the terminal-status check
          * compares against.
          *
@@ -51,6 +49,8 @@ public class InventoryLateEvidencePort {
     }
 
     private final JdbcTemplate db;
+    private final InventoryLateRegistrationRepository registration;
+    private final InventorySealSourceRepository sealSources;
     private final ObjectMapper json;
 
     /**
@@ -58,13 +58,17 @@ public class InventoryLateEvidencePort {
      * roll back together with the observation row that triggered it, so no transaction manager is
      * injected here.
      *
-     * @param db JDBC template used to read observations, items, reviews and sealed reports and to
-     *     insert the late case, todo and late-damage rows
+     * @param db writes the late case, todo and late-damage rows
+     * @param registration reads observation and seal context under shared locks
+     * @param sealSources reads accepted review history and its snapshot columns
      * @param json mapper used to re-read facts_json, to serialize the snapshot packet and to project
      *     the stored review row into its wire shape
      */
-    public InventoryLateEvidencePort(JdbcTemplate db, ObjectMapper json) {
+    public InventoryLateEvidencePort(JdbcTemplate db, InventoryLateRegistrationRepository registration,
+            InventorySealSourceRepository sealSources, ObjectMapper json) {
         this.db = db;
+        this.registration = registration;
+        this.sealSources = sealSources;
         this.json = json;
     }
 
@@ -88,110 +92,64 @@ public class InventoryLateEvidencePort {
         if (!List.of("COMPLETED", "CANCELLED", "TERMINATED").contains(task.taskStatus())) {
             throw new IllegalArgumentException("Terminal inventory task required");
         }
-        var raw =
-                db.queryForMap(
-                        "SELECT * FROM fams_inventory_observation WHERE task_id=? AND id=? FOR"
-                                + " SHARE",
-                        task.id(),
-                        observationId);
-        if ("EXPIRED".equals(raw.get("outcome"))) {
+        var raw = registration.observation(task.id(), observationId);
+        if ("EXPIRED".equals(raw.outcome())) {
             return;
         }
-        if (!List.of("TIME_REVIEW", "LATE_REVIEW").contains(raw.get("outcome"))) {
+        if (!List.of("TIME_REVIEW", "LATE_REVIEW").contains(raw.outcome())) {
             throw new IllegalArgumentException("Terminal supplemental outcome required");
         }
-        if (!db.queryForList(
-                        "SELECT observation_id FROM fams_inventory_late_case WHERE observation_id=?"
-                                + " FOR SHARE",
-                        observationId)
-                .isEmpty()) {
+        if (registration.alreadyRegistered(observationId)) {
             return;
         }
-        var reports =
-                db.queryForList(
-                        "SELECT report_sha256,created_at FROM fams_inventory_sealed_report WHERE"
-                                + " task_id=? FOR SHARE",
-                        task.id());
+        var report = registration.seal(task.id());
         var packet = new LinkedHashMap<String, Object>();
         packet.put("taskId", Long.toString(task.id()));
         packet.put("terminalStatus", task.taskStatus());
         packet.put("taskVersion", task.version());
         packet.put("observationId", Long.toString(observationId));
         packet.put("classificationContext", "TERMINAL_TASK_AT_REGISTRATION");
-        Long assetId =
-                raw.get("item_id") == null
-                        ? null
-                        : db.queryForObject(
-                                "SELECT asset_id FROM fams_inventory_item WHERE task_id=? AND id=?"
-                                        + " FOR SHARE",
-                                Long.class,
-                                task.id(),
-                                raw.get("item_id"));
+        Long itemId = raw.itemId();
+        Long assetId = itemId == null ? null : registration.assetId(task.id(), itemId);
         packet.put("assetId", assetId == null ? null : assetId.toString());
-        packet.put("rawObservedAt", instant(raw.get("raw_observed_at")));
-        packet.put("calibratedObservedAt", instant(raw.get("calibrated_observed_at")));
-        packet.put("receivedAt", instant(raw.get("received_at")));
-        packet.put("outcome", raw.get("outcome"));
-        packet.put("facts", json.readValue(raw.get("facts_json").toString(), Object.class));
-        packet.put(
-                "sealedAt",
-                reports.isEmpty() ? null : instant(reports.getFirst().get("created_at")));
-        String reportHash =
-                reports.isEmpty() ? null : reports.getFirst().get("report_sha256").toString();
+        packet.put("rawObservedAt", SelectionViews.timeValue(raw.rawObservedAt()));
+        packet.put("calibratedObservedAt", SelectionViews.timeValue(raw.calibratedObservedAt()));
+        packet.put("receivedAt", SelectionViews.timeValue(raw.receivedAt()));
+        packet.put("outcome", raw.outcome());
+        packet.put("facts", json.readValue(raw.factsJson(), Object.class));
+        packet.put("sealedAt", report == null ? null : SelectionViews.timeValue(report.createdAt()));
+        String reportHash = report == null ? null : report.reportSha256();
         packet.put("reportSha256", reportHash);
         Long acceptedId = null;
-        if (raw.get("item_id") != null) {
-            if (!reports.isEmpty()) {
-                var frozen =
-                        db.queryForList(
-                                "SELECT snapshot_json FROM fams_inventory_sealed_item WHERE"
-                                        + " task_id=? AND item_id=? FOR SHARE",
-                                task.id(),
-                                raw.get("item_id"));
-                if (!frozen.isEmpty()) {
-                    var snapshot = json.readTree(frozen.getFirst().get("snapshot_json").toString());
-                    packet.put(
-                            "frozenItem",
-                            json.readValue(
-                                    frozen.getFirst().get("snapshot_json").toString(),
-                                    Object.class));
+        if (itemId != null) {
+            if (report != null) {
+                var frozen = registration.sealedItem(task.id(), itemId);
+                if (frozen != null) {
+                    var snapshot = json.readTree(frozen);
+                    packet.put("frozenItem", json.readValue(frozen, Object.class));
                     if ("ACCEPTED".equals(snapshot.path("review").path("review_status").asText())) {
-                        acceptedId =
-                                Long.valueOf(
-                                        snapshot.path("review").path("observation_id").asText());
+                        acceptedId = Long.valueOf(snapshot.path("review").path("observation_id").asText());
                     }
                 }
             } else {
-                var reviews =
-                        db.queryForList(
-                                "SELECT * FROM fams_inventory_item_review WHERE task_id=? AND"
-                                        + " item_id=? AND review_status='ACCEPTED' ORDER BY"
-                                        + " recheck_generation DESC LIMIT 1 FOR SHARE",
-                                task.id(),
-                                raw.get("item_id"));
-                if (!reviews.isEmpty()) {
-                    acceptedId = ((Number) reviews.getFirst().get("observation_id")).longValue();
-                    packet.put("acceptedReviewAtTerminal", wire(reviews.getFirst()));
+                var review = sealSources.acceptedReview(task.id(), itemId);
+                if (review != null) {
+                    acceptedId = review.data().observationId();
+                    packet.put("acceptedReviewAtTerminal", wire(review.snapshot()));
                 }
             }
         }
         String kind;
-        if ("TIME_REVIEW".equals(raw.get("outcome"))) {
+        if ("TIME_REVIEW".equals(raw.outcome())) {
             kind = "TIME_UNVERIFIED";
-        } else if (raw.get("item_id") == null) {
+        } else if (itemId == null) {
             kind = "FINDING";
         } else if (acceptedId == null) {
             kind = "NO_ACCEPTED";
         } else {
-            String acceptedHash =
-                    db.queryForObject(
-                            "SELECT fact_sha256 FROM fams_inventory_observation WHERE id=? AND"
-                                    + " task_id=? FOR SHARE",
-                            String.class,
-                            acceptedId,
-                            task.id());
+            String acceptedHash = registration.factHash(task.id(), acceptedId);
             kind =
-                    acceptedHash != null && acceptedHash.equals(raw.get("fact_sha256"))
+                    acceptedHash != null && acceptedHash.equals(raw.factSha256())
                             ? "FACTS_MATCH"
                             : "FROZEN_CONFLICT";
         }
@@ -204,7 +162,7 @@ public class InventoryLateEvidencePort {
         boolean needsReview =
                 !"FACTS_MATCH".equals(kind)
                         || InventoryLatePolicy.requiresRecheck(
-                                kind, json.readTree(raw.get("facts_json").toString()));
+                                kind, json.readTree(raw.factsJson()));
         db.update(
                 "INSERT INTO"
                     + " fams_inventory_late_case(observation_id,task_id,comparison_kind,needs_review,report_sha256,"
@@ -218,7 +176,7 @@ public class InventoryLateEvidencePort {
                 acceptedId,
                 snapshot,
                 hash(snapshot),
-                raw.get("received_at"));
+                raw.receivedAt());
         if (needsReview) {
             db.update(
                     "INSERT INTO"
@@ -228,12 +186,12 @@ public class InventoryLateEvidencePort {
                         + " ('ASSET_ADMIN',NULL,'INVENTORY_LATE',?,'LATE_EVIDENCE_REVIEW','OPEN',?)"
                         + " ON DUPLICATE KEY UPDATE id=id",
                     observationId,
-                    raw.get("received_at"));
+                    raw.receivedAt());
         }
         if (assetId != null
                 && "DAMAGED"
                         .equals(
-                                json.readTree(raw.get("facts_json").toString())
+                                json.readTree(raw.factsJson())
                                         .path("actual")
                                         .path("condition")
                                         .asText())) {
@@ -241,8 +199,8 @@ public class InventoryLateEvidencePort {
                     "INSERT INTO fams_inventory_late_damage(observation_id,created_at,updated_at)"
                         + " VALUES (?,?,?)",
                     observationId,
-                    raw.get("received_at"),
-                    raw.get("received_at"));
+                    raw.receivedAt(),
+                    raw.receivedAt());
             db.update(
                     "INSERT INTO"
                         + " fams_todo(pool_type,assignee_account_id,business_type,business_id,todo_type,todo_status,"
@@ -250,7 +208,7 @@ public class InventoryLateEvidencePort {
                         + " VALUES"
                         + " ('ASSET_ADMIN',NULL,'INVENTORY_LATE',?,'LATE_DAMAGE_REPAIR','OPEN',?)",
                     observationId,
-                    raw.get("received_at"));
+                    raw.receivedAt());
         }
     }
 
