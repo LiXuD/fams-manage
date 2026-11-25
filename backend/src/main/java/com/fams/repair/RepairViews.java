@@ -347,23 +347,47 @@ public final class RepairViews {
     public record PhotoGrant(String url, long expiresAtEpochSecond) {}
 
     static RepairSummary summary(ObjectMapper json, Map<String, Object> row) {
-        return new RepairSummary(
-                id(row, "id"),
-                id(row, "asset_id"),
-                id(row, "creator_account_id"),
+        return summary(json, new RepairReadRows.Header(
+                readNullableLong(row.get("id")),
+                readNullableLong(row.get("asset_id")),
+                readNullableLong(row.get("creator_account_id")),
                 num(row, "version"),
                 num(row, "asset_version"),
                 (String) row.get("repair_status"),
                 (String) row.get("fault"),
                 (String) row.get("impact"),
-                time(row, "occurred_at"),
+                readLocalTime(row.get("occurred_at")),
                 (String) row.get("allowed_method"),
-                id(row, "processor_account_id"),
+                readNullableLong(row.get("processor_account_id")),
                 num(row, "ownership_version"),
-                time(row, "claimed_at"),
-                time(row, "accepted_at"),
-                time(row, "completed_at"),
-                node(json, row, "source_snapshot_json"));
+                readLocalTime(row.get("claimed_at")),
+                readLocalTime(row.get("accepted_at")),
+                readLocalTime(row.get("completed_at")),
+                row.get("source_snapshot_json") == null ? null : row.get("source_snapshot_json").toString(),
+                readNullableLong(row.get("responsible_employee_id")),
+                readNullableLong(row.get("shared_responsible_employee_id")),
+                readNullableLong(row.get("using_organization_id")),
+                (String) row.get("approval_snapshot_json")));
+    }
+
+    static RepairSummary summary(ObjectMapper json, RepairReadRows.Header row) {
+        return new RepairSummary(
+                readId(row.id()),
+                readId(row.assetId()),
+                readId(row.creatorAccountId()),
+                row.version(),
+                row.assetVersion(),
+                row.repairStatus(),
+                row.fault(),
+                row.impact(),
+                timeValue(row.occurredAt()),
+                row.allowedMethod(),
+                readId(row.processorAccountId()),
+                row.ownershipVersion(),
+                timeValue(row.claimedAt()),
+                timeValue(row.acceptedAt()),
+                timeValue(row.completedAt()),
+                parseReadSnapshot(json, row.sourceSnapshotJson()));
     }
 
     static List<DecisionRow> decisions(ObjectMapper json, List<Map<String, Object>> rows) {
@@ -401,102 +425,201 @@ public final class RepairViews {
     }
 
     static DecisionRow decision(ObjectMapper json, Map<String, Object> row) {
-        return new DecisionRow(
-                id(row, "id"),
-                id(row, "repair_id"),
+        return decision(json, new RepairReadRows.Decision(
+                readNullableLong(row.get("id")),
+                readNullableLong(row.get("repair_id")),
                 num(row, "before_version"),
                 num(row, "after_version"),
                 (String) row.get("result"),
                 (String) row.get("allowed_method"),
-                node(json, row, "snapshot_json"),
+                row.get("snapshot_json") == null ? null : row.get("snapshot_json").toString(),
                 (String) row.get("reason"),
-                id(row, "actor_account_id"),
-                time(row, "recorded_at"));
+                readNullableLong(row.get("actor_account_id")),
+                readLocalTime(row.get("recorded_at"))));
+    }
+
+    static DecisionRow decision(ObjectMapper json, RepairReadRows.Decision row) {
+        return new DecisionRow(
+                readId(row.id()),
+                readId(row.repairId()),
+                row.beforeVersion(),
+                row.afterVersion(),
+                row.result(),
+                row.allowedMethod(),
+                parseReadSnapshot(json, row.snapshotJson()),
+                row.reason(),
+                readId(row.actorAccountId()),
+                timeValue(row.recordedAt()));
     }
 
     static EventRow event(ObjectMapper json, Map<String, Object> row) {
-        return new EventRow(
-                id(row, "id"),
-                id(row, "repair_id"),
+        return event(json, new RepairReadRows.Event(
+                readNullableLong(row.get("id")),
+                readNullableLong(row.get("repair_id")),
                 (String) row.get("action"),
                 num(row, "before_version"),
                 num(row, "after_version"),
-                id(row, "actor_account_id"),
+                readNullableLong(row.get("actor_account_id")),
                 (String) row.get("actor_username"),
                 (String) row.get("actor_role"),
-                node(json, row, "detail_json"),
-                time(row, "occurred_at"));
+                row.get("detail_json") == null ? null : row.get("detail_json").toString(),
+                readLocalTime(row.get("occurred_at"))));
+    }
+
+    static EventRow event(ObjectMapper json, RepairReadRows.Event row) {
+        return new EventRow(
+                readId(row.id()),
+                readId(row.repairId()),
+                row.action(),
+                row.beforeVersion(),
+                row.afterVersion(),
+                readId(row.actorAccountId()),
+                row.actorUsername(),
+                row.actorRole(),
+                parseReadSnapshot(json, row.detailJson()),
+                timeValue(row.occurredAt()));
     }
 
     static PhysicalHandlingRow physicalHandling(Map<String, Object> row) {
-        return new PhysicalHandlingRow(
-                id(row, "repair_id"),
-                id(row, "handler_employee_id"),
-                id(row, "actual_location_id"),
+        return physicalHandling(new RepairReadRows.PhysicalHandling(
+                readNullableLong(row.get("repair_id")),
+                readNullableLong(row.get("handler_employee_id")),
+                readNullableLong(row.get("actual_location_id")),
                 num(row, "location_version"),
                 num(row, "before_asset_version"),
-                time(row, "occurred_at"),
+                readLocalTime(row.get("occurred_at")),
                 (String) row.get("evidence"),
-                id(row, "actor_account_id"),
-                time(row, "recorded_at"));
+                readNullableLong(row.get("actor_account_id")),
+                readLocalTime(row.get("recorded_at"))));
+    }
+
+    static PhysicalHandlingRow physicalHandling(RepairReadRows.PhysicalHandling row) {
+        return new PhysicalHandlingRow(
+                readId(row.repairId()),
+                readId(row.handlerEmployeeId()),
+                readId(row.actualLocationId()),
+                row.locationVersion(),
+                row.beforeAssetVersion(),
+                timeValue(row.occurredAt()),
+                row.evidence(),
+                readId(row.actorAccountId()),
+                timeValue(row.recordedAt()));
     }
 
     static InboundRow inbound(Map<String, Object> row) {
-        return new InboundRow(
-                id(row, "repair_id"),
-                id(row, "warehouse_id"),
-                id(row, "location_id"),
+        return inbound(new RepairReadRows.Inbound(
+                readNullableLong(row.get("repair_id")),
+                readNullableLong(row.get("warehouse_id")),
+                readNullableLong(row.get("location_id")),
                 num(row, "warehouse_version"),
                 num(row, "location_version"),
                 num(row, "before_asset_version"),
-                time(row, "occurred_at"),
+                readLocalTime(row.get("occurred_at")),
                 (String) row.get("evidence"),
-                id(row, "actor_account_id"),
-                time(row, "recorded_at"));
+                readNullableLong(row.get("actor_account_id")),
+                readLocalTime(row.get("recorded_at"))));
+    }
+
+    static InboundRow inbound(RepairReadRows.Inbound row) {
+        return new InboundRow(
+                readId(row.repairId()),
+                readId(row.warehouseId()),
+                readId(row.locationId()),
+                row.warehouseVersion(),
+                row.locationVersion(),
+                row.beforeAssetVersion(),
+                timeValue(row.occurredAt()),
+                row.evidence(),
+                readId(row.actorAccountId()),
+                timeValue(row.recordedAt()));
     }
 
     static ReturnHandoverRow returnHandover(ObjectMapper json, Map<String, Object> row) {
-        return new ReturnHandoverRow(
-                id(row, "id"),
-                id(row, "repair_id"),
+        return returnHandover(json, new RepairReadRows.Handover(
+                readNullableLong(row.get("id")),
+                readNullableLong(row.get("repair_id")),
                 num(row, "round_number"),
                 (String) row.get("handover_status"),
-                id(row, "active_repair_id"),
-                node(json, row, "target_snapshot_json"),
+                readNullableLong(row.get("active_repair_id")),
+                row.get("target_snapshot_json") == null ? null : row.get("target_snapshot_json").toString(),
                 num(row, "before_asset_version"),
-                time(row, "delivered_at"),
+                readLocalTime(row.get("delivered_at")),
                 (String) row.get("delivery_evidence"),
                 num(row, "delivered_by"),
-                time(row, "recorded_at"),
-                time(row, "receipt_at"),
+                readLocalTime(row.get("recorded_at")),
+                readLocalTime(row.get("receipt_at")),
                 (String) row.get("receipt_evidence"),
-                row.get("received_by") == null ? null : num(row, "received_by"));
+                readNullableLong(row.get("received_by"))));
+    }
+
+    static ReturnHandoverRow returnHandover(ObjectMapper json, RepairReadRows.Handover row) {
+        return new ReturnHandoverRow(
+                readId(row.id()),
+                readId(row.repairId()),
+                row.roundNumber(),
+                row.handoverStatus(),
+                readId(row.activeRepairId()),
+                parseReadSnapshot(json, row.targetSnapshotJson()),
+                row.beforeAssetVersion(),
+                timeValue(row.deliveredAt()),
+                row.deliveryEvidence(),
+                row.deliveredBy(),
+                timeValue(row.recordedAt()),
+                timeValue(row.receiptAt()),
+                row.receiptEvidence(),
+                row.receivedBy());
     }
 
     static ApprovedTargetRow approvedTarget(ObjectMapper json, Map<String, Object> row) {
-        return new ApprovedTargetRow(
-                id(row, "id"),
-                id(row, "repair_id"),
-                id(row, "proposal_id"),
-                node(json, row, "target_json"),
-                id(row, "receiver_account_id"),
-                id(row, "employee_id"),
-                id(row, "organization_id"),
+        return approvedTarget(json, new RepairReadRows.Target(
+                readNullableLong(row.get("id")),
+                readNullableLong(row.get("repair_id")),
+                readNullableLong(row.get("proposal_id")),
+                row.get("target_json") == null ? null : row.get("target_json").toString(),
+                readNullableLong(row.get("receiver_account_id")),
+                readNullableLong(row.get("employee_id")),
+                readNullableLong(row.get("organization_id")),
                 (String) row.get("custody_type"),
                 num(row, "approved_by"),
-                time(row, "approved_at"));
+                readLocalTime(row.get("approved_at"))));
+    }
+
+    static ApprovedTargetRow approvedTarget(ObjectMapper json, RepairReadRows.Target row) {
+        return new ApprovedTargetRow(
+                readId(row.id()),
+                readId(row.repairId()),
+                readId(row.proposalId()),
+                parseReadSnapshot(json, row.targetJson()),
+                readId(row.receiverAccountId()),
+                readId(row.employeeId()),
+                readId(row.organizationId()),
+                row.custodyType(),
+                row.approvedBy(),
+                timeValue(row.approvedAt()));
     }
 
     static RecollectionRow recollection(Map<String, Object> row) {
-        return new RecollectionRow(
-                id(row, "handover_id"),
-                id(row, "handler_employee_id"),
-                id(row, "actual_location_id"),
+        return recollection(new RepairReadRows.Recollection(
+                readNullableLong(row.get("handover_id")),
+                readNullableLong(row.get("handler_employee_id")),
+                readNullableLong(row.get("actual_location_id")),
                 num(row, "location_version"),
-                time(row, "occurred_at"),
+                readLocalTime(row.get("occurred_at")),
                 (String) row.get("evidence"),
-                id(row, "actor_account_id"),
-                time(row, "recorded_at"));
+                readNullableLong(row.get("actor_account_id")),
+                readLocalTime(row.get("recorded_at"))));
+    }
+
+    static RecollectionRow recollection(RepairReadRows.Recollection row) {
+        return new RecollectionRow(
+                readId(row.handoverId()),
+                readId(row.handlerEmployeeId()),
+                readId(row.actualLocationId()),
+                row.locationVersion(),
+                timeValue(row.occurredAt()),
+                row.evidence(),
+                readId(row.actorAccountId()),
+                timeValue(row.recordedAt()));
     }
 
     static Operator operator(Map<String, Object> row) {
@@ -582,6 +705,25 @@ public final class RepairViews {
                 Long.toString(loan.borrowerEmployeeId()),
                 Long.toString(loan.organizationId()),
                 loan.expectedReturnDate().toString());
+    }
+
+    private static Long readNullableLong(Object value) {
+        if (value == null) { return null; }
+        return value instanceof Number number ? number.longValue() : Long.valueOf(value.toString());
+    }
+
+    private static LocalDateTime readLocalTime(Object value) {
+        return value instanceof Timestamp timestamp
+                ? LocalDateTime.ofInstant(timestamp.toInstant(), ZoneOffset.UTC)
+                : (LocalDateTime) value;
+    }
+
+    private static String readId(Long id) {
+        return id == null ? null : id.toString();
+    }
+
+    private static JsonNode parseReadSnapshot(ObjectMapper json, String value) {
+        return value == null ? null : json.readTree(value);
     }
 
     private static String id(Map<String, Object> row, String key) {

@@ -16,7 +16,7 @@
 | 1 资产查询 | `AssetMapper.find/list/count/referenceViews`、`AssetSearchSql`、`AssetReferenceBatchSql` → `AssetRepository` → `AssetService.get/list`、`AssetLedgerExportService.export` | MyBatis XML 共享筛选，验证分页、草稿与取消可见范围、逾期时区、空值、批量引用次数、CSV 字节和审计载荷 | 筛选、列表、计数、详情、批量引用和锁定读取已实现，候选定向 8 项通过 |
 | 2 资产写入 | `AssetMapper.insert/update/insertInitial/lock` → Repository、`AssetService.create/update/copy`、`AssetInitialPublicationPort` | 生成键和版本条件、锁顺序、事务回滚、期初承接、历史快照、幂等回执 | 具名写入和生成键回填已实现，7 项定向通过 |
 | 3 主数据和账号 | `LocationMapper.find/findForUpdate/findByCode/list/listActive`、`IdentityMasterDataMapper` 的组织及员工投影、`AccountAdminMapper` 的账号及授权投影 → 各域 Repository | 复用具名 Row；授权范围、层级、停用及锁语义，打包产物加载 Mapper XML 且映射唯一 | 20 条 SQL 已迁移，32 项 HTTP 用例和包启动验证通过 |
-| 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 报废读取已类型化，26 项定向通过，继续维修 |
+| 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 报废和维修读取已类型化，分别通过 26 项和 88 项定向验证，继续报失 |
 | 5 门禁与交付 | 现有架构约束和产品门禁，最终提交比对 | 远端最新祖先、全量门禁、独立复核，按实际证据登记 CI 和 QA | 待执行 |
 
 每批开始和送审前刷新远端，记录候选 SHA、调用影响和复验结果。确认最终候选同时包含 `d947f397` 和最新 `origin/main`。远端推进时先整合新增提交，再复验受影响路径。
@@ -52,6 +52,12 @@ GitNexus 把 `AssetMapper.insertInitial` 标为高风险，期初发布是直接
 `ScrapReadRepository` 集中处理列表、详情、逾期清单、目录资格及其固定列。请求、处置、纠正、冲正、找回和目录行通过 `DataClassRowMapper` 读为具名投影。列表和计数继续共享可见范围，资格存在性查询保留原谓词，事件历史保留原 JDBC 时间值和 JSON 字段。状态和角色判断由 Service 及视图组装持有，审计身份动作全关，已存快照按原形解析。取消按钮与实际操作共用相同的角色和状态规则。
 
 `ScrapSubmitHttpRuntimeCase` 13 项、`ScrapWireShapeTest` 12 项通过。HTTP 用例覆盖报废全流程、权限、原路回滚和迟到审计失败，线形用例与旧投影比对字段、显式空值和时间类型。D6-24 Duty 联合运行时用例 1 项通过，共 26 项。Checkstyle 为 0，隔离 MySQL 容器和数据卷已清理。原始日志为 `.worktrees/backend-persistence-scrap-read-r1.log`。
+
+### 维修 JDBC 读取
+
+`RepairReadRepository` 承接维修列表、详情主行、决定、履历、锁版本、实体处理、入库、归还、目标与收回记录查询。列表和计数使用相同角色范围。详情继续先重验操作者、锁定维修主行，再检查已批准接收人和普通角色权限；读取待收货或拒收交接继续使用 `FOR UPDATE`。固定列通过独立投影进入视图，旧写侧回执复用相同的序列化逻辑，冻结业务 JSON 仍按原形解析。返厂详情芯片依赖的既有跨模块接口继续由返厂域拥有。
+
+GitNexus 将详情判为关键风险（5 个直接调用、6 个受影响流程），列表判为高风险。静态比对确认列表与计数谓词一致、主行和交接锁保留。改动检测把报价/成本的 `id` 及拒收链部分方法也列入范围，经核对相关 SQL 和写入体保持原样。定向验证全部通过，维修 HTTP 与线形测试各 18 项、归还 19 项、改派 18 项、返厂换新与回滚 2 项、关联报废 13 项，共 88 项。Node 24 执行原生调用，Checkstyle 为 0，隔离 MySQL 资源已清理。原始日志为 `.worktrees/backend-persistence-repair-read-r1.log`。
 
 ## 根工作树独有变更
 

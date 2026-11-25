@@ -44,6 +44,7 @@ public class RepairService {
             new tools.jackson.core.type.TypeReference<>() {};
 
     private final JdbcTemplate db;
+    private final RepairReadRepository readRepository;
     private final ObjectMapper json;
     private final Clock clock;
     private final RequisitionActorContext actors;
@@ -57,6 +58,7 @@ public class RepairService {
 
     public RepairService(
             JdbcTemplate db,
+            RepairReadRepository readRepository,
             ObjectMapper json,
             Clock clock,
             RequisitionActorContext actors,
@@ -68,6 +70,7 @@ public class RepairService {
             RepairFactoryGuard factory,
             RepairFactoryService factoryOperations) {
         this.db = db;
+        this.readRepository = readRepository;
         this.json = json;
         this.clock = clock;
         this.actors = actors;
@@ -224,42 +227,13 @@ public class RepairService {
     @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
     public RepairViews.Page<RepairViews.RepairSummary> list(Actor actor, int page, int size) {
         var current = actors.revalidateLocked(actor);
-        String where =
-                " FROM fams_repair_request WHERE (? OR creator_account_id=? OR"
-                    + " responsible_employee_id=? OR shared_responsible_employee_id=? OR (? AND"
-                    + " using_organization_id=?) OR (? AND approval_snapshot_json IS NOT NULL) OR"
-                    + " EXISTS(SELECT 1 FROM fams_repair_approved_return_target t WHERE"
-                    + " t.repair_id=fams_repair_request.id AND t.receiver_account_id=? AND"
-                    + " t.employee_id=? AND t.organization_id=? AND (t.custody_type='PERSONAL' OR"
-                    + " ?) AND t.id=(SELECT MAX(t2.id) FROM fams_repair_approved_return_target t2"
-                    + " WHERE t2.repair_id=t.repair_id)))";
-        Object[] scope = {
-            current.has(Role.ASSET_ADMIN),
-            current.id(),
-            current.employeeId(),
-            current.employeeId(),
-            current.has(Role.DEPARTMENT_ASSET_MANAGER),
-            current.organizationId(),
-            current.has(Role.WAREHOUSE_OPERATOR),
-            current.id(),
-            current.employeeId(),
-            current.organizationId(),
-            current.has(Role.DEPARTMENT_ASSET_MANAGER)
-        };
-        var args = new java.util.ArrayList<Object>(java.util.Arrays.asList(scope));
-        args.add(size);
-        args.add(((long) page - 1) * size);
-        var rows =
-                db.queryForList(
-                        "SELECT *" + where + " ORDER BY id DESC LIMIT ? OFFSET ?", args.toArray());
-        long total =
-                java.util.Objects.requireNonNull(
-                        db.queryForObject("SELECT COUNT(*)" + where, Long.class, scope));
+        var scope = new RepairReadRepository.Visibility(current.has(Role.ASSET_ADMIN), current.id(),
+                current.employeeId(), current.organizationId(), current.has(Role.DEPARTMENT_ASSET_MANAGER),
+                current.has(Role.WAREHOUSE_OPERATOR));
+        var rows = readRepository.list(scope, size, ((long) page - 1) * size);
         return new RepairViews.Page<>(
                 rows.stream().map(row -> RepairViews.summary(json, row)).toList(),
-                total,
-                page,
-                size);
+                readRepository.count(scope), page, size);
     }
 
     /**
@@ -275,161 +249,102 @@ public class RepairService {
     @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
     public RepairViews.RepairDetail getDetail(Actor actor, long id) {
         var current = actors.revalidateLocked(actor);
-        var row = header(id);
-        visible(current, row);
+        var row = readRepository.lockedHeader(id);
+        var target = readRepository.latestApprovedTarget(id);
+        boolean approvedReceiver = target != null && matchesApprovedReceiver(current, target.receiverAccountId(),
+                target.employeeId(), target.organizationId(), target.custodyType());
+        requireVisible(current, approvedReceiver, row.creatorAccountId(), row.responsibleEmployeeId(),
+                row.sharedResponsibleEmployeeId(), row.usingOrganizationId(), row.approvalSnapshotJson() != null);
         var summary = RepairViews.summary(json, row);
-        var inventoryEvidence =
-                inventoryEvidenceAllowed(current, row)
-                        ? db
-                                .queryForList(
-                                        "SELECT source_context_json FROM"
-                                            + " fams_repair_inventory_evidence WHERE repair_id=?"
-                                            + " ORDER BY observation_id",
-                                        id)
-                                .stream()
-                                .map(
-                                        source ->
-                                                RepairViews.inventoryEvidence(
-                                                        json.readTree(
-                                                                source.get("source_context_json")
-                                                                        .toString())))
-                                .toList()
-                        : List.<RepairViews.InventoryEvidenceRef>of();
-        var decisions =
-                RepairViews.decisions(
-                        json,
-                        db.queryForList(
-                                "SELECT * FROM fams_repair_decision WHERE repair_id=? ORDER BY id"
-                                        + " DESC LIMIT 100",
-                                id));
-        var history =
-                RepairViews.events(
-                        json,
-                        db.queryForList(
-                                "SELECT * FROM fams_repair_event WHERE repair_id=? ORDER BY id DESC"
-                                        + " LIMIT 100",
-                                id));
-        long historyTotal =
-                java.util.Objects.requireNonNull(
-                        db.queryForObject(
-                                "SELECT COUNT(*) FROM fams_repair_event WHERE repair_id=?",
-                                Long.class,
-                                id));
-        var locks =
-                db.queryForList(
-                        "SELECT lock_version FROM fams_asset_business_lock WHERE asset_id=? AND"
-                            + " business_type='REPAIR' AND business_id=? AND released_at IS NULL",
-                        row.get("asset_id"),
-                        id);
-        Long lockVersion =
-                locks.isEmpty()
-                        ? null
-                        : ((Number) locks.getFirst().get("lock_version")).longValue();
+        var inventoryEvidence = inventoryEvidenceAllowed(current, row)
+                ? readRepository.inventoryEvidence(id).stream().map(json::readTree)
+                        .map(RepairViews::inventoryEvidence).toList()
+                : List.<RepairViews.InventoryEvidenceRef>of();
+        var decisions = readRepository.decisions(id).stream().map(fact -> RepairViews.decision(json, fact)).toList();
+        var history = readRepository.events(id).stream().map(fact -> RepairViews.event(json, fact)).toList();
+        long historyTotal = readRepository.historyTotal(id);
+        Long lockVersion = readRepository.activeLock(row.assetId(), id);
         var port = evidence.getIfAvailable();
         boolean photosAvailable = port != null;
         var photos =
                 port == null
                         ? List.<RepairService.Photo>of()
                         : photoProjection(port.list("REPAIR", id));
-        var origin = returnOrigin(id);
-        var returnOrigin =
-                origin == null
-                        ? null
-                        : json.readTree(origin.get("source_context_json").toString());
+        String origin = readRepository.returnOrigin(id);
+        var returnOrigin = origin == null ? null : json.readTree(origin);
         boolean inheritedReturn = origin != null;
-        boolean away = hasPhysicalHandling(id);
-        var physicalHandling =
-                RepairViews.physicalHandlings(
-                        db.queryForList(
-                                "SELECT * FROM fams_repair_physical_handling WHERE repair_id=?",
-                                id));
-        var inbound =
-                RepairViews.inbounds(
-                        db.queryForList("SELECT * FROM fams_repair_inbound WHERE repair_id=?", id));
-        var currentLoan = loans.open(number(row, "asset_id"));
+        var physicalHandling = readRepository.physicalHandlings(id).stream()
+                .map(RepairViews::physicalHandling).toList();
+        boolean away = !physicalHandling.isEmpty();
+        var inbound = readRepository.inbounds(id).stream().map(RepairViews::inbound).toList();
+        var currentLoan = loans.open(row.assetId());
         Long loanVersion = currentLoan == null ? null : currentLoan.version();
-        var loanExpectedReturnDate =
-                currentLoan == null ? null : currentLoan.expectedReturnDate();
-        var returns =
-                db.queryForList(
-                        "SELECT * FROM fams_repair_return_handover"
-                                + " WHERE repair_id=? ORDER BY id DESC LIMIT 100",
-                        id);
-        var returnHandovers = RepairViews.returnHandovers(json, returns);
-        var approvedReturnTargets =
-                RepairViews.approvedTargets(
-                        json,
-                        db.queryForList(
-                                "SELECT * FROM fams_repair_approved_return_target WHERE repair_id=?"
-                                        + " ORDER BY id DESC LIMIT 100",
-                                id));
-        var returnRecollections =
-                RepairViews.recollections(
-                        db.queryForList(
-                                "SELECT r.* FROM fams_repair_return_recollection r JOIN"
-                                    + " fams_repair_return_handover h ON h.id=r.handover_id WHERE"
-                                    + " h.repair_id=? ORDER BY h.id DESC LIMIT 100",
-                                id));
-        var outstanding = outstandingReturn(id);
-        boolean pending = "PENDING_ADMIN_DECISION".equals(row.get("repair_status"));
+        var loanExpectedReturnDate = currentLoan == null ? null : currentLoan.expectedReturnDate();
+        var returnHandovers = readRepository.returnHandovers(id).stream()
+                .map(fact -> RepairViews.returnHandover(json, fact)).toList();
+        var approvedReturnTargets = readRepository.approvedTargets(id).stream()
+                .map(fact -> RepairViews.approvedTarget(json, fact)).toList();
+        var returnRecollections = readRepository.recollections(id).stream().map(RepairViews::recollection).toList();
+        var outstanding = readRepository.lockedOutstandingReturn(id);
+        boolean pending = "PENDING_ADMIN_DECISION".equals(row.repairStatus());
         boolean processing =
-                "WAREHOUSE_PROCESSING".equals(row.get("repair_status"))
-                        && !locks.isEmpty()
+                "WAREHOUSE_PROCESSING".equals(row.repairStatus())
+                        && lockVersion != null
                         && current.has(Role.WAREHOUSE_OPERATOR)
                         && java.util.Objects.equals(
-                                current.id(), nullable(row.get("processor_account_id")));
+                                current.id(), row.processorAccountId());
         boolean approveAction = current.has(Role.ASSET_ADMIN) && pending;
         boolean claimAction =
                 current.has(Role.WAREHOUSE_OPERATOR)
-                        && "WAITING_WAREHOUSE_CLAIM".equals(row.get("repair_status"));
+                        && "WAITING_WAREHOUSE_CLAIM".equals(row.repairStatus());
         boolean acceptInPlaceAction =
-                processing && !inheritedReturn && !away && row.get("accepted_at") == null;
+                processing && !inheritedReturn && !away && row.acceptedAt() == null;
         boolean completeInPlaceAction =
-                processing && !inheritedReturn && !away && row.get("accepted_at") != null;
+                processing && !inheritedReturn && !away && row.acceptedAt() != null;
         boolean acceptAwayAction = processing && !away;
         boolean closeInboundAction =
-                processing && row.get("accepted_at") != null && outstanding == null;
+                processing && row.acceptedAt() != null && outstanding == null;
         boolean addFaultPhotoAction =
-                port != null && pending && current.id() == number(row, "creator_account_id");
+                port != null && pending && current.id() == row.creatorAccountId();
         boolean cancelAction =
                 pending
                         && (current.has(Role.ASSET_ADMIN)
-                                || current.id() == number(row, "creator_account_id"));
-        boolean receiver = outstanding != null && isReturnReceiver(current, outstanding);
+                                || current.id() == row.creatorAccountId());
+        boolean receiver = outstanding != null && isReturnReceiver(current, outstanding.targetSnapshotJson());
         boolean returnable =
                 List.of("IN_USE", "BORROWED")
                         .contains(
-                                json.readTree(row.get("source_snapshot_json").toString())
+                                json.readTree(row.sourceSnapshotJson())
                                         .path("lifecycle")
                                         .asText());
         boolean requestScrapAction =
                 processing
-                        && row.get("accepted_at") != null
+                        && row.acceptedAt() != null
                         && outstanding == null
-                        && noCostHandling(row.get("allowed_method"));
+                        && noCostHandling(row.allowedMethod());
         boolean deliverReturnAction = processing && away && outstanding == null && returnable;
         boolean changeReturnTargetAction = deliverReturnAction;
         boolean receiveReturnAction =
                 receiver
-                        && "WAREHOUSE_PROCESSING".equals(row.get("repair_status"))
-                        && "WAITING_RECEIPT".equals(outstanding.get("handover_status"));
+                        && "WAREHOUSE_PROCESSING".equals(row.repairStatus())
+                        && "WAITING_RECEIPT".equals(outstanding.handoverStatus());
         boolean refuseReturnAction = receiveReturnAction;
         boolean recollectReturnAction = processing && outstanding != null;
         boolean reassignAction =
                 current.has(Role.ASSET_ADMIN)
-                        && "WAREHOUSE_PROCESSING".equals(row.get("repair_status"))
-                        && !locks.isEmpty()
-                        && row.get("processor_account_id") != null;
+                        && "WAREHOUSE_PROCESSING".equals(row.repairStatus())
+                        && lockVersion != null
+                        && row.processorAccountId() != null;
         boolean proxyReturnAction =
                 processing
                         && outstanding != null
-                        && "WAITING_RECEIPT".equals(outstanding.get("handover_status"));
+                        && "WAITING_RECEIPT".equals(outstanding.handoverStatus());
         Boolean manageFactoryAction =
                 current.has(Role.ASSET_ADMIN)
                                 || current.has(Role.WAREHOUSE_OPERATOR)
                                         && java.util.Objects.equals(
                                                 current.id(),
-                                                nullable(row.get("processor_account_id")))
+                                                row.processorAccountId())
                         ? true
                         : null;
         var factorySummaryRow = factory.summary(id);
@@ -451,14 +366,7 @@ public class RepairService {
             }
         }
         boolean requestLossAction = requestScrapAction;
-        var reports =
-                db.queryForList(
-                        "SELECT JSON_UNQUOTE(JSON_EXTRACT(detail_json,'$.reportId'))"
-                            + " FROM fams_repair_event WHERE repair_id=?"
-                            + " AND action='REPAIR_LOSS_HANDED_OFF' ORDER BY id DESC LIMIT 1",
-                        String.class,
-                        id);
-        String latestLossReportId = reports.isEmpty() ? null : reports.getFirst();
+        String latestLossReportId = readRepository.latestLossReportId(id);
         return new RepairViews.RepairDetail(
                 summary.id(),
                 summary.assetId(),
@@ -522,17 +430,17 @@ public class RepairService {
     @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
     public void requireInventoryEvidenceReader(Actor actor, long id) {
         var current = actors.revalidateLocked(actor);
-        if (!inventoryEvidenceAllowed(current, header(id))) {
+        if (!inventoryEvidenceAllowed(current, readRepository.lockedHeader(id))) {
             throw new RepairFailure(403, "INVENTORY_REPAIR_EVIDENCE_FORBIDDEN");
         }
     }
 
-    private boolean inventoryEvidenceAllowed(Current current, Map<String, Object> row) {
+    private boolean inventoryEvidenceAllowed(Current current, RepairReadRows.Header row) {
         return current.has(Role.ASSET_ADMIN)
                 || current.has(Role.WAREHOUSE_OPERATOR)
-                        && row.get("approval_snapshot_json") != null
+                        && row.approvalSnapshotJson() != null
                         && java.util.Objects.equals(
-                                current.id(), nullable(row.get("processor_account_id")));
+                                current.id(), row.processorAccountId());
     }
 
     /**
@@ -1743,7 +1651,11 @@ public class RepairService {
     }
 
     private boolean isReturnReceiver(Current current, Map<String, Object> handover) {
-        var target = json.readTree(handover.get("target_snapshot_json").toString());
+        return isReturnReceiver(current, handover.get("target_snapshot_json").toString());
+    }
+
+    private boolean isReturnReceiver(Current current, String targetSnapshot) {
+        var target = json.readTree(targetSnapshot);
         return current.id() == target.path("receiverAccountId").asLong()
                 && current.employeeId() == target.path("employeeId").asLong()
                 && current.organizationId() == target.path("organizationId").asLong()
@@ -1794,14 +1706,16 @@ public class RepairService {
 
     private boolean approvedReceiver(Current current, Map<String, Object> row) {
         var target = approvedTarget(row);
-        return target != null
-                && current.id() == number(target, "receiver_account_id")
-                && java.util.Objects.equals(
-                        current.employeeId(), nullable(target.get("employee_id")))
-                && java.util.Objects.equals(
-                        current.organizationId(), nullable(target.get("organization_id")))
-                && (!"SHARED".equals(target.get("custody_type"))
-                        || current.has(Role.DEPARTMENT_ASSET_MANAGER));
+        return target != null && matchesApprovedReceiver(current, number(target, "receiver_account_id"),
+                nullable(target.get("employee_id")), nullable(target.get("organization_id")),
+                (String) target.get("custody_type"));
+    }
+
+    private boolean matchesApprovedReceiver(Current current, long accountId, Long employeeId, Long organizationId,
+            String custodyType) {
+        return current.id() == accountId && java.util.Objects.equals(current.employeeId(), employeeId)
+                && java.util.Objects.equals(current.organizationId(), organizationId)
+                && (!"SHARED".equals(custodyType) || current.has(Role.DEPARTMENT_ASSET_MANAGER));
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
@@ -2590,19 +2504,19 @@ public class RepairService {
     }
 
     private void visible(Current current, Map<String, Object> row) {
-        if (!(approvedReceiver(current, row)
-                || current.has(Role.ASSET_ADMIN)
-                || current.id() == number(row, "creator_account_id")
-                || java.util.Objects.equals(
-                        current.employeeId(), nullable(row.get("responsible_employee_id")))
-                || java.util.Objects.equals(
-                        current.employeeId(), nullable(row.get("shared_responsible_employee_id")))
+        requireVisible(current, approvedReceiver(current, row), number(row, "creator_account_id"),
+                nullable(row.get("responsible_employee_id")), nullable(row.get("shared_responsible_employee_id")),
+                nullable(row.get("using_organization_id")), row.get("approval_snapshot_json") != null);
+    }
+
+    private void requireVisible(Current current, boolean approvedReceiver, long creatorAccountId,
+            Long responsibleEmployeeId, Long sharedResponsibleEmployeeId, Long organizationId, boolean approved) {
+        if (!(approvedReceiver || current.has(Role.ASSET_ADMIN) || current.id() == creatorAccountId
+                || java.util.Objects.equals(current.employeeId(), responsibleEmployeeId)
+                || java.util.Objects.equals(current.employeeId(), sharedResponsibleEmployeeId)
                 || current.has(Role.DEPARTMENT_ASSET_MANAGER)
-                        && java.util.Objects.equals(
-                                current.organizationId(),
-                                nullable(row.get("using_organization_id")))
-                || current.has(Role.WAREHOUSE_OPERATOR)
-                        && row.get("approval_snapshot_json") != null)) {
+                        && java.util.Objects.equals(current.organizationId(), organizationId)
+                || current.has(Role.WAREHOUSE_OPERATOR) && approved)) {
             throw new RepairFailure(403, "REPAIR_NOT_VISIBLE");
         }
     }
