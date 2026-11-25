@@ -305,6 +305,18 @@ public final class SealViews {
     }
 
     /** The frozen {@code cast(wire(row))} projection of one sealed report header row. */
+    static SealedReportRow sealedReportRow(ObjectMapper json, InventorySealRepository.Report row) {
+        return new SealedReportRow(
+                Long.toString(row.taskId()), row.taskVersion(), row.timezoneId(), row.expectedCount(),
+                row.acceptedCount(), row.notObservedCount(), row.capturedCount(), Long.toString(row.actorAccountId()),
+                row.actorUsername(), row.sealReason(), row.missingSyncReason(), row.syncDigest(), row.reportSha256(),
+                json.readTree(row.snapshotJson()), timeValue(row.createdAt()));
+    }
+
+    static SnapshotRow snapshotRow(ObjectMapper json, InventorySealRepository.Snapshot row) {
+        return new SnapshotRow(json.readTree(row.snapshotJson()), row.snapshotSha256());
+    }
+
     static SealedReportRow sealedReportRow(ObjectMapper json, Map<String, Object> row) {
         return new SealedReportRow(
                 id(row, "task_id"),

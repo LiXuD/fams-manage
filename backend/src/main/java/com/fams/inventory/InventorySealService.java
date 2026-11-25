@@ -30,7 +30,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 
 /** Task lock freezes reports, accepted dates and original receipts in one transaction. */
@@ -49,6 +48,8 @@ public class InventorySealService {
             List<SealViews.Blocker> blockers) {}
 
     private final JdbcTemplate db;
+    private final InventorySealRepository sealed;
+    private final InventoryTaskRepository tasks;
     private final ObjectMapper json;
     private final RequisitionActorContext actors;
     private final AssetInventoryReviewPort assets;
@@ -60,6 +61,8 @@ public class InventorySealService {
 
     public InventorySealService(
             JdbcTemplate db,
+            InventorySealRepository sealed,
+            InventoryTaskRepository tasks,
             ObjectMapper json,
             RequisitionActorContext actors,
             AssetInventoryReviewPort assets,
@@ -68,6 +71,8 @@ public class InventorySealService {
             InventorySynchronizationService synchronization,
             Clock clock, InventoryLossPort losses) {
         this.db = db;
+        this.sealed = sealed;
+        this.tasks = tasks;
         this.json = json;
         this.actors = actors;
         this.assets = assets;
@@ -361,55 +366,30 @@ public class InventorySealService {
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public SealViews.SealedReportRow report(Actor actor, long taskId) {
         admin(actor);
-        task(taskId);
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_sealed_report WHERE task_id=? FOR SHARE",
-                        taskId);
-        if (rows.isEmpty()) {
+        tasks.lockedReviewTask(taskId);
+        var report = sealed.report(taskId);
+        if (report == null) {
             throw new InventoryFailure(404, "INVENTORY_SEALED_REPORT_NOT_FOUND");
         }
         LOG.debug("Sealed report row requested for task {}.", taskId);
-        return SealViews.sealedReportRow(json, rows.getFirst());
+        return SealViews.sealedReportRow(json, report);
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public SealViews.Page<SealViews.SnapshotRow> reportRows(
             Actor actor, long taskId, String section, int page, int size) {
         report(actor, taskId);
-        String table =
-                switch (section) {
-                    case "items" -> "fams_inventory_sealed_item";
-                    case "evidence" -> "fams_inventory_sealed_evidence";
-                    case "synchronization" -> "fams_inventory_sealed_sync";
-                    default -> throw new InventoryFailure(400, "INVENTORY_REPORT_SECTION_INVALID");
-                };
-        String order =
-                switch (section) {
-                    case "items" -> "asset_id";
-                    case "evidence" -> "observation_id";
-                    default -> "account_id";
-                };
-        var rows =
-                db.queryForList(
-                        "SELECT snapshot_json,snapshot_sha256 FROM "
-                                + table
-                                + " WHERE task_id=? ORDER BY "
-                                + order
-                                + " LIMIT ? OFFSET ? FOR SHARE",
-                        taskId,
-                        size,
-                        (page - 1) * size);
+        var reportSection = switch (section) {
+            case "items" -> InventorySealRepository.Section.ITEMS;
+            case "evidence" -> InventorySealRepository.Section.EVIDENCE;
+            case "synchronization" -> InventorySealRepository.Section.SYNCHRONIZATION;
+            default -> throw new InventoryFailure(400, "INVENTORY_REPORT_SECTION_INVALID");
+        };
+        var rows = sealed.snapshots(taskId, reportSection, size, (page - 1) * size);
         LOG.debug("Sealed report rows requested for task {} section {} page {} size {}.", taskId, section, page, size);
         return new SealViews.Page<>(
                 rows.stream().map(row -> SealViews.snapshotRow(json, row)).toList(),
-                Objects.requireNonNull(
-                        db.queryForObject(
-                                "SELECT COUNT(*) FROM " + table + " WHERE task_id=? FOR SHARE",
-                                Long.class,
-                                taskId)),
-                page,
-                size);
+                sealed.snapshotCount(taskId, reportSection), page, size);
     }
 
     private Evaluation evaluate(Actor actor, Map<String, Object> task) {
@@ -584,14 +564,10 @@ public class InventorySealService {
         fields.put("taskVersion", task.get("version").toString());
         fields.put("result", task.get("task_status").toString());
         fields.put("readOnlyUrl", InventoryReviewLinks.task(actor, number(task, "id")));
-        var reports =
-                db.queryForList(
-                        "SELECT actor_username,created_at FROM fams_inventory_sealed_report WHERE"
-                                + " task_id=? FOR SHARE",
-                        task.get("id"));
-        if (!reports.isEmpty()) {
-            fields.put("processedBy", reports.getFirst().get("actor_username").toString());
-            fields.put("processedAt", instant(reports.getFirst().get("created_at")).toString());
+        var processor = sealed.processor(number(task, "id"));
+        if (processor != null) {
+            fields.put("processedBy", processor.actorUsername());
+            fields.put("processedAt", instant(processor.createdAt()).toString());
             fields.put("method", "SEAL");
         }
         audit(
