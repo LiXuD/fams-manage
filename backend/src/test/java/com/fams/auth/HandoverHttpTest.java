@@ -2571,7 +2571,13 @@ class HandoverHttpTest {
     void transferReassignmentAuditFailureRollsBackOwnerVersionTodoAndReplay() throws Exception {
         personalTransferFixture();
         var row = claimedTransfer(transferDraft(false, false, base + 15, base + 1, base, 0), employee);
+        long requestId = row.path("id").asLong();
+        String declaration = "{\"ownershipVersion\":0,\"reason\":\"等待替代处理人\"}";
+        var unavailable = transferCall(warehouse, "POST", "/" + requestId + "/reassignment/unavailable",
+                declaration, key(), row.path("version").asLong());
+        assertEquals(200, unavailable.statusCode(), unavailable.body());
         var snapshot = reassignmentSnapshot(row);
+        assertEquals("等待替代处理人", snapshot.path("unavailableReason").asText());
         String trigger = "d615_fail_" + base;
         jdbc.execute("CREATE TRIGGER " + trigger + " BEFORE INSERT ON fams_audit_event FOR EACH ROW BEGIN IF NEW.action='CONTROLLED_REASSIGNMENT' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='owned test failure'; END IF; END");
         String identity = key(), path = "/" + row.path("id").asText() + "/reassignment";
@@ -2581,9 +2587,13 @@ class HandoverHttpTest {
             assertEquals(base + 11, jdbc.queryForObject("SELECT processor_account_id FROM fams_transfer WHERE id=?", Long.class, row.path("id").asLong()));
             assertEquals(0, count("SELECT ownership_version FROM fams_transfer WHERE id=?", row.path("id").asLong()));
             assertEquals(0, count("SELECT COUNT(*) FROM fams_transfer_event WHERE request_id=? AND event_type='CONTROLLED_REASSIGNMENT'", row.path("id").asLong()));
+            assertEquals(1, count("SELECT COUNT(*) FROM fams_todo WHERE business_type='TRANSFER'"
+                    + " AND business_id=? AND todo_type='REASSIGNMENT_REQUIRED' AND active_guard=1", requestId));
             assertEquals(0, count("SELECT COUNT(*) FROM fams_idempotency_record WHERE actor_account_id=? AND idempotency_key=?", base + 13, identity));
         } finally { jdbc.execute("DROP TRIGGER " + trigger); }
         assertEquals(200, transferCall(admin, "POST", path, body, identity, row.path("version").asLong()).statusCode());
+        assertEquals(0, count("SELECT COUNT(*) FROM fams_todo WHERE business_type='TRANSFER'"
+                + " AND business_id=? AND todo_type='REASSIGNMENT_REQUIRED' AND active_guard=1", requestId));
     }
 
     @Test

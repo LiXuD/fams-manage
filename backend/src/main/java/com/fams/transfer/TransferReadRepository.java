@@ -8,6 +8,7 @@ import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
@@ -24,6 +25,21 @@ class TransferReadRepository {
                 AND NOT EXISTS (SELECT 1 FROM fams_asset_business_lock b
                                 WHERE b.asset_id=a.id AND b.released_at IS NULL)
             """;
+    private static final String SUMMARY_COLUMNS = """
+            SELECT id,creator_account_id,reason,request_status,version,decided_by,decision_reason,
+                   approved_version,processor_account_id,created_at,updated_at,decided_at,ownership_version
+            """;
+    private static final String ITEM_COLUMNS = """
+            SELECT id,request_id,asset_id,asset_version,source_snapshot_json,target_snapshot_json,
+                   parameter_snapshot_json,receiver_employee_id,receipt_required,item_status,version,
+                   destination,delivery_evidence,delivered_at,receipt_deadline_at,completed_at,completed_by,
+                   after_snapshot_json
+            FROM fams_transfer_item
+            """;
+    private static final String ACTIVE_LOCK = """
+            FROM fams_asset_business_lock WHERE asset_id=? AND business_type='TRANSFER'
+                AND business_id=? AND business_item_id=? AND released_at IS NULL FOR UPDATE
+            """;
     private static final String LIST_SCOPE = " FROM fams_transfer WHERE (? OR creator_account_id=?)";
     private static final String PENDING_SCOPE = """
             WHERE i.receiver_employee_id=? AND i.item_status='DELIVERED' AND (? IS NULL OR i.id=?)
@@ -39,6 +55,12 @@ class TransferReadRepository {
     private static final DataClassRowMapper<Loan> LOAN = new DataClassRowMapper<>(Loan.class);
     private static final DataClassRowMapper<Return> RETURN = new DataClassRowMapper<>(Return.class);
     private static final DataClassRowMapper<Requisition> REQUISITION = new DataClassRowMapper<>(Requisition.class);
+
+    private static final DataClassRowMapper<Item> ITEM = new DataClassRowMapper<>(Item.class);
+    private static final DataClassRowMapper<Event> EVENT = new DataClassRowMapper<>(Event.class);
+    private static final DataClassRowMapper<Operator> OPERATOR = new DataClassRowMapper<>(Operator.class);
+    private static final DataClassRowMapper<Account> ACCOUNT = new DataClassRowMapper<>(Account.class);
+    private static final DataClassRowMapper<Receipt> RECEIPT = new DataClassRowMapper<>(Receipt.class);
 
     private final JdbcTemplate db;
 
@@ -63,10 +85,7 @@ class TransferReadRepository {
     Rows<Summary> requests(Current current, int page, int size) {
         long total = Objects.requireNonNull(db.queryForObject("SELECT COUNT(*)" + LIST_SCOPE, Long.class,
                 current.globalApplicant(), current.id()));
-        var rows = db.query("""
-                SELECT id,creator_account_id,reason,request_status,version,decided_by,decision_reason,
-                       approved_version,processor_account_id,created_at,updated_at,decided_at,ownership_version
-                """ + LIST_SCOPE + " ORDER BY id DESC LIMIT ? OFFSET ?", SUMMARY,
+        var rows = db.query(SUMMARY_COLUMNS + LIST_SCOPE + " ORDER BY id DESC LIMIT ? OFFSET ?", SUMMARY,
                 current.globalApplicant(), current.id(), size, (page - 1) * size);
         return new Rows<>(rows, total);
     }
@@ -176,6 +195,132 @@ class TransferReadRepository {
                 ORDER BY r.id
                 """, REQUISITION, employee, employee, employee);
     }
+
+    Summary lockedRequest(long id) {
+        return required(db.query(SUMMARY_COLUMNS + " FROM fams_transfer WHERE id=? FOR UPDATE", SUMMARY, id));
+    }
+
+    Item lockedItem(long id) {
+        return required(db.query(ITEM_COLUMNS + " WHERE id=? FOR UPDATE", ITEM, id));
+    }
+
+    List<Item> lockedItems(long requestId) {
+        return db.query(ITEM_COLUMNS + " WHERE request_id=? ORDER BY asset_id FOR UPDATE", ITEM, requestId);
+    }
+
+    long itemRequestId(long itemId) {
+        return required(db.queryForList("SELECT request_id FROM fams_transfer_item WHERE id=?", Long.class, itemId));
+    }
+
+    String parameterSnapshot(Long versionId) {
+        return required(db.queryForList(
+                "SELECT snapshot_json FROM fams_business_parameter_version WHERE id=?", String.class, versionId));
+    }
+
+    List<Event> events(long requestId) {
+        return db.query("""
+                SELECT id,item_id,event_type,actor_account_id,occurred_at,detail_json
+                FROM fams_transfer_event WHERE request_id=? ORDER BY id
+                """, EVENT, requestId);
+    }
+
+    List<Long> lockedGrantIds(GrantLookup lookup) {
+        return db.queryForList("""
+                SELECT id FROM fams_transfer_receipt_grant WHERE token_sha256=? AND item_id=? AND account_id=?
+                    AND item_version=? AND auth_epoch=? AND authorization_version=? AND consumed_at IS NULL
+                    AND expires_at>? FOR UPDATE
+                """, Long.class, lookup.tokenHash(), lookup.itemId(), lookup.accountId(), lookup.itemVersion(),
+                lookup.authEpoch(), lookup.authorizationVersion(), lookup.now());
+    }
+
+    List<Operator> operators(long currentProcessor) {
+        return db.query("""
+                SELECT a.id,e.name FROM fams_system_account a JOIN fams_employee e ON e.id=a.employee_id
+                JOIN fams_organization o ON o.id=e.organization_id JOIN fams_account_role r ON r.account_id=a.id
+                WHERE a.status='ENABLED' AND a.initial_password_required=FALSE AND e.status='ACTIVE'
+                    AND o.status='ACTIVE' AND r.role_code='WAREHOUSE_OPERATOR' AND a.id<>? ORDER BY a.id
+                """, OPERATOR, currentProcessor);
+    }
+
+    Account lockedAccount(long id) {
+        return db.query("""
+                SELECT status,initial_password_required,employee_id FROM fams_system_account WHERE id=? FOR UPDATE
+                """, ACCOUNT, id).stream().findFirst().orElse(null);
+    }
+
+    boolean hasLockedWarehouseRole(long accountId, Long employeeId) {
+        return !db.queryForList("""
+                SELECT e.id FROM fams_employee e JOIN fams_organization o ON o.id=e.organization_id
+                JOIN fams_account_role r ON r.account_id=?
+                WHERE e.id=? AND e.status='ACTIVE' AND o.status='ACTIVE' AND r.role_code='WAREHOUSE_OPERATOR'
+                FOR UPDATE
+                """, Long.class, accountId, employeeId).isEmpty();
+    }
+
+    List<Long> lockedAssetIds(Item item) {
+        return db.queryForList("SELECT id " + ACTIVE_LOCK, Long.class, item.assetId(), item.requestId(), item.id());
+    }
+
+    List<Long> lockedAssetVersions(Item item) {
+        return db.queryForList("SELECT lock_version " + ACTIVE_LOCK, Long.class,
+                item.assetId(), item.requestId(), item.id());
+    }
+
+    long lockedAssetVersion(Item item) {
+        return required(lockedAssetVersions(item));
+    }
+
+    Receipt lockedReceipt(long accountId, String operation, String key) {
+        return db.query("""
+                SELECT id,expires_at,payload_sha256,response_body_json FROM fams_idempotency_record
+                WHERE actor_account_id=? AND operation_id=? AND idempotency_key=? FOR UPDATE
+                """, RECEIPT, accountId, operation, key).stream().findFirst().orElse(null);
+    }
+
+    long lockedExecutionTodo(long id, long accountId) {
+        return db.queryForList("""
+                SELECT id FROM fams_todo WHERE business_type='TRANSFER' AND business_id=?
+                    AND pool_type='WAREHOUSE_OPERATOR' AND todo_type='EXECUTION' AND todo_status='OPEN'
+                    AND active_guard=1 AND assignee_account_id=? FOR UPDATE
+                """, Long.class, id, accountId).stream().findFirst()
+                .orElseThrow(() -> new TransferFailure("TRANSFER_STATE_CHANGED", 409));
+    }
+
+    String unavailabilityReason(long id, long ownershipVersion, long processor) {
+        return db.queryForList("""
+                SELECT JSON_UNQUOTE(JSON_EXTRACT(e.detail_json,'$.reason'))
+                FROM fams_audit_event e JOIN fams_todo t ON t.business_type='TRANSFER' AND t.business_id=e.resource_id
+                    AND t.todo_type='EXECUTION' AND t.todo_status='OPEN' AND t.active_guard=1
+                    AND t.assignee_account_id=e.actor_account_id
+                    AND CAST(t.id AS CHAR)=JSON_UNQUOTE(JSON_EXTRACT(e.detail_json,'$.todoId'))
+                WHERE e.resource_type='TRANSFER' AND e.resource_id=? AND e.action='TRANSFER_PROCESSOR_UNAVAILABLE'
+                    AND e.actor_account_id=? AND JSON_EXTRACT(e.detail_json,'$.ownershipVersion')=?
+                """, String.class, id, processor, ownershipVersion).stream().findFirst().orElse(null);
+    }
+
+    private static <T> T required(List<T> rows) {
+        if (rows.isEmpty()) {
+            throw new TransferFailure("TRANSFER_NOT_FOUND", 404);
+        }
+        return rows.getFirst();
+    }
+
+    record Item(long id, long requestId, long assetId, long assetVersion, String sourceSnapshotJson,
+            String targetSnapshotJson, String parameterSnapshotJson, Long receiverEmployeeId, boolean receiptRequired,
+            String itemStatus, long version, String destination, String deliveryEvidence, LocalDateTime deliveredAt,
+            LocalDateTime receiptDeadlineAt, LocalDateTime completedAt, Long completedBy, String afterSnapshotJson) {}
+
+    record Event(long id, Long itemId, String eventType, long actorAccountId, LocalDateTime occurredAt,
+            String detailJson) {}
+
+    record GrantLookup(String tokenHash, long itemId, long accountId, long itemVersion, long authEpoch,
+            long authorizationVersion, Timestamp now) {}
+
+    record Operator(long id, String name) {}
+
+    record Account(String status, boolean initialPasswordRequired, Long employeeId) {}
+
+    record Receipt(long id, LocalDateTime expiresAt, String payloadSha256, String responseBodyJson) {}
 
     record Rows<T>(List<T> items, long total) {}
 

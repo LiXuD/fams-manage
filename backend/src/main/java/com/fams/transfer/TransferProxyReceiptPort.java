@@ -26,7 +26,7 @@ class TransferProxyReceiptPort implements ProxyReceiptPort {
 
     @Override public void lockHeader(long request) {
         LOG.debug("FOR UPDATE fams_transfer header row {}.", request);
-        if (db.queryForList("SELECT id FROM fams_transfer WHERE id=? FOR UPDATE", request).isEmpty()) {
+        if (db.queryForList("SELECT id FROM fams_transfer WHERE id=? FOR UPDATE", Long.class, request).isEmpty()) {
             throw new TransferFailure("TRANSFER_NOT_FOUND", 404);
         }
     }
@@ -40,7 +40,7 @@ class TransferProxyReceiptPort implements ProxyReceiptPort {
 
     @Override public boolean currentProcessor(long account, long request, boolean lock) {
         return !db.queryForList("SELECT id FROM fams_transfer WHERE id=? AND processor_account_id=?"
-                + (lock ? " FOR UPDATE" : ""), request, account).isEmpty();
+                + (lock ? " FOR UPDATE" : ""), Long.class, request, account).isEmpty();
     }
 
     @Override public ProxyViews.ProxySnapshot snapshot(Actor actor, long request, long item, boolean executing) {

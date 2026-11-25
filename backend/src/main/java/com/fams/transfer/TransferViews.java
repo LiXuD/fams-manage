@@ -8,8 +8,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-import java.sql.Timestamp;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -294,23 +292,6 @@ public final class TransferViews {
             PhysicalView physical) implements com.fams.targetchange.TargetChangeViews.Context {
     }
 
-    static Summary summary(Map<String, Object> row) {
-        return new Summary(
-                id(row, "id"),
-                id(row, "creator_account_id"),
-                (String) row.get("reason"),
-                (String) row.get("request_status"),
-                num(row, "version"),
-                id(row, "decided_by"),
-                (String) row.get("decision_reason"),
-                row.get("approved_version") == null ? null : num(row, "approved_version"),
-                id(row, "processor_account_id"),
-                time(row, "created_at"),
-                time(row, "updated_at"),
-                time(row, "decided_at"),
-                num(row, "ownership_version"));
-    }
-
     static Summary summary(TransferReadRepository.Summary row) {
         return new Summary(
                 Long.toString(row.id()), Long.toString(row.creatorAccountId()), row.reason(), row.requestStatus(),
@@ -324,7 +305,8 @@ public final class TransferViews {
     }
 
     static Detail detail(
-            Map<String, Object> request, List<Item> items, List<Event> events, long sourceGroups, long targetGroups) {
+            TransferReadRepository.Summary request, List<Item> items, List<Event> events,
+            long sourceGroups, long targetGroups) {
         var header = summary(request);
         return new Detail(
                 header.id(),
@@ -352,38 +334,25 @@ public final class TransferViews {
                 targetGroups);
     }
 
-    static Item item(ObjectMapper json, Map<String, Object> row) {
-        return new Item(
-                id(row, "id"),
-                id(row, "request_id"),
-                id(row, "asset_id"),
-                num(row, "asset_version"),
-                json.readTree(row.get("source_snapshot_json").toString()),
-                wireTarget(json, row.get("target_snapshot_json").toString()),
-                id(row, "receiver_employee_id"),
-                (Boolean) row.get("receipt_required"),
-                (String) row.get("item_status"),
-                num(row, "version"),
-                (String) row.get("destination"),
-                (String) row.get("delivery_evidence"),
-                time(row, "delivered_at"),
-                time(row, "receipt_deadline_at"),
-                time(row, "completed_at"),
-                id(row, "completed_by"),
-                row.get("after_snapshot_json") == null
-                        ? null
-                        : json.readTree(row.get("after_snapshot_json").toString()),
-                row.get("lock_version") == null ? null : num(row, "lock_version"));
+    static Item item(ObjectMapper json, TransferReadRepository.Item row) {
+        return item(json, row, null);
     }
 
-    static Event event(ObjectMapper json, Map<String, Object> row) {
+    static Item item(ObjectMapper json, TransferReadRepository.Item row, Long lockVersion) {
+        return new Item(
+                Long.toString(row.id()), Long.toString(row.requestId()), Long.toString(row.assetId()),
+                row.assetVersion(), json.readTree(row.sourceSnapshotJson()), wireTarget(json, row.targetSnapshotJson()),
+                Objects.toString(row.receiverEmployeeId(), null), row.receiptRequired(), row.itemStatus(),
+                row.version(), row.destination(), row.deliveryEvidence(), time(row.deliveredAt()),
+                time(row.receiptDeadlineAt()),
+                time(row.completedAt()), Objects.toString(row.completedBy(), null),
+                row.afterSnapshotJson() == null ? null : json.readTree(row.afterSnapshotJson()), lockVersion);
+    }
+
+    static Event event(ObjectMapper json, TransferReadRepository.Event row) {
         return new Event(
-                id(row, "id"),
-                id(row, "item_id"),
-                (String) row.get("event_type"),
-                id(row, "actor_account_id"),
-                time(row, "occurred_at"),
-                json.readTree(row.get("detail_json").toString()));
+                Long.toString(row.id()), Objects.toString(row.itemId(), null), row.eventType(),
+                Long.toString(row.actorAccountId()), time(row.occurredAt()), json.readTree(row.detailJson()));
     }
 
     static EligibleAsset eligibleAsset(TransferReadRepository.Asset row) {
@@ -478,8 +447,8 @@ public final class TransferViews {
                 row.requestStatus());
     }
 
-    static Operator operator(Map<String, Object> row) {
-        return new Operator(id(row, "id"), (String) row.get("name"));
+    static Operator operator(TransferReadRepository.Operator row) {
+        return new Operator(Long.toString(row.id()), row.name());
     }
 
     static TargetWire targetWire(AssetTransferPort.Target target) {
@@ -514,12 +483,9 @@ public final class TransferViews {
                 source.parameterVersionId().toString());
     }
 
-    static PhysicalView physical(Map<String, Object> row) {
-        return new PhysicalView(
-                (String) row.get("destination"),
-                (String) row.get("delivery_evidence"),
-                time(row, "delivered_at"),
-                time(row, "receipt_deadline_at"));
+    static PhysicalView physical(TransferReadRepository.Item row) {
+        return new PhysicalView(row.destination(), row.deliveryEvidence(), time(row.deliveredAt()),
+                time(row.receiptDeadlineAt()));
     }
 
     private static JsonNode wireTarget(ObjectMapper json, String value) {
@@ -534,25 +500,5 @@ public final class TransferViews {
             }
         }
         return node;
-    }
-
-    private static String id(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        return value == null ? null : value.toString();
-    }
-
-    private static long num(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
-    }
-
-    private static String time(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        if (value == null) {
-            return null;
-        }
-        Instant instant = value instanceof Timestamp time
-                ? time.toInstant()
-                : ((LocalDateTime) value).toInstant(ZoneOffset.UTC);
-        return instant.toString();
     }
 }

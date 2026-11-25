@@ -37,9 +37,9 @@ class TransferWireShapeTest {
 
     @Test
     void detailMatchesLegacyAssembly() {
-        var item = TransferViews.item(JSON, itemRow);
+        var item = TransferViews.item(JSON, toItem(itemRow));
         var eventRow = eventRow();
-        var event = TransferViews.event(JSON, eventRow);
+        var event = TransferViews.event(JSON, toEvent(eventRow));
         var legacy = new LinkedHashMap<>(legacyWire(requestRow));
         legacy.put("items", List.of(legacyWire(itemRow)));
         legacy.put("events", List.of(legacyWire(eventRow)));
@@ -49,16 +49,16 @@ class TransferWireShapeTest {
         legacy.put("pendingQuantity", 1);
         legacy.put("sourceGroups", 1);
         legacy.put("targetGroups", 1);
-        var typed = TransferViews.detail(requestRow, List.of(item), List.of(event), 1, 1);
+        var typed = TransferViews.detail(toSummary(requestRow), List.of(item), List.of(event), 1, 1);
         assertWireEquals(legacy, typed);
     }
 
     @Test
     void itemMatchesLegacyProjectionWithAndWithoutLockVersion() {
-        assertWireEquals(legacyWire(itemRow), TransferViews.item(JSON, itemRow));
+        assertWireEquals(legacyWire(itemRow), TransferViews.item(JSON, toItem(itemRow)));
         var locked = new LinkedHashMap<>(itemRow);
         locked.put("lock_version", 4L);
-        assertWireEquals(legacyWire(locked), TransferViews.item(JSON, locked));
+        assertWireEquals(legacyWire(locked), TransferViews.item(JSON, toItem(locked), nullableLong(locked.get("lock_version"))));
     }
 
     @Test
@@ -68,16 +68,16 @@ class TransferWireShapeTest {
         completed.put("completed_at", Timestamp.from(Instant.parse("2026-11-02T03:04:05Z")));
         completed.put("completed_by", 77L);
         completed.put("after_snapshot_json", "{\"custody_type\":\"STORAGE\",\"version\":9}");
-        assertWireEquals(legacyWire(completed), TransferViews.item(JSON, completed));
+        assertWireEquals(legacyWire(completed), TransferViews.item(JSON, toItem(completed)));
     }
 
     @Test
     void eventMatchesLegacyProjection() {
         var row = eventRow();
-        assertWireEquals(legacyWire(row), TransferViews.event(JSON, row));
+        assertWireEquals(legacyWire(row), TransferViews.event(JSON, toEvent(row)));
         var withoutItem = new LinkedHashMap<>(row);
         withoutItem.put("item_id", null);
-        assertWireEquals(legacyWire(withoutItem), TransferViews.event(JSON, withoutItem));
+        assertWireEquals(legacyWire(withoutItem), TransferViews.event(JSON, toEvent(withoutItem)));
     }
 
     @Test
@@ -207,14 +207,14 @@ class TransferWireShapeTest {
         var operator = new LinkedHashMap<String, Object>();
         operator.put("id", 12L);
         operator.put("name", "ops");
-        assertWireEquals(legacyWire(operator), TransferViews.operator(operator));
+        assertWireEquals(legacyWire(operator), TransferViews.operator(new TransferReadRepository.Operator(12L, "ops")));
     }
 
     @Test
     void reassignmentOmitsUnavailableReasonExactlyWhenAbsent() {
         var locked = new LinkedHashMap<>(itemRow);
         locked.put("lock_version", 4L);
-        var items = List.of(TransferViews.item(JSON, locked));
+        var items = List.of(TransferViews.item(JSON, toItem(locked), nullableLong(locked.get("lock_version"))));
         var operators = List.of(new TransferViews.Operator("12", "ops"));
         var legacy = new LinkedHashMap<String, Object>();
         legacy.put("id", "2");
@@ -278,22 +278,22 @@ class TransferWireShapeTest {
         for (String field : List.of("destination", "delivery_evidence", "delivered_at", "receipt_deadline_at")) {
             physical.put(field, itemRow.get(field));
         }
-        assertWireEquals(legacyWire(physical), TransferViews.physical(itemRow));
+        assertWireEquals(legacyWire(physical), TransferViews.physical(toItem(itemRow)));
     }
 
     @Test
     void idempotencyReplayRoundTripsStoredDetailAndItem() {
         var detail = TransferViews.detail(
-                requestRow,
-                List.of(TransferViews.item(JSON, itemRow)),
-                List.of(TransferViews.event(JSON, eventRow())),
+                toSummary(requestRow),
+                List.of(TransferViews.item(JSON, toItem(itemRow))),
+                List.of(TransferViews.event(JSON, toEvent(eventRow()))),
                 1,
                 1);
         var storedDetail = JSON.writeValueAsString(detail);
         assertEquals(
                 JSON.readTree(storedDetail),
                 JSON.readTree(JSON.writeValueAsString(JSON.readValue(storedDetail, TransferViews.Detail.class))));
-        var item = TransferViews.item(JSON, itemRow);
+        var item = TransferViews.item(JSON, toItem(itemRow));
         var storedItem = JSON.writeValueAsString(item);
         assertEquals(
                 JSON.readTree(storedItem),
@@ -340,6 +340,26 @@ class TransferWireShapeTest {
         assertEquals(
                 JSON.readTree(JSON.writeValueAsString(snapshot)),
                 JSON.readTree(JSON.writeValueAsString(viaHttp)));
+    }
+
+    private static TransferReadRepository.Item toItem(Map<String, Object> row) {
+        return new TransferReadRepository.Item(
+                ((Number) row.get("id")).longValue(), ((Number) row.get("request_id")).longValue(),
+                ((Number) row.get("asset_id")).longValue(), ((Number) row.get("asset_version")).longValue(),
+                (String) row.get("source_snapshot_json"), (String) row.get("target_snapshot_json"),
+                (String) row.get("parameter_snapshot_json"), nullableLong(row.get("receiver_employee_id")),
+                (Boolean) row.get("receipt_required"), (String) row.get("item_status"),
+                ((Number) row.get("version")).longValue(), (String) row.get("destination"),
+                (String) row.get("delivery_evidence"), localTime(row.get("delivered_at")),
+                localTime(row.get("receipt_deadline_at")), localTime(row.get("completed_at")),
+                nullableLong(row.get("completed_by")), (String) row.get("after_snapshot_json"));
+    }
+
+    private static TransferReadRepository.Event toEvent(Map<String, Object> row) {
+        return new TransferReadRepository.Event(
+                ((Number) row.get("id")).longValue(), nullableLong(row.get("item_id")), (String) row.get("event_type"),
+                ((Number) row.get("actor_account_id")).longValue(), localTime(row.get("occurred_at")),
+                (String) row.get("detail_json"));
     }
 
     private static TransferReadRepository.Summary toSummary(Map<String, Object> row) {

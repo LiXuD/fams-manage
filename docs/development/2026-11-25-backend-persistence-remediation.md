@@ -16,7 +16,7 @@
 | 1 资产查询 | `AssetMapper.find/list/count/referenceViews`、`AssetSearchSql`、`AssetReferenceBatchSql` → `AssetRepository` → `AssetService.get/list`、`AssetLedgerExportService.export` | MyBatis XML 共享筛选，验证分页、草稿与取消可见范围、逾期时区、空值、批量引用次数、CSV 字节和审计载荷 | 筛选、列表、计数、详情、批量引用和锁定读取已实现，候选定向 8 项通过 |
 | 2 资产写入 | `AssetMapper.insert/update/insertInitial/lock` → Repository、`AssetService.create/update/copy`、`AssetInitialPublicationPort` | 生成键和版本条件、锁顺序、事务回滚、期初承接、历史快照、幂等回执 | 具名写入和生成键回填已实现，7 项定向通过 |
 | 3 主数据和账号 | `LocationMapper.find/findForUpdate/findByCode/list/listActive`、`IdentityMasterDataMapper` 的组织及员工投影、`AccountAdminMapper` 的账号及授权投影 → 各域 Repository | 复用具名 Row；授权范围、层级、停用及锁语义，打包产物加载 Mapper XML 且映射唯一 | 20 条 SQL 已迁移，32 项 HTTP 用例和包启动验证通过 |
-| 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 报废和维修读取分别通过 26 项和 88 项定向验证；报失列表、详情及锁定读取均已类型化；调拨分页、目录和人员交接已类型化，接续调拨详情与事务读取 |
+| 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 报废和维修读取分别通过 26 项和 88 项定向验证；报失列表、详情及锁定读取均已类型化；调拨分页、详情和事务读取已类型化，接续盘点 |
 | 5 门禁与交付 | 现有架构约束和产品门禁，最终提交比对 | 远端最新祖先、全量门禁、独立复核，按实际证据登记 CI 和 QA | 待执行 |
 
 每批开始和送审前刷新远端，记录候选 SHA、调用影响和复验结果。确认最终候选同时包含 `d947f397` 和最新 `origin/main`。远端推进时先整合新增提交，再复验受影响路径。
@@ -98,6 +98,14 @@ GitNexus 将详情、主行锁定、权限与确认遗失来源判为关键风�
 最终候选定向通过 23 项，其中 HTTP 5 项、线形等价 17 项、日历 1 项。HTTP 核对列表分页、创建人范围、五类目录、人员交接授权及待签收，另覆盖改派回滚、并发签收和拒收恢复。Checkstyle 0，隔离 MySQL 资源已清理。定向日志为 `.worktrees/backend-persistence-transfer-read-focused.log`。
 
 隔离 MySQL 上另运行交接 HTTP 全套、调拨线形和日历用例。第二轮合计 110 项，85 项通过、18 项按用例开关跳过、7 项失败。全部 7 项失败在干净的 `origin/main` 再次复现，小程序登录发现两个 `MiniWechatIdentityPort` 候选 `localMiniWechatIdentity` 和 `requisitionWechatFixture`，导致 HTTP 500。这个测试装配问题与 V87 的重复身份 Bean 来源相同。日志为 `.worktrees/backend-persistence-transfer-read-r2.log` 和 `.worktrees/backend-persistence-transfer-remote-baseline.log`。
+
+### 调拨详情与事务读取
+
+`TransferReadRepository` 增加锁定主单、按资产 ID 排序锁定明细、履历、签收凭证、改派账号、业务锁及幂等回执。审批、移交、签收、拒收恢复、目标更改、改派和报失转调拨沿用原业务条件、错误码、事务顺序和历史响应字段。改派将明细行与业务锁版本放在具名对象中，既有 JSON 快照、审计和回执哈希规则沿用原实现。代理签收主单及处理人查询只读取单列 ID。
+
+GitNexus 将详情和主单锁定判为关键风险，分别有 32 个、14 个直接引用；代理签收锁定判为高风险。交接、报失、调拨线形和日历综合复跑 155 项，130 项通过、18 项按用例开关跳过、7 项失败。7 项均在纯远端基线复现，仍为小程序登录的身份 Bean 重复。45 项报失 HTTP 全部通过，包括跨域报失转调拨。综合日志为 `.worktrees/backend-persistence-transfer-detail-r1.log`。
+
+最终代码通过 30 项定向用例，包括调拨 HTTP 12 项、线形等价 17 项和日历 1 项。HTTP 核对签收凭证过期或错码、并发签收、拒收恢复、不可用声明、改派回滚、代理签收和目标更改。独立 MySQL 上另通过 V26、V27 带数据升级与重复迁移验证各 1 项。Checkstyle 0，隔离容器与数据卷已清理。定向和升级日志见 `.worktrees/backend-persistence-transfer-detail-focused.log`。
 
 ## 根工作树独有变更
 
