@@ -48,7 +48,7 @@ class InventoryMainWireShapeTest {
     @Test
     void taskRowMatchesLegacyCleanProjection() {
         var row = taskRow(7L, true, false);
-        var typed = InventoryViews.inventoryTaskRow(JSON, row);
+        var typed = InventoryViews.inventoryTaskRow(JSON, taskProjection(row));
         var legacy = legacyClean(row);
         assertWireEquals(legacy, typed);
         // The same text is persisted into fams_idempotency_record.response_body_json: the record
@@ -191,7 +191,7 @@ class InventoryMainWireShapeTest {
     @Test
     void itemRowMatchesLegacyCleanProjection() {
         var row = itemRow(21L, 933010L);
-        var typed = InventoryViews.inventoryItemRow(JSON, row);
+        var typed = InventoryViews.inventoryItemRow(JSON, itemProjection(row));
         assertWireEquals(legacyClean(row), typed);
         var tree = JSON.readTree(JSON.writeValueAsString(typed));
         assertEquals(
@@ -209,7 +209,8 @@ class InventoryMainWireShapeTest {
         assertTrue(tree.path("task_id").isTextual());
         assertTrue(tree.path("asset_version").isNumber());
         assertTrue(tree.path("executor_account_id").isTextual());
-        assertFalse(JSON.readTree(JSON.writeValueAsString(InventoryViews.inventoryItemRow(JSON, itemRow(22L, 933011L))))
+        var unassigned = InventoryViews.inventoryItemRow(JSON, itemProjection(itemRow(22L, 933011L)));
+        assertFalse(JSON.readTree(JSON.writeValueAsString(unassigned))
                 .path("executor_account_id")
                 .isNumber());
         // The flat clean projection does not recurse: nested values keep their stored shape.
@@ -268,8 +269,8 @@ class InventoryMainWireShapeTest {
                         InventoryViews.inventoryTaskAdminView(
                                 InventoryViews.inventoryTaskRow(JSON, published), overdue(published)),
                         List.of(
-                                InventoryViews.inventoryItemRow(JSON, itemRow(21L, 933010L)),
-                                InventoryViews.inventoryItemRow(JSON, itemRow(22L, 933011L))),
+                                InventoryViews.inventoryItemRow(JSON, itemProjection(itemRow(21L, 933010L))),
+                                InventoryViews.inventoryItemRow(JSON, itemProjection(itemRow(22L, 933011L)))),
                         2L,
                         1,
                         20,
@@ -740,6 +741,31 @@ class InventoryMainWireShapeTest {
     }
 
     // ============================== fixtures ==============================
+
+    private static InventoryTaskRepository.Task taskProjection(Map<String, Object> row) {
+        return new InventoryTaskRepository.Task(
+                (Long) row.get("id"), (String) row.get("name"), (String) row.get("task_status"),
+                (String) row.get("range_json"), localTime(row, "starts_at"), localTime(row, "due_at"),
+                (String) row.get("timezone_id"), (Long) row.get("parameter_version_id"), (Long) row.get("expected_count"),
+                (Long) row.get("captured_result_count"), (Long) row.get("assignment_version"), (Long) row.get("version"),
+                (Long) row.get("creator_account_id"), (Long) row.get("publisher_account_id"),
+                (Long) row.get("copied_from_task_id"), localTime(row, "created_at"), localTime(row, "updated_at"),
+                localTime(row, "published_at"), localTime(row, "started_at"), localTime(row, "ended_at"),
+                (String) row.get("end_reason"));
+    }
+
+    private static LocalDateTime localTime(Map<String, Object> row, String key) {
+        Object value = row.get(key);
+        return value instanceof Timestamp stamp ? LocalDateTime.ofInstant(stamp.toInstant(), ZoneOffset.UTC)
+                : (LocalDateTime) value;
+    }
+
+    private static InventoryTaskRepository.Item itemProjection(Map<String, Object> row) {
+        return new InventoryTaskRepository.Item(
+                (Long) row.get("id"), (Long) row.get("task_id"), (Long) row.get("asset_id"),
+                (Long) row.get("asset_version"), (String) row.get("snapshot_json"), (Long) row.get("executor_account_id"),
+                (Long) row.get("assignment_version"), (Long) row.get("result_count"), (Long) row.get("recheck_generation"));
+    }
 
     private static Map<String, Object> taskRow(long id, boolean published, boolean ended) {
         var row = new LinkedHashMap<String, Object>();

@@ -5,6 +5,7 @@ import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
+import com.fams.inventory.InventoryTaskRepository.Task;
 import com.fams.masterdata.AssetMasterDataPort;
 
 import org.slf4j.Logger;
@@ -23,7 +24,8 @@ import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,6 +41,7 @@ public class InventoryService {
             new tools.jackson.core.type.TypeReference<>() {};
 
     private final JdbcTemplate db;
+    private final InventoryTaskRepository tasks;
     private final ObjectMapper json;
     private final Clock clock;
     private final RequisitionActorContext actors;
@@ -48,6 +51,7 @@ public class InventoryService {
 
     public InventoryService(
             JdbcTemplate db,
+            InventoryTaskRepository tasks,
             ObjectMapper json,
             Clock clock,
             RequisitionActorContext actors,
@@ -55,6 +59,7 @@ public class InventoryService {
             AssetMasterDataPort parameters,
             com.fams.masterdata.InventoryReferencePort references) {
         this.db = db;
+        this.tasks = tasks;
         this.json = json;
         this.clock = clock;
         this.actors = actors;
@@ -76,15 +81,8 @@ public class InventoryService {
     public InventoryViews.InventoryPreviewDigest preview(
             Actor actor, InventoryInput.Range range) {
         admin(actor);
-        var predicate = InventoryRange.predicate(range);
         LOG.debug("Inventory preview digest requested by actor {}.", actor.id());
-        return digest(
-                "SELECT asset_id,asset_version,SHA2(CAST(snapshot_json AS CHAR),256) AS row_hash"
-                        + " FROM "
-                        + InventoryRange.SOURCE
-                        + predicate.sql()
-                        + " ORDER BY asset_id",
-                predicate.args());
+        return tasks.preview(range, sha());
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ, rollbackFor = Exception.class)
@@ -122,11 +120,11 @@ public class InventoryService {
             return prior;
         }
         var source = task(sourceId, true);
-        if (number(source, "version") != version || "DELETED".equals(source.get("task_status"))) {
+        if (source.version() != version || "DELETED".equals(source.taskStatus())) {
             throw new InventoryFailure(409, "INVENTORY_VERSION_OR_STATE_CONFLICT");
         }
         validateDraft(input);
-        if (!json.readValue(source.get("range_json").toString(), InventoryInput.Range.class)
+        if (!json.readValue(source.rangeJson(), InventoryInput.Range.class)
                 .equals(input.range())) {
             throw new InventoryFailure(409, "INVENTORY_COPY_RANGE_CHANGED");
         }
@@ -191,26 +189,9 @@ public class InventoryService {
         }
         var task = task(id, true);
         require(task, version, "DRAFT");
-        var range = json.readValue(task.get("range_json").toString(), InventoryInput.Range.class);
-        var predicate = InventoryRange.predicate(range);
-        var args = new ArrayList<Object>();
-        args.add(id);
-        args.addAll(predicate.args());
-        // InnoDB RR INSERT SELECT holds source shared locks until commit;
-        // Import rollback locks assets first.
-        db.update(
-                "INSERT INTO fams_inventory_item(task_id,asset_id,asset_version,snapshot_json)"
-                        + " SELECT ?,asset_id,asset_version,snapshot_json FROM "
-                        + InventoryRange.SOURCE
-                        + predicate.sql()
-                        + " ORDER BY asset_id",
-                args.toArray());
-        var captured =
-                digest(
-                        "SELECT asset_id,asset_version,SHA2(CAST(snapshot_json AS CHAR),256) AS"
-                                + " row_hash FROM fams_inventory_item WHERE task_id=? ORDER BY"
-                                + " asset_id",
-                        List.of(id));
+        var range = json.readValue(task.rangeJson(), InventoryInput.Range.class);
+        tasks.freezeItems(id, range);
+        var captured = tasks.frozenDigest(id, sha());
         if (input.expectedCount() < 1
                 || input.expectedCount() != captured.count()
                 || !input.previewDigest().equals(captured.digest())) {
@@ -289,8 +270,8 @@ public class InventoryService {
                                         + " WHERE task_id=?",
                                 Long.class,
                                 id));
-        results = Math.max(results, number(task, "captured_result_count"));
-        if (!db.queryForList("SELECT item_id FROM fams_inventory_item_review WHERE task_id=? LIMIT 1", id).isEmpty()) {
+        results = Math.max(results, task.capturedResultCount());
+        if (tasks.hasReview(id)) {
             results = Math.max(results, 1);
         }
         if ("cancel".equals(action) && results != 0) {
@@ -337,7 +318,7 @@ public class InventoryService {
         }
         var task = task(id, true);
         require(task, version, "READY", "IN_PROGRESS", "WAITING_REVIEW");
-        if ("WAITING_REVIEW".equals(task.get("task_status")) && !input.recheck()) {
+        if ("WAITING_REVIEW".equals(task.taskStatus()) && !input.recheck()) {
             throw new InventoryFailure(409, "INVENTORY_RECHECK_REQUIRED");
         }
         if (!executors.eligible(input.executorAccountId())) {
@@ -346,28 +327,18 @@ public class InventoryService {
         if (input.itemIds().stream().distinct().count() != input.itemIds().size()) {
             throw new InventoryFailure(400, "INVENTORY_DUPLICATE_ITEM");
         }
-        long assignment = number(task, "assignment_version") + 1;
+        long assignment = task.assignmentVersion() + 1;
         for (long itemId : input.itemIds().stream().sorted().toList()) {
-            var rows =
-                    db.queryForList(
-                            "SELECT * FROM fams_inventory_item WHERE id=? AND task_id=? FOR UPDATE",
-                            itemId,
-                            id);
-            if (rows.isEmpty()) {
-                throw new InventoryFailure(404, "INVENTORY_ITEM_NOT_FOUND");
-            }
-            var item = rows.getFirst();
-            boolean reviewed = !db.queryForList(
-                    "SELECT item_id FROM fams_inventory_item_review WHERE item_id=? AND recheck_generation=?",
-                    itemId, item.get("recheck_generation")).isEmpty();
-            if ((number(item, "result_count") > 0 || reviewed) && !input.recheck()) {
+            var item = tasks.lockedItem(id, itemId);
+            boolean reviewed = tasks.reviewed(itemId, item.recheckGeneration());
+            if ((item.resultCount() > 0 || reviewed) && !input.recheck()) {
                 throw new InventoryFailure(409, "INVENTORY_RECHECK_REQUIRED");
             }
-            if (Objects.equals(item.get("executor_account_id"), input.executorAccountId())
+            if (Objects.equals(item.executorAccountId(), input.executorAccountId())
                     && !input.recheck()) {
                 throw new InventoryFailure(409, "INVENTORY_EXECUTOR_UNCHANGED");
             }
-            long generation = number(item, "recheck_generation") + (input.recheck() ? 1 : 0);
+            long generation = item.recheckGeneration() + (input.recheck() ? 1 : 0);
             db.update(
                     "INSERT INTO"
                         + " fams_inventory_assignment(task_id,item_id,old_executor_account_id,new_executor_account_id,"
@@ -375,7 +346,7 @@ public class InventoryService {
                         + " VALUES (?,?,?,?,?,?,?,?,?)",
                     id,
                     itemId,
-                    item.get("executor_account_id"),
+                    item.executorAccountId(),
                     input.executorAccountId(),
                     assignment,
                     generation,
@@ -397,13 +368,7 @@ public class InventoryService {
                 id,
                 input.executorAccountId(),
                 now());
-        var revoked =
-                db.queryForList(
-                        "SELECT revoked_at FROM fams_inventory_participant WHERE task_id=? AND"
-                                + " account_id=?",
-                        id,
-                        input.executorAccountId());
-        if (revoked.getFirst().get("revoked_at") != null) {
+        if (tasks.participantRevoked(id, input.executorAccountId())) {
             throw new InventoryFailure(409, "INVENTORY_PARTICIPATION_REVOKED");
         }
         db.update(
@@ -438,87 +403,30 @@ public class InventoryService {
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public InventoryViews.InventoryTaskPage list(Actor actor, int page, int size) {
         var current = actors.revalidateLocked(actor);
-        String where =
-                current.has(Role.ASSET_ADMIN)
-                        ? " WHERE task_status<>'DELETED'"
-                        : " WHERE task_status<>'DELETED' AND EXISTS(SELECT 1 FROM"
-                              + " fams_inventory_item i JOIN fams_inventory_participant p ON"
-                              + " p.task_id=i.task_id AND p.account_id=i.executor_account_id WHERE"
-                              + " i.task_id=t.id AND i.executor_account_id=? AND p.revoked_at IS"
-                              + " NULL)";
-        var args = new ArrayList<Object>();
-        if (!current.has(Role.ASSET_ADMIN)) {
-            args.add(current.id());
-        }
-        Long total =
-                db.queryForObject(
-                        "SELECT COUNT(*) FROM fams_inventory_task t" + where,
-                        Long.class,
-                        args.toArray());
-        args.add(size);
-        args.add((page - 1) * size);
-        var rows =
-                db.queryForList(
-                        "SELECT t.* FROM fams_inventory_task t"
-                                + where
-                                + " ORDER BY id DESC LIMIT ? OFFSET ?",
-                        args.toArray());
+        boolean admin = current.has(Role.ASSET_ADMIN);
+        var rows = tasks.visibleTasks(admin, current.id(), page, size);
         LOG.debug("Inventory task page requested by actor {} page {} size {}.", actor.id(), page, size);
         return new InventoryViews.InventoryTaskPage(
-                rows.stream().map(row -> taskView(row, current.has(Role.ASSET_ADMIN))).toList(),
-                Objects.requireNonNull(total),
-                page,
-                size,
-                current.has(Role.ASSET_ADMIN));
+                rows.items().stream().map(row -> taskView(row, admin)).toList(), rows.total(), page, size, admin);
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public InventoryViews.InventoryTaskDetail detail(Actor actor, long id, int page, int size) {
         var current = actors.revalidateLocked(actor);
         var task = task(id, false);
-        if ("DELETED".equals(task.get("task_status"))) {
+        if ("DELETED".equals(task.taskStatus())) {
             throw new InventoryFailure(404, "INVENTORY_TASK_NOT_FOUND");
         }
         boolean admin = current.has(Role.ASSET_ADMIN);
-        String where =
-                " WHERE task_id=?"
-                        + (admin
-                                ? ""
-                                : " AND executor_account_id=? AND EXISTS (SELECT 1 FROM"
-                                      + " fams_inventory_participant p WHERE"
-                                      + " p.task_id=fams_inventory_item.task_id AND p.account_id=?"
-                                      + " AND p.revoked_at IS NULL)");
-        var args = new ArrayList<Object>();
-        args.add(id);
-        if (!admin) {
-            args.add(current.id());
-            args.add(current.id());
-        }
-        long total =
-                Objects.requireNonNull(
-                        db.queryForObject(
-                                "SELECT COUNT(*) FROM fams_inventory_item" + where,
-                                Long.class,
-                                args.toArray()));
-        if (!admin && total == 0) {
+        var rows = tasks.visibleItems(id, admin, current.id(), page, size);
+        if (!admin && rows.total() == 0) {
             throw new InventoryFailure(404, "INVENTORY_TASK_NOT_FOUND");
         }
-        args.add(size);
-        args.add((page - 1) * size);
-        var items =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_item"
-                                + where
-                                + " ORDER BY id LIMIT ? OFFSET ?",
-                        args.toArray());
         LOG.debug("Inventory task detail requested for task {} page {} size {}.", id, page, size);
         return new InventoryViews.InventoryTaskDetail(
                 taskView(task, admin),
-                items.stream().map(row -> InventoryViews.inventoryItemRow(json, row)).toList(),
-                total,
-                page,
-                size,
-                admin);
+                rows.items().stream().map(row -> InventoryViews.inventoryItemRow(json, row)).toList(),
+                rows.total(), page, size, admin);
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
@@ -534,18 +442,13 @@ public class InventoryService {
      */
     @Transactional(isolation = Isolation.REPEATABLE_READ, rollbackFor = Exception.class)
     public boolean startDue() {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_task WHERE task_status='READY' AND"
-                            + " starts_at<=? ORDER BY starts_at,id LIMIT 1 FOR UPDATE SKIP LOCKED",
-                        now());
-        if (rows.isEmpty()) {
+        var task = tasks.lockedDueTask(now());
+        if (task == null) {
             return false;
         }
-        var task = rows.getFirst();
-        long id = number(task, "id"), version = number(task, "version");
+        long id = task.id(), version = task.version();
         begin(id);
-        long publisher = number(task, "publisher_account_id");
+        long publisher = task.publisherAccountId();
         db.update(
                 "INSERT INTO"
                     + " fams_inventory_task_event(task_id,actor_account_id,action,detail_json,occurred_at)"
@@ -605,21 +508,13 @@ public class InventoryService {
         }
     }
 
-    private Map<String, Object> task(long id, boolean lock) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_task WHERE id=?"
-                                + (lock ? " FOR UPDATE" : ""),
-                        id);
-        if (rows.isEmpty()) {
-            throw new InventoryFailure(404, "INVENTORY_TASK_NOT_FOUND");
-        }
-        return rows.getFirst();
+    private Task task(long id, boolean lock) {
+        return tasks.task(id, lock);
     }
 
-    private void require(Map<String, Object> task, long version, String... statuses) {
-        if (number(task, "version") != version
-                || !List.of(statuses).contains(task.get("task_status"))) {
+    private void require(Task task, long version, String... statuses) {
+        if (task.version() != version
+                || !List.of(statuses).contains(task.taskStatus())) {
             throw new InventoryFailure(409, "INVENTORY_VERSION_OR_STATE_CONFLICT");
         }
     }
@@ -637,46 +532,18 @@ public class InventoryService {
      * removed the six admin-only keys for an executor caller, so the role decides which of the two
      * {@link InventoryViews.InventoryTaskView} records is built.
      */
-    private InventoryViews.InventoryTaskView taskView(Map<String, Object> row, boolean admin) {
+    private InventoryViews.InventoryTaskView taskView(Task row, boolean admin) {
         var projected = InventoryViews.inventoryTaskRow(json, row);
-        Instant due = instant(row.get("due_at"));
+        Instant due = instant(row.dueAt());
         boolean overdue =
-                "IN_PROGRESS".equals(row.get("task_status")) && !due.isAfter(clock.instant());
+                "IN_PROGRESS".equals(row.taskStatus()) && !due.isAfter(clock.instant());
         return admin
                 ? InventoryViews.inventoryTaskAdminView(projected, overdue)
                 : InventoryViews.inventoryTaskExecutorView(projected, overdue);
     }
 
-    private Instant instant(Object value) {
-        return value instanceof Timestamp stamp
-                ? stamp.toInstant()
-                : ((java.time.LocalDateTime) value).toInstant(java.time.ZoneOffset.UTC);
-    }
-
-    /**
-     * Row-set digest of a range: the /preview exit shape and the publication guard source at the
-     * same time. The INVENTORY_PUBLISHED audit payload keeps its own Map.of so the stored
-     * detail_json text stays exactly as before.
-     */
-    private InventoryViews.InventoryPreviewDigest digest(String sql, List<Object> args) {
-        MessageDigest digest = sha();
-        long[] count = {0};
-        db.query(
-                sql,
-                result -> {
-                    digest.update(
-                            (result.getLong("asset_id")
-                                            + ":"
-                                            + result.getLong("asset_version")
-                                            + ":"
-                                            + result.getString("row_hash")
-                                            + "\n")
-                                    .getBytes(StandardCharsets.UTF_8));
-                    count[0]++;
-                },
-                args.toArray());
-        return new InventoryViews.InventoryPreviewDigest(
-                count[0], HexFormat.of().formatHex(digest.digest()));
+    private Instant instant(LocalDateTime value) {
+        return value.toInstant(ZoneOffset.UTC);
     }
 
     private MessageDigest sha() {
@@ -705,29 +572,18 @@ public class InventoryService {
      */
     private InventoryViews.InventoryTaskRow replay(
             Current current, String operation, String key, long version, Object input) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_idempotency_record WHERE actor_account_id=? AND"
-                                + " operation_id=? AND idempotency_key=? FOR UPDATE",
-                        current.id(),
-                        "inventory:" + operation,
-                        key);
-        if (rows.isEmpty()) {
+        var row = tasks.lockedReceipt(current.id(), "inventory:" + operation, key);
+        if (row == null) {
             return null;
         }
-        var row = rows.getFirst();
-        if (!instant(row.get("expires_at")).isAfter(clock.instant())) {
-            db.update("DELETE FROM fams_idempotency_record WHERE id=?", row.get("id"));
+        if (!instant(row.expiresAt()).isAfter(clock.instant())) {
+            db.update("DELETE FROM fams_idempotency_record WHERE id=?", row.id());
             return null;
         }
-        if (!fingerprint(version, input).equals(row.get("payload_sha256"))) {
+        if (!fingerprint(version, input).equals(row.payloadSha256())) {
             throw new InventoryFailure(409, "INVENTORY_IDEMPOTENCY_CONFLICT");
         }
-        // The stored body is the clean projection of an earlier run; the same projection factory
-        // re-reads it, so a legacy receipt normalizes range_json exactly as before.
-        return InventoryViews.inventoryTaskRow(
-                json,
-                json.readValue(row.get("response_body_json").toString(), WIRE_MAP));
+        return InventoryViews.inventoryTaskRow(json, json.readValue(row.responseBodyJson(), WIRE_MAP));
     }
 
     private InventoryViews.InventoryTaskRow finish(
@@ -788,10 +644,6 @@ public class InventoryService {
                 after,
                 now(),
                 serialized);
-    }
-
-    private long number(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
     }
 
     private Timestamp now() {

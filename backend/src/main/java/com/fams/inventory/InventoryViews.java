@@ -424,7 +424,23 @@ public final class InventoryViews {
 
     // ================= 行 -> 视图工厂 =================
 
-    /** Verbatim pre-JAVA-17d InventoryService.clean projection of one fams_inventory_task row. */
+    static InventoryTaskRow inventoryTaskRow(ObjectMapper json, InventoryTaskRepository.Task row) {
+        return new InventoryTaskRow(
+                Long.toString(row.id()), row.name(), row.taskStatus(),
+                row.rangeJson() == null ? null : inventoryNormalizedRange(json, row.rangeJson()),
+                inventoryTime(row.startsAt()), inventoryTime(row.dueAt()), row.timezoneId(),
+                inventoryIdentifier(row.parameterVersionId()), row.expectedCount(), row.capturedResultCount(),
+                row.assignmentVersion(), row.version(), Long.toString(row.creatorAccountId()),
+                inventoryIdentifier(row.publisherAccountId()), inventoryIdentifier(row.copiedFromTaskId()),
+                inventoryTime(row.createdAt()), inventoryTime(row.updatedAt()), inventoryTime(row.publishedAt()),
+                inventoryTime(row.startedAt()), inventoryTime(row.endedAt()), row.endReason());
+    }
+
+    private static String inventoryTime(LocalDateTime time) {
+        return time == null ? null : time.toInstant(ZoneOffset.UTC).toString();
+    }
+
+    /** Normalizes the historical clean projection stored in idempotency receipts. */
     static InventoryTaskRow inventoryTaskRow(ObjectMapper json, Map<String, Object> row) {
         return new InventoryTaskRow(
                 inventoryId(row, "id"),
@@ -505,18 +521,12 @@ public final class InventoryViews {
                 overdue);
     }
 
-    /** Verbatim pre-JAVA-17d InventoryService.clean projection of one fams_inventory_item row. */
-    static InventoryItemRow inventoryItemRow(ObjectMapper json, Map<String, Object> row) {
+    static InventoryItemRow inventoryItemRow(ObjectMapper json, InventoryTaskRepository.Item row) {
         return new InventoryItemRow(
-                inventoryId(row, "id"),
-                inventoryId(row, "task_id"),
-                inventoryId(row, "asset_id"),
-                inventoryNumber(row, "asset_version"),
-                inventoryNode(json, row, "snapshot_json"),
-                inventoryId(row, "executor_account_id"),
-                inventoryNumber(row, "assignment_version"),
-                inventoryNumber(row, "result_count"),
-                inventoryNumber(row, "recheck_generation"));
+                Long.toString(row.id()), Long.toString(row.taskId()), Long.toString(row.assetId()), row.assetVersion(),
+                row.snapshotJson() == null ? null : json.readTree(row.snapshotJson()),
+                inventoryIdentifier(row.executorAccountId()), row.assignmentVersion(), row.resultCount(),
+                row.recheckGeneration());
     }
 
     /** Verbatim pre-JAVA-17d InventoryService.rangeJson snapshot of a published range. */
@@ -703,13 +713,6 @@ public final class InventoryViews {
             return dateTime.toInstant(ZoneOffset.UTC).toString();
         }
         return value.toString();
-    }
-
-    /** The flat legacy {@code clean} JSON branch: {@code readTree(value.toString())}, no recursion. */
-    private static JsonNode inventoryNode(
-            ObjectMapper json, Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        return value == null ? null : json.readTree(value.toString());
     }
 
     /**
