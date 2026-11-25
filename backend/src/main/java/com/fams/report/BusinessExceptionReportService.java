@@ -55,7 +55,10 @@ class BusinessExceptionReportService {
     }
 
     private List<Row> query(Filter filter, Long before, int limit) {
-        return db.query("SELECT * FROM (" + filter.kind().sql + """
+        return db.query("""
+                SELECT f.id,f.business_type,f.business_id,f.asset_code,f.fact_status,f.registered_at,f.processed_at
+                FROM (
+                """ + filter.kind().sql + """
                 ) f WHERE (? IS NULL OR f.business_id=?)
                     AND (? IS NULL OR f.fact_status=?)
                     AND (? IS NULL OR f.id<?)

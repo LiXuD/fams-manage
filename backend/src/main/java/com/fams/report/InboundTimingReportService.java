@@ -56,7 +56,10 @@ class InboundTimingReportService {
     }
 
     private List<Row> query(Filter filter, Long before, int limit) {
-        return db.query("SELECT * FROM (" + filter.kind().sql + """
+        return db.query("""
+                SELECT f.id,f.receipt_no,f.receipt_id,f.processor_account_id,f.stage_result,f.started_at,f.finished_at
+                FROM (
+                """ + filter.kind().sql + """
                 ) f WHERE (? IS NULL OR f.receipt_id=?)
                     AND (? IS NULL OR f.stage_result=?)
                     AND (? IS NULL OR f.id<?)

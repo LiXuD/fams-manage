@@ -177,6 +177,12 @@ GitNexus 将详情和主单锁定判为关键风险，分别有 32 个、14 个�
 
 定向验证通过 16 项，含隔离 MySQL 的职责与报表 HTTP 综合用例 1 项、报告响应结构 15 项。夹具同时含多差异主题的观察和仅有正常主题的观察，列表和 CSV 均保留预期的 1 条差异和 1 条冲突。HTTP 验证同时覆盖 UTC 窗口、分页、权限拒绝和导出审计。日志为 `.worktrees/backend-persistence-inventory-report-difference-r1.log`。
 
+### 报表显式投影
+
+逐文件核对 `com.fams.report` 中 15 个报表及工作台服务的 JDBC 调用。未发现固定列以 `Map<String,Object>` 在业务边界透传。资产移动报表的枚举和月份映射用于聚合；封存及迟到报告通过具名投影承载历史 JSON。入库时效和业务异常的派生表外层改为显式列清单，各自的分页和导出继续共用查询。
+
+定向验证通过 16 项，含隔离 MySQL 的职责与报表 HTTP 综合用例 1 项及报表响应结构 15 项。覆盖入库时效及业务异常的筛选、列表和 CSV，Checkstyle 为 0。日志为 `.worktrees/backend-persistence-report-explicit-projections-r1.log`。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。
