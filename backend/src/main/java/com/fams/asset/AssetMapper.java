@@ -24,14 +24,12 @@ interface AssetMapper {
     @Select("SELECT * FROM fams_asset WHERE id = #{id} FOR UPDATE")
     Map<String, Object> lock(@Param("id") long id);
 
-    @org.apache.ibatis.annotations.SelectProvider(type = AssetSearchSql.class, method = "list")
     List<Map<String, Object>> list(@Param("actorId") long actorId,
-            @Param("filters") Map<String, Object> filters,
+            @Param("filters") AssetSearchQuery filters,
             @Param("limit") int limit, @Param("offset") int offset);
 
-    @org.apache.ibatis.annotations.SelectProvider(type = AssetSearchSql.class, method = "count")
     long count(@Param("actorId") long actorId,
-            @Param("filters") Map<String, Object> filters);
+            @Param("filters") AssetSearchQuery filters);
 
     @Select("""
             SELECT DISTINCT parameter_snapshot_json->>'$.timezone'

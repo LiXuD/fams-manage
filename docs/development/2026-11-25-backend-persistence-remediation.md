@@ -1,0 +1,168 @@
+# 后端持久层整改执行记录
+
+## 基线与工作树
+
+2026-11-25，从刷新后的 `origin/main` 建立 `codex/backend-persistence-refactor`。基线为 `d947f397f3b6627da36e350cc58aadc0df255bf3`，与根工作树 `main` 的共同祖先为 `6a273bf1ba3c9e83debd29e92b267312da009632`。已用祖先检查验证原 77 个提交和当前远端主线均在整改分支历史中。
+
+`JAVA-18` 的 HTTP 响应、跨域 Port 类型化和 `CONV-05/05b` 的 Repository 边界作为现有基础。应保留项目现有的 JSON 字段形状、历史快照、幂等指纹，以及按方法划定的事务。固定字段的业务查询、写入和结果使用具名类型。动态 JSON、审计载荷和按键索引的集合可继续使用 Map。
+
+基线门禁已从同一提交的干净 `origin-main` 工作树启动，使用 JDK 21 和项目产品门禁 `scripts/verify-product-development.py`。原始日志在共享仓库的 `.worktrees/backend-persistence-baseline-d947f397.log`。门禁包括 Java 质量和真实 MySQL 用例，V87 结果以后续实际退出和用例报告为准。
+
+## 批次与复验
+
+| 批次 | 落点与现有调用 | 验收重点 | 当前进度 |
+|---|---|---|---|
+| 0 基线 | 固定 77 个提交和远端 HEAD，复核根工作树独有变更，运行旧代码门禁 | Git 祖先、基线质量与运行时用例、V87 实际结果 | 验证运行中 |
+| 1 资产查询 | `AssetMapper.find/list/count/referenceViews`、`AssetSearchSql`、`AssetReferenceBatchSql` → `AssetRepository` → `AssetService.get/list`、`AssetLedgerExportService.export` | MyBatis XML 共享筛选，验证分页、草稿与取消可见范围、逾期时区、空值、批量引用次数、CSV 字节和审计载荷 | 筛选入参和列表、计数 XML 已定向验证，结果投影、详情和批量引用仍在本批 |
+| 2 资产写入 | `AssetMapper.insert/update/insertInitial/lock` → Repository、`AssetService.create/update/copy`、`AssetInitialPublicationPort` | 生成键和版本条件、锁顺序、事务回滚、期初承接、历史快照、幂等回执 | 待执行 |
+| 3 主数据和账号 | `LocationMapper.find/findForUpdate/findByCode/list/listActive`、`IdentityMasterDataMapper` 的组织及员工投影、`AccountAdminMapper` 的账号及授权投影 → 各域 Repository | 复用具名 Row；授权范围、层级、停用及锁语义，打包产物加载 Mapper XML 且映射唯一 | 待执行 |
+| 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 待逐域核对 |
+| 5 门禁与交付 | 现有架构约束和产品门禁，最终提交比对 | 远端最新祖先、全量门禁、独立复核，按实际证据登记 CI 和 QA | 待执行 |
+
+每批开始和送审前刷新远端，记录候选 SHA、调用影响和复验结果。确认最终候选同时包含 `d947f397` 和最新 `origin/main`。远端推进时先整合新增提交，再复验受影响路径。
+
+## 已验证切片
+
+列表、计数和 CSV 导出已改用同一个 `AssetSearchQuery`。原有可见范围、盘点日期、逾期时区和流程筛选已迁到 `AssetMapper.xml`，列表和计数共用 XML 条件。GitNexus 对列表/计数的 Mapper 和 Repository，以及导出调用点判为低风险，源码核对覆盖导出及 Service。独立 MySQL 上执行 `./mvnw -pl backend -Pquality -Dd6.06.asset.runtime=true -Dtest=AssetHttpTest,AssetListReferenceQueryTest test`，2 项通过，Checkstyle 0，任务容器和数据卷已清理。HTTP 用例覆盖按名称、序列号和类别筛选，草稿详情可见范围，CSV 字段、转义和其他人的草稿排除。原始日志在共享仓库的 `.worktrees/backend-persistence-asset-query.log`。结果映射、详情与批量引用的具名输出以及其余动态分支仍待验证。
+
+## 根工作树独有变更
+
+根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。远端工作树缺少 `.aoci` 目录，此配置变化需与远端 GitNexus 元数据逐段核对。
+
+根工作树共有 33 个已跟踪文件的未提交改动和 13 个未跟踪文件。以下为路径层面的初步分组，未据此判断两边行为相同或不同。需要纳入的功能和文档分别核对来源后独立整合。
+
+远端已有 `V86__create_notification_channel_config.sql` 和 `V87__create_wechat_subscription_grants.sql`。本地未跟踪的 `V86__create_notification_channel_settings.sql` 与远端 V86 的版本号冲突。操作日志及微信订阅在远端也有独立入口。整合时逐项比较业务契约和存储差异，以远端已入库迁移为基础处理确有欠缺的增量。
+
+### 已被远端修改的路径（21）
+
+- `DESIGN-HANDOFF.md`
+- `apps/miniprogram/native/pages/receipts/index.wxml`
+- `apps/miniprogram/src/receipt-pages.ts`
+- `apps/miniprogram/test/receipt-pages.test.mjs`
+- `apps/web/src/components/AppChrome.vue`
+- `apps/web/src/features/reminder/views/MessageCenterView.vue`
+- `apps/web/src/router.test.ts`
+- `apps/web/src/router.ts`
+- `backend/src/main/java/com/fams/reminder/NotificationDeliveryWorker.java`
+- `backend/src/main/java/com/fams/report/AssetTimelineReportService.java`
+- `backend/src/main/java/com/fams/report/SealedInventoryReportService.java`
+- `backend/src/test/java/com/fams/reminder/DutyHttpRuntimeCase.java`
+- `contracts/fams-core-v1.yaml`
+- `docs/development/ARCH-03-shared-http-base.md`
+- `docs/development/ARCH-16-loss-linked-scrap-zero-frontend-delta.md`
+- `docs/development/ARCH-21-masterdata-account-message-closeout.md`
+- `docs/development/D6-24-task-card.md`
+- `docs/development/D6-26-coverage.md`
+- `docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md`
+- `scripts/run-arch-ui-stack.py`
+- `scripts/verify-d6-03a.py`
+
+### 远端提交区间未改动的本地路径（25）
+
+- `README.md`
+- `apps/miniprogram/src/pages/receipts/index.ts`
+- `apps/miniprogram/src/wechat-subscription.ts`
+- `apps/web/src/features/auth/views/SystemOperationLogView.test.ts`
+- `apps/web/src/features/auth/views/SystemOperationLogView.vue`
+- `apps/web/src/features/reminder/views/MessageCenterView.test.ts`
+- `apps/web/src/features/reminder/views/NotificationChannelsView.vue`
+- `apps/web/src/features/report/panels/AssetDistribution.vue`
+- `apps/web/src/features/report/panels/AssetMovementTrend.vue`
+- `apps/web/src/features/report/panels/InboundTimingReport.vue`
+- `apps/web/src/features/report/panels/InventoryLateReport.vue`
+- `apps/web/src/features/report/panels/InventoryProgressReport.vue`
+- `apps/web/src/features/report/panels/OverdueLoanReport.vue`
+- `backend/src/main/java/com/fams/auth/SystemOperationLogController.java`
+- `backend/src/main/java/com/fams/auth/SystemOperationLogService.java`
+- `backend/src/main/java/com/fams/reminder/MiniSubscriptionOfferController.java`
+- `backend/src/main/java/com/fams/reminder/NotificationChannelSettings.java`
+- `backend/src/main/java/com/fams/reminder/NotificationChannelSettingsController.java`
+- `backend/src/main/java/com/fams/report/ReportSummaryCsvController.java`
+- `backend/src/main/java/com/fams/report/ReportSummaryCsvService.java`
+- `backend/src/main/resources/db/migration/d6_04/V86__create_notification_channel_settings.sql`
+- `backend/src/test/java/com/fams/auth/AuthHttpTest.java`
+- `backend/src/test/java/com/fams/auth/MiniSessionHttpTest.java`
+- `backend/src/test/java/com/fams/reminder/NotificationChannelSettingsUpgradeRuntimeCase.java`
+- `docs/development/2026-11-18-current-progress-handoff.md`
+
+## 纳入基线的 77 个提交
+
+```text
+766296f6236d3a8a2296dc2b2e93ddff79e7e551 docs(handoff): 登记前端架构批合入 main 与 UI 分支删除收尾
+20015988e7b7b84f970898138f750f156646d102 fix(ci): 清除实测脚本与 ARCH 记录中的本机绝对路径
+0518820e5c7c1d9633bc34b3faed9910d1ed4996 feat(masterdata): 补齐 P25 通知通道配置与系统操作日志只读查询
+dd1e0a0de7e4d9c94ef961acd434f6e1e33f7075 docs(stage6): 登记 P25 设置补齐与 D6-01B/03B 门禁收口
+93057175d0bccf6e9ceb1dd2d6319a6df5da9f94 fix(backend): P25 运行时用例结束时清理共享库种子
+88b3cb8cfd8f3f9cd7714ce65113f5dc1244cf19 fix(backend): P25 用例清理覆盖授权幂等记录的外键残留
+1d3a41a9f0d2fb1182f101fed4c825842a702f14 feat(backend): 微信订阅一次额度投递与报表 CSV 转义收口
+8696b3cbda4cc1f943bf7ba4928e07c162154bf7 docs(stage6): 登记微信订阅一次额度与报表浏览器实跑证据
+764a2356bf166abb75d3759dc242df0e55070870 refactor(backend): transfer 域响应与跨域 Port 类型化（JAVA-01 打样）
+8624d831c27234c5c7544700cda2adf27b5fc46a refactor(backend): loan 域响应与域内 Port 类型化（JAVA-02）
+44e5c4969aac48a8527a2abcbace52a110418c96 refactor(backend): scrap 域读侧与附件响应类型化（JAVA-03）
+2676458f95f0417c8721c54aff16e115c4f56ab4 refactor(backend): 跨域 proxy/targetchange 信封接口类型化（JAVA-04）
+c3718fb4d5c1983674238410899fb17ba3459ecd refactor(backend): BorrowRequestDatePort.eligible 信封类型化（JAVA-05）
+d8b169a20dccc34b1581eb48098d7530bb056d68 refactor(backend): AttachmentEvidencePort.list 信封类型化（JAVA-06）
+e1eef653c551ead6570f87c2eab39949f69a6658 refactor(backend): AssetScrapPort.eligible 信封类型化（JAVA-07）
+a68413875f54163098657188baf0aeb65de3e1b4 refactor(backend): loan 深耦合 Port 残留面类型化（JAVA-08）
+b82e46a000ffd2e9ffc46a1c6e4bb9d90f7f1c7a refactor(backend): 三个小跨域 Port 类型化（JAVA-09）
+e4a74f362d1a150492f16c0c8caf29344cc6fe6f refactor(backend): asset 轻量 Port 五件类型化（JAVA-10a）
+3d2a0a72e117814d876af5bb38796c6f9e6f7402 feat(ui): 暖陶玻璃拟态底座（UI-U1）
+f3c119fc5940cc559dd8c80414dca3713599ec9f feat(ui): 液态高亮菜单胶囊（UI-U2）
+7be5daaf932e4e9da4446e556c7332cd600539c5 feat(ui): 鼠标随光倾斜（UI-U3）
+8d59e80978947032ed3a459bc729f00db3639bc4 feat(ui): Command+K 命令面板（UI-U4）
+1998293bb5632a0f8db290885bb7711d747a96fc feat(ui): 水滴筛选与数字滚动（UI-U5）
+a41b199fc8b147c7efce25700e5f2d4d26f8cb9e feat(ui): 模块原位放大（UI-U6）
+d434b9ae6fd56a49fa0c1bb7384f533ad128027c feat(ui): 底部玻璃停靠栏（UI-U7）
+13a5b4f85d59393836912ea9d5249a6facd42544 docs(ui): U1–U7 暖陶玻璃改造批次记录
+5e553c776ff3a84fe3846610de51bbac7b931578 docs(ui): U 系列补认证态视觉回归与页头契约实测
+33a4a73cb0764b938ec6d396a25095555712de29 fix(miniprogram): 审查修复 H1-H3 与 M-A 批并加 WXML 编译门禁
+a5f700a432da6d762c547adcc68d9d4443c2bd20 test(backend): 新增小程序模拟器联调用本地替身启动器
+73844e4af1101ec72af68e36767c688028cc450a refactor(backend): asset 重 Port 三面 22 出口类型化（JAVA-10b）
+d703d6e450142fff9e31f71af82d79cae32e56b4 refactor(backend): initial 系与剩余 Port 收口，public Map 归零（JAVA-10c）
+8d685a6d92999f4ef0f669586d3809e3472c310f refactor(backend): loss 域 31 个 HTTP 出口类型化（JAVA-11a）
+c0a37001c0ad7bc88dd1bf26459316e6af0dd7c4 refactor(backend): reminder 域消息中心 HTTP 出口类型化（JAVA-11b）
+2fe28805fcc01c516f17d745eda8b5ea11be24d5 refactor(backend): assetimport 域 HTTP 出口完成态核证与防退化判据（JAVA-11c）
+33aea14eb3db2ea805ae33164a8ec108a7ef5f4c refactor(backend): report 域 HTTP 出口完成态核证与防退化冻结（JAVA-12a）
+5a4bc5d3d7d47cc592cb7e449d398f4312a20933 refactor(backend): masterdata 三选择器出口类型化与不可变镜像修复（JAVA-12b）
+90aa4b13428f78731f03b09302cb8339eba8bea8 refactor(backend): auth 域 HTTP 出口完成态核证与防退化冻结（JAVA-14a）
+3dde750cec5772e6001cbfa56b36ee241a97ec4d refactor(backend): 业务结果通知四出口类型化（JAVA-14b2）
+7bd0feaa8821547a1353ce0cc24c4b09809cd5d3 refactor(backend): 代确认回执域四出口类型化与附件面冻结（JAVA-14b3）
+dd43a5ca8496d0800edc25981863f01bbcb812a8 refactor(backend): requisition 核心/交接/改派全出口类型化并删兼容包装（JAVA-14b1+14c）
+699724aed8a5a873c3ee9d29747c296b697883f3 refactor(backend): inbound 域 16 出口类型化与永久 convertValue 兼容包装（JAVA-15）
+09396d07699f35237ae31eca53344a48bb1957c4 refactor(backend): repair 域核心/厂内/协同全出口类型化（JAVA-16a+16b+16c）
+ace1ed257f3ce6b9e4a127f8dbf8830505d446da refactor(backend): 盘点选择/差异/就绪 15 出口类型化（JAVA-17a）
+99bb8bf433cfbf72a50de663b6476cfa2edfd6dd refactor(backend): 封账/同步/观测 11 出口类型化（JAVA-17b）
+c271edb8624ea6ea81b7f46a7f5f92f4938fa6ad refactor(backend): 差异认定/复核/照片 14 出口类型化（JAVA-17c）
+59055d3ada3e359451e514b9d06a746fda9bf80d refactor(backend): 盘点主档/迟交/迟交损坏 16 出口类型化（JAVA-17d）
+87ec34ebdfd464d121a466525e18307a6303dd91 docs(backend): JAVA 系列收官总结记录（JAVA-18）
+6431f06e6eedefb864ee0b38932a71eb5b96fc64 chore(docs): GitNexus 索引元数据再生成随批入库
+4ec93f138e03579c703e5b70f9b2e726f054ed9b refactor(backend): 启动类归位根包并解除探针入口耦合（CONV-01）
+c51038b457dbf0b82fd7e77b2ddbfba0c836c0fe refactor(backend): Controller 异常收敛并纠正 A4 误判口径（CONV-02）
+900a62c252d5653b947d167a50a7bfe50b8fc1a8 refactor(backend): 事务注解下沉方法级并固化 readOnly 硬约束（CONV-03）
+822cae72759b2b5d5bf15cb2a9bc7413201caee4 build(backend): 规范门禁移入默认生命周期并锁住启动类与事务改造（CONV-04）
+4a639918c4e496f6d9e486702de467740ce71688 refactor(backend): masterdata 建立 Repository 数据访问边界（CONV-05）
+9a398695b384a8b051430116fdd20c215e89af5a refactor(backend): 收尾 6 个 Service 的 Mapper 边界并启用全局规则（CONV-05b）
+ae18743365cca37f9cae6bf48aebc13b3731b251 docs(backend): 登记 CONV-03 审计口径缺陷与开放风险
+0090a69044033c3fc90f3172b92270ce750fbf5b docs(backend): 按事务三类失效场景修订 CONV-03 并裁决开放风险（CONV-03R）
+da8d51311e22191c896d166c6393dfa5121c456f fix(backend): 补齐结构化日志并将 138 个事务入口提为 public（CONV-06+07）
+2366a348ddb47f7d84156ccad1f0cd3790cf9c26 docs(backend): 更正 A 类无事务入口口径并登记 V87 预存红交接单
+936778e605fddb89d1de9ac5cc97474fdd766b0e chore(backend): 新增 Controller 直达入口事务覆盖门禁脚本
+953ec22d147d6cd0b08e2b199599156f556c8b59 fix(backend): 事务覆盖脚本改用花括号配平取方法体并三次校准口径
+2c266d79fd4aec7ebf9965f15bc4df4efe4afb66 fix(backend): 补齐 Controller 直达入口事务边界并固化覆盖门禁（CONV-08，未验收）
+5cdea4fa3bf9dda9d7a302017b39fd0ae4bb0c37 docs(backend): 以 checkstyle 实测 A8/A6 工作面并定推进政策（CONV-09 规划）
+c08ac4c37f44c8d5b3cabb632f3d3f7c5d1fbe96 docs(backend): 定 LineLength 门禁口径，测试源冻结断言不重排（CONV-09 补充）
+cb92f3ecf59e2923b21833352c3ca8b5e41d04fe fix(backend): 回退 19 处过度整改并确认 8 处真缺口，CONV-08 收口验收
+5e906e2ba627ea46adf9545a1f99d4c0423dff0c fix(backend): 事务覆盖脚本补 Store 识别并明确放弃调用图判定
+84a54d232e404561c45e3c85eac54fcf2bd387fa docs(backend): 更正文本块归属判定并撤销禁拆字面量红线，report 域先行 OFF 包裹
+03be4bf0e3365adb98da446889ede1c56768c10f style(backend): reminder 域冻结 SQL 文本块用 CHECKSTYLE.OFF 包裹（CONV-09）
+a017913765a165352daf7c961072a940c7119e20 style(backend): requisition 与 loan 两域超长行清零（CONV-09 A8 第一、二档）
+56aeb515529de272779dea36bb4562d95e892e96 docs(backend): 量准 A5 状态枚举工作面并废弃原 661 处口径（CONV-10 规划）
+35fc395010264f5a84ad045f9c356da3a78661c1 chore(backend): 新增 Javadoc 质量检查器并给出 A6 验收口径
+6a6a6009a20c7e88db23e4342968fdd67f08947b style(backend): masterdata/transfer/report 超长行清零并修复误插文本块的抑制标记
+99141f25cd989cd460cf32bf1a00bbfc7f61530f docs(backend): loss/auth/assetimport/inbound 四域补齐 public Javadoc（CONV-09 A6 J-C）
+4974b82976669a3ccf5c2e40c6c8dff172d178c1 docs(backend): asset/scrap 补齐 201 处 Javadoc，并修检查器多行签名盲区
+b69221c852339ba7b2ca04c252295104e8bbdb3b docs(backend): 登记 A6 标签完整性剩余面与门禁启用收口清单
+619d13b56db73dddb000d291f1545af463321c5b style(backend): loss/auth/assetimport/inbound 超长行清零并包裹 loss 冻结文本块
+4607044ed6139915f79202d44c28cd8cc0e8f31f style(backend): inventory 域超长行清零并合入触顶代理已写完的 Javadoc
+d947f397f3b6627da36e350cc58aadc0df255bf3 style(backend): asset 与 scrap 超长行清零并补根包入口注释
+```

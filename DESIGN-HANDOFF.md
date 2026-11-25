@@ -41,6 +41,8 @@
 
 ## 3. 后续接手顺序
 
+2026-11-25 后端持久层整改从远端 `d947f397` 的独立工作树接续。先验证原始基线，再按资产查询、资产写入、主数据和账号、JDBC 业务域的顺序推进。候选和证据见[整改执行记录](docs/development/2026-11-25-backend-persistence-remediation.md)。
+
 1. 先读本文和 [PRD V1.5](docs/superpowers/specs/2026-09-03-fixed-asset-product-design.md)。
 2. 阅读[第六阶段开发计划](docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md)：技术架构、接口契约、Git/CI、D6-01～D6-27 台账、外部依赖及持续维护规则均在其中。Git 提交强制格式见计划 §四.4。
 3. 本轮修订已获用户确认；D6-01A、D6-02A、D6-02B、D6-02C、D6-03A、D6-04A/B/C/D 及 D6-04 父任务状态为本地 `DEV_VERIFIED`。用户本人对 D6-04 五域及总评 PASS，含签署记录的 reviewed HEAD `8943dc3` 完整门禁 127 项通过；隔离 MySQL 的浏览器链路详见 [D6-04 任务卡](docs/development/D6-04-task-card.md)。D6-01B 与 D6-03B 已按用户裁定的开发阶段策略（仓库公开、main 暂不保护）完成远端与本地门禁收口，本地 `DEV_VERIFIED`；正式发布后再设分支保护。

@@ -7,8 +7,10 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -16,6 +18,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import com.fams.asset.AssetSearchQuery.BorrowOverdue;
+import com.fams.asset.AssetSearchQuery.BusinessReference;
 import com.fams.auth.AssetActorContext.Actor;
 import com.fams.masterdata.AssetMasterDataPort;
 import com.fams.product.contract.model.Asset;
@@ -81,7 +85,7 @@ class AssetService {
             throw AssetOperationException.invalid("ASSET_FILTER_INVALID", "Invalid page range.");
         }
         int offset = Math.toIntExact((long) (page - 1) * pageSize);
-        Map<String, Object> filters = filters(query);
+        AssetSearchQuery filters = filters(query);
         List<Map<String, Object>> rows = assetRepository.list(actor.id(), filters, pageSize, offset);
         Map<String, Map<Long, Map<String, Object>>> references = listReferences(rows);
         List<Asset> items = rows.stream().map(row -> toAsset(row, (id, kind) ->
@@ -90,56 +94,95 @@ class AssetService {
                 assetRepository.count(actor.id(), filters), items);
     }
 
-    Map<String, Object> filters(Map<String, String> query) {
-        Map<String, Object> filters = new HashMap<>();
+    AssetSearchQuery filters(Map<String, String> query) {
+        String assetCode = null;
+        String name = null;
+        String serialNumber = null;
+        Long assetCategoryId = null;
+        String lifecycle = null;
+        String exception = null;
+        String usageMode = null;
+        Long warehouseId = null;
+        Long locationId = null;
+        Long organizationId = null;
+        Long usingOrganizationId = null;
+        Long responsibleEmployeeId = null;
+        Long departmentResponsibleEmployeeId = null;
+        LocalDate inboundDateFrom = null;
+        LocalDate inboundDateTo = null;
+        LocalDate lastInventoryDateFrom = null;
+        LocalDate lastInventoryDateTo = null;
+        LocalDate inventoryBefore = null;
+        Boolean longUninventoried = null;
+        Long currentProcessorId = null;
+        BusinessReference businessReference = null;
+        BorrowOverdue borrowOverdue = null;
+        Set<String> filterFields = new HashSet<>();
         for (var entry : query.entrySet()) {
             String key = entry.getKey();
             String value = entry.getValue();
             if (value == null || value.isBlank() || "page".equals(key) || "pageSize".equals(key)) {
-                continue; }
+                continue;
+            }
             switch (key) {
-                case "assetCode", "name" -> filters.put(key, value.strip());
-                case "serialNumber" -> filters.put(key, value.strip().toUpperCase(Locale.ROOT));
-                case "assetCategoryId", "warehouseId", "locationId", "organizationId",
-                        "usingOrganizationId", "responsibleEmployeeId",
-                        "departmentResponsibleEmployeeId" -> filters.put(key, parseId(value));
-                case "lifecycle" -> filters.put(key, enumName(AssetLifecycle.class, value));
-                case "exception" -> filters.put(key, enumName(AssetException.class, value));
-                case "usageMode" -> filters.put(key, enumName(UsageMode.class, value));
-                case "inboundDateFrom", "inboundDateTo", "lastInventoryDateFrom",
-                        "lastInventoryDateTo", "inventoryBefore" -> {
-                    try { filters.put(key, LocalDate.parse(value)); }
-                    catch (java.time.format.DateTimeParseException exception) {
-                        throw AssetOperationException.invalid("ASSET_FILTER_INVALID", "A date filter is invalid.");
-                    }
-                }
-                case "borrowOverdue" -> filters.put(key, borrowOverdue(value));
+                case "assetCode" -> assetCode = value.strip();
+                case "name" -> name = value.strip();
+                case "serialNumber" -> serialNumber = value.strip().toUpperCase(Locale.ROOT);
+                case "assetCategoryId" -> assetCategoryId = parseId(value);
+                case "warehouseId" -> warehouseId = parseId(value);
+                case "locationId" -> locationId = parseId(value);
+                case "organizationId" -> organizationId = parseId(value);
+                case "usingOrganizationId" -> usingOrganizationId = parseId(value);
+                case "responsibleEmployeeId" -> responsibleEmployeeId = parseId(value);
+                case "departmentResponsibleEmployeeId" -> departmentResponsibleEmployeeId = parseId(value);
+                case "lifecycle" -> lifecycle = enumName(AssetLifecycle.class, value);
+                case "exception" -> exception = enumName(AssetException.class, value);
+                case "usageMode" -> usageMode = enumName(UsageMode.class, value);
+                case "inboundDateFrom" -> inboundDateFrom = filterDate(value);
+                case "inboundDateTo" -> inboundDateTo = filterDate(value);
+                case "lastInventoryDateFrom" -> lastInventoryDateFrom = filterDate(value);
+                case "lastInventoryDateTo" -> lastInventoryDateTo = filterDate(value);
+                case "inventoryBefore" -> inventoryBefore = filterDate(value);
+                case "borrowOverdue" -> borrowOverdue = borrowOverdue(value);
                 case "currentProcessorId" -> {
                     long id = businessReferenceId(value.strip());
                     if (id == 0) {
                         throw AssetOperationException.invalid("ASSET_FILTER_INVALID", "An account ID is invalid.");
                     }
-                    filters.put(key, id);
+                    currentProcessorId = id;
                 }
                 case "businessReference" -> {
                     String reference = required(value, 128, "ASSET_FILTER_INVALID");
-                    filters.put(key, new BusinessReference(businessReferenceId(reference), reference));
+                    businessReference = new BusinessReference(businessReferenceId(reference), reference);
                 }
                 case "longUninventoried" -> {
                     if (!"true".equals(value) && !"false".equals(value)) {
                         throw AssetOperationException.invalid("ASSET_FILTER_INVALID", "A boolean filter is invalid.");
                     }
-                    filters.put(key, Boolean.parseBoolean(value));
+                    longUninventoried = Boolean.parseBoolean(value);
                 }
                 default -> throw AssetOperationException.invalid("ASSET_FILTER_INVALID",
                         "An unknown asset filter was supplied.");
             }
+            filterFields.add(key);
         }
-        if (filters.containsKey("longUninventoried") && !filters.containsKey("inventoryBefore")) {
+        if (longUninventoried != null && inventoryBefore == null) {
             throw AssetOperationException.invalid("ASSET_FILTER_INVALID",
                     "Select a cutoff date for the inventory filter.");
         }
-        return filters;
+        return new AssetSearchQuery(assetCode, name, serialNumber, assetCategoryId, lifecycle, exception, usageMode,
+                warehouseId, locationId, organizationId, usingOrganizationId, responsibleEmployeeId,
+                departmentResponsibleEmployeeId, inboundDateFrom, inboundDateTo, lastInventoryDateFrom,
+                lastInventoryDateTo, inventoryBefore, longUninventoried, currentProcessorId, businessReference,
+                borrowOverdue, Collections.unmodifiableSet(filterFields));
+    }
+
+    private static LocalDate filterDate(String value) {
+        try {
+            return LocalDate.parse(value);
+        } catch (DateTimeParseException exception) {
+            throw AssetOperationException.invalid("ASSET_FILTER_INVALID", "A date filter is invalid.");
+        }
     }
 
     private static long businessReferenceId(String value) {
@@ -150,8 +193,6 @@ class AssetService {
             return 0;
         }
     }
-
-    record BusinessReference(long id, String number) {}
 
     private BorrowOverdue borrowOverdue(String value) {
         if (!"true".equals(value) && !"false".equals(value)) {
@@ -168,8 +209,6 @@ class AssetService {
         }
         return new BorrowOverdue(Boolean.parseBoolean(value), earliest, latest, json.writeValueAsString(datesByZone));
     }
-
-    record BorrowOverdue(boolean expected, LocalDate earliest, LocalDate latest, String datesByZone) {}
 
     private <T extends Enum<T>> String enumName(Class<T> type, String value) {
         try { return Enum.valueOf(type, value).name(); }

@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.fams.asset.AssetMapper">
+    <sql id="physicalDestination">
+        (SELECT JSON_OBJECT('allocationId',CAST(x.id AS CHAR),'requestId',CAST(x.request_id AS CHAR),
+            'status',x.allocation_status,'destination',h.destination_text,
+            'temporaryEmployeeId',CAST(h.temporary_employee_id AS CHAR),
+            'deliveredAt',DATE_FORMAT(h.delivered_at,'%Y-%m-%dT%H:%i:%s.%fZ'),
+            'receiptDeadlineAt',DATE_FORMAT(h.receipt_deadline_at,'%Y-%m-%dT%H:%i:%s.%fZ'))
+         FROM fams_requisition_allocation x JOIN fams_requisition_handover h ON h.allocation_id=x.id
+         WHERE x.asset_id=a.id AND x.active_guard=1
+           AND x.allocation_status IN ('DELIVERED_WAITING_RECEIPT','RECOVERY_PENDING_CANCEL')) AS physical_destination_json
+    </sql>
+
+    <sql id="currentProcessorPredicate">
+        (
+            EXISTS (
+                SELECT 1 FROM fams_asset_business_lock held
+                LEFT JOIN fams_inbound_processing_ownership inbound ON held.business_type='INBOUND'
+                    AND inbound.receipt_id=held.business_id AND inbound.active_guard=1
+                LEFT JOIN fams_requisition_ownership requisition ON held.business_type='REQUISITION'
+                    AND requisition.request_id=held.business_id AND requisition.active_guard=1
+                LEFT JOIN fams_transfer transfer ON held.business_type='TRANSFER' AND transfer.id=held.business_id
+                    AND transfer.request_status IN ('PROCESSING','WAITING_HANDOVER')
+                LEFT JOIN fams_asset_return returned ON held.business_type='ASSET_RETURN' AND returned.id=held.business_id
+                    AND returned.return_status='WAREHOUSE_PROCESSING'
+                LEFT JOIN fams_repair_request repair ON held.business_type='REPAIR' AND repair.id=held.business_id
+                    AND repair.repair_status='WAREHOUSE_PROCESSING'
+                LEFT JOIN fams_loss_report loss ON held.business_type='LOST_REPORT' AND loss.id=held.business_id
+                    AND loss.report_status IN ('VERIFYING','SEARCHING')
+                LEFT JOIN fams_loss_recovery recovery ON held.business_type='LOST_REPORT'
+                    AND recovery.report_id=held.business_id AND recovery.id=held.business_item_id
+                    AND recovery.recovery_status='VERIFYING'
+                WHERE held.asset_id=a.id AND held.active_guard=1
+                    AND COALESCE(inbound.processor_account_id,requisition.processor_account_id,
+                        transfer.processor_account_id,returned.processor_account_id,repair.processor_account_id,
+                        recovery.processor_account_id,loss.processor_account_id)=#{filters.currentProcessorId}
+            )
+            OR EXISTS (
+                SELECT 1 FROM fams_scrap_request scrap
+                JOIN fams_todo work ON work.business_type='SCRAP' AND work.business_id=scrap.id
+                    AND work.pool_type='WAREHOUSE_OPERATOR' AND work.todo_status='OPEN' AND work.active_guard=1
+                WHERE scrap.asset_id=a.id AND work.assignee_account_id=#{filters.currentProcessorId}
+            )
+        )
+    </sql>
+
+    <sql id="businessReferencePredicate">
+        (
+            EXISTS (
+                SELECT 1 FROM fams_inbound_receipt_item item JOIN fams_inbound_receipt receipt ON receipt.id=item.receipt_id
+                WHERE item.asset_id=a.id AND (receipt.receipt_status&lt;&gt;'DRAFT' OR receipt.creator_account_id=#{actorId})
+                    AND (receipt.id=#{filters.businessReference.id} OR receipt.receipt_no=#{filters.businessReference.number})
+            )
+            OR EXISTS (
+                SELECT 1 FROM fams_requisition_allocation item JOIN fams_requisition request ON request.id=item.request_id
+                WHERE item.asset_id=a.id
+                    AND (request.id=#{filters.businessReference.id} OR request.request_no=#{filters.businessReference.number})
+            )
+            OR EXISTS (
+                SELECT 1 FROM fams_transfer_item item JOIN fams_transfer request ON request.id=item.request_id
+                WHERE item.asset_id=a.id AND request.id=#{filters.businessReference.id}
+                    AND (request.request_status&lt;&gt;'DRAFT' OR request.creator_account_id=#{actorId})
+            )
+            OR EXISTS (SELECT 1 FROM fams_asset_return r WHERE r.id=#{filters.businessReference.id} AND r.asset_id=a.id)
+            OR EXISTS (SELECT 1 FROM fams_loan l WHERE l.id=#{filters.businessReference.id} AND l.asset_id=a.id)
+            OR EXISTS (SELECT 1 FROM fams_repair_request p WHERE p.id=#{filters.businessReference.id} AND p.asset_id=a.id)
+            OR EXISTS (SELECT 1 FROM fams_loss_report l WHERE l.id=#{filters.businessReference.id} AND l.asset_id=a.id)
+            OR EXISTS (SELECT 1 FROM fams_scrap_request s WHERE s.id=#{filters.businessReference.id} AND s.asset_id=a.id)
+        )
+    </sql>
+
+    <sql id="ledgerCriteria">
+        FROM fams_asset a
+        WHERE (a.card_stage NOT IN ('DRAFT', 'CANCELLED') OR a.creator_account_id = #{actorId})
+        <if test="filters.assetCode != null">
+            AND a.asset_code LIKE CONCAT('%', #{filters.assetCode}, '%')
+        </if>
+        <if test="filters.name != null">
+            AND a.name LIKE CONCAT('%', #{filters.name}, '%')
+        </if>
+        <if test="filters.serialNumber != null">
+            AND a.serial_number_normalized = #{filters.serialNumber}
+        </if>
+        <if test="filters.assetCategoryId != null">
+            AND a.category_id = #{filters.assetCategoryId}
+        </if>
+        <if test="filters.lifecycle != null">
+            AND a.lifecycle_status = #{filters.lifecycle}
+        </if>
+        <if test="filters.exception != null">
+            AND a.exception_status = #{filters.exception}
+        </if>
+        <if test="filters.usageMode != null">
+            AND a.custody_type = #{filters.usageMode}
+        </if>
+        <if test="filters.warehouseId != null">
+            AND a.storage_warehouse_id = #{filters.warehouseId}
+        </if>
+        <if test="filters.locationId != null">
+            AND a.current_location_id = #{filters.locationId}
+        </if>
+        <if test="filters.organizationId != null">
+            AND a.owning_organization_id = #{filters.organizationId}
+        </if>
+        <if test="filters.usingOrganizationId != null">
+            AND a.using_organization_id = #{filters.usingOrganizationId}
+        </if>
+        <if test="filters.responsibleEmployeeId != null">
+            AND a.responsible_employee_id = #{filters.responsibleEmployeeId}
+        </if>
+        <if test="filters.departmentResponsibleEmployeeId != null">
+            AND a.department_responsible_employee_id = #{filters.departmentResponsibleEmployeeId}
+        </if>
+        <if test="filters.inboundDateFrom != null">
+            AND a.inbound_business_date &gt;= #{filters.inboundDateFrom}
+        </if>
+        <if test="filters.inboundDateTo != null">
+            AND a.inbound_business_date &lt;= #{filters.inboundDateTo}
+        </if>
+        <if test="filters.lastInventoryDateFrom != null">
+            AND a.last_inventory_business_date &gt;= #{filters.lastInventoryDateFrom}
+        </if>
+        <if test="filters.lastInventoryDateTo != null">
+            AND a.last_inventory_business_date &lt;= #{filters.lastInventoryDateTo}
+        </if>
+        <if test="filters.inventoryBefore != null">
+            AND a.card_stage='ACTIVE' AND a.lifecycle_status NOT IN ('WAITING_INBOUND','SCRAPPED') AND
+            <choose>
+                <when test="filters.longUninventoried == false">
+                    a.last_inventory_business_date &gt;= #{filters.inventoryBefore}
+                </when>
+                <otherwise>
+                    (a.last_inventory_business_date IS NULL OR a.last_inventory_business_date &lt; #{filters.inventoryBefore})
+                </otherwise>
+            </choose>
+        </if>
+        <if test="filters.currentProcessorId != null">
+            AND <include refid="currentProcessorPredicate"/>
+        </if>
+        <if test="filters.businessReference != null">
+            AND <include refid="businessReferencePredicate"/>
+        </if>
+        <if test="filters.borrowOverdue != null">
+            AND EXISTS (
+                SELECT 1 FROM fams_loan l
+                WHERE l.open_asset_id=a.id AND a.lifecycle_status&lt;&gt;'SCRAPPED' AND a.exception_status&lt;&gt;'LOST'
+                  AND l.expected_return_date &lt; #{filters.borrowOverdue.latest}
+                  AND (l.expected_return_date &lt; #{filters.borrowOverdue.earliest}
+                    OR l.expected_return_date &lt; CAST(JSON_UNQUOTE(JSON_EXTRACT(#{filters.borrowOverdue.datesByZone},
+                       CONCAT('$.',JSON_QUOTE(l.parameter_snapshot_json->>'$.timezone')))) AS DATE))
+            ) = #{filters.borrowOverdue.expected}
+        </if>
+    </sql>
+
+    <select id="list" resultType="map">
+        SELECT a.id, a.asset_code, a.name, a.category_id, a.model, a.unit, a.lifecycle_status,
+               a.exception_status, a.card_stage, a.version, a.created_business_date, a.created_at,
+               a.parameter_version_id, a.owning_organization_id, a.planned_inbound_warehouse_id,
+               a.planned_inbound_location_id, a.brand_id, a.manufacturer_id, a.serial_number, a.acquisition_date,
+               a.warranty_expiry_date, a.service_provider, a.service_contact, a.source_text, a.notes,
+               a.extension_values_json, a.creator_account_id, a.creator_username_snapshot, a.custody_type,
+               a.current_location_id, a.storage_warehouse_id, a.using_organization_id, a.responsible_employee_id,
+               a.department_responsible_employee_id, a.inbound_business_date, a.last_inventory_business_date,
+               <include refid="physicalDestination"/>
+        <include refid="ledgerCriteria"/>
+        ORDER BY a.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(*)
+        <include refid="ledgerCriteria"/>
+    </select>
+</mapper>

@@ -52,7 +52,7 @@ class AssetLedgerExportService {
                     .collect(Collectors.joining(","))).append("\r\n");
         }
         assetRepository.audit(actor.id(), "ASSET_LEDGER_EXPORTED", actor.requestId().toString(), clock.instant(),
-                json.writeValueAsString(Map.of("filterFields", filters.keySet(), "rows", rows.size())));
+                json.writeValueAsString(Map.of("filterFields", filters.filterFields(), "rows", rows.size())));
         return csv.toString();
     }
 

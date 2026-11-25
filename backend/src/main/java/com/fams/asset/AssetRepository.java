@@ -31,11 +31,11 @@ class AssetRepository {
         return mapper.lock(id);
     }
 
-    List<Map<String, Object>> list(long actorId, Map<String, Object> filters, int limit, int offset) {
+    List<Map<String, Object>> list(long actorId, AssetSearchQuery filters, int limit, int offset) {
         return mapper.list(actorId, filters, limit, offset);
     }
 
-    long count(long actorId, Map<String, Object> filters) {
+    long count(long actorId, AssetSearchQuery filters) {
         return mapper.count(actorId, filters);
     }
 

@@ -1,10 +1,10 @@
 package com.fams.asset;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -52,8 +52,8 @@ class AssetListReferenceQueryTest {
             row.put("created_at", Timestamp.from(Instant.parse("2026-09-29T00:00:00Z")));
             rows.add(row);
         }
-        when(mapper.list(anyLong(), anyMap(), anyInt(), anyInt())).thenReturn(rows);
-        when(mapper.count(anyLong(), anyMap())).thenReturn(50L);
+        when(mapper.list(anyLong(), any(AssetSearchQuery.class), anyInt(), anyInt())).thenReturn(rows);
+        when(mapper.count(anyLong(), any(AssetSearchQuery.class))).thenReturn(50L);
         when(mapper.referenceViews(anyString(), anyList()))
                 .thenReturn(List.of(Map.of("id", 1L, "version", 0L)));
         var service = new AssetService(new AssetRepository(mapper), mock(AssetMasterDataPort.class),
@@ -61,8 +61,8 @@ class AssetListReferenceQueryTest {
         var result = service.list(new Actor(1, "worker", true, false, "WAREHOUSE_OPERATOR", "test"),
                 1, 50, Map.of());
         assertEquals(50, result.getItems().size());
-        verify(mapper).list(anyLong(), anyMap(), anyInt(), anyInt());
-        verify(mapper).count(anyLong(), anyMap());
+        verify(mapper).list(anyLong(), any(AssetSearchQuery.class), anyInt(), anyInt());
+        verify(mapper).count(anyLong(), any(AssetSearchQuery.class));
         verify(mapper, times(4)).referenceViews(anyString(), anyList());
         verifyNoMoreInteractions(mapper);
     }
