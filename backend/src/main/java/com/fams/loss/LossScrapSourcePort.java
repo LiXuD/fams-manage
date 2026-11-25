@@ -2,6 +2,7 @@ package com.fams.loss;
 
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
+import com.fams.loss.LossReadRepository.Report;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,7 +18,6 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 /** Loss owns access to and interpretation of confirmed loss evidence. */
@@ -27,16 +27,19 @@ import java.util.Objects;
 public class LossScrapSourcePort {
     private static final Logger LOG = LoggerFactory.getLogger(LossScrapSourcePort.class);
     private final JdbcTemplate db;
+    private final LossReadRepository readRepository;
     private final ObjectMapper json;
 
     /**
      * Wires the port to the loss tables and the mapper used to interpret stored snapshots.
      *
      * @param db JDBC template reading {@code fams_loss_report} and closing follow-up todos
+     * @param readRepository reader for locked report evidence
      * @param json mapper parsing the report's source snapshot JSON
      */
-    public LossScrapSourcePort(JdbcTemplate db, ObjectMapper json) {
+    public LossScrapSourcePort(JdbcTemplate db, LossReadRepository readRepository, ObjectMapper json) {
         this.db = db;
+        this.readRepository = readRepository;
         this.json = json;
     }
 
@@ -72,38 +75,38 @@ public class LossScrapSourcePort {
      */
     public ConfirmedLoss requireSubmissionEvidence(Current current, long id, long version) {
         LOG.debug("Locked fams_loss_report row {} for scrap submission evidence.", id);
-        var row = lockedReport(id);
+        var row = readRepository.lockedReport(id);
         if (!canSubmit(current, row)) {
             throw new LossFailure(403, "SCRAP_LOSS_SOURCE_FORBIDDEN");
         }
         return confirmedSource(row, version);
     }
 
-    static boolean canSubmit(Current current, Map<String, Object> row) {
+    static boolean canSubmit(Current current, Report row) {
         return current.has(Role.ASSET_ADMIN)
-                || current.has(Role.WAREHOUSE_OPERATOR) && Objects.equals(current.id(), row.get("processor_account_id"))
+                || current.has(Role.WAREHOUSE_OPERATOR) && Objects.equals(current.id(), row.processorAccountId())
                 || current.has(Role.EMPLOYEE)
-                        && (Objects.equals(current.employeeId(), row.get("responsible_employee_id"))
-                                || Objects.equals(current.employeeId(), row.get("shared_responsible_employee_id")))
+                        && (Objects.equals(current.employeeId(), row.responsibleEmployeeId())
+                                || Objects.equals(current.employeeId(), row.sharedResponsibleEmployeeId()))
                 || current.has(Role.DEPARTMENT_ASSET_MANAGER)
-                        && Objects.equals(current.organizationId(), row.get("using_organization_id"));
+                        && Objects.equals(current.organizationId(), row.usingOrganizationId());
     }
 
-    static boolean confirmedScrapSource(Map<String, Object> row, JsonNode source) {
-        return "CONFIRMED_LOST".equals(row.get("report_status")) && row.get("recovered_at") == null
+    static boolean confirmedScrapSource(Report row, JsonNode source) {
+        return "CONFIRMED_LOST".equals(row.reportStatus()) && row.recoveredAt() == null
                 && (List.of("BORROWED", "IN_USE", "IN_STOCK").contains(source.path("lifecycle").asText())
                         || factorySource(row, source) != null)
-                && row.get("confirmation_snapshot_json") != null && row.get("confirmed_lost_at") != null;
+                && row.confirmationSnapshotJson() != null && row.confirmedLostAt() != null;
     }
 
-    private static FactorySource factorySource(Map<String, Object> row, JsonNode source) {
+    private static FactorySource factorySource(Report row, JsonNode source) {
         if (!"FACTORY_REPAIR".equals(source.path("lifecycle").asText())) {
             return null;
         }
         var factory = source.path("factorySource");
         long repair = factory.path("repairId").asLong(), round = factory.path("roundId").asLong();
         long processor = factory.path("processorAccountId").asLong();
-        return repair > 0 && round > 0 && processor > 0 && Objects.equals(row.get("processor_account_id"), processor)
+        return repair > 0 && round > 0 && processor > 0 && Objects.equals(row.processorAccountId(), processor)
                 ? new FactorySource(repair, round, processor) : null;
     }
 
@@ -118,7 +121,7 @@ public class LossScrapSourcePort {
      * @return the confirmed loss evidence projected from the locked report row
      */
     public ConfirmedLoss requireExecutionEvidence(long reportId, long version) {
-        return confirmedSource(lockedReport(reportId), version);
+        return confirmedSource(readRepository.lockedReport(reportId), version);
     }
 
     /**
@@ -134,23 +137,13 @@ public class LossScrapSourcePort {
                 + " AND business_id=? AND todo_type='LOST_FOLLOW_UP' AND closed_at IS NULL", time, reportId);
     }
 
-    private Map<String, Object> lockedReport(long id) {
-        var rows = db.queryForList("SELECT * FROM fams_loss_report WHERE id=? FOR UPDATE", id);
-        if (rows.isEmpty()) {
-            throw new LossFailure(404, "LOSS_NOT_FOUND");
-        }
-        return rows.getFirst();
-    }
-
-    private ConfirmedLoss confirmedSource(Map<String, Object> row, long version) {
-        var source = json.readTree(row.get("source_snapshot_json").toString());
-        if (((Number) row.get("version")).longValue() != version || !confirmedScrapSource(row, source)) {
+    private ConfirmedLoss confirmedSource(Report row, long version) {
+        var source = json.readTree(row.sourceSnapshotJson());
+        if (row.version() != version || !confirmedScrapSource(row, source)) {
             throw new LossFailure(409, "SCRAP_LOSS_SOURCE_CHANGED");
         }
-        Object confirmed = row.get("confirmed_lost_at");
-        Instant at = confirmed instanceof java.sql.Timestamp timestamp ? timestamp.toInstant()
-                : ((java.time.LocalDateTime) confirmed).toInstant(ZoneOffset.UTC);
-        return new ConfirmedLoss(((Number) row.get("asset_id")).longValue(), source.path("lifecycle").asText(),
-                source.toString(), at, row.get("confirmation_snapshot_json").toString(), factorySource(row, source));
+        Instant at = row.confirmedLostAt().toInstant(ZoneOffset.UTC);
+        return new ConfirmedLoss(row.assetId(), source.path("lifecycle").asText(),
+                source.toString(), at, row.confirmationSnapshotJson(), factorySource(row, source));
     }
 }

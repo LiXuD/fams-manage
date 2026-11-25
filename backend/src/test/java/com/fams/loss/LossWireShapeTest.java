@@ -34,52 +34,52 @@ class LossWireShapeTest {
     @Test
     void lossReportMatchesLegacyViewAcrossDriverShapesAndRecoveryKeys() {
         var row = reportRow();
-        assertWireEquals(legacyView(row), LossViews.lossReport(JSON, row));
+        assertWireEquals(legacyView(row), LossViews.lossReport(JSON, typedReport(row)));
 
         var localDateTime = new LinkedHashMap<>(row);
         localDateTime.put("last_seen_at", LocalDateTime.of(2026, 11, 10, 2, 0, 0));
         localDateTime.put("confirmed_lost_at", LocalDateTime.of(2026, 11, 12, 3, 0, 0));
         localDateTime.put("recovered_at", null);
         localDateTime.put("recovery_snapshot_json", null);
-        assertWireEquals(legacyView(localDateTime), LossViews.lossReport(JSON, localDateTime));
+        assertWireEquals(legacyView(localDateTime), LossViews.lossReport(JSON, typedReport(localDateTime)));
 
         var sqlDate = new LinkedHashMap<>(row);
         sqlDate.put("next_review_date", java.sql.Date.valueOf("2026-12-11"));
-        assertWireEquals(legacyView(sqlDate), LossViews.lossReport(JSON, sqlDate));
+        assertWireEquals(legacyView(sqlDate), LossViews.lossReport(JSON, typedReport(sqlDate)));
         var localDate = new LinkedHashMap<>(row);
         localDate.put("next_review_date", LocalDate.of(2026, 12, 11));
-        assertWireEquals(legacyView(localDate), LossViews.lossReport(JSON, localDate));
+        assertWireEquals(legacyView(localDate), LossViews.lossReport(JSON, typedReport(localDate)));
 
         // repairId/returnId stay explicit nulls; transferId only appears in the stored snapshot.
         var repaired = new LinkedHashMap<>(row);
         repaired.put("recovery_snapshot_json", "{\"execution\":{},\"repairId\":\"77\"}");
-        assertWireEquals(legacyView(repaired), LossViews.lossReport(JSON, repaired));
+        assertWireEquals(legacyView(repaired), LossViews.lossReport(JSON, typedReport(repaired)));
 
         var returned = new LinkedHashMap<>(row);
         returned.put("recovery_snapshot_json",
                 "{\"execution\":{},\"returnId\":\"88\",\"destination\":\"ASSET_RETURN\"}");
-        assertWireEquals(legacyView(returned), LossViews.lossReport(JSON, returned));
+        assertWireEquals(legacyView(returned), LossViews.lossReport(JSON, typedReport(returned)));
 
         var transferred = new LinkedHashMap<>(row);
         transferred.put("recovery_snapshot_json",
                 "{\"execution\":{},\"transferId\":\"99\",\"destination\":\"TRANSFER\"}");
-        assertWireEquals(legacyView(transferred), LossViews.lossReport(JSON, transferred));
+        assertWireEquals(legacyView(transferred), LossViews.lossReport(JSON, typedReport(transferred)));
 
         var toRepair = new LinkedHashMap<>(row);
         toRepair.put("recovery_snapshot_json", "{\"execution\":{},\"repairId\":\"77\"}");
         assertWireEquals(
                 legacyRecoverToRepairAssembly(toRepair, "77"),
-                LossViews.withRepairId(LossViews.lossReport(JSON, toRepair), "77"));
+                LossViews.withRepairId(LossViews.lossReport(JSON, typedReport(toRepair)), "77"));
     }
 
     @Test
     void lossEventMatchesLegacyWireProjectionOfHistoryRows() {
         var row = eventRow();
-        assertWireEquals(List.of(legacyWire(row)), List.of(LossViews.lossEvent(row)));
+        assertWireEquals(List.of(legacyWire(row)), List.of(LossViews.lossEvent(typedEvent(row))));
 
         var local = new LinkedHashMap<>(row);
         local.put("occurred_at", LocalDateTime.of(2026, 11, 20, 1, 2, 3));
-        assertWireEquals(List.of(legacyWire(local)), List.of(LossViews.lossEvent(local)));
+        assertWireEquals(List.of(legacyWire(local)), List.of(LossViews.lossEvent(typedEvent(local))));
     }
 
     @Test
@@ -90,7 +90,7 @@ class LossWireShapeTest {
                 legacyRecoveryView(admin, pending),
                 LossViews.lossRecovery(
                         JSON,
-                        pending,
+                        typedRecovery(pending),
                         new LossViews.RecoveryActions(
                                 true,
                                 true,
@@ -104,7 +104,7 @@ class LossWireShapeTest {
                 legacyRecoveryView(operator, verifying),
                 LossViews.lossRecovery(
                         JSON,
-                        verifying,
+                        typedRecovery(verifying),
                         new LossViews.RecoveryActions(
                                 false,
                                 false,
@@ -119,7 +119,7 @@ class LossWireShapeTest {
                 legacyRecoveryView(creator, decided),
                 LossViews.lossRecovery(
                         JSON,
-                        decided,
+                        typedRecovery(decided),
                         new LossViews.RecoveryActions(false, false, false, false)));
     }
 
@@ -151,15 +151,15 @@ class LossWireShapeTest {
         legacy.put("actions", legacyActions());
 
         var typed = LossViews.lossDetail(
-                LossViews.lossReport(JSON, row),
+                LossViews.lossReport(JSON, typedReport(row)),
                 null,
                 true,
                 List.of(photo),
-                List.of(LossViews.lossEvent(event)),
+                List.of(LossViews.lossEvent(typedEvent(event))),
                 1,
                 JSON.readTree(row.get("confirmation_snapshot_json").toString()),
                 recoveryAsset,
-                List.of(LossViews.lossRecovery(JSON, recovery, recoveryActions())),
+                List.of(LossViews.lossRecovery(JSON, typedRecovery(recovery), recoveryActions())),
                 1,
                 reportActions());
         assertWireEquals(legacy, typed);
@@ -171,15 +171,15 @@ class LossWireShapeTest {
         locked.put("photosAvailable", false);
         locked.put("photos", List.of());
         var untyped = LossViews.lossDetail(
-                LossViews.lossReport(JSON, row),
+                LossViews.lossReport(JSON, typedReport(row)),
                 4L,
                 false,
                 List.of(),
-                List.of(LossViews.lossEvent(event)),
+                List.of(LossViews.lossEvent(typedEvent(event))),
                 1,
                 null,
                 null,
-                List.of(LossViews.lossRecovery(JSON, recovery, recoveryActions())),
+                List.of(LossViews.lossRecovery(JSON, typedRecovery(recovery), recoveryActions())),
                 1,
                 reportActions());
         assertWireEquals(locked, untyped);
@@ -191,7 +191,7 @@ class LossWireShapeTest {
         var legacyPage = Map.of(
                 "items", List.of(legacyView(row)), "total", 1L, "page", 1, "pageSize", 20);
         assertWireEquals(legacyPage,
-                new LossViews.Page<>(List.of(LossViews.lossReport(JSON, row)), 1, 1, 20));
+                new LossViews.Page<>(List.of(LossViews.lossReport(JSON, typedReport(row))), 1, 1, 20));
 
         var attempt = recoveryRow("PENDING_ADMIN_DECISION");
         var legacyReceipt = new LinkedHashMap<>(legacyView(row));
@@ -199,7 +199,7 @@ class LossWireShapeTest {
         legacyReceipt.put("recoveryVersion", attempt.get("version"));
         legacyReceipt.put("recoveryStatus", attempt.get("recovery_status"));
         assertWireEquals(legacyReceipt,
-                LossViews.lossReportWithRecovery(JSON, row, "5",
+                LossViews.lossReportWithRecovery(JSON, typedReport(row), "5",
                         ((Number) attempt.get("version")).longValue(),
                         (String) attempt.get("recovery_status")));
 
@@ -210,7 +210,7 @@ class LossWireShapeTest {
         legacyTransferReceipt.put("recoveryVersion", 2L);
         legacyTransferReceipt.put("recoveryStatus", "COMPLETED");
         assertWireEquals(legacyTransferReceipt,
-                LossViews.lossReportWithRecovery(JSON, recovered, "6", 2, "COMPLETED"));
+                LossViews.lossReportWithRecovery(JSON, typedReport(recovered), "6", 2, "COMPLETED"));
 
         var legacyPhoto = Map.<String, Object>of(
                 "id", "7",
@@ -228,14 +228,14 @@ class LossWireShapeTest {
 
     @Test
     void idempotencyReplayRoundTripsStoredReplies() {
-        assertRoundTrip(LossViews.lossReport(JSON, reportRow()), LossViews.LossReport.class);
+        assertRoundTrip(LossViews.lossReport(JSON, typedReport(reportRow())), LossViews.LossReport.class);
         var transferred = new LinkedHashMap<>(reportRow());
         transferred.put("recovery_snapshot_json", "{\"transferId\":\"99\"}");
-        assertRoundTrip(LossViews.lossReport(JSON, transferred), LossViews.LossReport.class);
+        assertRoundTrip(LossViews.lossReport(JSON, typedReport(transferred)), LossViews.LossReport.class);
 
         var attempt = recoveryRow("PENDING_ADMIN_DECISION");
         assertRoundTrip(
-                LossViews.lossReportWithRecovery(JSON, reportRow(), "5",
+                LossViews.lossReportWithRecovery(JSON, typedReport(reportRow()), "5",
                         ((Number) attempt.get("version")).longValue(),
                         (String) attempt.get("recovery_status")),
                 LossViews.LossReportWithRecovery.class);
@@ -392,6 +392,45 @@ class LossWireShapeTest {
         row.put("updated_at", Timestamp.from(Instant.parse("2026-11-13T02:00:00Z")));
         row.put("active_guard", 1);
         return row;
+    }
+
+    private static LossReadRepository.Report typedReport(Map<String, Object> row) {
+        Object reviewDate = row.get("next_review_date");
+        return new LossReadRepository.Report(
+                (Long) row.get("id"), (Long) row.get("asset_id"), (Long) row.get("creator_account_id"),
+                ((Number) row.get("version")).longValue(), ((Number) row.get("asset_version")).longValue(),
+                (String) row.get("report_status"), localTime(row.get("last_seen_at")), (String) row.get("last_location"),
+                (String) row.get("circumstances"), (Long) row.get("processor_account_id"),
+                ((Number) row.get("ownership_version")).longValue(), localTime(row.get("recovered_at")),
+                localTime(row.get("confirmed_lost_at")), localTime(row.get("last_follow_up_at")),
+                reviewDate == null ? null : LocalDate.parse(reviewDate.toString()),
+                (String) row.get("source_snapshot_json"), (String) row.get("recovery_snapshot_json"),
+                (Long) row.get("responsible_employee_id"), (Long) row.get("shared_responsible_employee_id"),
+                (Long) row.get("using_organization_id"), (String) row.get("approval_snapshot_json"),
+                (String) row.get("confirmation_snapshot_json"));
+    }
+
+    private static LossReadRepository.Event typedEvent(Map<String, Object> row) {
+        return new LossReadRepository.Event(
+                (Long) row.get("id"), (Long) row.get("report_id"), (String) row.get("action"),
+                ((Number) row.get("before_version")).longValue(), ((Number) row.get("after_version")).longValue(),
+                (Long) row.get("actor_account_id"), (String) row.get("actor_username"), (String) row.get("actor_role"),
+                (String) row.get("detail_json"), localTime(row.get("occurred_at")));
+    }
+
+    private static LossReadRepository.Recovery typedRecovery(Map<String, Object> row) {
+        return new LossReadRepository.Recovery(
+                (Long) row.get("id"), ((Number) row.get("version")).longValue(),
+                ((Number) row.get("asset_version")).longValue(), (String) row.get("recovery_status"),
+                (Long) row.get("creator_account_id"), (Long) row.get("processor_account_id"),
+                ((Number) row.get("ownership_version")).longValue(), (String) row.get("request_snapshot_json"),
+                (String) row.get("approval_snapshot_json"), (String) row.get("execution_snapshot_json"));
+    }
+
+    private static LocalDateTime localTime(Object value) {
+        return value instanceof Timestamp timestamp
+                ? LocalDateTime.ofInstant(timestamp.toInstant(), java.time.ZoneOffset.UTC)
+                : (LocalDateTime) value;
     }
 
     /** Frozen pre-JAVA-11a LossService.view projection; reference oracle only. */

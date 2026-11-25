@@ -16,7 +16,7 @@
 | 1 资产查询 | `AssetMapper.find/list/count/referenceViews`、`AssetSearchSql`、`AssetReferenceBatchSql` → `AssetRepository` → `AssetService.get/list`、`AssetLedgerExportService.export` | MyBatis XML 共享筛选，验证分页、草稿与取消可见范围、逾期时区、空值、批量引用次数、CSV 字节和审计载荷 | 筛选、列表、计数、详情、批量引用和锁定读取已实现，候选定向 8 项通过 |
 | 2 资产写入 | `AssetMapper.insert/update/insertInitial/lock` → Repository、`AssetService.create/update/copy`、`AssetInitialPublicationPort` | 生成键和版本条件、锁顺序、事务回滚、期初承接、历史快照、幂等回执 | 具名写入和生成键回填已实现，7 项定向通过 |
 | 3 主数据和账号 | `LocationMapper.find/findForUpdate/findByCode/list/listActive`、`IdentityMasterDataMapper` 的组织及员工投影、`AccountAdminMapper` 的账号及授权投影 → 各域 Repository | 复用具名 Row；授权范围、层级、停用及锁语义，打包产物加载 Mapper XML 且映射唯一 | 20 条 SQL 已迁移，32 项 HTTP 用例和包启动验证通过 |
-| 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 报废和维修读取分别通过 26 项和 88 项定向验证；报失列表与待跟进通过 52 项定向及分页补测，继续报失详情 |
+| 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 报废和维修读取分别通过 26 项和 88 项定向验证；报失列表、详情及写入前的锁定读取均已类型化，继续调拨 |
 | 5 门禁与交付 | 现有架构约束和产品门禁，最终提交比对 | 远端最新祖先、全量门禁、独立复核，按实际证据登记 CI 和 QA | 待执行 |
 
 每批开始和送审前刷新远端，记录候选 SHA、调用影响和复验结果。确认最终候选同时包含 `d947f397` 和最新 `origin/main`。远端推进时先整合新增提交，再复验受影响路径。
@@ -84,6 +84,12 @@ GitNexus 将详情判为关键风险（5 个直接调用、6 个受影响流程�
 `LossReadRepository` 承接报失列表及待跟进的分页与计数，选择显式列并映射为具名投影。普通列表的仓库可见范围仍以审批快照为条件，待跟进继续保留仓库角色例外和原审查日期排序。已存回执与详情使用的旧行映射和新投影共用响应序列化。详情主行、履历、找回及写操作的锁定读取仍待迁移。
 
 `LossHttpRuntimeCase` 45 项、`LossWireShapeTest` 7 项通过。复验追加核对同一已确认报失记录在普通列表、待跟进与确认回执中的完整字段，相邻页的空结果与总数，以及非相关账号的可见范围。补测 1 项通过，两轮 Checkstyle 为 0，隔离 MySQL 资源已清理。GitNexus 将列表及响应映射判为关键风险，变更检测命中的 `search`、`clock` 和 `withRepairId` 经源码核对未改其逻辑。原始日志为 `.worktrees/backend-persistence-loss-list-r1.log` 和 `.worktrees/backend-persistence-loss-list-paging.log`。
+
+### 报失详情、找回及锁定读取
+
+`LossReadRepository` 承接报失主行、找回记录、事件履历、业务锁及幂等回执。报失 Service 和报失转报废 Port 共用同一锁定主行投影，固定字段直接参与可见性、来源资格、处理人、版本及状态校验。详情的事件与找回数量限制、排序及计数规则沿用原 SQL。找回保留先定位父单，再锁父单、找回单与业务锁的顺序；幂等重放仍先锁回执，再重验报失详情权限。JSON 业务快照和已存回执格式保持兼容。
+
+GitNexus 将详情、主行锁定、权限与确认遗失来源判为关键风险。详情为 39 个直接引用、31 条流程，主行锁定为 23 个直接引用、31 条流程。隔离 MySQL 上通过报失 HTTP 45 项、线形等价 7 项、关联报废 HTTP 13 项，共 65 项。用例覆盖权限拒绝、并发确认、迟到审计回滚、跨维修/返厂/归还/调拨找回、历史回执及报失转关联报废。另外在独立 MySQL 上顺序通过 V56、V57、V58 带数据升级与重复迁移验证 3 项，覆盖历史事件、回执与快照保留。各轮 Checkstyle 0，隔离资源已清理。原始日志为 `.worktrees/backend-persistence-loss-detail-r1.log` 和 `.worktrees/backend-persistence-loss-detail-upgrade-r1.log`。
 
 ## 根工作树独有变更
 

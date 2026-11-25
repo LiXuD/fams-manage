@@ -4,16 +4,17 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import com.fams.asset.AssetLossPort;
+import com.fams.loss.LossReadRepository.Event;
+import com.fams.loss.LossReadRepository.Recovery;
+import com.fams.loss.LossReadRepository.Report;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.sql.Timestamp;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
+import java.util.Objects;
 
 /**
  * Typed wire shapes of the loss domain, mirroring contracts/fams-core-v1.yaml.
@@ -198,39 +199,21 @@ public final class LossViews {
     public record PhotoGrant(String url, long expiresAtEpochSecond) {
     }
 
-    /** Verbatim pre-JAVA-11a LossService.view projection of a fams_loss_report header row. */
-    static LossReport lossReport(ObjectMapper json, Map<String, Object> row) {
-        String reviewDate = date(row, "next_review_date");
-        return lossReport(json, new LossReadRepository.Report(
-                id(row, "id"), id(row, "asset_id"), id(row, "creator_account_id"),
-                num(row, "version"), num(row, "asset_version"), (String) row.get("report_status"),
-                rowTime(row.get("last_seen_at")), (String) row.get("last_location"),
-                (String) row.get("circumstances"), id(row, "processor_account_id"),
-                num(row, "ownership_version"), rowTime(row.get("recovered_at")), rowTime(row.get("confirmed_lost_at")),
-                rowTime(row.get("last_follow_up_at")), reviewDate == null ? null : LocalDate.parse(reviewDate),
-                row.get("source_snapshot_json").toString(),
-                java.util.Objects.toString(row.get("recovery_snapshot_json"), null)));
-    }
-
-    static LossReport lossReport(ObjectMapper json, LossReadRepository.Report row) {
+    static LossReport lossReport(ObjectMapper json, Report row) {
         var recoveryTree = row.recoverySnapshotJson() == null ? null : json.readTree(row.recoverySnapshotJson());
         var repair = recoveryTree == null ? null : recoveryTree.get("repairId");
         var linkedReturn = recoveryTree == null ? null : recoveryTree.get("returnId");
         var linkedTransfer = recoveryTree == null ? null : recoveryTree.get("transferId");
         return new LossReport(
-                row.id(), row.assetId(), row.creatorAccountId(), row.version(), row.assetVersion(), row.reportStatus(),
-                instantText(row.lastSeenAt()), row.lastLocation(), row.circumstances(), row.processorAccountId(),
+                Long.toString(row.id()), Long.toString(row.assetId()), Long.toString(row.creatorAccountId()),
+                row.version(), row.assetVersion(), row.reportStatus(),
+                instantText(row.lastSeenAt()), row.lastLocation(), row.circumstances(),
+                Objects.toString(row.processorAccountId(), null),
                 row.ownershipVersion(), instantText(row.recoveredAt()), instantText(row.confirmedLostAt()),
-                instantText(row.lastFollowUpAt()), java.util.Objects.toString(row.nextReviewDate(), null),
+                instantText(row.lastFollowUpAt()), Objects.toString(row.nextReviewDate(), null),
                 json.readTree(row.sourceSnapshotJson()), repair == null ? null : repair.asText(),
                 linkedReturn == null ? null : linkedReturn.asText(),
                 linkedTransfer == null ? null : linkedTransfer.asText());
-    }
-
-    private static LocalDateTime rowTime(Object value) {
-        return value instanceof Timestamp timestamp
-                ? LocalDateTime.ofInstant(timestamp.toInstant(), ZoneOffset.UTC)
-                : (LocalDateTime) value;
     }
 
     private static String instantText(LocalDateTime value) {
@@ -262,7 +245,7 @@ public final class LossViews {
     }
 
     static LossReportWithRecovery lossReportWithRecovery(
-            ObjectMapper json, Map<String, Object> row, String recoveryId, long recoveryVersion,
+            ObjectMapper json, Report row, String recoveryId, long recoveryVersion,
             String recoveryStatus) {
         var base = lossReport(json, row);
         return new LossReportWithRecovery(
@@ -327,65 +310,22 @@ public final class LossViews {
                 actions);
     }
 
-    /** Verbatim pre-JAVA-11a wire() projection restricted to a fams_loss_event row. */
-    static LossEvent lossEvent(Map<String, Object> row) {
+    /** Formats the history event using the existing snake_case wire field names. */
+    static LossEvent lossEvent(Event row) {
         return new LossEvent(
-                id(row, "id"),
-                id(row, "report_id"),
-                (String) row.get("action"),
-                num(row, "before_version"),
-                num(row, "after_version"),
-                id(row, "actor_account_id"),
-                (String) row.get("actor_username"),
-                (String) row.get("actor_role"),
-                (String) row.get("detail_json"),
-                time(row, "occurred_at"));
+                Long.toString(row.id()), Long.toString(row.reportId()), row.action(),
+                row.beforeVersion(), row.afterVersion(), Long.toString(row.actorAccountId()),
+                row.actorUsername(), row.actorRole(), row.detailJson(), instantText(row.occurredAt()));
     }
 
-    /** Verbatim pre-JAVA-11a recoveryView row projection; the action booleans come from the caller. */
-    static LossRecovery lossRecovery(
-            ObjectMapper json, Map<String, Object> row, RecoveryActions actions) {
+    /** Includes per-actor actions calculated by the loss service. */
+    static LossRecovery lossRecovery(ObjectMapper json, Recovery row, RecoveryActions actions) {
         return new LossRecovery(
-                id(row, "id"),
-                num(row, "version"),
-                num(row, "asset_version"),
-                (String) row.get("recovery_status"),
-                id(row, "creator_account_id"),
-                id(row, "processor_account_id"),
-                num(row, "ownership_version"),
-                json.readTree(row.get("request_snapshot_json").toString()),
-                row.get("approval_snapshot_json") == null
-                        ? null
-                        : json.readTree(row.get("approval_snapshot_json").toString()),
-                row.get("execution_snapshot_json") == null
-                        ? null
-                        : json.readTree(row.get("execution_snapshot_json").toString()),
+                Long.toString(row.id()), row.version(), row.assetVersion(), row.recoveryStatus(),
+                Long.toString(row.creatorAccountId()), Objects.toString(row.processorAccountId(), null),
+                row.ownershipVersion(), json.readTree(row.requestSnapshotJson()),
+                row.approvalSnapshotJson() == null ? null : json.readTree(row.approvalSnapshotJson()),
+                row.executionSnapshotJson() == null ? null : json.readTree(row.executionSnapshotJson()),
                 actions);
-    }
-
-    private static String id(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        return value == null ? null : value.toString();
-    }
-
-    private static long num(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
-    }
-
-    private static String time(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        if (value == null) {
-            return null;
-        }
-        return (value instanceof Timestamp time
-                ? time.toInstant()
-                : ((LocalDateTime) value).toInstant(ZoneOffset.UTC)).toString();
-    }
-
-    // wire() stringifies DATE via toLocalDate(); java.sql.Date and LocalDate share the
-    // yyyy-MM-dd text form (JAVA-01 dual-driver-shape rule).
-    private static String date(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        return value == null ? null : value.toString();
     }
 }

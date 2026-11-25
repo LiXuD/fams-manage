@@ -9,6 +9,8 @@ import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
+import com.fams.loss.LossReadRepository.Recovery;
+import com.fams.loss.LossReadRepository.Report;
 import com.fams.repair.RepairFactoryService;
 import com.fams.transfer.LossTransferPort;
 
@@ -27,7 +29,9 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -157,113 +161,79 @@ public class LossService {
         var row = header(id);
         visible(current, row);
         var base = LossViews.lossReport(json, row);
-        var locks =
-                db.queryForList(
-                        "SELECT lock_version FROM fams_asset_business_lock WHERE asset_id=? AND"
-                            + " business_type='LOST_REPORT' AND business_id=? AND released_at IS"
-                            + " NULL",
-                        row.get("asset_id"),
-                        id);
-        Long lockVersion =
-                locks.isEmpty()
-                        ? null
-                        : ((Number) locks.getFirst().get("lock_version")).longValue();
+        Long lockVersion = readRepository.activeLockVersion(row.assetId(), id);
         var photos = evidence.getIfAvailable();
         var photoList =
                 photos == null ? List.<Photo>of() : photoProjection(photos.list("LOST_REPORT", id));
-        var history =
-                db.queryForList(
-                                "SELECT * FROM fams_loss_event WHERE report_id=? ORDER BY id DESC"
-                                        + " LIMIT 100",
-                                id)
-                        .stream()
-                        .map(LossViews::lossEvent)
-                        .toList();
-        long historyTotal =
-                java.util.Objects.requireNonNull(
-                        db.queryForObject(
-                                "SELECT COUNT(*) FROM fams_loss_event WHERE report_id=?",
-                                Long.class,
-                                id));
-        boolean pending = "PENDING_ADMIN_DECISION".equals(row.get("report_status"));
+        var history = readRepository.history(id).stream().map(LossViews::lossEvent).toList();
+        long historyTotal = readRepository.historyTotal(id);
+        boolean pending = "PENDING_ADMIN_DECISION".equals(row.reportStatus());
         Long factoryProcessor = factoryProcessor(row);
         Long returnProcessor = returnProcessor(row);
         Long internal = internalRepairProcessor(row);
         var confirmation =
-                row.get("confirmation_snapshot_json") == null
+                row.confirmationSnapshotJson() == null
                         ? null
-                        : json.readTree(row.get("confirmation_snapshot_json").toString());
+                        : json.readTree(row.confirmationSnapshotJson());
         boolean recoveryOpen =
-                row.get("recovered_at") == null
+                row.recoveredAt() == null
                         && List.of("SEARCHING", "CONFIRMED_LOST")
-                                .contains(row.get("report_status"));
-        var recoveryAsset = recoveryOpen ? assets.recoveryView(number(row, "asset_id")) : null;
+                                .contains(row.reportStatus());
+        var recoveryAsset = recoveryOpen ? assets.recoveryView(row.assetId()) : null;
         String currentLifecycle = recoveryAsset == null ? "" : recoveryAsset.lifecycle();
-        var recoveries =
-                db.queryForList(
-                                "SELECT * FROM fams_loss_recovery WHERE report_id=?"
-                                        + " ORDER BY (active_guard IS NOT NULL) DESC,id DESC LIMIT 20",
-                                id)
-                        .stream()
-                        .map(item -> recoveryView(current, item))
-                        .toList();
-        long recoveriesTotal =
-                java.util.Objects.requireNonNull(
-                        db.queryForObject(
-                                "SELECT COUNT(*) FROM fams_loss_recovery WHERE report_id=?",
-                                Long.class,
-                                id));
-        var original = json.readTree(row.get("source_snapshot_json").toString());
+        var recoveries = readRepository.recoveries(id).stream().map(item -> recoveryView(current, item)).toList();
+        long recoveriesTotal = readRepository.recoveriesTotal(id);
+        var original = json.readTree(row.sourceSnapshotJson());
         var actions =
                 new LossViews.ReportActions(
-                        "SEARCHING".equals(row.get("report_status"))
+                        "SEARCHING".equals(row.reportStatus())
                                 && factoryProcessor == null && internal == null
                                 && current.has(Role.WAREHOUSE_OPERATOR)
                                 && java.util.Objects.equals(
-                                        current.id(), row.get("processor_account_id")),
-                        "CONFIRMED_LOST".equals(row.get("report_status"))
+                                        current.id(), row.processorAccountId()),
+                        "CONFIRMED_LOST".equals(row.reportStatus())
                                 && recoveryOpen
                                 && applicant(current)
                                 && recoveryAsset.eligible()
                                 && !recoveryAsset.locked(),
-                        "SEARCHING".equals(row.get("report_status"))
+                        "SEARCHING".equals(row.reportStatus())
                                 && current.has(Role.WAREHOUSE_OPERATOR)
                                 && java.util.Objects.equals(
-                                        current.id(), row.get("processor_account_id")),
-                        "CONFIRMED_LOST".equals(row.get("report_status"))
-                                && row.get("recovered_at") == null
+                                        current.id(), row.processorAccountId()),
+                        "CONFIRMED_LOST".equals(row.reportStatus())
+                                && row.recoveredAt() == null
                                 && !List.of("PENDING_SCRAP", "SCRAPPED").contains(currentLifecycle)
                                 && current.has(Role.WAREHOUSE_OPERATOR)
                                 && java.util.Objects.equals(
-                                        current.id(), row.get("processor_account_id")),
+                                        current.id(), row.processorAccountId()),
                         pending && current.has(Role.ASSET_ADMIN),
                         pending
                                 && (current.has(Role.ASSET_ADMIN)
-                                        || current.id() == number(row, "creator_account_id")),
+                                        || current.id() == row.creatorAccountId()),
                         pending
                                 && photos != null
-                                && current.id() == number(row, "creator_account_id"),
-                        "WAITING_WAREHOUSE_CLAIM".equals(row.get("report_status"))
+                                && current.id() == row.creatorAccountId(),
+                        "WAITING_WAREHOUSE_CLAIM".equals(row.reportStatus())
                                 && current.has(Role.WAREHOUSE_OPERATOR)
                                 && (factoryProcessor == null || factoryProcessor == current.id())
                                 && (returnProcessor == null || returnProcessor == current.id())
                                 && (internal == null || internal == current.id()),
-                        "VERIFYING".equals(row.get("report_status"))
+                        "VERIFYING".equals(row.reportStatus())
                                 && current.has(Role.WAREHOUSE_OPERATOR)
                                 && java.util.Objects.equals(
-                                        current.id(), row.get("processor_account_id")),
+                                        current.id(), row.processorAccountId()),
                         factoryProcessor != null && factoryProcessor == current.id()
                                 && current.has(Role.WAREHOUSE_OPERATOR)
-                                && "SEARCHING".equals(row.get("report_status")),
+                                && "SEARCHING".equals(row.reportStatus()),
                         factoryProcessor != null && recoveryOpen && applicant(current)
-                                && "CONFIRMED_LOST".equals(row.get("report_status"))
+                                && "CONFIRMED_LOST".equals(row.reportStatus())
                                 && recoveryAsset.factoryScrapEligible()
                                 && !recoveryAsset.locked(),
                         internal != null && internal == current.id()
                                 && current.has(Role.WAREHOUSE_OPERATOR)
-                                && "SEARCHING".equals(row.get("report_status")),
+                                && "SEARCHING".equals(row.reportStatus()),
                         internal != null && recoveryOpen && applicant(current)
-                                && "CONFIRMED_LOST".equals(row.get("report_status"))
+                                && "CONFIRMED_LOST".equals(row.reportStatus())
                                 && "UNDER_REPAIR".equals(currentLifecycle)
                                 && !recoveryAsset.locked(),
                         recoveryAsset != null && currentLifecycle.equals(original.path("lifecycle").asText())
@@ -345,10 +315,10 @@ public class LossService {
                 .put("recheckGeneration", inventory.recheckGeneration());
         var row = openReport(actor, current, input, json.writeValueAsString(source),
                 "LOSS_REPORTED_FROM_INVENTORY");
-        return row.get("id").toString();
+        return Long.toString(row.id());
     }
 
-    private Map<String, Object> openReport(Actor actor, Current current, LossInput.Submission input,
+    private Report openReport(Actor actor, Current current, LossInput.Submission input,
             String source, String event) {
         long id = insertReport(current, input, source);
         db.update(
@@ -515,47 +485,47 @@ public class LossService {
         return java.util.Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
     }
 
-    private Long factoryProcessor(Map<String, Object> row) {
-        var source = json.readTree(row.get("source_snapshot_json").toString()).path("factorySource");
+    private Long factoryProcessor(Report row) {
+        var source = json.readTree(row.sourceSnapshotJson()).path("factorySource");
         return source.isMissingNode() ? null : Long.valueOf(source.path("processorAccountId").asText());
     }
 
-    private Long internalRepairProcessor(Map<String, Object> row) {
-        var source = json.readTree(row.get("source_snapshot_json").toString()).path("internalRepairSource");
+    private Long internalRepairProcessor(Report row) {
+        var source = json.readTree(row.sourceSnapshotJson()).path("internalRepairSource");
         return source.isMissingNode() ? null : Long.valueOf(source.path("processorAccountId").asText());
     }
 
-    private Long retainedRepairProcessor(Map<String, Object> row) {
+    private Long retainedRepairProcessor(Report row) {
         Long internal = internalRepairProcessor(row);
         return internal == null ? factoryProcessor(row) : internal;
     }
 
-    private String retainedRepairLifecycle(Map<String, Object> row) {
+    private String retainedRepairLifecycle(Report row) {
         if (internalRepairProcessor(row) != null) {
             return "UNDER_REPAIR";
         }
         return factoryProcessor(row) == null ? null : "FACTORY_REPAIR";
     }
 
-    private Long returnProcessor(Map<String, Object> row) {
-        var source = json.readTree(row.get("source_snapshot_json").toString()).path("returnSource");
+    private Long returnProcessor(Report row) {
+        var source = json.readTree(row.sourceSnapshotJson()).path("returnSource");
         return source.isMissingNode() ? null : Long.valueOf(source.path("processorAccountId").asText());
     }
 
-    private void releaseInitialReport(Actor actor, Map<String, Object> row, String reason) {
-        var origin = json.readTree(row.get("source_snapshot_json").toString());
+    private void releaseInitialReport(Actor actor, Report row, String reason) {
+        var origin = json.readTree(row.sourceSnapshotJson());
         var returned = origin.path("returnSource");
         if (!returned.isMissingNode()) {
-            returns.restoreMissing(Long.parseLong(returned.path("followupId").asText()), number(row, "asset_id"),
-                    number(row, "id"));
+            returns.restoreMissing(Long.parseLong(returned.path("followupId").asText()), row.assetId(),
+                    row.id());
             return;
         }
         var internal = origin.path("internalRepairSource");
         if (!internal.isMissingNode()) {
             internalRepairs.resumeFromLoss(actor, actors.revalidateLocked(actor),
-                    Long.parseLong(internal.path("repairId").asText()), number(row, "asset_id"),
+                    Long.parseLong(internal.path("repairId").asText()), row.assetId(),
                     Long.parseLong(internal.path("processorAccountId").asText()),
-                    number(row, "id"), number(row, "id"), null);
+                    row.id(), row.id(), null);
             return;
         }
         var source = origin.path("factorySource");
@@ -564,7 +534,7 @@ public class LossService {
             return;
         }
         factoryRepairs.restoreFromLoss(actor, Long.parseLong(source.path("repairId").asText()),
-                Long.parseLong(source.path("roundId").asText()), number(row, "asset_id"), number(row, "id"));
+                Long.parseLong(source.path("roundId").asText()), row.assetId(), row.id());
     }
 
     /**
@@ -610,7 +580,7 @@ public class LossService {
         frozen.put("reason", input.reason());
         frozen.put("photos", photos == null ? List.of() : photoProjection(photos.list("LOST_REPORT", id)));
         if (approve) {
-            assets.requireSubmitted(number(row, "asset_id"), number(row, "asset_version"),
+            assets.requireSubmitted(row.assetId(), row.assetVersion(),
                     retainedRepairLifecycle(row));
             if (photos == null || photos.list("LOST_REPORT", id).isEmpty()) {
                 throw new LossFailure(409, "LOSS_PHOTO_REQUIRED");
@@ -655,7 +625,7 @@ public class LossService {
             Actor actor, long id, long version, UUID key, LossInput.Reason input) {
         var current = actors.revalidateLocked(actor);
         var row = header(id);
-        if (current.id() != number(row, "creator_account_id") && !current.has(Role.ASSET_ADMIN)) {
+        if (current.id() != row.creatorAccountId() && !current.has(Role.ASSET_ADMIN)) {
             throw new LossFailure(403, "LOSS_CREATOR_REQUIRED");
         }
         String operation = "CANCEL:" + id,
@@ -721,7 +691,7 @@ public class LossService {
         if (returnProcessor != null && returnProcessor != current.id()) {
             throw new LossFailure(403, "LOSS_RETURN_PROCESSOR_REQUIRED");
         }
-        assets.requireSubmitted(number(row, "asset_id"), number(row, "asset_version"), retainedRepairLifecycle(row));
+        assets.requireSubmitted(row.assetId(), row.assetVersion(), retainedRepairLifecycle(row));
         db.update(
                 "UPDATE fams_loss_report SET"
                     + " report_status='VERIFYING',processor_account_id=?,"
@@ -775,21 +745,21 @@ public class LossService {
         }
         var row = header(id);
         guard(row, version, "VERIFYING");
-        if (!java.util.Objects.equals(current.id(), row.get("processor_account_id"))
-                || input.ownershipVersion() != number(row, "ownership_version")
-                || input.assetVersion() != number(row, "asset_version")) {
+        if (!java.util.Objects.equals(current.id(), row.processorAccountId())
+                || input.ownershipVersion() != row.ownershipVersion()
+                || input.assetVersion() != row.assetVersion()) {
             throw new LossFailure(409, "LOSS_PROCESSOR_OR_ASSET_CHANGED");
         }
         lock(row, input.lockVersion());
         validTime(input.searchedAt());
         ZoneId reviewZone = activeReviewZone();
-        if (input.searchedAt().isBefore(instant(row.get("last_seen_at")))
+        if (input.searchedAt().isBefore(instant(row.lastSeenAt()))
                 || input.nextReviewDate().isBefore(LocalDate.now(clock.withZone(reviewZone)))) {
             throw new LossFailure(400, "LOSS_SEARCH_DATE_INVALID");
         }
         long assetVersion =
                 assets.searching(
-                        number(row, "asset_id"), input.assetVersion(), id, current.id(), now(),
+                        row.assetId(), input.assetVersion(), id, current.id(), now(),
                         retainedRepairLifecycle(row));
         db.update(
                 "UPDATE fams_loss_report SET"
@@ -862,8 +832,8 @@ public class LossService {
         }
         var row = header(id);
         guard(row, version, "SEARCHING");
-        processor(current, row, input.ownershipVersion());
-        if (input.assetVersion() != number(row, "asset_version")) {
+        processor(current, row.processorAccountId(), row.ownershipVersion(), input.ownershipVersion());
+        if (input.assetVersion() != row.assetVersion()) {
             throw new LossFailure(409, "LOSS_PROCESSOR_OR_ASSET_CHANGED");
         }
         if (List.of(
@@ -879,7 +849,7 @@ public class LossService {
         lock(row, input.lockVersion());
         validTime(input.searchedAt());
         validTime(input.confirmedAt());
-        if (input.searchedAt().isBefore(instant(row.get("last_seen_at")))
+        if (input.searchedAt().isBefore(instant(row.lastSeenAt()))
                 || input.confirmedAt().isBefore(input.searchedAt())) {
             throw new LossFailure(400, "LOSS_CONFIRMATION_DATE_INVALID");
         }
@@ -887,7 +857,7 @@ public class LossService {
         LocalDate reviewDate = LocalDate.now(clock.withZone(reviewZone)).plusDays(30);
         long next =
                 assets.confirmedLost(
-                        number(row, "asset_id"), input.assetVersion(), id, current.id(), now(),
+                        row.assetId(), input.assetVersion(), id, current.id(), now(),
                         retainedRepairLifecycle(row));
         db.update(
                 "UPDATE fams_loss_report SET report_status='CONFIRMED_LOST',asset_version=?,"
@@ -902,7 +872,7 @@ public class LossService {
         release(row, "LOSS_CONFIRMED");
         closeTodos(id);
         todo(id, "LOST_FOLLOW_UP", "WAREHOUSE_OPERATOR", current.id());
-        loans.refreshLiability(number(row, "asset_id"));
+        loans.refreshLiability(row.assetId());
         audit(actor, current, row, "LOSS_CONFIRMED", version + 1, reviewAudit(input, reviewDate, reviewZone));
         LOG.info("Loss confirmed for report {} by actor {}.", id, actor.id());
         return remember(current, operation, key, hash, header(id));
@@ -941,7 +911,7 @@ public class LossService {
         }
         var row = header(id);
         guard(row, version, "CONFIRMED_LOST");
-        processor(current, row, input.ownershipVersion());
+        processor(current, row.processorAccountId(), row.ownershipVersion(), input.ownershipVersion());
         validTime(input.reviewedAt());
         if (input.findings().strip().length() < 10 || input.reason().strip().length() < 3) {
             throw new LossFailure(400, "LOSS_FOLLOW_UP_EVIDENCE_REQUIRED");
@@ -949,13 +919,13 @@ public class LossService {
         ZoneId reviewZone = activeReviewZone();
         LocalDate today = LocalDate.now(clock.withZone(reviewZone));
         LocalDate next = input.nextReviewDate() == null ? today.plusDays(30) : input.nextReviewDate();
-        if (input.reviewedAt().isBefore(instant(row.get("confirmed_lost_at")))
-                || row.get("last_follow_up_at") != null
-                        && input.reviewedAt().isBefore(instant(row.get("last_follow_up_at")))
+        if (input.reviewedAt().isBefore(instant(row.confirmedLostAt()))
+                || row.lastFollowUpAt() != null
+                        && input.reviewedAt().isBefore(instant(row.lastFollowUpAt()))
                 || next.isBefore(today)) {
             throw new LossFailure(400, "LOSS_REVIEW_DATE_INVALID");
         }
-        assets.requireLost(number(row, "asset_id"));
+        assets.requireLost(row.assetId());
         db.update(
                 "UPDATE fams_loss_report SET last_follow_up_at=?,next_review_date=?,"
                         + "version=version+1,updated_at=? WHERE id=?",
@@ -968,9 +938,8 @@ public class LossService {
         return remember(current, operation, key, hash, header(id));
     }
 
-    private void processor(Current current, Map<String, Object> row, long version) {
-        if (!java.util.Objects.equals(current.id(), row.get("processor_account_id"))
-                || version != number(row, "ownership_version")) {
+    private void processor(Current current, Long owner, long ownershipVersion, long expectedVersion) {
+        if (!java.util.Objects.equals(current.id(), owner) || expectedVersion != ownershipVersion) {
             throw new LossFailure(409, "LOSS_PROCESSOR_OR_ASSET_CHANGED");
         }
     }
@@ -1010,8 +979,8 @@ public class LossService {
         }
         var row = header(id);
         guard(row, version, "SEARCHING");
-        processor(current, row, input.ownershipVersion());
-        if (input.assetVersion() != number(row, "asset_version")) {
+        processor(current, row.processorAccountId(), row.ownershipVersion(), input.ownershipVersion());
+        if (input.assetVersion() != row.assetVersion()) {
             throw new LossFailure(409, "LOSS_PROCESSOR_OR_ASSET_CHANGED");
         }
         lock(row, input.lockVersion());
@@ -1068,14 +1037,14 @@ public class LossService {
         var row = header(id);
         guard(row, version, "SEARCHING");
         var execution = input.recovery();
-        processor(current, row, execution.ownershipVersion());
-        if (execution.assetVersion() != number(row, "asset_version")) {
+        processor(current, row.processorAccountId(), row.ownershipVersion(), execution.ownershipVersion());
+        if (execution.assetVersion() != row.assetVersion()) {
             throw new LossFailure(409, "LOSS_PROCESSOR_OR_ASSET_CHANGED");
         }
         lock(row, execution.lockVersion());
         var facts = execution.facts();
         validTime(facts.foundAt());
-        if (facts.foundAt().isBefore(instant(row.get("last_seen_at")))
+        if (facts.foundAt().isBefore(instant(row.lastSeenAt()))
                 || !facts.physicalIdentityVerified()
                 || facts.evidence().strip().length() < 10) {
             throw new LossFailure(400, "LOSS_RECOVERY_EVIDENCE_REQUIRED");
@@ -1090,7 +1059,7 @@ public class LossService {
                         actor,
                         key,
                         new com.fams.repair.RepairInput.Submission(
-                                number(row, "asset_id"),
+                                row.assetId(),
                                 next,
                                 input.fault(),
                                 input.impact(),
@@ -1192,7 +1161,7 @@ public class LossService {
         var row = header(id);
         visible(current, row);
         guard(row, version, "CONFIRMED_LOST");
-        if (row.get("recovered_at") != null) {
+        if (row.recoveredAt() != null) {
             throw new LossFailure(409, "LOSS_ALREADY_RECOVERED");
         }
         if (factory != (factoryProcessor(row) != null) || internal != (internalRepairProcessor(row) != null)) {
@@ -1200,12 +1169,12 @@ public class LossService {
         }
         if (factory) {
             factoryRecoveryFacts(row, input.facts());
-            assets.validateFactoryRecovery(number(row, "asset_id"), input.assetVersion(), "LOST",
+            assets.validateFactoryRecovery(row.assetId(), input.assetVersion(), "LOST",
                     input.facts().observedAssetCode(), input.facts().observedSerialNumber(),
                     input.facts().locationId(), input.facts().locationVersion());
         } else if (internal) {
             factoryRecoveryFacts(row, input.facts());
-            assets.validateInternalRepairRecovery(number(row, "asset_id"), input.assetVersion(), "LOST",
+            assets.validateInternalRepairRecovery(row.assetId(), input.assetVersion(), "LOST",
                     input.facts().observedAssetCode(), input.facts().observedSerialNumber(),
                     input.facts().locationId(), input.facts().locationVersion());
         } else {
@@ -1219,29 +1188,25 @@ public class LossService {
                 recoveryFacts(row, input.facts());
             }
             var asset = transferring
-                    ? assets.validateTransferRecovery(number(row, "asset_id"), input.assetVersion(), "LOST",
-                            row.get("source_snapshot_json").toString(), input.facts().observedAssetCode(),
+                    ? assets.validateTransferRecovery(row.assetId(), input.assetVersion(), "LOST",
+                            row.sourceSnapshotJson(), input.facts().observedAssetCode(),
                             input.facts().observedSerialNumber(), input.facts().locationId(),
                             input.facts().locationVersion())
-                    : returning ? assets.validateReturnRecovery(number(row, "asset_id"), input.assetVersion(), "LOST",
-                            row.get("source_snapshot_json").toString(), input.facts().observedAssetCode(),
+                    : returning ? assets.validateReturnRecovery(row.assetId(), input.assetVersion(), "LOST",
+                            row.sourceSnapshotJson(), input.facts().observedAssetCode(),
                             input.facts().observedSerialNumber(), input.facts().locationId(),
                             input.facts().locationVersion())
-                    : assets.validateOriginalRecovery(number(row, "asset_id"), input.assetVersion(), "LOST",
-                            row.get("source_snapshot_json").toString(), input.facts().observedAssetCode(),
+                    : assets.validateOriginalRecovery(row.assetId(), input.assetVersion(), "LOST",
+                            row.sourceSnapshotJson(), input.facts().observedAssetCode(),
                             input.facts().observedSerialNumber(), input.facts().locationId(),
                             input.facts().locationVersion());
             loans.requireRecovery(
-                    number(row, "asset_id"),
+                    row.assetId(),
                     asset.lifecycleStatus(),
                     asset.responsibleEmployeeId(),
                     asset.usingOrganizationId());
         }
-        if (!db.queryForList(
-                        "SELECT id FROM fams_asset_business_lock WHERE asset_id=? AND released_at"
-                                + " IS NULL FOR UPDATE",
-                        row.get("asset_id"))
-                .isEmpty()) {
+        if (readRepository.hasLockedAssetBusinessLock(row.assetId())) {
             throw new LossFailure(409, "LOSS_ASSET_LOCKED");
         }
         db.update(
@@ -1250,7 +1215,7 @@ public class LossService {
                     + "request_snapshot_json,created_at,updated_at)"
                     + " VALUES (?,?,?,?,?,?,?)",
                 id,
-                row.get("asset_id"),
+                row.assetId(),
                 current.id(),
                 input.assetVersion(),
                 json.writeValueAsString(destination != null
@@ -1266,7 +1231,7 @@ public class LossService {
                 "INSERT INTO"
                     + " fams_asset_business_lock(asset_id,business_type,business_id,business_item_id,acquired_at)"
                     + " VALUES (?,'LOST_REPORT',?,?,?)",
-                row.get("asset_id"),
+                row.assetId(),
                 id,
                 recovery,
                 now());
@@ -1332,14 +1297,14 @@ public class LossService {
                                 "reason",
                                 input.reason().strip(),
                                 "request",
-                                json.readTree(request.get("request_snapshot_json").toString()),
+                                json.readTree(request.requestSnapshotJson()),
                                 "recordedAt",
                                 now().toString())),
                 now(),
                 recovery);
-        closeRecoveryTodos(number(row, "id"));
+        closeRecoveryTodos(row.id());
         if (approve) {
-            todo(number(row, "id"), "RECOVERY_CLAIM", "WAREHOUSE_OPERATOR", retainedRepairProcessor(row));
+            todo(row.id(), "RECOVERY_CLAIM", "WAREHOUSE_OPERATOR", retainedRepairProcessor(row));
         } else {
             release(row, "LOSS_RECOVERY_REJECTED");
         }
@@ -1350,7 +1315,7 @@ public class LossService {
                 "LOSS_RECOVERY_DECIDED",
                 Map.of("recoveryId", Long.toString(recovery), "decision", input));
         LOG.info("Loss recovery {} decision recorded by actor {}.", recovery, actor.id());
-        return rememberRecovery(current, operation, key, hash, number(row, "id"), recovery);
+        return rememberRecovery(current, operation, key, hash, row.id(), recovery);
     }
 
     /**
@@ -1383,7 +1348,7 @@ public class LossService {
         var row = recoveryParent(recovery);
         var request = recoveryHeader(recovery);
         visible(current, row);
-        if (current.id() != number(request, "creator_account_id")
+        if (current.id() != request.creatorAccountId()
                 && !current.has(Role.ASSET_ADMIN)) {
             throw new LossFailure(403, "LOSS_CREATOR_REQUIRED");
         }
@@ -1395,7 +1360,7 @@ public class LossService {
                 now(),
                 recovery);
         release(row, "LOSS_RECOVERY_CANCELLED");
-        closeRecoveryTodos(number(row, "id"));
+        closeRecoveryTodos(row.id());
         advanceRecoveryReport(
                 actor,
                 current,
@@ -1403,7 +1368,7 @@ public class LossService {
                 "LOSS_RECOVERY_CANCELLED",
                 Map.of("recoveryId", Long.toString(recovery), "reason", input.reason()));
         LOG.info("Loss recovery {} cancelled by actor {}.", recovery, actor.id());
-        return rememberRecovery(current, operation, key, hash, number(row, "id"), recovery);
+        return rememberRecovery(current, operation, key, hash, row.id(), recovery);
     }
 
     /**
@@ -1455,8 +1420,8 @@ public class LossService {
                 current.id(),
                 now(),
                 recovery);
-        closeRecoveryTodos(number(row, "id"));
-        todo(number(row, "id"), "RECOVERY_VERIFY", "WAREHOUSE_OPERATOR", current.id());
+        closeRecoveryTodos(row.id());
+        todo(row.id(), "RECOVERY_VERIFY", "WAREHOUSE_OPERATOR", current.id());
         advanceRecoveryReport(
                 actor,
                 current,
@@ -1468,7 +1433,7 @@ public class LossService {
                         "processorAccountId",
                         Long.toString(current.id())));
         LOG.info("Loss recovery {} claimed by actor {}.", recovery, actor.id());
-        return rememberRecovery(current, operation, key, hash, number(row, "id"), recovery);
+        return rememberRecovery(current, operation, key, hash, row.id(), recovery);
     }
 
     /**
@@ -1506,8 +1471,8 @@ public class LossService {
         var request = recoveryHeader(recovery);
         recoveryGuard(request, version, "VERIFYING");
         requireRecoveryCondition(request, "INTACT");
-        processor(current, request, input.ownershipVersion());
-        if (input.assetVersion() != number(request, "asset_version")) {
+        processor(current, request.processorAccountId(), request.ownershipVersion(), input.ownershipVersion());
+        if (input.assetVersion() != request.assetVersion()) {
             throw new LossFailure(409, "LOSS_PROCESSOR_OR_ASSET_CHANGED");
         }
         recoveryLock(row, recovery, input.lockVersion());
@@ -1526,9 +1491,9 @@ public class LossService {
                 next,
                 input.facts().foundAt(),
                 json.writeValueAsString(input),
-                row.get("id"));
+                row.id());
         release(row, "LOSS_RECOVERY_COMPLETED");
-        closeTodos(number(row, "id"));
+        closeTodos(row.id());
         advanceRecoveryReport(
                 actor,
                 current,
@@ -1536,7 +1501,7 @@ public class LossService {
                 "LOSS_RECOVERED_AFTER_CONFIRMATION",
                 Map.of("recoveryId", Long.toString(recovery), "execution", input));
         LOG.info("Loss recovery {} executed by actor {}.", recovery, actor.id());
-        return rememberRecovery(current, operation, key, hash, number(row, "id"), recovery);
+        return rememberRecovery(current, operation, key, hash, row.id(), recovery);
     }
 
     /**
@@ -1575,17 +1540,17 @@ public class LossService {
         recoveryGuard(request, version, "VERIFYING");
         requireRecoveryCondition(request, "DAMAGED");
         var execution = input.recovery();
-        processor(current, request, execution.ownershipVersion());
-        if (execution.assetVersion() != number(request, "asset_version")) {
+        processor(current, request.processorAccountId(), request.ownershipVersion(), execution.ownershipVersion());
+        if (execution.assetVersion() != request.assetVersion()) {
             throw new LossFailure(409, "LOSS_PROCESSOR_OR_ASSET_CHANGED");
         }
         recoveryLock(row, recovery, execution.lockVersion());
         damagedRecoveryFacts(row, execution.facts());
         long next = restoreOriginal(row, execution.assetVersion(), "LOST", current, execution.facts());
         var repair = repairs.createAfterConfirmation(actor, key,
-                new com.fams.repair.RepairInput.Submission(number(row, "asset_id"), next,
+                new com.fams.repair.RepairInput.Submission(row.assetId(), next,
                         input.fault(), input.impact(), execution.facts().foundAt()),
-                new com.fams.repair.LossRepairPort.Source(Long.toString(number(row, "id")),
+                new com.fams.repair.LossRepairPort.Source(Long.toString(row.id()),
                         execution.lockVersion(), json.writeValueAsString(input)), recovery);
         var snapshot = Map.of("execution", input, "repairId", repair.id(),
                 "recoveryId", Long.toString(recovery));
@@ -1594,12 +1559,12 @@ public class LossService {
                 json.writeValueAsString(snapshot), now(), recovery);
         db.update("UPDATE fams_loss_report SET asset_version=?,recovered_at=?,"
                         + "recovery_snapshot_json=? WHERE id=?", next, execution.facts().foundAt(),
-                json.writeValueAsString(snapshot), row.get("id"));
-        closeTodos(number(row, "id"));
+                json.writeValueAsString(snapshot), row.id());
+        closeTodos(row.id());
         advanceRecoveryReport(actor, current, row, "LOSS_RECOVERED_AFTER_CONFIRMATION_TO_REPAIR",
                 snapshot);
         LOG.info("Loss recovery {} executed to repair by actor {}.", recovery, actor.id());
-        return rememberRecovery(current, operation, key, hash, number(row, "id"), recovery);
+        return rememberRecovery(current, operation, key, hash, row.id(), recovery);
     }
 
     /**
@@ -1664,22 +1629,22 @@ public class LossService {
                 new LossInput.RecoveryRequest(input.assetVersion(), input.facts()), false, "TRANSFER");
     }
 
-    private void requireRequestedRecoveryAsset(Map<String, Object> row, Map<String, Object> request) {
-        var frozen = json.readTree(request.get("request_snapshot_json").toString());
+    private void requireRequestedRecoveryAsset(Report row, Recovery request) {
+        var frozen = json.readTree(request.requestSnapshotJson());
         String destination = frozen.path("destination").asText();
         if ("FACTORY_REPAIR".equals(destination)) {
-            assets.requireFactoryRecovery(number(row, "asset_id"), number(request, "asset_version"));
+            assets.requireFactoryRecovery(row.assetId(), request.assetVersion());
         } else if ("INTERNAL_REPAIR".equals(destination)) {
-            assets.requireInternalRepairRecovery(number(row, "asset_id"), number(request, "asset_version"));
+            assets.requireInternalRepairRecovery(row.assetId(), request.assetVersion());
         } else if ("TRANSFER".equals(destination)) {
-            assets.requireTransferRecovery(number(row, "asset_id"), number(request, "asset_version"),
-                    "LOST", row.get("source_snapshot_json").toString());
+            assets.requireTransferRecovery(row.assetId(), request.assetVersion(),
+                    "LOST", row.sourceSnapshotJson());
         } else if ("ASSET_RETURN".equals(destination)) {
-            assets.requireReturnRecovery(number(row, "asset_id"), number(request, "asset_version"),
-                    "LOST", row.get("source_snapshot_json").toString());
+            assets.requireReturnRecovery(row.assetId(), request.assetVersion(),
+                    "LOST", row.sourceSnapshotJson());
         } else {
-            assets.requireOriginalRecovery(number(row, "asset_id"), number(request, "asset_version"),
-                    "LOST", row.get("source_snapshot_json").toString());
+            assets.requireOriginalRecovery(row.assetId(), request.assetVersion(),
+                    "LOST", row.sourceSnapshotJson());
         }
     }
 
@@ -1743,34 +1708,35 @@ public class LossService {
         var prior = replay(current, operation, key, hash, type);
         if (prior != null) { return prior; }
         var row = closed ? recoveryParent(id) : header(id);
-        var request = closed ? recoveryHeader(id) : row;
+        var request = closed ? recoveryHeader(id) : null;
         if (closed) {
             recoveryGuard(request, version, "VERIFYING");
-            var frozen = json.readTree(request.get("request_snapshot_json").toString());
+            var frozen = json.readTree(request.requestSnapshotJson());
             if (!"ASSET_RETURN".equals(frozen.path("destination").asText())) {
                 throw new LossFailure(409, "LOSS_RECOVERY_PURPOSE_CHANGED");
             }
         } else {
             guard(row, version, "SEARCHING");
         }
-        processor(current, request, input.ownershipVersion());
-        if (input.assetVersion() != number(request, "asset_version")) {
+        processor(current, closed ? request.processorAccountId() : row.processorAccountId(),
+                closed ? request.ownershipVersion() : row.ownershipVersion(), input.ownershipVersion());
+        if (input.assetVersion() != (closed ? request.assetVersion() : row.assetVersion())) {
             throw new LossFailure(409, "LOSS_PROCESSOR_OR_ASSET_CHANGED");
         }
         if (closed) { recoveryLock(row, id, input.lockVersion()); }
         else { lock(row, input.lockVersion()); }
         returnRecoveryFacts(row, input.facts());
-        var asset = assets.requireReturnRecovery(number(row, "asset_id"), input.assetVersion(),
-                closed ? "LOST" : "SEARCHING", row.get("source_snapshot_json").toString());
-        loans.requireRecovery(number(row, "asset_id"), asset.lifecycleStatus(),
+        var asset = assets.requireReturnRecovery(row.assetId(), input.assetVersion(),
+                closed ? "LOST" : "SEARCHING", row.sourceSnapshotJson());
+        loans.requireRecovery(row.assetId(), asset.lifecycleStatus(),
                 asset.responsibleEmployeeId(), asset.usingOrganizationId());
-        long next = assets.recoverForReturn(number(row, "asset_id"), input.assetVersion(),
-                closed ? "LOST" : "SEARCHING", row.get("source_snapshot_json").toString(),
+        long next = assets.recoverForReturn(row.assetId(), input.assetVersion(),
+                closed ? "LOST" : "SEARCHING", row.sourceSnapshotJson(),
                 input.facts().observedAssetCode(), input.facts().observedSerialNumber(),
-                input.facts().locationId(), input.facts().locationVersion(), number(row, "id"), current.id(), now());
-        var linked = returns.create(actor, key, number(row, "asset_id"), next, input.facts().evidence(),
-                new com.fams.loan.LossReturnPort.Source(Long.toString(number(row, "id")),
-                        Long.toString(closed ? id : number(row, "id")),
+                input.facts().locationId(), input.facts().locationVersion(), row.id(), current.id(), now());
+        var linked = returns.create(actor, key, row.assetId(), next, input.facts().evidence(),
+                new com.fams.loan.LossReturnPort.Source(Long.toString(row.id()),
+                        Long.toString(closed ? id : row.id()),
                         input.lockVersion(), json.writeValueAsString(input)));
         var snapshot = Map.of("execution", input, "returnId", linked.id(),
                 "destination", "ASSET_RETURN");
@@ -1780,13 +1746,13 @@ public class LossService {
         }
         db.update("UPDATE fams_loss_report SET asset_version=?,recovered_at=?,recovery_snapshot_json=?,"
                 + "report_status=?,version=version+1,updated_at=? WHERE id=?", next, input.facts().foundAt(),
-                json.writeValueAsString(snapshot), closed ? "CONFIRMED_LOST" : "RECOVERED", now(), row.get("id"));
-        closeTodos(number(row, "id"));
-        audit(actor, current, row, "LOSS_RECOVERED_TO_RETURN", number(row, "version") + 1, snapshot);
-        loans.refreshLiability(number(row, "asset_id"));
+                json.writeValueAsString(snapshot), closed ? "CONFIRMED_LOST" : "RECOVERED", now(), row.id());
+        closeTodos(row.id());
+        audit(actor, current, row, "LOSS_RECOVERED_TO_RETURN", row.version() + 1, snapshot);
+        loans.refreshLiability(row.assetId());
         return type.cast(closed
-                ? rememberRecovery(current, operation, key, hash, number(row, "id"), id)
-                : remember(current, operation, key, hash, header(number(row, "id"))));
+                ? rememberRecovery(current, operation, key, hash, row.id(), id)
+                : remember(current, operation, key, hash, header(row.id())));
     }
 
     /**
@@ -1850,10 +1816,10 @@ public class LossService {
             return prior;
         }
         var row = closed ? recoveryParent(id) : header(id);
-        var request = closed ? recoveryHeader(id) : row;
+        var request = closed ? recoveryHeader(id) : null;
         if (closed) {
             recoveryGuard(request, version, "VERIFYING");
-            var frozen = json.readTree(request.get("request_snapshot_json").toString());
+            var frozen = json.readTree(request.requestSnapshotJson());
             if (!"TRANSFER".equals(frozen.path("destination").asText())) {
                 throw new LossFailure(409, "LOSS_RECOVERY_PURPOSE_CHANGED");
             }
@@ -1861,8 +1827,9 @@ public class LossService {
             guard(row, version, "SEARCHING");
         }
         var recovery = input.recovery();
-        processor(current, request, recovery.ownershipVersion());
-        if (recovery.assetVersion() != number(request, "asset_version")) {
+        processor(current, closed ? request.processorAccountId() : row.processorAccountId(),
+                closed ? request.ownershipVersion() : row.ownershipVersion(), recovery.ownershipVersion());
+        if (recovery.assetVersion() != (closed ? request.assetVersion() : row.assetVersion())) {
             throw new LossFailure(409, "LOSS_PROCESSOR_OR_ASSET_CHANGED");
         }
         if (closed) {
@@ -1872,10 +1839,10 @@ public class LossService {
         }
         var facts = recovery.facts();
         transferRecoveryFacts(row, facts);
-        long report = number(row, "id");
-        long assetId = number(row, "asset_id");
+        long report = row.id();
+        long assetId = row.assetId();
         long next = assets.recoverForTransfer(assetId, recovery.assetVersion(), closed ? "LOST" : "SEARCHING",
-                row.get("source_snapshot_json").toString(), facts.observedAssetCode(),
+                row.sourceSnapshotJson(), facts.observedAssetCode(),
                 facts.observedSerialNumber(), facts.locationId(), facts.locationVersion(), report, current.id(), now());
         var linked = transfers.create(actor, assetId, next, input.target(), input.reason(),
                 new LossTransferPort.Source(report, id, recovery.lockVersion()));
@@ -1888,7 +1855,7 @@ public class LossService {
                 + "report_status=?,version=version+1,updated_at=? WHERE id=?", next, facts.foundAt(),
                 json.writeValueAsString(snapshot), closed ? "CONFIRMED_LOST" : "RECOVERED", now(), report);
         closeTodos(report);
-        audit(actor, current, row, "LOSS_RECOVERED_TO_TRANSFER", number(row, "version") + 1, snapshot);
+        audit(actor, current, row, "LOSS_RECOVERED_TO_TRANSFER", row.version() + 1, snapshot);
         return type.cast(closed
                 ? rememberRecovery(current, operation, key, hash, report, id)
                 : remember(current, operation, key, hash, header(report)));
@@ -2057,14 +2024,14 @@ public class LossService {
             return prior;
         }
         var row = closed ? recoveryParent(id) : header(id);
-        var request = closed ? recoveryHeader(id) : row;
+        var request = closed ? recoveryHeader(id) : null;
         Long owner = internal ? internalRepairProcessor(row) : factoryProcessor(row);
         if (owner == null || owner != current.id()) {
             throw new LossFailure(403, "LOSS_" + prefix + "_PROCESSOR_REQUIRED");
         }
         if (closed) {
             recoveryGuard(request, version, "VERIFYING");
-            var frozen = json.readTree(request.get("request_snapshot_json").toString());
+            var frozen = json.readTree(request.requestSnapshotJson());
             if (!destination.equals(frozen.path("destination").asText())) {
                 throw new LossFailure(409, "LOSS_RECOVERY_PURPOSE_CHANGED");
             }
@@ -2073,16 +2040,17 @@ public class LossService {
             guard(row, version, "SEARCHING");
             lock(row, input.lockVersion());
         }
-        processor(current, request, input.ownershipVersion());
-        if (input.assetVersion() != number(request, "asset_version")) {
+        processor(current, closed ? request.processorAccountId() : row.processorAccountId(),
+                closed ? request.ownershipVersion() : row.ownershipVersion(), input.ownershipVersion());
+        if (input.assetVersion() != (closed ? request.assetVersion() : row.assetVersion())) {
             throw new LossFailure(409, "LOSS_PROCESSOR_OR_ASSET_CHANGED");
         }
         var facts = input.facts();
         factoryRecoveryFacts(row, facts);
-        long report = number(row, "id");
-        long assetId = number(row, "asset_id");
+        long report = row.id();
+        long assetId = row.assetId();
         String exception = closed ? "LOST" : "SEARCHING";
-        var source = json.readTree(row.get("source_snapshot_json").toString())
+        var source = json.readTree(row.sourceSnapshotJson())
                 .path(internal ? "internalRepairSource" : "factorySource");
         String repairId = source.path("repairId").asText();
         long next;
@@ -2110,17 +2078,17 @@ public class LossService {
                 snapshotJson, closed ? "CONFIRMED_LOST" : "RECOVERED", now(), report);
         closeTodos(report);
         loans.refreshLiability(assetId);
-        audit(actor, current, row, "LOSS_RECOVERED_TO_" + prefix, number(row, "version") + 1, snapshot);
+        audit(actor, current, row, "LOSS_RECOVERED_TO_" + prefix, row.version() + 1, snapshot);
         return type.cast(closed
                 ? rememberRecovery(current, operation, key, hash, report, id)
                 : remember(current, operation, key, hash, header(report)));
     }
 
-    private void factoryRecoveryFacts(Map<String, Object> row, LossInput.RecoveryFacts facts) {
+    private void factoryRecoveryFacts(Report row, LossInput.RecoveryFacts facts) {
         validTime(facts.foundAt());
-        if (facts.foundAt().isBefore(instant(row.get("last_seen_at")))
-                || row.get("confirmed_lost_at") != null
-                        && facts.foundAt().isBefore(instant(row.get("confirmed_lost_at")))) {
+        if (facts.foundAt().isBefore(instant(row.lastSeenAt()))
+                || row.confirmedLostAt() != null
+                        && facts.foundAt().isBefore(instant(row.confirmedLostAt()))) {
             throw new LossFailure(400, "LOSS_RECOVERY_TIME_INVALID");
         }
         if (!facts.physicalIdentityVerified() || facts.evidence().strip().length() < 10
@@ -2129,11 +2097,11 @@ public class LossService {
         }
     }
 
-    private void transferRecoveryFacts(Map<String, Object> row, LossInput.RecoveryFacts facts) {
+    private void transferRecoveryFacts(Report row, LossInput.RecoveryFacts facts) {
         validTime(facts.foundAt());
-        if (facts.foundAt().isBefore(instant(row.get("last_seen_at")))
-                || row.get("confirmed_lost_at") != null
-                        && facts.foundAt().isBefore(instant(row.get("confirmed_lost_at")))) {
+        if (facts.foundAt().isBefore(instant(row.lastSeenAt()))
+                || row.confirmedLostAt() != null
+                        && facts.foundAt().isBefore(instant(row.confirmedLostAt()))) {
             throw new LossFailure(400, "LOSS_RECOVERY_TIME_INVALID");
         }
         if (!facts.physicalIdentityVerified() || facts.evidence().strip().length() < 10) {
@@ -2142,17 +2110,17 @@ public class LossService {
         if (!"INTACT".equals(facts.condition())
                 || facts.stillOriginalCustodian()
                         && java.util.Objects.equals(Long.toString(facts.locationId()),
-                                json.readTree(row.get("source_snapshot_json").toString())
+                                json.readTree(row.sourceSnapshotJson())
                                         .path("locationId").asText())) {
             throw new LossFailure(409, "LOSS_TRANSFER_RECOVERY_REQUIRED");
         }
     }
 
-    private void returnRecoveryFacts(Map<String, Object> row, LossInput.RecoveryFacts facts) {
+    private void returnRecoveryFacts(Report row, LossInput.RecoveryFacts facts) {
         validTime(facts.foundAt());
-        if (facts.foundAt().isBefore(instant(row.get("last_seen_at")))
-                || row.get("confirmed_lost_at") != null
-                        && facts.foundAt().isBefore(instant(row.get("confirmed_lost_at")))) {
+        if (facts.foundAt().isBefore(instant(row.lastSeenAt()))
+                || row.confirmedLostAt() != null
+                        && facts.foundAt().isBefore(instant(row.confirmedLostAt()))) {
             throw new LossFailure(400, "LOSS_RECOVERY_TIME_INVALID");
         }
         if (!facts.physicalIdentityVerified() || facts.evidence().strip().length() < 10) {
@@ -2163,18 +2131,18 @@ public class LossService {
         }
     }
 
-    private void requireRecoveryCondition(Map<String, Object> request, String condition) {
-        var frozen = json.readTree(request.get("request_snapshot_json").toString());
+    private void requireRecoveryCondition(Recovery request, String condition) {
+        var frozen = json.readTree(request.requestSnapshotJson());
         if (frozen.has("destination") || !condition.equals(frozen.path("facts").path("condition").asText())) {
             throw new LossFailure(409, "LOSS_RECOVERY_PURPOSE_CHANGED");
         }
     }
 
-    private void damagedRecoveryFacts(Map<String, Object> row, LossInput.RecoveryFacts facts) {
+    private void damagedRecoveryFacts(Report row, LossInput.RecoveryFacts facts) {
         validTime(facts.foundAt());
-        if (facts.foundAt().isBefore(instant(row.get("last_seen_at")))
-                || row.get("confirmed_lost_at") != null
-                        && facts.foundAt().isBefore(instant(row.get("confirmed_lost_at")))) {
+        if (facts.foundAt().isBefore(instant(row.lastSeenAt()))
+                || row.confirmedLostAt() != null
+                        && facts.foundAt().isBefore(instant(row.confirmedLostAt()))) {
             throw new LossFailure(400, "LOSS_RECOVERY_TIME_INVALID");
         }
         if (!facts.physicalIdentityVerified() || facts.evidence().strip().length() < 10) {
@@ -2192,11 +2160,11 @@ public class LossService {
                 || current.has(Role.WAREHOUSE_OPERATOR);
     }
 
-    private void recoveryFacts(Map<String, Object> row, LossInput.RecoveryFacts facts) {
+    private void recoveryFacts(Report row, LossInput.RecoveryFacts facts) {
         validTime(facts.foundAt());
-        if (facts.foundAt().isBefore(instant(row.get("last_seen_at")))
-                || row.get("confirmed_lost_at") != null
-                        && facts.foundAt().isBefore(instant(row.get("confirmed_lost_at")))) {
+        if (facts.foundAt().isBefore(instant(row.lastSeenAt()))
+                || row.confirmedLostAt() != null
+                        && facts.foundAt().isBefore(instant(row.confirmedLostAt()))) {
             throw new LossFailure(400, "LOSS_RECOVERY_TIME_INVALID");
         }
         if (!facts.physicalIdentityVerified() || facts.evidence().strip().length() < 10) {
@@ -2208,77 +2176,63 @@ public class LossService {
     }
 
     private long restoreOriginal(
-            Map<String, Object> row,
+            Report row,
             long version,
             String exception,
             Current actor,
             LossInput.RecoveryFacts facts) {
         var asset =
                 assets.requireOriginalRecovery(
-                        number(row, "asset_id"),
+                        row.assetId(),
                         version,
                         exception,
-                        row.get("source_snapshot_json").toString());
+                        row.sourceSnapshotJson());
         loans.requireRecovery(
-                number(row, "asset_id"),
+                row.assetId(),
                 asset.lifecycleStatus(),
                 asset.responsibleEmployeeId(),
                 asset.usingOrganizationId());
         long next =
                 assets.recoverOriginal(
-                        number(row, "asset_id"),
+                        row.assetId(),
                         version,
                         exception,
-                        row.get("source_snapshot_json").toString(),
+                        row.sourceSnapshotJson(),
                         facts.observedAssetCode(),
                         facts.observedSerialNumber(),
                         facts.locationId(),
                         facts.locationVersion(),
-                        number(row, "id"),
+                        row.id(),
                         actor.id(),
                         now());
-        loans.refreshLiability(number(row, "asset_id"));
+        loans.refreshLiability(row.assetId());
         return next;
     }
 
-    private Map<String, Object> recoveryParent(long recovery) {
-        var refs = db.queryForList("SELECT report_id FROM fams_loss_recovery WHERE id=?", recovery);
-        if (refs.isEmpty()) {
-            throw new LossFailure(404, "LOSS_RECOVERY_NOT_FOUND");
-        }
-        var row = header(number(refs.getFirst(), "report_id"));
-        guard(row, number(row, "version"), "CONFIRMED_LOST");
-        if (row.get("recovered_at") != null) {
+    private Report recoveryParent(long recovery) {
+        var row = header(readRepository.recoveryReportId(recovery));
+        guard(row, row.version(), "CONFIRMED_LOST");
+        if (row.recoveredAt() != null) {
             throw new LossFailure(409, "LOSS_ALREADY_RECOVERED");
         }
         return row;
     }
 
-    private Map<String, Object> recoveryHeader(long id) {
-        var rows = db.queryForList("SELECT * FROM fams_loss_recovery WHERE id=? FOR UPDATE", id);
-        if (rows.isEmpty()) {
-            throw new LossFailure(404, "LOSS_RECOVERY_NOT_FOUND");
-        }
-        return rows.getFirst();
+    private Recovery recoveryHeader(long id) {
+        return readRepository.lockedRecovery(id);
     }
 
-    private void recoveryGuard(Map<String, Object> row, long version, String status) {
-        if (number(row, "version") != version || !status.equals(row.get("recovery_status"))) {
+    private void recoveryGuard(Recovery row, long version, String status) {
+        if (row.version() != version || !status.equals(row.recoveryStatus())) {
             throw new LossFailure(409, "LOSS_RECOVERY_CHANGED");
         }
     }
 
-    private void recoveryLock(Map<String, Object> row, long recovery, Long version) {
-        var locks =
-                db.queryForList(
-                        "SELECT business_item_id,lock_version FROM fams_asset_business_lock WHERE"
-                            + " asset_id=? AND business_type='LOST_REPORT' AND business_id=? AND"
-                            + " released_at IS NULL FOR UPDATE",
-                        row.get("asset_id"),
-                        row.get("id"));
+    private void recoveryLock(Report row, long recovery, Long version) {
+        var locks = readRepository.lockedBusinessLocks(row.assetId(), row.id());
         if (locks.size() != 1
-                || number(locks.getFirst(), "business_item_id") != recovery
-                || version != null && number(locks.getFirst(), "lock_version") != version) {
+                || locks.getFirst().businessItemId() != recovery
+                || version != null && locks.getFirst().lockVersion() != version) {
             throw new LossFailure(409, "LOSS_LOCK_CHANGED");
         }
     }
@@ -2294,12 +2248,12 @@ public class LossService {
     }
 
     private void advanceRecoveryReport(
-            Actor actor, Current current, Map<String, Object> row, String action, Object detail) {
+            Actor actor, Current current, Report row, String action, Object detail) {
         db.update(
                 "UPDATE fams_loss_report SET version=version+1,updated_at=? WHERE id=?",
                 now(),
-                row.get("id"));
-        audit(actor, current, row, action, number(row, "version") + 1, detail);
+                row.id());
+        audit(actor, current, row, action, row.version() + 1, detail);
     }
 
     private LossViews.LossReportWithRecovery rememberRecovery(
@@ -2310,14 +2264,14 @@ public class LossService {
                 json,
                 row,
                 Long.toString(recovery),
-                ((Number) attempt.get("version")).longValue(),
-                (String) attempt.get("recovery_status"));
+                attempt.version(),
+                attempt.recoveryStatus());
         saveReceipt(current, operation, key, hash, report, result);
         return result;
     }
 
-    private LossViews.LossRecovery recoveryView(Current current, Map<String, Object> row) {
-        boolean pending = "PENDING_ADMIN_DECISION".equals(row.get("recovery_status"));
+    private LossViews.LossRecovery recoveryView(Current current, Recovery row) {
+        boolean pending = "PENDING_ADMIN_DECISION".equals(row.recoveryStatus());
         return LossViews.lossRecovery(
                 json,
                 row,
@@ -2325,13 +2279,13 @@ public class LossService {
                         pending && current.has(Role.ASSET_ADMIN),
                         pending
                                 && (current.has(Role.ASSET_ADMIN)
-                                        || current.id() == number(row, "creator_account_id")),
-                        "WAITING_WAREHOUSE_CLAIM".equals(row.get("recovery_status"))
+                                        || current.id() == row.creatorAccountId()),
+                        "WAITING_WAREHOUSE_CLAIM".equals(row.recoveryStatus())
                                 && current.has(Role.WAREHOUSE_OPERATOR),
-                        "VERIFYING".equals(row.get("recovery_status"))
+                        "VERIFYING".equals(row.recoveryStatus())
                                 && current.has(Role.WAREHOUSE_OPERATOR)
                                 && java.util.Objects.equals(
-                                        current.id(), row.get("processor_account_id"))));
+                                        current.id(), row.processorAccountId())));
     }
 
     /**
@@ -2347,7 +2301,7 @@ public class LossService {
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public void photoUploader(Actor actor, long id) {
         var current = actors.revalidateLocked(actor);
-        if (current.id() != number(header(id), "creator_account_id")) {
+        if (current.id() != header(id).creatorAccountId()) {
             throw new LossFailure(403, "LOSS_CREATOR_REQUIRED");
         }
     }
@@ -2399,7 +2353,7 @@ public class LossService {
             AttachmentIntake.QuarantinedAttachment attachment) {
         var current = actors.revalidateLocked(actor);
         var row = header(id);
-        if (current.id() != number(row, "creator_account_id")) {
+        if (current.id() != row.creatorAccountId()) {
             throw new LossFailure(403, "LOSS_CREATOR_REQUIRED");
         }
         String operation = "PHOTO:" + id,
@@ -2461,28 +2415,21 @@ public class LossService {
     }
 
     private <T> T replay(Current current, String operation, UUID key, String hash, Class<T> type) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_loss_receipt WHERE actor_account_id=? AND operation=?"
-                                + " AND request_id=? FOR UPDATE",
-                        current.id(),
-                        operation,
-                        key.toString());
-        if (rows.isEmpty()) {
+        var row = readRepository.lockedReceipt(current.id(), operation, key);
+        if (row == null) {
             return null;
         }
-        var row = rows.getFirst();
-        visible(current, header(number(row, "report_id")));
-        if (!hash.equals(row.get("payload_sha256"))) {
+        visible(current, header(row.reportId()));
+        if (!hash.equals(row.payloadSha256())) {
             throw new LossFailure(409, "LOSS_IDEMPOTENCY_CONFLICT");
         }
-        return json.readValue(row.get("response_json").toString(), type);
+        return json.readValue(row.responseJson(), type);
     }
 
     private LossViews.LossReport remember(
-            Current current, String operation, UUID key, String hash, Map<String, Object> row) {
+            Current current, String operation, UUID key, String hash, Report row) {
         var result = LossViews.lossReport(json, row);
-        saveReceipt(current, operation, key, hash, number(row, "id"), result);
+        saveReceipt(current, operation, key, hash, row.id(), result);
         return result;
     }
 
@@ -2507,26 +2454,22 @@ public class LossService {
                 now());
     }
 
-    private Map<String, Object> header(long id) {
-        var rows = db.queryForList("SELECT * FROM fams_loss_report WHERE id=? FOR UPDATE", id);
-        if (rows.isEmpty()) {
-            throw new LossFailure(404, "LOSS_NOT_FOUND");
-        }
-        return rows.getFirst();
+    private Report header(long id) {
+        return readRepository.lockedReport(id);
     }
 
-    private void visible(Current current, Map<String, Object> row) {
+    private void visible(Current current, Report row) {
         if (!(current.has(Role.ASSET_ADMIN)
-                || current.id() == number(row, "creator_account_id")
+                || current.id() == row.creatorAccountId()
                 || java.util.Objects.equals(
-                        current.employeeId(), row.get("responsible_employee_id"))
+                        current.employeeId(), row.responsibleEmployeeId())
                 || java.util.Objects.equals(
-                        current.employeeId(), row.get("shared_responsible_employee_id"))
+                        current.employeeId(), row.sharedResponsibleEmployeeId())
                 || current.has(Role.DEPARTMENT_ASSET_MANAGER)
                         && java.util.Objects.equals(
-                                current.organizationId(), row.get("using_organization_id"))
+                                current.organizationId(), row.usingOrganizationId())
                 || current.has(Role.WAREHOUSE_OPERATOR)
-                        && row.get("approval_snapshot_json") != null)) {
+                        && row.approvalSnapshotJson() != null)) {
             throw new LossFailure(403, "LOSS_NOT_VISIBLE");
         }
     }
@@ -2537,28 +2480,20 @@ public class LossService {
         }
     }
 
-    private void guard(Map<String, Object> row, long version, String status) {
-        if (version != number(row, "version") || !status.equals(row.get("report_status"))) {
+    private void guard(Report row, long version, String status) {
+        if (version != row.version() || !status.equals(row.reportStatus())) {
             throw new LossFailure(409, "LOSS_REPORT_CHANGED");
         }
     }
 
-    private void lock(Map<String, Object> row, Long version) {
-        var rows =
-                db.queryForList(
-                        "SELECT lock_version FROM fams_asset_business_lock WHERE asset_id=? AND"
-                            + " business_type='LOST_REPORT' AND business_id=? AND released_at IS"
-                            + " NULL FOR UPDATE",
-                        row.get("asset_id"),
-                        row.get("id"));
-        if (rows.size() != 1
-                || version != null
-                        && version.longValue() != number(rows.getFirst(), "lock_version")) {
+    private void lock(Report row, Long version) {
+        var locks = readRepository.lockedBusinessLocks(row.assetId(), row.id());
+        if (locks.size() != 1 || version != null && locks.getFirst().lockVersion() != version) {
             throw new LossFailure(409, "LOSS_LOCK_CHANGED");
         }
     }
 
-    private void release(Map<String, Object> row, String reason) {
+    private void release(Report row, String reason) {
         if (db.update(
                         "UPDATE fams_asset_business_lock SET"
                             + " released_at=?,release_reason=?,lock_version=lock_version+1 WHERE"
@@ -2566,8 +2501,8 @@ public class LossService {
                             + " released_at IS NULL",
                         now(),
                         reason,
-                        row.get("asset_id"),
-                        row.get("id"))
+                        row.assetId(),
+                        row.id())
                 != 1) {
             throw new LossFailure(409, "LOSS_LOCK_CHANGED");
         }
@@ -2597,7 +2532,7 @@ public class LossService {
     private void audit(
             Actor actor,
             Current current,
-            Map<String, Object> row,
+            Report row,
             String action,
             long after,
             Object detail) {
@@ -2608,9 +2543,9 @@ public class LossService {
                     + " fams_loss_event(report_id,action,before_version,after_version,actor_account_id,"
                     + "actor_username,actor_role,detail_json,occurred_at)"
                     + " VALUES (?,?,?,?,?,?,?,?,?)",
-                row.get("id"),
+                row.id(),
                 action,
-                row.get("version"),
+                row.version(),
                 after,
                 current.id(),
                 current.username(),
@@ -2626,8 +2561,8 @@ public class LossService {
                 current.id(),
                 role,
                 action,
-                row.get("id"),
-                row.get("version"),
+                row.id(),
+                row.version(),
                 after,
                 now(),
                 body);
@@ -2681,11 +2616,8 @@ public class LossService {
         return value;
     }
 
-    private Instant instant(Object value) {
-        if (value instanceof java.sql.Timestamp time) {
-            return time.toInstant();
-        }
-        return ((java.time.LocalDateTime) value).toInstant(java.time.ZoneOffset.UTC);
+    private Instant instant(LocalDateTime value) {
+        return value.toInstant(ZoneOffset.UTC);
     }
 
     private void validTime(Instant time) {
@@ -2714,10 +2646,6 @@ public class LossService {
 
     private Instant now() {
         return clock.instant().truncatedTo(ChronoUnit.MILLIS);
-    }
-
-    private long number(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
     }
 
     private Long reference(tools.jackson.databind.JsonNode row, String key) {
