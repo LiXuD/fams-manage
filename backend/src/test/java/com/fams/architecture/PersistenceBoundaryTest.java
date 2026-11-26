@@ -31,7 +31,8 @@ class PersistenceBoundaryTest {
             "savedFilters", "savedFilter", "insertSavedFilter", "updateSavedFilter");
 
     private static final Map<String, List<String>> XML_STATEMENTS = Map.of(
-            "asset.AssetMapper", List.of("find", "lock", "list", "count", "insert", "insertInitial", "update"),
+            "asset.AssetMapper", List.of("find", "lock", "list", "count", "insert", "insertInitial", "update",
+                    "referenceViews"),
             "auth.AccountAdminMapper", List.of("listAccounts", "findAccount", "findCurrentAuthorization",
                     "findScopes", "findOrganizationReferences", "findWarehouseReferences",
                     "findActiveAuthorizations"),

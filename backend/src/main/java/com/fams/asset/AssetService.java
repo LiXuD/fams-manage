@@ -767,15 +767,15 @@ class AssetService {
     }
 
     private Map<String, Map<Long, AssetReferenceRow>> listReferences(List<AssetLedgerRow> rows) {
-        Map<String, Set<Long>> ids = new HashMap<>();
+        Map<AssetReferenceKind, Set<Long>> ids = new java.util.EnumMap<>(AssetReferenceKind.class);
         for (var row : rows) {
-            collectReference(ids, "category", row.categoryId());
-            collectReference(ids, "organization", row.owningOrganizationId(), row.usingOrganizationId());
-            collectReference(ids, "warehouse", row.plannedInboundWarehouseId(), row.storageWarehouseId());
-            collectReference(ids, "location", row.plannedInboundLocationId(), row.currentLocationId());
-            collectReference(ids, "brand", row.brandId());
-            collectReference(ids, "manufacturer", row.manufacturerId());
-            collectReference(ids, "employee", row.responsibleEmployeeId(), row.departmentResponsibleEmployeeId());
+            collectReference(ids, AssetReferenceKind.CATEGORY, row.categoryId());
+            collectReference(ids, AssetReferenceKind.ORGANIZATION, row.owningOrganizationId(), row.usingOrganizationId());
+            collectReference(ids, AssetReferenceKind.WAREHOUSE, row.plannedInboundWarehouseId(), row.storageWarehouseId());
+            collectReference(ids, AssetReferenceKind.LOCATION, row.plannedInboundLocationId(), row.currentLocationId());
+            collectReference(ids, AssetReferenceKind.BRAND, row.brandId());
+            collectReference(ids, AssetReferenceKind.MANUFACTURER, row.manufacturerId());
+            collectReference(ids, AssetReferenceKind.EMPLOYEE, row.responsibleEmployeeId(), row.departmentResponsibleEmployeeId());
         }
         Map<String, Map<Long, AssetReferenceRow>> result = new HashMap<>();
         for (var entry : ids.entrySet()) {
@@ -783,12 +783,12 @@ class AssetService {
             for (var value : assetRepository.referenceViews(entry.getKey(), List.copyOf(entry.getValue()))) {
                 byId.put(value.id(), value);
             }
-            result.put(entry.getKey(), byId);
+            result.put(entry.getKey().key(), byId);
         }
         return result;
     }
 
-    private void collectReference(Map<String, Set<Long>> ids, String kind,
+    private void collectReference(Map<AssetReferenceKind, Set<Long>> ids, AssetReferenceKind kind,
             Long... references) {
         for (Long id : references) {
             if (id != null) { ids.computeIfAbsent(kind, ignored -> new HashSet<>()).add(id); }

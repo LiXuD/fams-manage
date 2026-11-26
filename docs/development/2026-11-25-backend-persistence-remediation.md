@@ -203,6 +203,10 @@ GitNexus 将详情和主单锁定判为关键风险，分别有 32 个、14 个�
 
 初次架构复验发现具名差异维度方法的事务可见性需恢复为公开。已调整为公开方法，并将旧的 Map 签名断言更新为具名签名断言。复验通过架构、持久层检查和封存响应结构共 31 项。日志为 `.worktrees/backend-persistence-guard-r1.log`。完整产品门禁继续验证。
 
+### 资产批量引用 SQL
+
+资产页的七种引用查询使用具名枚举与 `AssetMapper.xml` 的固定表白名单，ID 继续逐项绑定。删除 Java SQL Provider，XML 注册加入防回退检查。隔离 MySQL 的资产 HTTP、50 条资产批量引用次数和架构检查共 4 项通过。日志为 `.worktrees/backend-persistence-asset-reference-xml-r1.log`。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。

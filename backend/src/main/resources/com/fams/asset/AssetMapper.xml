@@ -252,6 +252,25 @@
         <include refid="ledgerCriteria"/>
     </select>
 
+    <select id="referenceViews" resultMap="referenceRow">
+        SELECT id, version
+        FROM
+        <choose>
+            <when test="kind.name() == 'CATEGORY'">fams_asset_category</when>
+            <when test="kind.name() == 'ORGANIZATION'">fams_organization</when>
+            <when test="kind.name() == 'WAREHOUSE'">fams_warehouse</when>
+            <when test="kind.name() == 'LOCATION'">fams_location</when>
+            <when test="kind.name() == 'BRAND'">fams_brand</when>
+            <when test="kind.name() == 'MANUFACTURER'">fams_manufacturer</when>
+            <when test="kind.name() == 'EMPLOYEE'">fams_employee</when>
+            <otherwise>(SELECT NULL AS id, NULL AS version WHERE FALSE) unavailable_reference</otherwise>
+        </choose>
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
     <insert id="insert" useGeneratedKeys="true" keyProperty="key.id" keyColumn="id">
         INSERT INTO fams_asset
           (asset_code, name, category_id, model, unit, owning_organization_id,

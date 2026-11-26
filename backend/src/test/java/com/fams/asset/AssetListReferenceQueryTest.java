@@ -5,7 +5,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -40,7 +39,7 @@ class AssetListReferenceQueryTest {
         }
         when(mapper.list(anyLong(), any(AssetSearchQuery.class), anyInt(), anyInt())).thenReturn(rows);
         when(mapper.count(anyLong(), any(AssetSearchQuery.class))).thenReturn(50L);
-        when(mapper.referenceViews(anyString(), anyList()))
+        when(mapper.referenceViews(any(AssetReferenceKind.class), anyList()))
                 .thenReturn(List.of(new AssetReferenceRow(1L, 0L)));
         var service = new AssetService(new AssetRepository(mapper), mock(AssetMasterDataPort.class),
                 mock(AssetSecretCodec.class), new ObjectMapper(), Clock.systemUTC(), "FAMS");
@@ -49,7 +48,7 @@ class AssetListReferenceQueryTest {
         assertEquals(50, result.getItems().size());
         verify(mapper).list(anyLong(), any(AssetSearchQuery.class), anyInt(), anyInt());
         verify(mapper).count(anyLong(), any(AssetSearchQuery.class));
-        verify(mapper, times(4)).referenceViews(anyString(), anyList());
+        verify(mapper, times(4)).referenceViews(any(AssetReferenceKind.class), anyList());
         verifyNoMoreInteractions(mapper);
     }
 }

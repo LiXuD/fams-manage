@@ -43,7 +43,7 @@ class AssetRepository {
         return mapper.candidateLoanTimezones(earliest, latest);
     }
 
-    List<AssetReferenceRow> referenceViews(String kind, List<Long> ids) {
+    List<AssetReferenceRow> referenceViews(AssetReferenceKind kind, List<Long> ids) {
         return mapper.referenceViews(kind, ids);
     }
 

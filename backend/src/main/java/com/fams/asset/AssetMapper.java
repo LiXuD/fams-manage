@@ -11,7 +11,6 @@ import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.ResultMap;
 import org.apache.ibatis.annotations.Select;
-import org.apache.ibatis.annotations.SelectProvider;
 import org.apache.ibatis.annotations.Update;
 
 @Mapper
@@ -38,9 +37,7 @@ interface AssetMapper {
             """)
     List<String> candidateLoanTimezones(@Param("earliest") LocalDate earliest, @Param("latest") LocalDate latest);
 
-    @SelectProvider(type = AssetReferenceBatchSql.class, method = "select")
-    @ResultMap("referenceRow")
-    List<AssetReferenceRow> referenceViews(@Param("kind") String kind,
+    List<AssetReferenceRow> referenceViews(@Param("kind") AssetReferenceKind kind,
             @Param("ids") List<Long> ids);
 
     int insert(@Param("code") String code, @Param("draft") AssetWrite.Draft draft,
