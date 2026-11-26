@@ -84,6 +84,14 @@ GitNexus 把 `AssetMapper.insertInitial` 标为高风险，期初发布是直接
 
 `ScrapSubmitHttpRuntimeCase` 13 项、`ScrapWireShapeTest` 12 项通过。HTTP 用例覆盖报废全流程、权限、原路回滚和迟到审计失败，线形用例与旧投影比对字段、显式空值和时间类型。D6-24 Duty 联合运行时用例 1 项通过，共 26 项。Checkstyle 为 0，隔离 MySQL 容器和数据卷已清理。原始日志为 `.worktrees/backend-persistence-scrap-read-r1.log`。
 
+### 报废纠正、冲正和找回写入
+
+`ScrapFollowUpRepository` 以显式列和具名记录提供纠正、冲正、找回的锁定读取，覆盖审批、认领和执行。纠正保持子记录后父单的加锁顺序以及执行前的经办人检查；冲正和找回仍按父单、子记录、处置行的顺序加锁。沿用历史证据时间转换、授权错误码、审计载荷和幂等回执结构。架构检查覆盖新 Repository 签名。
+
+GitNexus 将三处事务校验方法判为低风险，各有 3 个直接调用，涉及报废域的三个执行入口。整批改动检测标为高影响，列出 14 条关联流程。三个申请入口的方法体已与基线逐字节比对一致。隔离 MySQL 的报废 HTTP 13 项、持久层架构 2 项、遗失核销后找回原卡 HTTP 1 项通过，Checkstyle 0。初次启动使用系统旧 Node，原生 TypeScript 用例失败；切换项目 Node 24 后通过。Compose 已清理，日志为 `.worktrees/backend-persistence-scrap-follow-up-r2.log`。
+
+下一组写入核对从维修主单 `RepairService.header`、返厂主单 `RepairFactoryService.header` 及返厂轮次 `round`、授权范围 `scope` 的锁定读取开始。报废主单、处置和附件写入的固定字段继续分批处理。
+
 ### 维修 JDBC 读取
 
 `RepairReadRepository` 承接维修列表、详情主行、决定、履历、锁版本、实体处理、入库、归还、目标与收回记录查询。列表和计数使用相同角色范围。详情继续先重验操作者、锁定维修主行，再检查已批准接收人和普通角色权限；读取待收货或拒收交接继续使用 `FOR UPDATE`。固定列通过独立投影进入视图，旧写侧回执复用相同的序列化逻辑，冻结业务 JSON 仍按原形解析。返厂详情芯片依赖的既有跨模块接口继续由返厂域拥有。

@@ -18,7 +18,7 @@ class PersistenceBoundaryTest {
             "auth.AccountAdminMapper", "auth.AccountAdminRepository",
             "masterdata.IdentityMasterDataMapper", "masterdata.IdentityMasterDataRepository",
             "masterdata.LocationMapper", "masterdata.LocationRepository",
-            "scrap.ScrapReadRepository", "repair.RepairReadRepository",
+            "scrap.ScrapReadRepository", "scrap.ScrapFollowUpRepository", "repair.RepairReadRepository",
             "loss.LossReadRepository", "transfer.TransferReadRepository",
             "inventory.InventoryTaskRepository", "inventory.InventoryObservationRepository",
             "inventory.InventorySelectionRepository", "inventory.InventoryReadinessRepository",

@@ -83,6 +83,7 @@ public class ScrapReviewService {
     private static final Logger LOG = LoggerFactory.getLogger(ScrapReviewService.class);
 
     private final JdbcTemplate db;
+    private final ScrapFollowUpRepository followUps;
     private final ObjectMapper json;
     private final Clock clock;
     private final RequisitionActorContext actors;
@@ -101,6 +102,7 @@ public class ScrapReviewService {
      *
      * @param db JDBC template owning the request, correction, reversal, recovery, disposition, lock, todo,
      *     event and receipt writes
+     * @param followUps repository for locking the follow-up rows
      * @param json mapper serialising decision, approval and execution snapshots and the fingerprint payloads
      * @param clock time source for the truncated millisecond timestamp shared by every row of one transition
      * @param actors actor context supplying the locked revalidation used by every entry point
@@ -111,11 +113,12 @@ public class ScrapReviewService {
      * @param sensitive gate consulted before attachment evidence is folded into a decision snapshot
      * @param evidence optional attachment evidence port, absent when quarantine storage is not configured
      */
-    public ScrapReviewService(JdbcTemplate db, ObjectMapper json, Clock clock,
+    public ScrapReviewService(JdbcTemplate db, ScrapFollowUpRepository followUps, ObjectMapper json, Clock clock,
             RequisitionActorContext actors, AssetScrapPort assets, com.fams.loan.LoanLossPort loans,
             LossScrapSourcePort losses, RepairService repairs, com.fams.auth.ScrapSensitiveAccess sensitive,
             ObjectProvider<AttachmentEvidencePort> evidence) {
         this.db = db;
+        this.followUps = followUps;
         this.json = json;
         this.clock = clock;
         this.actors = actors;
@@ -420,23 +423,17 @@ public class ScrapReviewService {
                 "PENDING_ADMIN_DECISION", null), time);
     }
 
-    private Map<String, Object> correctionGuarded(long id, long version, CorrectionClaim input) {
-        var rows = db.queryForList("SELECT * FROM fams_scrap_correction WHERE id=? FOR UPDATE", id);
-        if (rows.isEmpty()) {
-            throw new AssetHandoverPort.Failure("SCRAP_CORRECTION_NOT_FOUND", 404);
-        }
-        var correction = rows.getFirst();
-        if (number(correction, "version") != version || number(correction, "asset_version") != input.assetVersion()
-                || number(correction, "lock_version") != input.lockVersion()) {
+    private ScrapFollowUpRepository.Correction correctionGuarded(long id, long version, CorrectionClaim input) {
+        var correction = followUps.lockCorrection(id)
+                .orElseThrow(() -> new AssetHandoverPort.Failure("SCRAP_CORRECTION_NOT_FOUND", 404));
+        if (correction.version() != version || correction.assetVersion() != input.assetVersion()
+                || correction.lockVersion() != input.lockVersion()) {
             throw new AssetHandoverPort.Failure("SCRAP_CORRECTION_CHANGED", 409);
         }
-        var requests = db.queryForList("SELECT request_status FROM fams_scrap_request WHERE id=? FOR UPDATE",
-                number(correction, "request_id"));
-        if (requests.isEmpty() || !"RESTORE_REQUIRED".equals(requests.getFirst().get("request_status"))) {
+        if (!"RESTORE_REQUIRED".equals(followUps.lockRequestStatus(correction.requestId()).orElse(null))) {
             throw new AssetHandoverPort.Failure("SCRAP_CORRECTION_CHANGED", 409);
         }
-        assets.requirePending(number(correction, "asset_id"), input.assetVersion(),
-                number(correction, "request_id"), input.lockVersion());
+        assets.requirePending(correction.assetId(), input.assetVersion(), correction.requestId(), input.lockVersion());
         return correction;
     }
 
@@ -485,13 +482,13 @@ public class ScrapReviewService {
             return prior;
         }
         var correction = correctionGuarded(id, version, new CorrectionClaim(input.assetVersion(), input.lockVersion()));
-        if (!"PENDING_ADMIN_DECISION".equals(correction.get("correction_status"))) {
+        if (!"PENDING_ADMIN_DECISION".equals(correction.status())) {
             throw new AssetHandoverPort.Failure("SCRAP_CORRECTION_CHANGED", 409);
         }
-        long request = number(correction, "request_id"), asset = number(correction, "asset_id");
+        long request = correction.requestId(), asset = correction.assetId();
         var time = now();
-        if (approve && !assets.matchesActiveBin(number(correction, "target_location_id"),
-                number(correction, "target_location_version"))) {
+        if (approve && !assets.matchesActiveBin(correction.targetLocationId(),
+                correction.targetLocationVersion())) {
             throw new AssetHandoverPort.Failure("SCRAP_CORRECTION_TARGET_CHANGED", 409);
         }
         db.update("UPDATE fams_scrap_correction SET correction_status=?,approval_snapshot_json=?,"
@@ -510,7 +507,7 @@ public class ScrapReviewService {
                 Map.of("correctionId", Long.toString(id), "input", input), time);
         LOG.info("Decided scrap correction actor={} correctionId={} approved={}", current.id(), id, approve);
         return remember(current, operation, key, hash, new Receipt(Long.toString(request), Long.toString(asset),
-                version + 1, input.assetVersion(), number(correction, "ownership_version"),
+                version + 1, input.assetVersion(), correction.ownershipVersion(),
                 approve ? "WAITING_WAREHOUSE_CLAIM" : "REJECTED", null), time);
     }
 
@@ -546,12 +543,12 @@ public class ScrapReviewService {
             return prior;
         }
         var correction = correctionGuarded(id, version, input);
-        if (!"WAITING_WAREHOUSE_CLAIM".equals(correction.get("correction_status"))) {
+        if (!"WAITING_WAREHOUSE_CLAIM".equals(correction.status())) {
             throw new AssetHandoverPort.Failure("SCRAP_CORRECTION_CHANGED", 409);
         }
-        long request = number(correction, "request_id"), asset = number(correction, "asset_id");
+        long request = correction.requestId(), asset = correction.assetId();
         var time = now();
-        long ownership = number(correction, "ownership_version") + 1;
+        long ownership = correction.ownershipVersion() + 1;
         db.update("UPDATE fams_scrap_correction SET correction_status='PROCESSING',processor_account_id=?,"
                 + "ownership_version=?,version=version+1,updated_at=? WHERE id=?", current.id(), ownership, time, id);
         closeTodo(request, "CORRECTION_CLAIM", time);
@@ -599,12 +596,11 @@ public class ScrapReviewService {
     @Transactional(rollbackFor = Exception.class)
     public Receipt executeCorrection(Actor actor, long id, long version, UUID key, CorrectionExecution input) {
         var current = current(actor, Role.WAREHOUSE_OPERATOR);
-        var processor = db.queryForList(
-                "SELECT processor_account_id FROM fams_scrap_correction WHERE id=? FOR UPDATE", id);
+        var processor = followUps.lockCorrectionProcessors(id);
         if (processor.isEmpty()) {
             throw new AssetHandoverPort.Failure("SCRAP_CORRECTION_NOT_FOUND", 404);
         }
-        if (!Objects.equals(processor.getFirst().get("processor_account_id"), current.id())) {
+        if (!Objects.equals(processor.getFirst(), current.id())) {
             throw new AssetHandoverPort.Failure("SCRAP_PROCESSOR_REQUIRED", 403);
         }
         String operation = "CORRECTION_EXECUTE:" + id;
@@ -614,23 +610,23 @@ public class ScrapReviewService {
             return prior;
         }
         var correction = correctionGuarded(id, version, new CorrectionClaim(input.assetVersion(), input.lockVersion()));
-        if (!"PROCESSING".equals(correction.get("correction_status"))
-                || number(correction, "ownership_version") != input.ownershipVersion()) {
+        if (!"PROCESSING".equals(correction.status())
+                || correction.ownershipVersion() != input.ownershipVersion()) {
             throw new AssetHandoverPort.Failure("SCRAP_CORRECTION_CHANGED", 409);
         }
-        long request = number(correction, "request_id"), asset = number(correction, "asset_id");
+        long request = correction.requestId(), asset = correction.assetId();
         var time = now();
-        Instant created = instant(correction.get("created_at"));
+        Instant created = correction.createdAt();
         if (!Boolean.TRUE.equals(input.physicalIdentityVerified()) || input.evidence().strip().length() < 10
                 || input.occurredAt().isBefore(created) || input.occurredAt().isAfter(time.plusSeconds(2))
                 || !input.occurredAt().equals(input.occurredAt().truncatedTo(ChronoUnit.MILLIS))) {
             throw new AssetHandoverPort.Failure("SCRAP_PHYSICAL_EVIDENCE_INVALID", 400);
         }
-        if (number(correction, "target_location_version") != input.locationVersion()) {
+        if (correction.targetLocationVersion() != input.locationVersion()) {
             throw new AssetHandoverPort.Failure("SCRAP_CORRECTION_TARGET_CHANGED", 409);
         }
         long assetVersion = assets.restoreCorrected(asset, input.assetVersion(), request,
-                number(correction, "target_location_id"), input.locationVersion(),
+                correction.targetLocationId(), input.locationVersion(),
                 input.observedCode(), input.observedSerial(), current.id(), time);
         if (db.update("UPDATE fams_asset_business_lock SET released_at=?,release_reason='SCRAP_CORRECTED',"
                 + "lock_version=lock_version+1 WHERE asset_id=? AND business_type='SCRAP' AND business_id=?"
@@ -794,31 +790,22 @@ public class ScrapReviewService {
                 "PENDING_ADMIN_DECISION", null), time);
     }
 
-    private Map<String, Object> reversalGuarded(long id, long version, long assetVersion) {
-        var parents = db.queryForList("SELECT request_id FROM fams_scrap_reversal WHERE id=?", id);
-        if (parents.isEmpty()) {
-            throw new AssetHandoverPort.Failure("SCRAP_REVERSAL_NOT_FOUND", 404);
-        }
-        long request = number(parents.getFirst(), "request_id");
+    private ScrapFollowUpRepository.Reversal reversalGuarded(long id, long version, long assetVersion) {
+        long request = followUps.reversalRequestId(id)
+                .orElseThrow(() -> new AssetHandoverPort.Failure("SCRAP_REVERSAL_NOT_FOUND", 404));
         // Lock the parent before the sub-record so disposition completion and reversal serialize identically.
-        var scraps = db.queryForList("SELECT source_type FROM fams_scrap_request"
-                + " WHERE id=? AND request_status='EXECUTED' FOR UPDATE", request);
-        if (scraps.isEmpty() || !physicalSource(scraps.getFirst().get("source_type"))) {
+        if (!physicalSource(followUps.lockExecutedSource(request).orElse(null))) {
             throw new AssetHandoverPort.Failure("SCRAP_REVERSAL_CHANGED", 409);
         }
-        var rows = db.queryForList("SELECT * FROM fams_scrap_reversal WHERE id=? FOR UPDATE", id);
-        if (rows.isEmpty()) {
-            throw new AssetHandoverPort.Failure("SCRAP_REVERSAL_NOT_FOUND", 404);
-        }
-        var reversal = rows.getFirst();
-        if (number(reversal, "version") != version || number(reversal, "asset_version") != assetVersion) {
+        var reversal = followUps.lockReversal(id)
+                .orElseThrow(() -> new AssetHandoverPort.Failure("SCRAP_REVERSAL_NOT_FOUND", 404));
+        if (reversal.version() != version || reversal.assetVersion() != assetVersion) {
             throw new AssetHandoverPort.Failure("SCRAP_REVERSAL_CHANGED", 409);
         }
-        if (db.queryForList("SELECT request_id FROM fams_scrap_disposition WHERE request_id=?"
-                + " AND disposition_status='PENDING_DISPOSITION' FOR UPDATE", request).isEmpty()) {
+        if (!followUps.lockDisposition(request, "PENDING_DISPOSITION")) {
             throw new AssetHandoverPort.Failure("SCRAP_REVERSAL_CHANGED", 409);
         }
-        assets.requireReversibleAsset(number(reversal, "asset_id"), assetVersion);
+        assets.requireReversibleAsset(reversal.assetId(), assetVersion);
         return reversal;
     }
 
@@ -862,13 +849,13 @@ public class ScrapReviewService {
             return prior;
         }
         var reversal = reversalGuarded(id, version, input.assetVersion());
-        if (!"PENDING_ADMIN_DECISION".equals(reversal.get("reversal_status"))) {
+        if (!"PENDING_ADMIN_DECISION".equals(reversal.status())) {
             throw new AssetHandoverPort.Failure("SCRAP_REVERSAL_CHANGED", 409);
         }
-        long request = number(reversal, "request_id"), asset = number(reversal, "asset_id");
+        long request = reversal.requestId(), asset = reversal.assetId();
         var time = now();
-        if (approve && !assets.matchesActiveBin(number(reversal, "target_location_id"),
-                number(reversal, "target_location_version"))) {
+        if (approve && !assets.matchesActiveBin(reversal.targetLocationId(),
+                reversal.targetLocationVersion())) {
             throw new AssetHandoverPort.Failure("SCRAP_REVERSAL_TARGET_CHANGED", 409);
         }
         db.update("UPDATE fams_scrap_reversal SET reversal_status=?,approval_snapshot_json=?,"
@@ -889,7 +876,7 @@ public class ScrapReviewService {
                 Map.of("reversalId", Long.toString(id), "input", input), time);
         LOG.info("Decided scrap reversal actor={} reversalId={} approved={}", current.id(), id, approve);
         return remember(current, operation, key, hash, new Receipt(Long.toString(request), Long.toString(asset),
-                version + 1, input.assetVersion(), number(reversal, "ownership_version"),
+                version + 1, input.assetVersion(), reversal.ownershipVersion(),
                 approve ? "WAITING_WAREHOUSE_CLAIM" : "REJECTED", null), time);
     }
 
@@ -922,12 +909,12 @@ public class ScrapReviewService {
             return prior;
         }
         var reversal = reversalGuarded(id, version, input.assetVersion());
-        if (!"WAITING_WAREHOUSE_CLAIM".equals(reversal.get("reversal_status"))) {
+        if (!"WAITING_WAREHOUSE_CLAIM".equals(reversal.status())) {
             throw new AssetHandoverPort.Failure("SCRAP_REVERSAL_CHANGED", 409);
         }
-        long request = number(reversal, "request_id"), asset = number(reversal, "asset_id");
+        long request = reversal.requestId(), asset = reversal.assetId();
         var time = now();
-        long ownership = number(reversal, "ownership_version") + 1;
+        long ownership = reversal.ownershipVersion() + 1;
         db.update("UPDATE fams_scrap_reversal SET reversal_status='PROCESSING',processor_account_id=?,"
                 + "ownership_version=?,version=version+1,updated_at=? WHERE id=?", current.id(), ownership, time, id);
         closeTodo(request, "REVERSAL_CLAIM", time);
@@ -979,26 +966,26 @@ public class ScrapReviewService {
             return prior;
         }
         var reversal = reversalGuarded(id, version, input.assetVersion());
-        if (!"PROCESSING".equals(reversal.get("reversal_status"))
-                || number(reversal, "ownership_version") != input.ownershipVersion()) {
+        if (!"PROCESSING".equals(reversal.status())
+                || reversal.ownershipVersion() != input.ownershipVersion()) {
             throw new AssetHandoverPort.Failure("SCRAP_REVERSAL_CHANGED", 409);
         }
-        if (!Objects.equals(reversal.get("processor_account_id"), current.id())) {
+        if (!Objects.equals(reversal.processorAccountId(), current.id())) {
             throw new AssetHandoverPort.Failure("SCRAP_PROCESSOR_REQUIRED", 403);
         }
-        long request = number(reversal, "request_id"), asset = number(reversal, "asset_id");
+        long request = reversal.requestId(), asset = reversal.assetId();
         var time = now();
-        Instant created = instant(reversal.get("created_at"));
+        Instant created = reversal.createdAt();
         if (!Boolean.TRUE.equals(input.physicalIdentityVerified()) || input.evidence().strip().length() < 10
                 || input.occurredAt().isBefore(created) || input.occurredAt().isAfter(time.plusSeconds(2))
                 || !input.occurredAt().equals(input.occurredAt().truncatedTo(ChronoUnit.MILLIS))) {
             throw new AssetHandoverPort.Failure("SCRAP_PHYSICAL_EVIDENCE_INVALID", 400);
         }
-        if (number(reversal, "target_location_version") != input.locationVersion()) {
+        if (reversal.targetLocationVersion() != input.locationVersion()) {
             throw new AssetHandoverPort.Failure("SCRAP_REVERSAL_TARGET_CHANGED", 409);
         }
         long assetVersion = assets.reverseToStock(asset, input.assetVersion(), request,
-                number(reversal, "target_location_id"), input.locationVersion(),
+                reversal.targetLocationId(), input.locationVersion(),
                 input.observedCode(), input.observedSerial(), current.id(), time);
         if (db.update("UPDATE fams_scrap_disposition SET disposition_status='REVERSED',updated_at=?,"
                 + "version=version+1 WHERE request_id=? AND disposition_status='PENDING_DISPOSITION'",
@@ -1185,30 +1172,22 @@ public class ScrapReviewService {
                 "PENDING_ADMIN_DECISION", null), time);
     }
 
-    private Map<String, Object> recoveryGuarded(long id, long version, long assetVersion) {
-        var parents = db.queryForList("SELECT request_id FROM fams_scrap_recovery WHERE id=?", id);
-        if (parents.isEmpty()) {
-            throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_NOT_FOUND", 404);
-        }
-        long request = number(parents.getFirst(), "request_id");
+    private ScrapFollowUpRepository.Recovery recoveryGuarded(long id, long version, long assetVersion) {
+        long request = followUps.recoveryRequestId(id)
+                .orElseThrow(() -> new AssetHandoverPort.Failure("SCRAP_RECOVERY_NOT_FOUND", 404));
         // Lock the parent before the sub-record so write-off follow-ups and recovery serialize identically.
-        if (db.queryForList("SELECT id FROM fams_scrap_request WHERE id=? AND request_status='EXECUTED'"
-                + " FOR UPDATE", request).isEmpty()) {
+        if (!followUps.lockExecutedRequest(request)) {
             throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_CHANGED", 409);
         }
-        var rows = db.queryForList("SELECT * FROM fams_scrap_recovery WHERE id=? FOR UPDATE", id);
-        if (rows.isEmpty()) {
-            throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_NOT_FOUND", 404);
-        }
-        var recovery = rows.getFirst();
-        if (number(recovery, "version") != version || number(recovery, "asset_version") != assetVersion) {
+        var recovery = followUps.lockRecovery(id)
+                .orElseThrow(() -> new AssetHandoverPort.Failure("SCRAP_RECOVERY_NOT_FOUND", 404));
+        if (recovery.version() != version || recovery.assetVersion() != assetVersion) {
             throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_CHANGED", 409);
         }
-        if (db.queryForList("SELECT request_id FROM fams_scrap_disposition WHERE request_id=?"
-                + " AND disposition_status='LOSS_WRITTEN_OFF' FOR UPDATE", request).isEmpty()) {
+        if (!followUps.lockDisposition(request, "LOSS_WRITTEN_OFF")) {
             throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_CHANGED", 409);
         }
-        assets.requireRecoverableAsset(number(recovery, "asset_id"), assetVersion);
+        assets.requireRecoverableAsset(recovery.assetId(), assetVersion);
         return recovery;
     }
 
@@ -1253,13 +1232,13 @@ public class ScrapReviewService {
             return prior;
         }
         var recovery = recoveryGuarded(id, version, input.assetVersion());
-        if (!"PENDING_ADMIN_DECISION".equals(recovery.get("recovery_status"))) {
+        if (!"PENDING_ADMIN_DECISION".equals(recovery.status())) {
             throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_CHANGED", 409);
         }
-        long request = number(recovery, "request_id"), asset = number(recovery, "asset_id");
+        long request = recovery.requestId(), asset = recovery.assetId();
         var time = now();
-        if (approve && !assets.matchesActiveBin(number(recovery, "target_location_id"),
-                number(recovery, "target_location_version"))) {
+        if (approve && !assets.matchesActiveBin(recovery.targetLocationId(),
+                recovery.targetLocationVersion())) {
             throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_TARGET_CHANGED", 409);
         }
         db.update("UPDATE fams_scrap_recovery SET recovery_status=?,approval_snapshot_json=?,"
@@ -1276,7 +1255,7 @@ public class ScrapReviewService {
                 Map.of("recoveryId", Long.toString(id), "input", input), time);
         LOG.info("Decided scrap recovery actor={} recoveryId={} approved={}", current.id(), id, approve);
         return remember(current, operation, key, hash, new Receipt(Long.toString(request), Long.toString(asset),
-                version + 1, input.assetVersion(), number(recovery, "ownership_version"),
+                version + 1, input.assetVersion(), recovery.ownershipVersion(),
                 approve ? "WAITING_WAREHOUSE_CLAIM" : "REJECTED", null), time);
     }
 
@@ -1309,12 +1288,12 @@ public class ScrapReviewService {
             return prior;
         }
         var recovery = recoveryGuarded(id, version, input.assetVersion());
-        if (!"WAITING_WAREHOUSE_CLAIM".equals(recovery.get("recovery_status"))) {
+        if (!"WAITING_WAREHOUSE_CLAIM".equals(recovery.status())) {
             throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_CHANGED", 409);
         }
-        long request = number(recovery, "request_id"), asset = number(recovery, "asset_id");
+        long request = recovery.requestId(), asset = recovery.assetId();
         var time = now();
-        long ownership = number(recovery, "ownership_version") + 1;
+        long ownership = recovery.ownershipVersion() + 1;
         db.update("UPDATE fams_scrap_recovery SET recovery_status='PROCESSING',processor_account_id=?,"
                 + "ownership_version=?,version=version+1,updated_at=? WHERE id=?", current.id(), ownership, time, id);
         closeTodo(request, "RECOVERY_CLAIM", time);
@@ -1362,26 +1341,26 @@ public class ScrapReviewService {
             return prior;
         }
         var recovery = recoveryGuarded(id, version, input.assetVersion());
-        if (!"PROCESSING".equals(recovery.get("recovery_status"))
-                || number(recovery, "ownership_version") != input.ownershipVersion()) {
+        if (!"PROCESSING".equals(recovery.status())
+                || recovery.ownershipVersion() != input.ownershipVersion()) {
             throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_CHANGED", 409);
         }
-        if (!Objects.equals(recovery.get("processor_account_id"), current.id())) {
+        if (!Objects.equals(recovery.processorAccountId(), current.id())) {
             throw new AssetHandoverPort.Failure("SCRAP_PROCESSOR_REQUIRED", 403);
         }
-        long request = number(recovery, "request_id"), asset = number(recovery, "asset_id");
+        long request = recovery.requestId(), asset = recovery.assetId();
         var time = now();
-        Instant found = instant(recovery.get("found_at"));
+        Instant found = recovery.foundAt();
         if (!Boolean.TRUE.equals(input.physicalIdentityVerified()) || input.evidence().strip().length() < 10
                 || input.occurredAt().isBefore(found) || input.occurredAt().isAfter(time.plusSeconds(2))
                 || !input.occurredAt().equals(input.occurredAt().truncatedTo(ChronoUnit.MILLIS))) {
             throw new AssetHandoverPort.Failure("SCRAP_PHYSICAL_EVIDENCE_INVALID", 400);
         }
-        if (number(recovery, "target_location_version") != input.locationVersion()) {
+        if (recovery.targetLocationVersion() != input.locationVersion()) {
             throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_TARGET_CHANGED", 409);
         }
         long assetVersion = assets.reregisterToStock(asset, input.assetVersion(), request,
-                number(recovery, "temporary_location_id"), number(recovery, "target_location_id"),
+                recovery.temporaryLocationId(), recovery.targetLocationId(),
                 input.locationVersion(), input.observedCode(), input.observedSerial(), current.id(), time);
         db.update("UPDATE fams_scrap_recovery SET recovery_status='COMPLETED',execution_snapshot_json=?,"
                 + "asset_version=?,version=version+1,updated_at=? WHERE id=?",
