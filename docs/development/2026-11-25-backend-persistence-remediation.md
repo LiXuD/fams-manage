@@ -229,6 +229,19 @@ GitNexus 将详情和主单锁定判为关键风险，分别有 32 个、14 个�
 
 入库时效、借用逾期与迟到证据三个报表面板的其余本地差异已独立纳入。现役路由已提供入库单和借用单详情，报表按原单 ID 直接下钻；两种补盘状态根据已有后端字段分别提示。三项组件回归、全部 427 项 Web 测试、Web 类型和全仓 lint 通过。
 
+### P25 操作日志本地差异核对
+
+现役计划在 `0518820` 对应记录中注明用户裁定「管理员天然+审计需授权」。当前 `/operation-logs` 支持业务与安全日志合并、条件筛选、分页和脱敏。旧工作树使用另一路径，只查安全事件，并要求管理员、审计权限和字段授权同时具备。根工作树仍保存旧实现，整改分支采用现役契约。
+
+| 本地路径或改动 | 核对结果 |
+|---|---|
+| `SystemOperationLogController.java` 和 `SystemOperationLogService.java` | 由远端 `OperationLogController`、`OperationLogService` 及 `OperationLogAccess` 承接 |
+| `SystemOperationLogView.vue` 和 `SystemOperationLogView.test.ts` | 由远端 `OperationLogView` 与同名测试承接，覆盖查询、筛选和分页 |
+| `AppChrome.vue`、`router.ts` 及 OpenAPI 的旧日志片段 | 现役路径和授权保持与远端契约一致，同文件的其他本地差异继续核对 |
+| `AuthHttpTest.java` 的日志用例 | 现役 `SystemSettingsHttpRuntimeCase` 有授权、撤销、停用、分页和脱敏断言；同文件的通道用例另核对 |
+
+当前证据为直接比对现役代码、契约、用例及计划中的真实 Chrome 验证记录。通知通道的远端 V86 配置表和页面已经替代本地同号迁移，投递循环的暂停语义仍需处理。远端每轮读取模板，本地增量在每次领取前重查开关，因此正在运行的批次有具体差异。
+
 ### 已被远端修改的路径（21）
 
 - `DESIGN-HANDOFF.md`
