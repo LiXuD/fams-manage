@@ -11,6 +11,7 @@ import com.fams.loss.LossScrapSourcePort;
 import com.fams.loan.LoanRepairPort;
 import com.fams.repair.RepairService;
 import com.fams.repair.RepairFactoryService.ScrapEvidence;
+import com.fams.scrap.ScrapReviewRepository.ReceiptWrite;
 import com.fams.scrap.ScrapReviewRepository.Request;
 
 import jakarta.validation.constraints.NotBlank;
@@ -103,8 +104,8 @@ public class ScrapReviewService {
      * quarantine storage must still be able to review and execute scrap requests.
      *
      * @param db JDBC template owning the request, correction, reversal, recovery, disposition, lock, todo,
-     *     event and receipt writes
-     * @param reviews repository for locking the main request and disposition
+     *     and event writes
+     * @param reviews repository for locked request, disposition and receipt access
      * @param followUps repository for locking the follow-up rows
      * @param json mapper serialising decision, approval and execution snapshots and the fingerprint payloads
      * @param clock time source for the truncated millisecond timestamp shared by every row of one transition
@@ -2218,14 +2219,12 @@ public class ScrapReviewService {
         }
         String operation = "COMPLETE_DISPOSITION:" + id;
         String hash = fingerprint(version, input);
-        var prior = db.queryForList("SELECT payload_sha256,response_json FROM fams_scrap_receipt"
-                + " WHERE actor_account_id=? AND operation=? AND request_id=? FOR UPDATE",
-                current.id(), operation, key.toString());
-        if (!prior.isEmpty()) {
-            if (!hash.equals(prior.getFirst().get("payload_sha256"))) {
+        var prior = reviews.lockReceipt(current.id(), operation, key);
+        if (prior != null) {
+            if (!hash.equals(prior.payloadSha256())) {
                 throw new AssetHandoverPort.Failure("SCRAP_IDEMPOTENCY_CONFLICT", 409);
             }
-            return json.readValue(prior.getFirst().get("response_json").toString(), DispositionReceipt.class);
+            return json.readValue(prior.responseJson(), DispositionReceipt.class);
         }
         if (!"EXECUTED".equals(request.requestStatus()) || !physicalSource(request.sourceType())
                 || request.version() != input.requestVersion()
@@ -2280,9 +2279,8 @@ public class ScrapReviewService {
                 + " VALUES (?,?,'WAREHOUSE_OPERATOR','SCRAP_DISPOSITION_COMPLETED','SCRAP_DISPOSITION',?,?,?,?,?)",
                 actor.requestId().toString(), current.id(), id, version, version + 1, time, detail);
         var receipt = new DispositionReceipt(Long.toString(id), version + 1, "DISPOSED");
-        db.update("INSERT INTO fams_scrap_receipt(actor_account_id,operation,request_id,scrap_request_id,"
-                + "payload_sha256,response_json,created_at) VALUES (?,?,?,?,?,?,?)",
-                current.id(), operation, key.toString(), id, hash, json.writeValueAsString(receipt), time);
+        reviews.insertReceipt(new ReceiptWrite(current.id(), operation, key, id, hash,
+                json.writeValueAsString(receipt), time));
         LOG.info("Completed scrap disposition actor={} requestId={} newVersion={}", current.id(), id, version + 1);
         return receipt;
     }
@@ -2315,25 +2313,20 @@ public class ScrapReviewService {
     }
 
     private Receipt replay(Current current, String operation, UUID key, String hash) {
-        var rows = db.queryForList("SELECT payload_sha256,response_json FROM fams_scrap_receipt"
-                        + " WHERE actor_account_id=? AND operation=? AND request_id=? FOR UPDATE",
-                current.id(), operation, key.toString());
-        if (rows.isEmpty()) {
+        var receipt = reviews.lockReceipt(current.id(), operation, key);
+        if (receipt == null) {
             return null;
         }
-        var row = rows.getFirst();
-        if (!hash.equals(row.get("payload_sha256"))) {
+        if (!hash.equals(receipt.payloadSha256())) {
             throw new AssetHandoverPort.Failure("SCRAP_IDEMPOTENCY_CONFLICT", 409);
         }
-        return json.readValue(row.get("response_json").toString(), Receipt.class);
+        return json.readValue(receipt.responseJson(), Receipt.class);
     }
 
     private Receipt remember(Current current, String operation, UUID key, String hash, Receipt receipt,
             Instant time) {
-        db.update("INSERT INTO fams_scrap_receipt(actor_account_id,operation,request_id,scrap_request_id,"
-                        + "payload_sha256,response_json,created_at) VALUES (?,?,?,?,?,?,?)",
-                current.id(), operation, key.toString(), Long.parseLong(receipt.id()), hash,
-                json.writeValueAsString(receipt), time);
+        reviews.insertReceipt(new ReceiptWrite(current.id(), operation, key, Long.parseLong(receipt.id()),
+                hash, json.writeValueAsString(receipt), time));
         return receipt;
     }
 

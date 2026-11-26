@@ -9,6 +9,8 @@ import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
 import com.fams.auth.ScrapSensitiveAccess;
+import com.fams.scrap.ScrapReviewRepository.ReceiptWrite;
+import com.fams.scrap.ScrapReviewRepository.Request;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -25,7 +27,6 @@ import java.time.Clock;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -51,6 +52,7 @@ import java.util.UUID;
 @Transactional
 public class ScrapAttachmentTransactions {
     private final JdbcTemplate db;
+    private final ScrapReviewRepository reviews;
     private final RequisitionActorContext actors;
     private final ScrapReadService reads;
     private final ScrapSensitiveAccess sensitive;
@@ -63,7 +65,8 @@ public class ScrapAttachmentTransactions {
      * visibility, the sensitive-field gate, the shared attachment registry and the serialisation and
      * time sources needed to build receipts.
      *
-     * @param db JDBC template used for the locked scrap header, disposition, lock and receipt queries
+     * @param db JDBC template for attachment version and event writes
+     * @param reviews repository for locked requests, dispositions and receipts
      * @param actors actor context supplying {@code revalidateLocked} for each mutating entry point
      * @param reads scrap read service whose {@code get} applies the ordinary request visibility rules
      * @param sensitive gate deciding whether the actor holds the {@code SCRAP_ATTACHMENT} field permission
@@ -71,10 +74,11 @@ public class ScrapAttachmentTransactions {
      * @param json mapper used to read back replayed receipts and to write receipt and event payloads
      * @param clock time source for the truncated millisecond timestamp written to every touched row
      */
-    public ScrapAttachmentTransactions(JdbcTemplate db, RequisitionActorContext actors,
+    public ScrapAttachmentTransactions(JdbcTemplate db, ScrapReviewRepository reviews, RequisitionActorContext actors,
             ScrapReadService reads, ScrapSensitiveAccess sensitive, AttachmentRegistry registry,
             ObjectMapper json, Clock clock) {
         this.db = db;
+        this.reviews = reviews;
         this.actors = actors;
         this.reads = reads;
         this.sensitive = sensitive;
@@ -164,31 +168,26 @@ public class ScrapAttachmentTransactions {
         reads.get(actor, id);
         var current = actors.revalidateLocked(actor);
         var row = header(id);
-        var disposition = db.queryForList("SELECT processor_account_id,version,disposition_status"
-                + " FROM fams_scrap_disposition WHERE request_id=? FOR UPDATE", id);
-        boolean uploadDisposition = current.has(Role.WAREHOUSE_OPERATOR) && !disposition.isEmpty()
-                && Objects.equals(disposition.getFirst().get("processor_account_id"), current.id())
-                && "PENDING_DISPOSITION".equals(disposition.getFirst().get("disposition_status"));
+        var disposition = reviews.lockDisposition(id);
+        boolean uploadDisposition = current.has(Role.WAREHOUSE_OPERATOR) && disposition != null
+                && disposition.processorAccountId() == current.id()
+                && "PENDING_DISPOSITION".equals(disposition.status());
         return new ScrapViews.AttachmentCapabilities(
                 sensitive.mayRead(actor),
-                Objects.equals(row.get("creator_account_id"), current.id())
-                        && "PENDING_ADMIN_DECISION".equals(row.get("request_status")),
-                uploadDisposition,
-                ((Number) row.get("version")).longValue(),
-                disposition.isEmpty() ? null : ((Number) disposition.getFirst().get("version")).longValue());
+                row.creatorAccountId() == current.id() && "PENDING_ADMIN_DECISION".equals(row.requestStatus()),
+                uploadDisposition, row.version(), disposition == null ? null : disposition.version());
     }
 
-    private void uploader(Current actor, Map<String, Object> row, String kind) {
+    private void uploader(Current actor, Request row, String kind) {
         type(kind);
         if ("request".equals(kind)) {
-            if (!Objects.equals(row.get("creator_account_id"), actor.id())) {
+            if (row.creatorAccountId() != actor.id()) {
                 throw new AssetHandoverPort.Failure("SCRAP_ATTACHMENT_CREATOR_REQUIRED", 403);
             }
         } else {
-            var disposition = db.queryForList("SELECT processor_account_id FROM fams_scrap_disposition"
-                    + " WHERE request_id=? FOR UPDATE", row.get("id"));
-            if (!actor.has(Role.WAREHOUSE_OPERATOR) || disposition.isEmpty()
-                    || !Objects.equals(disposition.getFirst().get("processor_account_id"), actor.id())) {
+            var disposition = reviews.lockDisposition(row.id());
+            if (!actor.has(Role.WAREHOUSE_OPERATOR) || disposition == null
+                    || disposition.processorAccountId() != actor.id()) {
                 throw new AssetHandoverPort.Failure("SCRAP_PROCESSOR_REQUIRED", 403);
             }
         }
@@ -240,15 +239,12 @@ public class ScrapAttachmentTransactions {
         uploader(current, row, kind);
         String operation = "ATTACHMENT:" + kind + ":" + id;
         String hash = fingerprint(kind, version, filename, attachment);
-        var prior = db.queryForList("SELECT payload_sha256,response_json FROM fams_scrap_receipt"
-                + " WHERE actor_account_id=? AND operation=? AND request_id=? FOR UPDATE",
-                current.id(), operation, key.toString());
-        if (!prior.isEmpty()) {
-            if (!hash.equals(prior.getFirst().get("payload_sha256"))) {
+        var prior = reviews.lockReceipt(current.id(), operation, key);
+        if (prior != null) {
+            if (!hash.equals(prior.payloadSha256())) {
                 throw new AssetHandoverPort.Failure("SCRAP_IDEMPOTENCY_CONFLICT", 409);
             }
-            return json.readValue(prior.getFirst().get("response_json").toString(),
-                    ScrapViews.AttachmentReceipt.class);
+            return json.readValue(prior.responseJson(), ScrapViews.AttachmentReceipt.class);
         }
         if (attachment.scanResult() == MalwareScanner.Result.UNAVAILABLE) {
             throw new AssetHandoverPort.Failure("SCRAP_ATTACHMENT_SCAN_UNAVAILABLE", 503);
@@ -258,20 +254,14 @@ public class ScrapAttachmentTransactions {
         }
         var time = clock.instant().truncatedTo(ChronoUnit.MILLIS);
         if ("request".equals(kind)) {
-            if (!"PENDING_ADMIN_DECISION".equals(row.get("request_status"))
-                    || ((Number) row.get("version")).longValue() != version
-                    || db.queryForList("SELECT id FROM fams_asset_business_lock WHERE business_type='SCRAP'"
-                            + " AND asset_id=? AND business_id=? AND business_item_id=?"
-                            + " AND released_at IS NULL FOR UPDATE",
-                            row.get("asset_id"), id, id).isEmpty()) {
+            if (!"PENDING_ADMIN_DECISION".equals(row.requestStatus()) || row.version() != version
+                    || !reviews.lockOpenScrapBusinessLock(row.assetId(), id)) {
                 throw new AssetHandoverPort.Failure("SCRAP_REQUEST_CHANGED", 409);
             }
             db.update("UPDATE fams_scrap_request SET version=version+1,updated_at=? WHERE id=?", time, id);
         } else {
-            var disposition = db.queryForList("SELECT version FROM fams_scrap_disposition"
-                    + " WHERE request_id=? AND disposition_status='PENDING_DISPOSITION' FOR UPDATE", id);
-            if (!"EXECUTED".equals(row.get("request_status")) || disposition.isEmpty()
-                    || ((Number) disposition.getFirst().get("version")).longValue() != version) {
+            Long dispositionVersion = reviews.lockPendingDispositionVersion(id);
+            if (!"EXECUTED".equals(row.requestStatus()) || dispositionVersion == null || dispositionVersion != version) {
                 throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_CHANGED", 409);
             }
             db.update("UPDATE fams_scrap_disposition SET version=version+1,updated_at=? WHERE request_id=?", time, id);
@@ -291,9 +281,8 @@ public class ScrapAttachmentTransactions {
                 + "resource_id,before_version,after_version,occurred_at,detail_json) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 actor.requestId().toString(), current.id(), role(current), action, type(kind), id, version,
                 version + 1, time, detail);
-        db.update("INSERT INTO fams_scrap_receipt(actor_account_id,operation,request_id,scrap_request_id,"
-                + "payload_sha256,response_json,created_at) VALUES (?,?,?,?,?,?,?)",
-                current.id(), operation, key.toString(), id, hash, json.writeValueAsString(result), time);
+        reviews.insertReceipt(new ReceiptWrite(current.id(), operation, key, id, hash,
+                json.writeValueAsString(result), time));
         return result;
     }
 
@@ -301,12 +290,12 @@ public class ScrapAttachmentTransactions {
         return actor.roles().stream().map(Enum::name).sorted().findFirst().orElseThrow();
     }
 
-    private Map<String, Object> header(long id) {
-        var rows = db.queryForList("SELECT * FROM fams_scrap_request WHERE id=? FOR UPDATE", id);
-        if (rows.isEmpty()) {
+    private Request header(long id) {
+        var row = reviews.lockRequest(id);
+        if (row == null) {
             throw new AssetHandoverPort.Failure("SCRAP_NOT_FOUND", 404);
         }
-        return rows.getFirst();
+        return row;
     }
 
     private record Payload(String kind, long version, String filename, String sha256, long size, String mime) {}

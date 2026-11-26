@@ -7,13 +7,14 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.UUID;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcUtils;
 import org.springframework.stereotype.Repository;
 
-/** Transactional reads for transitions on the scrap request and its disposition. */
+/** Transactional reads for scrap transitions and their stored receipts. */
 @Repository
 @Profile("fams-product")
 class ScrapReviewRepository {
@@ -26,6 +27,11 @@ class ScrapReviewRepository {
 
     record InitialFactoryProof(long roundId, long version, String providerName, Instant dispatchedAt,
             String method, Instant occurredAt) {}
+
+    record StoredReceipt(String payloadSha256, String responseJson) {}
+
+    record ReceiptWrite(long actorId, String operation, UUID key, long requestId,
+            String payloadSha256, String responseJson, Instant createdAt) {}
 
     private final JdbcTemplate db;
 
@@ -76,6 +82,38 @@ class ScrapReviewRepository {
                 row.getString("provider_name"), instant(row, "dispatched_at"), row.getString("method"),
                 instant(row, "occurred_at")), request.sourceItemId(), request.sourceBusinessId(),
                 request.assetId(), request.initialBatchId(), request.initialSheetRow()).stream().findFirst().orElse(null);
+    }
+
+    Long lockPendingDispositionVersion(long requestId) {
+        return db.queryForList("""
+                SELECT version FROM fams_scrap_disposition
+                WHERE request_id=? AND disposition_status='PENDING_DISPOSITION' FOR UPDATE
+                """, Long.class, requestId).stream().findFirst().orElse(null);
+    }
+
+    boolean lockOpenScrapBusinessLock(long assetId, long requestId) {
+        return !db.queryForList("""
+                SELECT id FROM fams_asset_business_lock WHERE business_type='SCRAP'
+                    AND asset_id=? AND business_id=? AND business_item_id=?
+                    AND released_at IS NULL FOR UPDATE
+                """, Long.class, assetId, requestId, requestId).isEmpty();
+    }
+
+    StoredReceipt lockReceipt(long actorId, String operation, UUID key) {
+        return db.query("""
+                SELECT payload_sha256,response_json FROM fams_scrap_receipt
+                WHERE actor_account_id=? AND operation=? AND request_id=? FOR UPDATE
+                """, (row, index) -> new StoredReceipt(row.getString("payload_sha256"),
+                row.getString("response_json")), actorId, operation, key.toString()).stream().findFirst().orElse(null);
+    }
+
+    void insertReceipt(ReceiptWrite receipt) {
+        db.update("""
+                INSERT INTO fams_scrap_receipt
+                    (actor_account_id,operation,request_id,scrap_request_id,payload_sha256,response_json,created_at)
+                VALUES (?,?,?,?,?,?,?)
+                """, receipt.actorId(), receipt.operation(), receipt.key().toString(), receipt.requestId(),
+                receipt.payloadSha256(), receipt.responseJson(), receipt.createdAt());
     }
 
     private static Instant instant(ResultSet row, String column) throws SQLException {

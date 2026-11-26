@@ -8,6 +8,7 @@ import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.loan.LoanLossPort;
 import com.fams.loss.LossScrapSourcePort;
 import com.fams.repair.RepairService;
+import com.fams.scrap.ScrapReviewRepository.ReceiptWrite;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -41,6 +42,7 @@ public class ScrapService {
     private static final Logger LOG = LoggerFactory.getLogger(ScrapService.class);
 
     private final JdbcTemplate db;
+    private final ScrapReviewRepository reviews;
     private final ObjectMapper json;
     private final Clock clock;
     private final RequisitionActorContext actors;
@@ -56,7 +58,8 @@ public class ScrapService {
      * because a loss report, a repair order and a loan each hold evidence the scrap request must carry
      * into its frozen snapshot, and each of them validates that evidence under its own lock.
      *
-     * @param db JDBC template writing the request, lock, todo, event, audit and receipt rows
+     * @param db JDBC template writing the request, lock, todo, event and audit rows
+     * @param reviews repository for stored receipts
      * @param json mapper serialising the frozen source snapshot and the idempotency fingerprint payloads
      * @param clock time source for the truncated millisecond timestamp shared by every row of one submission
      * @param actors actor context supplying {@code revalidateLocked} for each submission entry point
@@ -65,10 +68,11 @@ public class ScrapService {
      * @param loans loan-domain port asserting the borrowing or recovery state a loss-sourced scrap needs
      * @param repairs repair-domain port supplying repair and factory-replacement sources and the lock handoff
      */
-    public ScrapService(JdbcTemplate db, ObjectMapper json, Clock clock,
+    public ScrapService(JdbcTemplate db, ScrapReviewRepository reviews, ObjectMapper json, Clock clock,
             RequisitionActorContext actors, AssetScrapPort assets, LossScrapSourcePort losses, LoanLossPort loans,
             RepairService repairs) {
         this.db = db;
+        this.reviews = reviews;
         this.json = json;
         this.clock = clock;
         this.actors = actors;
@@ -389,16 +393,14 @@ public class ScrapService {
             RepairSubmission input) {}
 
     private Receipt replay(Current current, String operation, UUID key, String hash) {
-        var prior = db.queryForList(
-                "SELECT payload_sha256,response_json FROM fams_scrap_receipt WHERE actor_account_id=?"
-                + " AND operation=? AND request_id=? FOR UPDATE", current.id(), operation, key.toString());
-        if (prior.isEmpty()) {
+        var prior = reviews.lockReceipt(current.id(), operation, key);
+        if (prior == null) {
             return null;
         }
-        if (!hash.equals(prior.getFirst().get("payload_sha256"))) {
+        if (!hash.equals(prior.payloadSha256())) {
             throw new AssetHandoverPort.Failure("SCRAP_IDEMPOTENCY_CONFLICT", 409);
         }
-        return json.readValue(prior.getFirst().get("response_json").toString(), Receipt.class);
+        return json.readValue(prior.responseJson(), Receipt.class);
     }
 
     private Receipt create(Actor actor, Current current, String operation, UUID key, String hash,
@@ -451,10 +453,8 @@ public class ScrapService {
                 0, "PENDING_ADMIN_DECISION");
         LOG.info("Scrap request submitted actor={} scrapId={} assetId={} sourceType={} sourceId={}",
                 current.id(), id, input.assetId(), sourceType, sourceId);
-        db.update(
-                "INSERT INTO fams_scrap_receipt(actor_account_id,operation,request_id,scrap_request_id,"
-                        + "payload_sha256,response_json,created_at) VALUES (?,?,?,?,?,?,?)",
-                current.id(), operation, key.toString(), id, hash, json.writeValueAsString(result), time);
+        reviews.insertReceipt(new ReceiptWrite(current.id(), operation, key, id, hash,
+                json.writeValueAsString(result), time));
         return result;
     }
 
