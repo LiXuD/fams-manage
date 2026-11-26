@@ -21,10 +21,12 @@ import java.util.Map;
 @Transactional(propagation = Propagation.MANDATORY)
 public class RepairFactoryGuard {
     private final JdbcTemplate db;
+    private final RepairFactoryScopeRepository scopes;
     private final AssetFactoryRepairPort assets;
 
-    public RepairFactoryGuard(JdbcTemplate db, AssetFactoryRepairPort assets) {
+    public RepairFactoryGuard(JdbcTemplate db, RepairFactoryScopeRepository scopes, AssetFactoryRepairPort assets) {
         this.db = db;
+        this.scopes = scopes;
         this.assets = assets;
     }
 
@@ -38,7 +40,7 @@ public class RepairFactoryGuard {
     }
 
     public boolean blocked(long repair) {
-        return new RepairFactoryCosts(db).blocked(repair)
+        return new RepairFactoryCosts(db, scopes).blocked(repair)
                 || active(repair) != null
                 || !db.queryForList(
                                 "SELECT id FROM fams_repair_factory_scope WHERE repair_id=? AND"

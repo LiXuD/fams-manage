@@ -37,6 +37,7 @@ import java.util.UUID;
 @Profile("fams-product")
 public class RepairFactoryService {
     private final JdbcTemplate db;
+    private final RepairFactoryScopeRepository scopes;
     private final ObjectMapper json;
     private final Clock clock;
     private final RequisitionActorContext actors;
@@ -49,6 +50,7 @@ public class RepairFactoryService {
 
     public RepairFactoryService(
             JdbcTemplate db,
+            RepairFactoryScopeRepository scopes,
             ObjectMapper json,
             Clock clock,
             RequisitionActorContext actors,
@@ -59,6 +61,7 @@ public class RepairFactoryService {
             com.fams.asset.AssetFactoryReplacementPort replacements,
             com.fams.inbound.FactoryReplacementInboundPort replacementInbound) {
         this.db = db;
+        this.scopes = scopes;
         this.json = json;
         this.clock = clock;
         this.actors = actors;
@@ -389,14 +392,14 @@ public class RepairFactoryService {
         processing(actor, current, row, version);
         var pending = scope(number(row, "id"), "PENDING");
         if (pending == null
-                || number(pending, "id") != input.scopeId()
-                || number(pending, "version") != input.scopeVersion()) {
+                || pending.id() != input.scopeId()
+                || pending.version() != input.scopeVersion()) {
             conflict(actor, current, row, "REPAIR_FACTORY_SCOPE_CHANGED");
         }
         if (!withdrawing && !List.of("APPROVE", "REJECT").contains(input.result())) {
             throw new RepairFailure(400, "REPAIR_FACTORY_SCOPE_RESULT_INVALID");
         }
-        var original = json.readTree(pending.get("request_snapshot_json").toString());
+        var original = json.readTree(pending.requestSnapshotJson());
         if ("APPROVE".equals(input.result())
                 && (number(row, "asset_version") != original.path("assetVersion").asLong()
                         || number(row, "ownership_version")
@@ -496,8 +499,8 @@ public class RepairFactoryService {
                 input.lockVersion());
         var approved = scope(id, "APPROVED");
         if (approved == null
-                || number(approved, "id") != input.scopeId()
-                || number(approved, "version") != input.scopeVersion()
+                || approved.id() != input.scopeId()
+                || approved.version() != input.scopeVersion()
                 || scope(id, "PENDING") != null
                 || factory.active(id) != null
                 || !handled(id)
@@ -678,7 +681,7 @@ public class RepairFactoryService {
                 input.occurredAt(),
                 current.id(),
                 input.evidence().strip(),
-                dispatchScope.get("id"),
+                dispatchScope.id(),
                 roundId);
         row.put("asset_version", next);
         closeTodo(id, "FACTORY_DISPATCH");
@@ -1335,7 +1338,7 @@ public class RepairFactoryService {
         }
         var frozen = new LinkedHashMap<String, Object>();
         frozen.put("input", input);
-        frozen.put("authorization", wire(costs().approved(id)));
+        frozen.put("authorization", RepairViews.factoryAuthorization(json, costs().approved(id)));
         frozen.put("previousCostBasis", costs().basis(id));
         if (actual) {
             db.update(
@@ -1381,7 +1384,7 @@ public class RepairFactoryService {
     }
 
     private RepairFactoryCosts costs() {
-        return new RepairFactoryCosts(db);
+        return new RepairFactoryCosts(db, scopes);
     }
 
     private void syncCostTodo(Map<String, Object> row) {
@@ -1588,14 +1591,8 @@ public class RepairFactoryService {
         return rows.getFirst();
     }
 
-    private Map<String, Object> scope(long repair, String status) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_repair_factory_scope WHERE repair_id=? AND"
-                                + " scope_status=? ORDER BY id DESC LIMIT 1 FOR UPDATE",
-                        repair,
-                        status);
-        return rows.isEmpty() ? null : rows.getFirst();
+    private RepairFactoryScopeRepository.Scope scope(long repair, String status) {
+        return scopes.lockLatest(repair, status);
     }
 
     private void processing(Actor actor, Current current, Map<String, Object> row, long version) {
@@ -1910,15 +1907,8 @@ public class RepairFactoryService {
             String inboundReceiptId,
             String objectId) {
         Long lockVersion = lockVersion(row);
-        var scopeSegment =
-                scope == null
-                        ? null
-                        : scopeView(
-                                db.queryForMap(
-                                        "SELECT * FROM fams_repair_factory_scope WHERE id=? AND"
-                                                + " repair_id=?",
-                                        scope,
-                                        row.get("id")));
+        var scopeSegment = scope == null ? null
+                : RepairViews.factoryScope(json, scopes.find(number(row, "id"), scope));
         var roundSegment = round == null ? null : roundView(round(number(row, "id"), round));
         return RepairViews.factoryReply(
                 row,
@@ -1942,10 +1932,6 @@ public class RepairFactoryService {
                         row.get("asset_id"),
                         row.get("id"));
         return locks.isEmpty() ? null : number(locks.getFirst(), "lock_version");
-    }
-
-    private RepairViews.FactoryScopeView scopeView(Map<String, Object> row) {
-        return RepairViews.factoryScope(json, row);
     }
 
     private RepairViews.FactoryRoundView roundView(Map<String, Object> row) {

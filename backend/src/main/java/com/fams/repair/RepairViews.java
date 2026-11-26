@@ -15,8 +15,10 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Typed wire shapes of the repair domain core exits (JAVA-16a), mirroring the frozen
@@ -1197,25 +1199,48 @@ public final class RepairViews {
         }
     }
 
-    static FactoryScopeView factoryScope(ObjectMapper json, Map<String, Object> row) {
+    static FactoryScopeView factoryScope(ObjectMapper json, RepairFactoryScopeRepository.Scope row) {
         return new FactoryScopeView(
-                id(row, "id"),
-                id(row, "repair_id"),
-                (String) row.get("scope_status"),
-                (String) row.get("allowed_method"),
-                (String) row.get("cost_policy"),
-                money(row, "cost_limit"),
-                (String) row.get("request_reason"),
-                id(row, "requested_by"),
-                time(row, "requested_at"),
-                (String) row.get("decision_reason"),
-                id(row, "decided_by"),
-                time(row, "decided_at"),
-                num(row, "version"),
-                node(json, row, "request_snapshot_json"),
-                row.get("decision_snapshot_json") == null
-                        ? null
-                        : node(json, row, "decision_snapshot_json"));
+                Long.toString(row.id()),
+                Long.toString(row.repairId()),
+                row.scopeStatus(),
+                row.allowedMethod(),
+                row.costPolicy(),
+                row.costLimit() == null ? null : row.costLimit().toPlainString(),
+                row.requestReason(),
+                Long.toString(row.requestedBy()),
+                row.requestedAt().toString(),
+                row.decisionReason(),
+                Objects.toString(row.decidedBy(), null),
+                Objects.toString(row.decidedAt(), null),
+                row.version(),
+                parseReadSnapshot(json, row.requestSnapshotJson()),
+                parseReadSnapshot(json, row.decisionSnapshotJson()));
+    }
+
+    /** The cost snapshot retains the stored column keys, order and original value shapes. */
+    static Map<String, Object> factoryAuthorization(ObjectMapper json, RepairFactoryScopeRepository.Scope row) {
+        if (row == null) {
+            return null;
+        }
+        var snapshot = new LinkedHashMap<String, Object>();
+        snapshot.put("id", row.id());
+        snapshot.put("repair_id", row.repairId());
+        snapshot.put("scope_status", row.scopeStatus());
+        snapshot.put("allowed_method", row.allowedMethod());
+        snapshot.put("request_snapshot_json", parseReadSnapshot(json, row.requestSnapshotJson()));
+        snapshot.put("request_reason", row.requestReason());
+        snapshot.put("requested_by", row.requestedBy());
+        snapshot.put("requested_at", row.requestedAt().toString());
+        snapshot.put("decision_snapshot_json", parseReadSnapshot(json, row.decisionSnapshotJson()));
+        snapshot.put("decision_reason", row.decisionReason());
+        snapshot.put("decided_by", row.decidedBy());
+        snapshot.put("decided_at", Objects.toString(row.decidedAt(), null));
+        snapshot.put("version", row.version());
+        snapshot.put("pending_repair_id", row.pendingRepairId());
+        snapshot.put("cost_policy", row.costPolicy());
+        snapshot.put("cost_limit", row.costLimit() == null ? null : row.costLimit().toPlainString());
+        return snapshot;
     }
 
     static FactoryQuoteRow factoryQuote(ObjectMapper json, Map<String, Object> row) {

@@ -14,28 +14,22 @@ import java.util.Objects;
  */
 final class RepairFactoryCosts {
     private final JdbcTemplate db;
+    private final RepairFactoryScopeRepository scopes;
 
-    RepairFactoryCosts(JdbcTemplate db) {
+    RepairFactoryCosts(JdbcTemplate db, RepairFactoryScopeRepository scopes) {
         this.db = db;
+        this.scopes = scopes;
     }
 
-    Map<String, Object> approved(long repair) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_repair_factory_scope WHERE repair_id=? AND"
-                            + " scope_status='APPROVED' ORDER BY id DESC LIMIT 1 FOR UPDATE",
-                        repair);
-        return rows.isEmpty() ? null : rows.getFirst();
+    RepairFactoryScopeRepository.Scope approved(long repair) {
+        return scopes.lockLatest(repair, "APPROVED");
     }
 
-    RepairFactoryCostPolicy policy(Map<String, Object> scope) {
+    RepairFactoryCostPolicy policy(RepairFactoryScopeRepository.Scope scope) {
         return scope == null
                 ? RepairFactoryCostPolicy.parse(null, null)
-                : RepairFactoryCostPolicy.parse(
-                        scope.get("cost_policy").toString(),
-                        scope.get("cost_limit") == null
-                                ? null
-                                : scope.get("cost_limit").toString());
+                : RepairFactoryCostPolicy.parse(scope.costPolicy(),
+                        scope.costLimit() == null ? null : scope.costLimit().toPlainString());
     }
 
     BigDecimal total(long repair) {
@@ -99,7 +93,7 @@ final class RepairFactoryCosts {
                 blocked(repair));
     }
 
-    Map<String, Object> dispatchScope(long repair, Map<String, Object> round) {
+    RepairFactoryScopeRepository.Scope dispatchScope(long repair, Map<String, Object> round) {
         var scope = approved(repair);
         if (scope == null || blocked(repair)) {
             throw new RepairFailure(409, "REPAIR_FACTORY_COST_SCOPE_REQUIRED");

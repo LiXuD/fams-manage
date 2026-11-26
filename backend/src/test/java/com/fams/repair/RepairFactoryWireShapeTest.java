@@ -38,18 +38,18 @@ class RepairFactoryWireShapeTest {
     @Test
     void scopeViewMatchesLegacyFieldsProjectionInBothStates() {
         var pending = scopePendingRow();
-        assertWireEquals(legacyScopeView(pending), RepairViews.factoryScope(JSON, pending));
+        assertWireEquals(legacyScopeView(pending), typedScopeView(pending));
 
         var approved = scopeApprovedRow();
-        assertWireEquals(legacyScopeView(approved), RepairViews.factoryScope(JSON, approved));
+        assertWireEquals(legacyScopeView(approved), typedScopeView(approved));
 
         // Conditional-null discrimination: the PENDING row keeps its always-keyed decision
         // segment as an explicit null, while cost_limit UNLIMITED stays explicit null too.
         var unlimited = new LinkedHashMap<>(approved);
         unlimited.put("cost_policy", "UNLIMITED");
         unlimited.put("cost_limit", null);
-        assertWireEquals(legacyScopeView(unlimited), RepairViews.factoryScope(JSON, unlimited));
-        var node = JSON.readTree(JSON.writeValueAsString(RepairViews.factoryScope(JSON, pending)));
+        assertWireEquals(legacyScopeView(unlimited), typedScopeView(unlimited));
+        var node = JSON.readTree(JSON.writeValueAsString(typedScopeView(pending)));
         assertTrue(node.has("decisionBasis") && node.get("decisionBasis").isNull());
         assertTrue(node.has("decidedBy") && node.get("decidedBy").isNull());
         assertTrue(node.get("requestedBy").isTextual());
@@ -157,7 +157,7 @@ class RepairFactoryWireShapeTest {
                 RepairViews.factoryDetail(
                         row,
                         7L,
-                        RepairViews.factoryScope(JSON, pending),
+                        typedScopeView(pending),
                         null,
                         RepairViews.factoryRound(JSON, active, List.of(quoteRow()), null),
                         RepairViews.factorySummary(guardMap),
@@ -202,7 +202,7 @@ class RepairFactoryWireShapeTest {
                 RepairViews.factoryReply(
                         headerRow(),
                         7L,
-                        RepairViews.factoryScope(JSON, scopeApprovedRow()),
+                        typedScopeView(scopeApprovedRow()),
                         null,
                         null,
                         null,
@@ -231,7 +231,7 @@ class RepairFactoryWireShapeTest {
                 RepairViews.factoryReply(
                         headerRow(),
                         null,
-                        RepairViews.factoryScope(JSON, scopeApprovedRow()),
+                        typedScopeView(scopeApprovedRow()),
                         RepairViews.factoryRound(
                                 JSON, roundReceivedRow(), List.of(quoteRow()), costRow()),
                         null,
@@ -258,7 +258,7 @@ class RepairFactoryWireShapeTest {
                 RepairViews.factoryReply(
                         headerRow(),
                         7L,
-                        RepairViews.factoryScope(JSON, scopeApprovedRow()),
+                        typedScopeView(scopeApprovedRow()),
                         RepairViews.factoryRound(JSON, roundReceivedRow(), List.of(), null),
                         "110",
                         null,
@@ -277,7 +277,7 @@ class RepairFactoryWireShapeTest {
                 RepairViews.factoryReply(
                         headerRow(),
                         7L,
-                        RepairViews.factoryScope(JSON, scopeApprovedRow()),
+                        typedScopeView(scopeApprovedRow()),
                         RepairViews.factoryRound(JSON, roundReceivedRow(), List.of(), null),
                         null,
                         "120",
@@ -293,7 +293,7 @@ class RepairFactoryWireShapeTest {
                 RepairViews.factoryReply(
                         headerRow(),
                         7L,
-                        RepairViews.factoryScope(JSON, scopeApprovedRow()),
+                        typedScopeView(scopeApprovedRow()),
                         RepairViews.factoryRound(JSON, roundReceivedRow(), List.of(), null),
                         null,
                         null,
@@ -471,7 +471,7 @@ class RepairFactoryWireShapeTest {
     @Test
     void typedFactoryViewsRoundTripToTheirOwnStoredShape() {
         assertRoundTrip(
-                RepairViews.factoryScope(JSON, scopeApprovedRow()),
+                typedScopeView(scopeApprovedRow()),
                 RepairViews.FactoryScopeView.class);
         assertRoundTrip(
                 RepairViews.factoryRound(JSON, roundReceivedRow(), List.of(quoteRow()), costRow()),
@@ -480,7 +480,7 @@ class RepairFactoryWireShapeTest {
                 RepairViews.factoryReply(
                         headerRow(),
                         7L,
-                        RepairViews.factoryScope(JSON, scopeApprovedRow()),
+                        typedScopeView(scopeApprovedRow()),
                         RepairViews.factoryRound(
                                 JSON, roundReceivedRow(), List.of(quoteRow()), costRow()),
                         null,
@@ -765,6 +765,37 @@ class RepairFactoryWireShapeTest {
     private static RepairViews.FactoryCostSummary typedCostSummary() {
         return new RepairViews.FactoryCostSummary(
                 "120.00", 0, 1, "91", "LIMITED", "500.00", false, false);
+    }
+
+    @Test
+    void factoryCostAuthorizationPreservesTheFrozenStorageProjection() {
+        var values = scopeApprovedRow();
+        var ordered = new LinkedHashMap<String, Object>();
+        for (String name : List.of("id", "repair_id", "scope_status", "allowed_method", "request_snapshot_json",
+                "request_reason", "requested_by", "requested_at", "decision_snapshot_json", "decision_reason",
+                "decided_by", "decided_at", "version", "pending_repair_id", "cost_policy", "cost_limit")) {
+            ordered.put(name, values.get(name));
+        }
+
+        assertEquals(JSON.writeValueAsString(legacyWire(ordered)),
+                JSON.writeValueAsString(RepairViews.factoryAuthorization(JSON, typedScope(values))));
+        assertEquals("null", JSON.writeValueAsString(RepairViews.factoryAuthorization(JSON, null)));
+    }
+
+    private static RepairViews.FactoryScopeView typedScopeView(Map<String, Object> row) {
+        return RepairViews.factoryScope(JSON, typedScope(row));
+    }
+
+    private static RepairFactoryScopeRepository.Scope typedScope(Map<String, Object> row) {
+        var decidedAt = (Timestamp) row.get("decided_at");
+        return new RepairFactoryScopeRepository.Scope((Long) row.get("id"), (Long) row.get("repair_id"),
+                (String) row.get("scope_status"), (String) row.get("allowed_method"),
+                (String) row.get("request_snapshot_json"), (String) row.get("request_reason"),
+                (Long) row.get("requested_by"), ((Timestamp) row.get("requested_at")).toInstant(),
+                (String) row.get("decision_snapshot_json"), (String) row.get("decision_reason"),
+                (Long) row.get("decided_by"), decidedAt == null ? null : decidedAt.toInstant(),
+                (Long) row.get("version"), (Long) row.get("pending_repair_id"),
+                (String) row.get("cost_policy"), (BigDecimal) row.get("cost_limit"));
     }
 
     // ---- helpers: legacy assemblies (verbatim pre-JAVA-16b RepairFactoryService code) ----
