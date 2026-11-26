@@ -432,7 +432,18 @@ class AssetImportHttpRuntimeCase {
             assertEquals(1L, ((Number) document.get("creator_account_id")).longValue());
             assertEquals("上线前已确认无法修复", document.get("reason"));
             assertEquals("待处置保管", document.get("proposed_disposition"));
-            var snapshot = JSON.readTree(document.get("source_snapshot_json").toString());
+            String storedSnapshot = document.get("source_snapshot_json").toString();
+            var legacySnapshot = new java.util.LinkedHashMap<String, Object>();
+            for (String column : List.of("id", "asset_code", "name", "serial_number", "lifecycle_status",
+                    "exception_status", "card_stage", "custody_type", "storage_warehouse_id", "current_location_id",
+                    "using_organization_id", "responsible_employee_id", "department_responsible_employee_id",
+                    "version")) {
+                legacySnapshot.put(column, asset.get(column));
+            }
+            legacySnapshot.put("lifecycle_status", row == 1 ? "IN_STOCK" : "IN_USE");
+            legacySnapshot.put("initialSource", Map.of("batchId", batch, "sheetRow", Integer.toString(row + 1)));
+            assertEquals(JSON.writeValueAsString(legacySnapshot), storedSnapshot);
+            var snapshot = JSON.readTree(storedSnapshot);
             assertEquals(row == 1 ? "IN_STOCK" : "IN_USE", snapshot.path("lifecycle_status").asText());
             assertEquals(batch, snapshot.path("initialSource").path("batchId").asText());
             assertEquals(Integer.toString(row + 1), snapshot.path("initialSource").path("sheetRow").asText());

@@ -5,11 +5,14 @@ import com.fams.asset.AssetScrapPort;
 import com.fams.loan.LoanRepairPort;
 import com.fams.loss.LossInitialPort;
 import com.fams.repair.RepairService;
+import com.fams.scrap.ScrapInitialRepository.OpeningWrite;
+import com.fams.scrap.ScrapInitialRepository.RollbackRequest;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,15 +32,18 @@ public class ScrapInitialPort implements InitialScrapPort {
 
     private static final List<String> BEFORE_LIFECYCLES = List.of("IN_STOCK", "IN_USE");
     private final JdbcTemplate db;
+    private final ScrapInitialRepository initialRequests;
     private final ObjectMapper json;
     private final AssetScrapPort assets;
     private final LoanRepairPort loans;
     private final LossInitialPort losses;
     private final RepairService repairs;
 
-    ScrapInitialPort(JdbcTemplate db, ObjectMapper json, AssetScrapPort assets, LoanRepairPort loans,
+    ScrapInitialPort(JdbcTemplate db, ScrapInitialRepository initialRequests, ObjectMapper json,
+            AssetScrapPort assets, LoanRepairPort loans,
             LossInitialPort losses, RepairService repairs) {
         this.db = db;
+        this.initialRequests = initialRequests;
         this.json = json;
         this.assets = assets;
         this.loans = loans;
@@ -51,28 +57,16 @@ public class ScrapInitialPort implements InitialScrapPort {
             throw new IllegalStateException("ASSET_IMPORT_SCRAP_FACT_INVALID");
         }
         var source = assets.repairSource(opening.asset(), 0, false);
-        var repair = db.queryForMap("""
-                SELECT id,source_snapshot_json FROM fams_repair_request
-                WHERE initial_batch_id=? AND initial_sheet_row=? AND asset_id=?
-                AND repair_status='WAREHOUSE_PROCESSING' AND version=0 AND asset_version=0
-                AND accepted_at IS NOT NULL AND processor_account_id=? FOR UPDATE
-                """, opening.batch().toString(), opening.row(), opening.asset(), opening.actorId());
-        long repairId = ((Number) repair.get("id")).longValue();
+        var repair = initialRequests.lockRepair(opening);
+        long repairId = repair.id();
         var initial = Map.of("batchId", opening.batch().toString(), "sheetRow", Integer.toString(opening.row()));
         var proof = new LinkedHashMap<String, Object>();
         proof.put("repairVersion", 0);
-        proof.put("original", json.readTree(repair.get("source_snapshot_json").toString()));
+        proof.put("original", json.readTree(repair.sourceSnapshotJson()));
         proof.put("borrowing", loans.open(opening.asset()));
         var stored = new AssetScrapPort.StoredSource(source, null, proof, initial);
-        db.update("""
-                INSERT INTO fams_scrap_request(asset_id,creator_account_id,source_type,source_business_id,
-                    source_snapshot_json,reason,observed_condition,proposed_disposition,asset_version,
-                    initial_batch_id,initial_sheet_row,created_at,updated_at,processor_account_id,ownership_version)
-                VALUES (?,?,'REPAIR',?,?,?,?,?,0,?,?,?,?,?,1)
-                """, opening.asset(), opening.actorId(), repairId, json.writeValueAsString(stored),
-                opening.reason(), opening.observedCondition(), opening.proposedDisposition(),
-                opening.batch().toString(), opening.row(), opening.time(), opening.time(), opening.actorId());
-        long id = java.util.Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
+        long id = initialRequests.insertOpening(new OpeningWrite(opening, "REPAIR", repairId, null,
+                json.writeValueAsString(stored), opening.actorId()));
         if (db.update("""
                 UPDATE fams_asset_business_lock SET business_type='SCRAP',business_id=?,business_item_id=?
                 WHERE asset_id=? AND business_type='REPAIR' AND business_id=? AND business_item_id=?
@@ -101,29 +95,21 @@ public class ScrapInitialPort implements InitialScrapPort {
         if (!BEFORE_LIFECYCLES.contains(opening.beforeLifecycle()) || opening.row() < 2) {
             throw new IllegalStateException("ASSET_IMPORT_SCRAP_FACT_INVALID");
         }
-        var source = new LinkedHashMap<String, Object>(db.queryForMap(
-                "SELECT id,asset_code,name,serial_number,lifecycle_status,exception_status,card_stage,"
-                        + "custody_type,storage_warehouse_id,current_location_id,using_organization_id,"
-                        + "responsible_employee_id,department_responsible_employee_id,version"
-                        + " FROM fams_asset WHERE id=? FOR UPDATE", opening.asset()));
-        if (!"PENDING_SCRAP".equals(source.get("lifecycle_status")) || !"ACTIVE".equals(source.get("card_stage"))
-                || !"NORMAL".equals(source.get("exception_status"))
-                || ((Number) source.get("version")).longValue() != 0
-                || !db.queryForList("SELECT id FROM fams_asset_business_lock WHERE asset_id=?"
-                        + " AND released_at IS NULL FOR UPDATE", opening.asset()).isEmpty()) {
+        var source = initialRequests.lockStandaloneAsset(opening.asset());
+        if (!"PENDING_SCRAP".equals(source.lifecycleStatus()) || !"ACTIVE".equals(source.cardStage())
+                || !"NORMAL".equals(source.exceptionStatus()) || source.version() != 0
+                || initialRequests.lockHasOpenAssetBusiness(opening.asset())) {
             throw new IllegalStateException("ASSET_IMPORT_SCRAP_FACT_INVALID");
         }
-        // The frozen snapshot names the lawful pre-scrap state while the published card stays pending scrap.
-        source.put("lifecycle_status", opening.beforeLifecycle());
-        source.put("initialSource", Map.of("batchId", opening.batch().toString(),
-                "sheetRow", Integer.toString(opening.row())));
-        db.update("INSERT INTO fams_scrap_request(asset_id,creator_account_id,source_type,source_snapshot_json,"
-                + "reason,observed_condition,proposed_disposition,asset_version,initial_batch_id,"
-                + "initial_sheet_row,created_at,updated_at) VALUES (?,?,'STANDALONE',?,?,?,?,0,?,?,?,?)",
-                opening.asset(), opening.actorId(), json.writeValueAsString(source), opening.reason(),
-                opening.observedCondition(), opening.proposedDisposition(), opening.batch().toString(),
-                opening.row(), opening.time(), opening.time());
-        long id = java.util.Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
+        // The snapshot names the lawful pre-scrap state while the published card stays pending scrap.
+        var prior = new AssetScrapPort.SourceRow(source.id(), source.assetCode(), source.name(), source.serialNumber(),
+                opening.beforeLifecycle(), source.exceptionStatus(), source.cardStage(), source.custodyType(),
+                source.storageWarehouseId(), source.currentLocationId(), source.usingOrganizationId(),
+                source.responsibleEmployeeId(), source.departmentResponsibleEmployeeId(), source.version());
+        var stored = new AssetScrapPort.StoredSource(prior, null, null,
+                Map.of("batchId", opening.batch().toString(), "sheetRow", Integer.toString(opening.row())));
+        long id = initialRequests.insertOpening(new OpeningWrite(opening, "STANDALONE", null, null,
+                json.writeValueAsString(stored), null));
         db.update("INSERT INTO fams_asset_business_lock(asset_id,business_type,business_id,business_item_id,"
                 + "acquired_at) VALUES (?,'SCRAP',?,?,?)", opening.asset(), id, id, opening.time());
         db.update("INSERT INTO fams_todo(pool_type,business_type,business_id,todo_type,todo_status,opened_at)"
@@ -166,17 +152,8 @@ public class ScrapInitialPort implements InitialScrapPort {
         }
         var stored = new AssetScrapPort.StoredSource(source, proof, null,
                 custody.path("initialSource"));
-        db.update("""
-                INSERT INTO fams_scrap_request(asset_id,creator_account_id,source_type,source_business_id,
-                    source_snapshot_json,reason,observed_condition,proposed_disposition,asset_version,
-                    initial_batch_id,initial_sheet_row,created_at,updated_at,processor_account_id,ownership_version)
-                VALUES (?,?,'LOSS',?,?,?,?,?,0,?,?,?,?,?,?)
-                """, opening.asset(), opening.actorId(), loss.id(), json.writeValueAsString(stored),
-                opening.reason(), opening.observedCondition(), opening.proposedDisposition(),
-                opening.batch().toString(), opening.row(), opening.time(), opening.time(),
-                factory == null ? null : opening.actorId(),
-                factory == null ? 0 : 1);
-        long id = java.util.Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
+        long id = initialRequests.insertOpening(new OpeningWrite(opening, "LOSS", loss.id(), null,
+                json.writeValueAsString(stored), factory == null ? null : opening.actorId()));
         // CHECKSTYLE.OFF: LineLength - frozen SQL/CSV literal; re-wrapping changes the value
         if (db.update("""
                 UPDATE fams_asset SET lifecycle_status='PENDING_SCRAP' WHERE id=? AND version=0 AND exception_status='LOST'
@@ -196,16 +173,9 @@ public class ScrapInitialPort implements InitialScrapPort {
     }
 
     private RepairService.FactoryLossScrap initialFactoryLoss(Opening opening, LossFacts facts) {
-        var row = db.queryForMap("""
-                SELECT r.id AS repair_id,f.id AS round_id FROM fams_repair_request r
-                JOIN fams_repair_factory_round f ON f.repair_id=r.id AND f.asset_id=r.asset_id
-                WHERE r.initial_batch_id=? AND r.initial_sheet_row=? AND r.asset_id=?
-                  AND r.version=0 AND f.initial_source AND f.version=0 AND f.dispatched_at<=?
-                FOR UPDATE
-                """, opening.batch().toString(), opening.row(), opening.asset(), facts.lastSeenAt());
-        long repair = ((Number) row.get("repair_id")).longValue();
-        var factory = repairs.factoryLossScrap(repair, ((Number) row.get("round_id")).longValue(),
-                opening.asset(), opening.actorId());
+        var row = initialRequests.lockFactoryLoss(opening, facts.lastSeenAt());
+        long repair = row.repairId();
+        var factory = repairs.factoryLossScrap(repair, row.roundId(), opening.asset(), opening.actorId());
         if (factory == null || db.update("""
                 UPDATE fams_asset_business_lock SET released_at=?,release_reason='INITIAL_FACTORY_LOSS'
                 WHERE asset_id=? AND business_type='REPAIR' AND business_id=? AND business_item_id=?
@@ -221,46 +191,28 @@ public class ScrapInitialPort implements InitialScrapPort {
     @Override
     public void openFactoryDisposition(Opening opening, FactoryDisposition disposition) {
         var source = assets.repairSource(opening.asset(), 0, true);
-        // CHECKSTYLE.OFF: LineLength - frozen SQL/CSV literal; re-wrapping changes the value
-        var repair = db.queryForMap("""
-                SELECT r.id,r.source_snapshot_json,f.id AS round_id
-                FROM fams_repair_request r JOIN fams_repair_factory_round f ON f.repair_id=r.id AND f.asset_id=r.asset_id
-                WHERE r.initial_batch_id=? AND r.initial_sheet_row=? AND r.asset_id=? AND r.processor_account_id=?
-                  AND r.version=0 AND r.asset_version=0 AND r.repair_status='WAREHOUSE_PROCESSING'
-                  AND f.initial_source AND f.round_status='DISPATCHED' AND f.version=0 AND f.dispatched_at<=?
-                FOR UPDATE
-                """, opening.batch().toString(), opening.row(), opening.asset(), opening.actorId(), disposition.occurredAt());
-        // CHECKSTYLE.ON: LineLength
+        var repair = initialRequests.lockFactoryDispositionSource(opening, disposition.occurredAt());
         if (disposition.occurredAt().isAfter(opening.time())
                 || !opening.proposedDisposition().equals(disposition.method())) {
             throw new IllegalStateException("ASSET_IMPORT_FACTORY_DISPOSITION_INVALID");
         }
-        long repairId = ((Number) repair.get("id")).longValue();
-        var round = repair.get("round_id");
+        long repairId = repair.repairId();
+        long round = repair.roundId();
         db.update("""
                 INSERT INTO fams_initial_factory_disposition(round_id,method,occurred_at,evidence) VALUES (?,?,?,?)
                 """, round, disposition.method(), disposition.occurredAt(), disposition.evidence());
         long factId = java.util.Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
         var proof = new LinkedHashMap<String, Object>();
         proof.put("repairVersion", 0);
-        proof.put("original", json.readTree(repair.get("source_snapshot_json").toString()));
+        proof.put("original", json.readTree(repair.sourceSnapshotJson()));
         proof.put("borrowing", loans.open(opening.asset()));
-        proof.put("context", Map.of("roundId", Long.toString(((Number) round).longValue()),
+        proof.put("context", Map.of("roundId", Long.toString(round),
                 "method", disposition.method(), "occurredAt", disposition.occurredAt().toString(),
                 "evidence", disposition.evidence()));
         var stored = new AssetScrapPort.StoredSource(source, null, proof,
                 Map.of("batchId", opening.batch().toString(), "sheetRow", Integer.toString(opening.row())));
-        // CHECKSTYLE.OFF: LineLength - frozen SQL/CSV literal; re-wrapping changes the value
-        db.update("""
-                INSERT INTO fams_scrap_request(asset_id,creator_account_id,source_type,source_business_id,source_item_id,
-                    source_snapshot_json,reason,observed_condition,proposed_disposition,asset_version,
-                    initial_batch_id,initial_sheet_row,created_at,updated_at,processor_account_id,ownership_version)
-                VALUES (?,?,'FACTORY_REPLACEMENT',?,?,?,?,?,?,0,?,?,?,?,?,1)
-                """, opening.asset(), opening.actorId(), repairId, factId, json.writeValueAsString(stored),
-        // CHECKSTYLE.ON: LineLength
-                opening.reason(), opening.observedCondition(), opening.proposedDisposition(),
-                opening.batch().toString(), opening.row(), opening.time(), opening.time(), opening.actorId());
-        long id = java.util.Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
+        long id = initialRequests.insertOpening(new OpeningWrite(opening, "FACTORY_REPLACEMENT", repairId, factId,
+                json.writeValueAsString(stored), opening.actorId()));
         if (db.update("""
                 UPDATE fams_asset_business_lock SET business_type='SCRAP',business_id=?,business_item_id=?
                 WHERE asset_id=? AND business_type='REPAIR' AND business_id=? AND business_item_id=?
@@ -291,14 +243,13 @@ public class ScrapInitialPort implements InitialScrapPort {
 
     @Override
     public void cancel(long asset, UUID batch, Instant time) {
-        var request = guarded(asset, batch);
-        if (request.isEmpty()) {
+        var request = guarded(asset, batch).orElse(null);
+        if (request == null) {
             return;
         }
-        long id = ((Number) request.get("id")).longValue();
-        if ("LOSS".equals(request.get("source_type"))) {
-            losses.cancel(((Number) request.get("source_business_id")).longValue(), asset,
-                    ((Number) request.get("creator_account_id")).longValue(), time);
+        long id = request.id();
+        if ("LOSS".equals(request.sourceType())) {
+            losses.cancel(request.sourceBusinessId(), asset, request.creatorAccountId(), time);
         }
         db.update("UPDATE fams_scrap_request SET request_status='CANCELLED',version=version+1,updated_at=?"
                 + " WHERE id=?", time, id);
@@ -309,25 +260,24 @@ public class ScrapInitialPort implements InitialScrapPort {
         }
         db.update("UPDATE fams_todo SET todo_status='CLOSED',closed_at=? WHERE business_type='SCRAP'"
                 + " AND business_id=? AND todo_type='APPROVAL' AND closed_at IS NULL", time, id);
-        event(id, "SCRAP_INITIAL_ROLLED_BACK", ((Number) request.get("creator_account_id")).longValue(), time,
+        event(id, "SCRAP_INITIAL_ROLLED_BACK", request.creatorAccountId(), time,
                 Map.of("batchId", batch.toString()));
         LOG.debug("Cancelled initial scrap fams_scrap_request id={} asset={} batch={}", id, asset, batch);
     }
 
-    private Map<String, Object> guarded(long asset, UUID batch) {
-        var rows = db.queryForList("SELECT * FROM fams_scrap_request WHERE asset_id=? AND initial_batch_id=?"
-                + " FOR UPDATE", asset, batch.toString());
+    private Optional<RollbackRequest> guarded(long asset, UUID batch) {
+        var rows = initialRequests.lockRollbackRequests(asset, batch);
         if (rows.isEmpty()) {
-            return Map.of();
+            return Optional.empty();
         }
         var request = rows.getFirst();
         if (rows.size() != 1
-                || !List.of("STANDALONE", "REPAIR", "LOSS", "FACTORY_REPLACEMENT").contains(request.get("source_type"))
-                || !"PENDING_ADMIN_DECISION".equals(request.get("request_status"))
-                || ((Number) request.get("version")).longValue() != 0) {
+                || !List.of("STANDALONE", "REPAIR", "LOSS", "FACTORY_REPLACEMENT").contains(request.sourceType())
+                || !"PENDING_ADMIN_DECISION".equals(request.requestStatus())
+                || request.version() != 0) {
             throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_DOWNSTREAM");
         }
-        return request;
+        return Optional.of(request);
     }
 
     private void event(long request, String action, long actor, Instant time, Map<String, String> detail) {
