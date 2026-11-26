@@ -311,6 +311,8 @@ Java 21 与独立 MySQL 的定向验证覆盖标签更换、贴标确认、打�
 
 已把根工作树的环境继承行为纳入 `run-arch-ui-stack.py`。默认从调用环境选用 Java 和 Node，保留远端已有的 `FAMS_ARCH_JAVA_HOME` 与 `FAMS_ARCH_NODE_BIN` 显式覆盖。验证了仅 PATH、传入标准 JAVA_HOME、两个显式覆盖共三组子进程环境，以及本机 Java 21 和 Node 24 下 Vite 的解析。已有 JVM 占用脚本固定的 8080 端口，完整联调栈启动本批未复验。
 
+同组的 ARCH-03、ARCH-16 和 ARCH-21 复现命令采用调用环境提供的 JDK 21、Node 24。远端 `20015988` 已将绝对个人目录改为用户目录路径，本地增量进一步去除对特定 Java 安装目录和 Node 版本管理器的依赖。以 Java 21 验证 Maven 启动，以 Node 24 验证 Vite 解析、Web 类型检查及 HTTP 客户端两份用例共 16 项。历史浏览器报告的数据和结论保留。
+
 ### 已被远端修改的路径（21）
 
 - `DESIGN-HANDOFF.md`
