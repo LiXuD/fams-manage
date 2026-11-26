@@ -5,7 +5,6 @@ import com.fams.business.InitialRepairPort;
 import com.fams.business.InitialScrapPort;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Locale;
 import java.util.Map;
@@ -269,13 +268,13 @@ public class AssetInitialPublicationPort {
                 || asset.version() != 0) {
             throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_DOWNSTREAM");
         }
-        Map<String, Object> tag = mapper.tag(assetId);
+        var tag = mapper.tag(assetId);
         if (tag == null) { throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_DOWNSTREAM"); }
         repairs.cancel(assetId, batchId, actorId, now);
         loans.cancel(assetId, batchId, now);
         scraps.cancel(assetId, batchId, now);
-        mapper.archiveTag(assetId, (String) tag.get("token_hash"),
-                ((LocalDateTime) tag.get("issued_at")).toInstant(ZoneOffset.UTC), now,
+        mapper.archiveTag(assetId, tag.tokenHash(),
+                tag.issuedAt().toInstant(ZoneOffset.UTC), now,
                 "INITIAL_IMPORT_ROLLBACK");
         mapper.deleteTag(assetId);
         if (mapper.cancelInitial(assetId, reason, actorId, now) != 1) {

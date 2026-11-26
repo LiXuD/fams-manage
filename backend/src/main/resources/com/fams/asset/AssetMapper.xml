@@ -80,6 +80,42 @@
         </constructor>
     </resultMap>
 
+    <resultMap id="tagRow" type="com.fams.asset.AssetTagRow">
+        <constructor>
+            <arg column="token_hash" javaType="java.lang.String"/>
+            <arg column="token_ciphertext" javaType="_byte[]"/>
+            <arg column="tag_version" javaType="_long"/>
+            <arg column="issued_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="printJobRow" type="com.fams.asset.AssetTagRow$PrintJob">
+        <constructor>
+            <arg column="job_type" javaType="java.lang.String"/>
+            <arg column="job_status" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="printItemRow" type="com.fams.asset.AssetTagRow$PrintItem">
+        <constructor>
+            <arg column="asset_id" javaType="_long"/>
+            <arg column="asset_code_snapshot" javaType="java.lang.String"/>
+            <arg column="asset_name_snapshot" javaType="java.lang.String"/>
+            <arg column="token_ciphertext_snapshot" javaType="_byte[]"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="timelineRow" type="com.fams.asset.AssetTimelineRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="event_type" javaType="java.lang.String"/>
+            <arg column="occurred_at" javaType="java.time.LocalDateTime"/>
+            <arg column="summary_json" javaType="java.lang.String"/>
+            <arg column="business_type" javaType="java.lang.String"/>
+            <arg column="business_id" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
     <sql id="physicalDestination">
         (SELECT JSON_OBJECT('allocationId',CAST(x.id AS CHAR),'requestId',CAST(x.request_id AS CHAR),
             'status',x.allocation_status,'destination',h.destination_text,
@@ -288,6 +324,28 @@
         <foreach collection="ids" item="id" open="(" separator="," close=")">
             #{id}
         </foreach>
+    </select>
+
+    <select id="tag" resultMap="tagRow">
+        SELECT token_hash, token_ciphertext, tag_version, issued_at
+        FROM fams_asset_tag WHERE asset_id = #{id}
+    </select>
+
+    <select id="timeline" resultMap="timelineRow">
+        SELECT id, event_type, occurred_at, summary_json, business_type, business_id
+        FROM fams_asset_timeline_event WHERE asset_id = #{id}
+        ORDER BY occurred_at DESC, id DESC LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="printJob" resultMap="printJobRow">
+        SELECT job_type, job_status
+        FROM fams_asset_tag_print_job WHERE id = #{id} AND requester_account_id = #{actorId}
+    </select>
+
+    <select id="printItems" resultMap="printItemRow">
+        SELECT asset_id, asset_code_snapshot, asset_name_snapshot, token_ciphertext_snapshot
+        FROM fams_asset_tag_print_item WHERE print_job_id = #{id}
+        ORDER BY id
     </select>
 
     <select id="replay" resultMap="receiptRow">

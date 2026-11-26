@@ -2,8 +2,8 @@ package com.fams.asset;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Repository;
@@ -125,7 +125,7 @@ class AssetRepository {
         return mapper.employee(id);
     }
 
-    Map<String, Object> tag(long assetId) {
+    AssetTagRow tag(long assetId) {
         return mapper.tag(assetId);
     }
 
@@ -133,7 +133,7 @@ class AssetRepository {
         return mapper.assetIdByTokenHash(hash);
     }
 
-    Map<String, Object> tagPlacement(long assetId, long tagVersion, Instant issuedAt) {
+    LocalDateTime tagPlacement(long assetId, long tagVersion, Instant issuedAt) {
         return mapper.tagPlacement(assetId, tagVersion, issuedAt);
     }
 
@@ -161,7 +161,7 @@ class AssetRepository {
         return mapper.event(assetId, event, now, summary, actorId);
     }
 
-    List<Map<String, Object>> timeline(long assetId, int limit, int offset) {
+    List<AssetTimelineRow> timeline(long assetId, int limit, int offset) {
         return mapper.timeline(assetId, limit, offset);
     }
 
@@ -179,8 +179,9 @@ class AssetRepository {
                 resourceVersion, now, expiry);
     }
 
-    int insertPrintJob(Map<String, Object> values) {
-        return mapper.insertPrintJob(values);
+    long insertPrintJob(AssetTagPrintJobWrite values) {
+        var key = new AssetWrite.GeneratedKey();
+        return key.requiredId(mapper.insertPrintJob(values, key));
     }
 
     int insertPrintItem(long jobId, long assetId, long assetVersion, long tagVersion, String assetCode,
@@ -189,11 +190,11 @@ class AssetRepository {
                 tokenCiphertext);
     }
 
-    Map<String, Object> printJob(long id, long actorId) {
+    AssetTagRow.PrintJob printJob(long id, long actorId) {
         return mapper.printJob(id, actorId);
     }
 
-    List<Map<String, Object>> printItems(long id) {
+    List<AssetTagRow.PrintItem> printItems(long id) {
         return mapper.printItems(id);
     }
 

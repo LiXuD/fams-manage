@@ -3,6 +3,7 @@ package com.fams.asset;
 import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.Role;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -50,19 +51,13 @@ class AssetLookupService {
         var asset = matching.getFirst();
         var id = Long.parseLong(asset.id());
         var rows = assetRepository.timeline(id, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE).stream()
-                .map(row -> new Entry(row.get("id").toString(), row.get("event_type").toString(),
-                        eventTime(row.get("occurred_at")),
-                        global ? row.get("business_type").toString() : null,
-                        global ? row.get("business_id").toString() : null,
-                        global ? json.readTree(row.get("summary_json").toString()).path("summary").asText() : null))
+                .map(row -> new Entry(Long.toString(row.id()), row.eventType(), row.occurredAt().toInstant(ZoneOffset.UTC),
+                        global ? row.businessType() : null,
+                        global ? Long.toString(row.businessId()) : null,
+                        global ? json.readTree(row.summaryJson()).path("summary").asText() : null))
                 .toList();
         boolean more = rows.size() > PAGE_SIZE;
         return new Result(asset, page, more, more ? List.copyOf(rows.subList(0, PAGE_SIZE)) : rows);
-    }
-
-    private static Instant eventTime(Object value) {
-        return value instanceof java.time.LocalDateTime local
-                ? local.toInstant(java.time.ZoneOffset.UTC) : ((java.sql.Timestamp) value).toInstant();
     }
 
     record Card(String id, String assetCode, String name, String lifecycle, String exception) {}

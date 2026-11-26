@@ -1,6 +1,5 @@
 package com.fams.asset;
 
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -422,10 +421,10 @@ class AssetService {
         visible(actor, id, false);
         List<AssetTimelineEvent> events = assetRepository.timeline(id, pageSize, (page - 1) * pageSize)
                 .stream().map(row -> new AssetTimelineEvent(
-                        Long.toString(number(row, "id")), text(row, "event_type"),
-                        instant(row, "occurred_at").atOffset(ZoneOffset.UTC),
-                        json.readTree(text(row, "summary_json")).path("summary").asText(),
-                        text(row, "business_type"), Long.toString(number(row, "business_id"))))
+                        Long.toString(row.id()), row.eventType(),
+                        row.occurredAt().atOffset(ZoneOffset.UTC),
+                        json.readTree(row.summaryJson()).path("summary").asText(),
+                        row.businessType(), Long.toString(row.businessId())))
                 .toList();
         return new PageAssetTimelineEvent(page, pageSize, assetRepository.timelineCount(id), events);
     }
@@ -433,9 +432,9 @@ class AssetService {
     @Transactional(propagation = Propagation.REQUIRED, readOnly = true)
     public AssetTag tag(Actor actor, long id) {
         AssetLedgerRow row = visible(actor, id, false);
-        Map<String, Object> tag = assetRepository.tag(id);
+        var tag = assetRepository.tag(id);
         if (tag == null) { throw AssetOperationException.notFound(); }
-        String token = codec.decrypt((byte[]) tag.get("token_ciphertext"));
+        String token = codec.decrypt(tag.tokenCiphertext());
         return new AssetTag(enterpriseName, row.name(), row.assetCode(), token, token);
     }
 
@@ -466,12 +465,12 @@ class AssetService {
                     "The asset is not eligible for placement.");
         }
         var tag = assetRepository.tag(id);
-        if (tag == null || !hash.equals(text(tag, "token_hash"))) {
+        if (tag == null || !hash.equals(tag.tokenHash())) {
             throw AssetOperationException.conflict("ASSET_TAG_NOT_CURRENT",
                     "The scanned tag is not the current asset tag.");
         }
-        long tagVersion = number(tag, "tag_version");
-        var issuedAt = instant(tag, "issued_at");
+        long tagVersion = tag.tagVersion();
+        var issuedAt = tag.issuedAt().toInstant(ZoneOffset.UTC);
         var placement = assetRepository.tagPlacement(id, tagVersion, issuedAt);
         Instant confirmedAt;
         if (placement == null) {
@@ -480,7 +479,7 @@ class AssetService {
             event(actor, id, "ASSET_TAG_PLACEMENT_CONFIRMED", "Current QR tag placement confirmed",
                     expectedVersion, expectedVersion);
         } else {
-            confirmedAt = instant(placement, "confirmed_at");
+            confirmedAt = placement.toInstant(ZoneOffset.UTC);
         }
         var result = new TagPlacement(Long.toString(id), tagVersion, confirmedAt);
         record(actor.id(), operation, key, digest, 200, result, id, expectedVersion);
@@ -504,13 +503,13 @@ class AssetService {
                     "Only published assets have printable tags.");
         }
         required(reason, 500, "ASSET_TAG_REASON_REQUIRED");
-        Map<String, Object> old = assetRepository.tag(id);
+        var old = assetRepository.tag(id);
         if (old == null) { throw AssetOperationException.notFound(); }
         Instant timestamp = now();
         String token = codec.token();
-        assetRepository.archiveTag(id, text(old, "token_hash"), instant(old, "issued_at"), timestamp,
+        assetRepository.archiveTag(id, old.tokenHash(), old.issuedAt().toInstant(ZoneOffset.UTC), timestamp,
                 reason.strip());
-        if (assetRepository.rotateTag(id, number(old, "tag_version"), codec.encrypt(token),
+        if (assetRepository.rotateTag(id, old.tagVersion(), codec.encrypt(token),
                 codec.hash(token), timestamp) != 1
                 || assetRepository.touch(id, expectedVersion, actor.id(), timestamp) != 1) {
             throw versionConflict();
@@ -577,34 +576,34 @@ class AssetService {
 
     @Transactional(propagation = Propagation.REQUIRED, readOnly = true)
     public AssetTagPrintJobResult printJob(Actor actor, long id) {
-        Map<String, Object> job = assetRepository.printJob(id, actor.id());
+        var job = assetRepository.printJob(id, actor.id());
         if (job == null) { throw AssetOperationException.notFound(); }
-        List<Map<String, Object>> rows = assetRepository.printItems(id);
-        if ("SINGLE".equals(text(job, "job_type"))) {
-            Map<String, Object> item = rows.getFirst();
-            visible(actor, number(item, "asset_id"), false);
+        var rows = assetRepository.printItems(id);
+        if ("SINGLE".equals(job.jobType())) {
+            var item = rows.getFirst();
+            visible(actor, item.assetId(), false);
             AssetTagPrintJob result = new AssetTagPrintJob(Long.toString(id),
-                    AssetTagPrintJobStatus.valueOf(text(job, "job_status")),
-                    text(item, "asset_code_snapshot"));
+                    AssetTagPrintJobStatus.valueOf(job.jobStatus()),
+                    item.assetCode());
             result.setTag(printTag(item));
             return result;
         }
         List<AssetTagBatchPrintItem> items = rows.stream().map(row -> {
-            long assetId = number(row, "asset_id");
+            long assetId = row.assetId();
             visible(actor, assetId, false);
             AssetTagBatchPrintItem item = new AssetTagBatchPrintItem(Long.toString(assetId),
-                    text(row, "asset_code_snapshot"));
+                    row.assetCode());
             item.setTag(printTag(row));
             return item;
         }).toList();
         return new AssetTagBatchPrintJob(Long.toString(id),
-                AssetTagPrintJobStatus.valueOf(text(job, "job_status")), items);
+                AssetTagPrintJobStatus.valueOf(job.jobStatus()), items);
     }
 
-    private AssetTag printTag(Map<String, Object> item) {
-        String token = codec.decrypt((byte[]) item.get("token_ciphertext_snapshot"));
-        return new AssetTag(enterpriseName, text(item, "asset_name_snapshot"),
-                text(item, "asset_code_snapshot"), token, token);
+    private AssetTag printTag(AssetTagRow.PrintItem item) {
+        String token = codec.decrypt(item.tokenCiphertext());
+        return new AssetTag(enterpriseName, item.assetName(),
+                item.assetCode(), token, token);
     }
 
     private AssetLedgerRow printable(Actor actor, long id, long expectedVersion) {
@@ -619,18 +618,13 @@ class AssetService {
     }
 
     private long createPrintJob(long actorId, List<AssetLedgerRow> assets, String jobType) {
-        Map<String, Object> values = new HashMap<>();
-        values.put("actorId", actorId);
-        values.put("jobType", jobType);
-        values.put("now", now());
-        assetRepository.insertPrintJob(values);
-        long id = ((Number) values.get("id")).longValue();
+        long id = assetRepository.insertPrintJob(new AssetTagPrintJobWrite(actorId, jobType, now()));
         for (AssetLedgerRow asset : assets) {
-            Map<String, Object> tag = assetRepository.tag(asset.id());
+            var tag = assetRepository.tag(asset.id());
             if (tag == null) { throw AssetOperationException.notFound(); }
             assetRepository.insertPrintItem(id, asset.id(), asset.version(),
-                    number(tag, "tag_version"), asset.assetCode(),
-                    asset.name(), (byte[]) tag.get("token_ciphertext"));
+                    tag.tagVersion(), asset.assetCode(),
+                    asset.name(), tag.tokenCiphertext());
         }
         return id;
     }
@@ -972,17 +966,5 @@ class AssetService {
     }
     private AssetOperationException versionConflict() {
         return AssetOperationException.conflict("ASSET_VERSION_CONFLICT", "The asset version changed.");
-    }
-    private String text(Map<String, Object> row, String key) {
-        if (row == null || row.get(key) == null) { return null; }
-        return row.get(key).toString();
-    }
-    private long number(Map<String, Object> row, String key) { return ((Number) row.get(key)).longValue(); }
-    private Instant instant(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        if (value instanceof Instant instant) { return instant; }
-        if (value instanceof Timestamp timestamp) { return timestamp.toInstant(); }
-        if (value instanceof java.time.LocalDateTime dateTime) { return dateTime.toInstant(ZoneOffset.UTC); }
-        return Instant.parse(value.toString());
     }
 }

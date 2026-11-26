@@ -2,8 +2,8 @@ package com.fams.asset;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -127,8 +127,7 @@ interface AssetMapper {
     @ResultMap("referenceRow")
     AssetReferenceRow employee(@Param("id") long id);
 
-    @Select("SELECT token_hash, token_ciphertext, tag_version, issued_at FROM fams_asset_tag WHERE asset_id = #{id}")
-    Map<String, Object> tag(@Param("id") long assetId);
+    AssetTagRow tag(@Param("id") long assetId);
 
     @Select("SELECT asset_id FROM fams_asset_tag WHERE token_hash = #{hash}")
     Long assetIdByTokenHash(@Param("hash") String hash);
@@ -137,7 +136,7 @@ interface AssetMapper {
             SELECT confirmed_at FROM fams_asset_tag_placement
             WHERE asset_id=#{assetId} AND tag_version=#{tagVersion} AND tag_issued_at=#{issuedAt}
             """)
-    Map<String,Object> tagPlacement(@Param("assetId") long assetId, @Param("tagVersion") long tagVersion,
+    LocalDateTime tagPlacement(@Param("assetId") long assetId, @Param("tagVersion") long tagVersion,
             @Param("issuedAt") Instant issuedAt);
 
     @Insert("""
@@ -189,9 +188,7 @@ interface AssetMapper {
             @Param("now") Instant now, @Param("summary") String summary,
             @Param("actorId") long actorId);
 
-    @Select("SELECT * FROM fams_asset_timeline_event WHERE asset_id = #{id} "
-            + "ORDER BY occurred_at DESC, id DESC LIMIT #{limit} OFFSET #{offset}")
-    List<Map<String, Object>> timeline(@Param("id") long assetId, @Param("limit") int limit,
+    List<AssetTimelineRow> timeline(@Param("id") long assetId, @Param("limit") int limit,
             @Param("offset") int offset);
 
     @Select("SELECT COUNT(*) FROM fams_asset_timeline_event WHERE asset_id = #{id}")
@@ -217,10 +214,10 @@ interface AssetMapper {
     @Insert("""
             INSERT INTO fams_asset_tag_print_job
               (requester_account_id, job_type, job_status, template_version, created_at, completed_at)
-            VALUES (#{actorId}, #{jobType}, 'COMPLETED', 'v1', #{now}, #{now})
+            VALUES (#{values.actorId}, #{values.jobType}, 'COMPLETED', 'v1', #{values.now}, #{values.now})
             """)
-    @Options(useGeneratedKeys = true, keyProperty = "id")
-    int insertPrintJob(Map<String, Object> values);
+    @Options(useGeneratedKeys = true, keyProperty = "key.id")
+    int insertPrintJob(@Param("values") AssetTagPrintJobWrite values, @Param("key") AssetWrite.GeneratedKey key);
 
     @Insert("""
             INSERT INTO fams_asset_tag_print_item
@@ -234,11 +231,9 @@ interface AssetMapper {
             @Param("assetCode") String assetCode, @Param("assetName") String assetName,
             @Param("tokenCiphertext") byte[] tokenCiphertext);
 
-    @Select("SELECT * FROM fams_asset_tag_print_job WHERE id = #{id} AND requester_account_id = #{actorId}")
-    Map<String, Object> printJob(@Param("id") long id, @Param("actorId") long actorId);
+    AssetTagRow.PrintJob printJob(@Param("id") long id, @Param("actorId") long actorId);
 
-    @Select("SELECT * FROM fams_asset_tag_print_item WHERE print_job_id = #{id} ORDER BY id")
-    List<Map<String, Object>> printItems(@Param("id") long id);
+    List<AssetTagRow.PrintItem> printItems(@Param("id") long id);
 
     List<AssetSavedFilterRow> savedFilters(@Param("ownerId") long ownerId,
             @Param("limit") int limit, @Param("offset") int offset);

@@ -213,6 +213,12 @@ GitNexus 将详情和主单锁定判为关键风险，分别有 32 个、14 个�
 
 隔离 MySQL 的资产 HTTP、批量引用和持久层防回退共 4 项通过。HTTP 覆盖保存筛选创建和重放、冲突、更新、删除以及所有者隔离。Mapper XML 防回退累计覆盖 31 条已迁移语句。日志为 `.worktrees/backend-persistence-asset-saved-filter-types-r1.log`。
 
+### 资产标签、打印和时间线
+
+标签锁定读取、贴标时间、打印批次与条目、资产时间线使用具名结果。打印批次使用具名写入和原生成键回填，复杂读取移至 `AssetMapper.xml`，使用显式构造器映射。已移除架构检查中的 6 个资产固定字段 Map 例外。GitNexus 将标签读取标为高影响，对应 Repository 与期初取消调用；复核权限、原锁顺序和回滚路径。
+
+Java 21 与独立 MySQL 的定向验证覆盖标签更换、贴标确认、打印批次、旧令牌响应、导入回滚及盘点扫码历史脱敏。资产 HTTP、引用查询及架构检查共 4 项通过，另执行导入和扫码链路的 4 项测试（含 2 项共享数据准备）。日志为 `.worktrees/backend-persistence-asset-tag-print-timeline-types-r1.log` 与 `.worktrees/backend-persistence-asset-tag-print-timeline-types-r3.log`。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。

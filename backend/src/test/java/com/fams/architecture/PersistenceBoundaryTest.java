@@ -10,7 +10,6 @@ import java.lang.reflect.Type;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /** Keeps the migrated JDBC and MyBatis boundaries on named application types. */
 class PersistenceBoundaryTest {
@@ -26,12 +25,9 @@ class PersistenceBoundaryTest {
             "inventory.InventorySealRepository", "inventory.InventorySealSourceRepository",
             "inventory.InventoryLateRepository", "inventory.InventoryLateRegistrationRepository");
 
-    private static final Set<String> REMAINING_ASSET_MAP_METHODS = Set.of(
-            "tag", "tagPlacement", "timeline", "insertPrintJob", "printJob", "printItems");
-
     private static final Map<String, List<String>> XML_STATEMENTS = Map.of(
             "asset.AssetMapper", List.of("find", "lock", "list", "count", "insert", "insertInitial", "update",
-                    "referenceViews", "replay", "savedFilters", "savedFilter"),
+                    "referenceViews", "replay", "savedFilters", "savedFilter", "tag", "timeline", "printJob", "printItems"),
             "auth.AccountAdminMapper", List.of("listAccounts", "findAccount", "findCurrentAuthorization",
                     "findScopes", "findOrganizationReferences", "findWarehouseReferences",
                     "findActiveAuthorizations"),
@@ -70,9 +66,6 @@ class PersistenceBoundaryTest {
     }
 
     private static boolean allowedMap(String boundary, String method) {
-        if (boundary.equals("asset.AssetMapper") || boundary.equals("asset.AssetRepository")) {
-            return REMAINING_ASSET_MAP_METHODS.contains(method);
-        }
         // The original packet serializer preserves the sealed JSON field order and explicit null values.
         return boundary.equals("inventory.InventorySealSourceRepository")
                 && (method.equals("selectionHistory") || method.equals("evidenceRows"));
