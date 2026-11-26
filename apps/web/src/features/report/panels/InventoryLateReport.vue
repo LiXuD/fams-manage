@@ -3,7 +3,7 @@ import { computed, ref, shallowRef } from "vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import { reportRequest } from "@/features/report/api";
 
-const results = { OPEN: "待复核", INFORMATION: "补充线索", REVIEWED: "已复核", FOLLOWUP_OPEN: "待补盘" };
+const results = { OPEN: "待复核", INFORMATION: "补充线索", REVIEWED: "已复核", FOLLOWUP_OPEN: "补盘待闭环" };
 const comparisons: Record<string, string> = { FROZEN_CONFLICT: "与封存结果冲突", NO_ACCEPTED: "无采信结果",
   TIME_UNVERIFIED: "时间待核实", FINDING: "差异线索", FACTS_MATCH: "与原结果一致" };
 const taskStatuses: Record<string, string> = { DRAFT: "草稿", READY: "待开始", IN_PROGRESS: "进行中",
@@ -47,7 +47,8 @@ const lateRows = computed<LateRow[]>(() => (visible.value?.items ?? []).map((row
   ...row,
   assetCodeText: row.assetCode ?? "—",
   comparisonText: comparisons[row.comparison] ?? row.comparison,
-  resultText: results[row.result],
+  resultText: row.result === "FOLLOWUP_OPEN" && row.linkedTaskStatus === "COMPLETED"
+    ? "待确认补盘" : results[row.result],
   linkedHrefQuery: row.linkedTaskId ?? "",
   linkedStatusText: row.linkedTaskStatus ? taskStatuses[row.linkedTaskStatus] ?? row.linkedTaskStatus : "—",
 })));

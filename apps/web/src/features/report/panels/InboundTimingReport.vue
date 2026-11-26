@@ -99,7 +99,7 @@ async function load(before?: string) {
           <th scope="col">开始时间</th><th scope="col">完成时间</th><th scope="col">耗时（秒）</th></tr></thead>
         <tbody>
           <tr v-for="row in visible.items" :key="row.factId">
-            <th scope="row" data-column-kind="identity"><router-link class="fams-button" data-kind="link" data-size="sm" :to="{ name: 'inbound', query: { receiptId: row.receiptId } }">{{ row.receiptNo }}</router-link></th>
+            <th scope="row" data-column-kind="identity"><router-link class="fams-button" data-kind="link" data-size="sm" :to="{ name: 'inbound-detail', params: { id: row.receiptId } }">{{ row.receiptNo }}</router-link></th>
             <td>{{ row.processorAccountId ?? "—" }}</td><td>{{ statuses[row.status] ?? row.status }}</td>
             <td>{{ row.startedAt ?? "—" }}</td><td>{{ row.finishedAt }}</td><td>{{ row.elapsedSeconds ?? "—" }}</td>
           </tr>
