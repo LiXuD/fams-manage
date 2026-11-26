@@ -31,9 +31,8 @@ ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "mysql:8.4.11@sha256:3466ba4a4828aa8d46fb7c3bc16b67b781c98413cf4ea0fac6feaa6e881faa26"
 CLAMAV_IMAGE = "clamav/clamav:1.4.6"
 JAR = ROOT / "backend/target/contract-generation-probe-0.1.0-SNAPSHOT.jar"
-JAVA_HOME = os.environ.get("FAMS_ARCH_JAVA_HOME") or str(
-    Path.home() / "Library/Java/JavaVirtualMachines/graalvm-jdk-21.0.7/Contents/Home")
-NODE_BIN = os.environ.get("FAMS_ARCH_NODE_BIN") or str(Path.home() / ".nvm/versions/node/v24.18.0/bin")
+JAVA_HOME = os.environ.get("FAMS_ARCH_JAVA_HOME") or os.environ.get("JAVA_HOME")
+NODE_BIN = os.environ.get("FAMS_ARCH_NODE_BIN")
 
 
 def checked(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -295,9 +294,12 @@ def main() -> int:
             (directory / "attachments").mkdir(exist_ok=True)
 
         environment = os.environ.copy()
+        if NODE_BIN:
+            environment["PATH"] = f"{NODE_BIN}{os.pathsep}{environment.get('PATH', '')}"
+        if JAVA_HOME:
+            environment["JAVA_HOME"] = JAVA_HOME
+            environment["PATH"] = f"{Path(JAVA_HOME) / 'bin'}{os.pathsep}{environment.get('PATH', '')}"
         environment.update({
-            "JAVA_HOME": JAVA_HOME,
-            "PATH": f"{JAVA_HOME}/bin:{NODE_BIN}:{environment.get('PATH', '')}",
             "SPRING_DATASOURCE_URL": (f"jdbc:mysql://127.0.0.1:{port}/{database}"
                                       "?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"),
             "SPRING_DATASOURCE_USERNAME": "arch_ui",
@@ -326,13 +328,15 @@ def main() -> int:
         if args.seed:
             seed(args.seed.read_text(), args.seed.name)
 
+        web_environment = os.environ.copy()
+        if NODE_BIN:
+            web_environment["PATH"] = f"{NODE_BIN}{os.pathsep}{web_environment.get('PATH', '')}"
         web_log = directory / "web.log"
         logs.append(web_log)
         with web_log.open("wb") as handle:
             web = subprocess.Popen(
-                ["rtk", "env", f"PATH={NODE_BIN}:{os.environ.get('PATH', '')}", "npx", "vite",
-                 "--port", str(args.web_port), "--strictPort", "--host", "127.0.0.1"],
-                cwd=web_dir, env=os.environ.copy(), stdout=handle, stderr=subprocess.STDOUT, start_new_session=True)
+                ["rtk", "npx", "vite", "--port", str(args.web_port), "--strictPort", "--host", "127.0.0.1"],
+                cwd=web_dir, env=web_environment, stdout=handle, stderr=subprocess.STDOUT, start_new_session=True)
         processes.append(web)
         wait_for(lambda: ready(f"http://127.0.0.1:{args.web_port}/login", web), "web", 120)
 
