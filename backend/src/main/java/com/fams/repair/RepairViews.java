@@ -1353,18 +1353,18 @@ public final class RepairViews {
                 id(row, "recorded_by"));
     }
 
-    static FactoryReplacementRow factoryReplacement(
-            ObjectMapper json, Map<String, Object> row, FactoryReplacementInboundPort.Context inbound) {
+    static FactoryReplacementRow factoryReplacement(ObjectMapper json,
+            RepairFactoryReplacementRepository.Replacement row, FactoryReplacementInboundPort.Context inbound) {
         return new FactoryReplacementRow(
-                id(row, "id"),
-                (String) row.get("source_id"),
-                id(row, "original_asset_id"),
-                (String) row.get("original_disposition"),
-                time(row, "observed_at"),
-                time(row, "recorded_at"),
-                node(json, row, "evidence_ids_json"),
+                Long.toString(row.id()),
+                row.sourceId(),
+                Long.toString(row.originalAssetId()),
+                row.originalDisposition(),
+                row.observedAt().toString(),
+                row.recordedAt().toString(),
+                parseReadSnapshot(json, row.evidenceIdsJson()),
                 inbound,
-                inbound == null ? null : id(row, "replacement_asset_id"));
+                inbound == null ? null : Long.toString(row.replacementAssetId()));
     }
 
     /** The frozen reply() header plus the conditional scope/round segments and command extras. */

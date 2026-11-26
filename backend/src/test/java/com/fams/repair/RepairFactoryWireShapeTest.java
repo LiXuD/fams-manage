@@ -345,7 +345,7 @@ class RepairFactoryWireShapeTest {
                         "items", List.of(withInbound), "canRecord", true, "canRequestScrap", false);
         var typed =
                 new RepairViews.FactoryReplacementsPage(
-                        List.of(RepairViews.factoryReplacement(JSON, row, inboundContext())),
+                        List.of(RepairViews.factoryReplacement(JSON, typedReplacement(row), inboundContext())),
                         true,
                         false);
         assertWireEquals(legacy, typed);
@@ -360,7 +360,7 @@ class RepairFactoryWireShapeTest {
                         false);
         var typedBare =
                 new RepairViews.FactoryReplacementsPage(
-                        List.of(RepairViews.factoryReplacement(JSON, row, null)), false, false);
+                        List.of(RepairViews.factoryReplacement(JSON, typedReplacement(row), null)), false, false);
         assertWireEquals(legacyBare, typedBare);
         var node = JSON.readTree(JSON.writeValueAsString(typedBare));
         assertTrue(node.get("items").get(0).has("inbound") && node.get("items").get(0).get("inbound").isNull());
@@ -502,7 +502,7 @@ class RepairFactoryWireShapeTest {
         assertRoundTrip(
                 RepairViews.factoryPart(JSON, partRow(), 70L), RepairViews.FactoryPartRow.class);
         assertRoundTrip(
-                RepairViews.factoryReplacement(JSON, replacementRow(), inboundContext()),
+                RepairViews.factoryReplacement(JSON, typedReplacement(replacementRow()), inboundContext()),
                 RepairViews.FactoryReplacementRow.class);
         assertRoundTrip(typedCostSummary(), RepairViews.FactoryCostSummary.class);
     }
@@ -818,6 +818,13 @@ class RepairFactoryWireShapeTest {
                 (String) row.get("treatment_result"), (BigDecimal) row.get("actual_cost"),
                 (String) row.get("cancel_reason"), (Long) row.get("version"));
         return RepairViews.factoryRound(JSON, round, quotes, cost);
+    }
+
+    private static RepairFactoryReplacementRepository.Replacement typedReplacement(Map<String, Object> row) {
+        return new RepairFactoryReplacementRepository.Replacement((Long) row.get("id"),
+                (String) row.get("source_id"), (Long) row.get("original_asset_id"),
+                (Long) row.get("replacement_asset_id"), (String) row.get("original_disposition"),
+                fixtureTime(row, "observed_at"), fixtureTime(row, "recorded_at"), (String) row.get("evidence_ids_json"));
     }
 
     private static Instant fixtureTime(Map<String, Object> row, String field) {

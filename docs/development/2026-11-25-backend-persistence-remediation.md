@@ -110,6 +110,12 @@ GitNexus 将详情判为关键风险（5 个直接调用、6 个受影响流程�
 
 GitNexus 将轮次加锁读取判为关键影响，定位 17 个直接调用和 7 类关联流程。整批改动检测标为关键影响，列出 18 条关联流程。核对了与 V52/V53/V71 一致的 27 个投影列。隔离 MySQL 的返厂 HTTP/原生 47 项通过，另有线形 16 项和架构 2 项通过，Checkstyle 0。覆盖费用审批、返厂报失和找回续修、原机收回、并发换新、晚审计回滚和原键重放；增加历史期初撤回轮次的响应结构对照。Compose 资源已清理。日志为 `.worktrees/backend-persistence-repair-factory-round-r1.log` 与 `.worktrees/backend-persistence-repair-factory-round-wire-r2.log`。维修主单与换新关联查询的固定字段继续在后续分批处理。
 
+### 维修返厂换新与关联报废证据
+
+`RepairFactoryReplacementRepository` 为换新列表、写入、原机销毁和报废证据提供具名字段。保留维修主单和轮次锁顺序、V77 期初处置证据的查询顺序及原机报废资格。新卡与入库草稿仍由各自域负责，正式入库单的权限决定换新资产 ID 是否可见。换新快照、证据标识与原键回执沿用原字段。
+
+GitNexus 将原机销毁读取判为关键影响，命中 4 个直接调用及 6 类关联流程。隔离 MySQL 的返厂 HTTP 与原生 Page 47 项、线形 16 项、持久层架构 2 项通过，覆盖并发换新、新卡及入库草稿、原机销毁后拒绝收回和报失、报废取证、事务回滚和原键重放。改动检测未发现额外关联流程，另逐字节核对原收回与报失资格入口的方法体。单独复验 V77 已有期初处置的留厂、销毁、错误时间拒绝、驳回恢复和整批撤回，1 项 HTTP 用例通过，另 2 项为共享数据准备。Checkstyle 0，日志为 `.worktrees/backend-persistence-repair-factory-replacement-r1.log`、`.worktrees/backend-persistence-repair-factory-opening-disposition-r1.log`。
+
 ### 报失列表与待跟进
 
 `LossReadRepository` 承接报失列表及待跟进的分页与计数，选择显式列并映射为具名投影。普通列表的仓库可见范围仍以审批快照为条件，待跟进继续保留仓库角色例外和原审查日期排序。已存回执与详情使用的旧行映射和新投影共用响应序列化。详情主行、履历、找回及写操作的锁定读取仍待迁移。

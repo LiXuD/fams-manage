@@ -69,6 +69,11 @@ class RepairFactoryRoundRepository {
                 ROUND, repairId).stream().findFirst().orElse(null);
     }
 
+    Long lockLatestId(long repairId) {
+        return db.queryForList("SELECT id FROM fams_repair_factory_round WHERE repair_id=?"
+                + " ORDER BY id DESC LIMIT 1 FOR UPDATE", Long.class, repairId).stream().findFirst().orElse(null);
+    }
+
     private static Instant instant(ResultSet row, String column) throws SQLException {
         Object value = JdbcUtils.getResultSetValue(row, row.findColumn(column));
         if (value instanceof Timestamp timestamp) {
