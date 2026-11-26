@@ -2098,7 +2098,7 @@ public class RepairService {
         loans.requireIdentity(assetId, originalLoan(row), loan == null ? null : loan.version());
         if (row.get("accepted_at") == null) {
             requireRepairSource(row);
-        } else if (!factory.dispatchedIdentity(row)) {
+        } else if (!factory.dispatchedIdentity(id, assetId, number(row, "asset_version"))) {
             assets.checkRepairIdentity(
                     assetId,
                     number(row, "asset_version"),

@@ -9,6 +9,7 @@ import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
+import com.fams.repair.RepairFactoryHeaderRepository.Header;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Profile;
@@ -37,6 +38,7 @@ import java.util.UUID;
 @Profile("fams-product")
 public class RepairFactoryService {
     private final JdbcTemplate db;
+    private final RepairFactoryHeaderRepository headers;
     private final RepairFactoryScopeRepository scopes;
     private final RepairFactoryRoundRepository factoryRounds;
     private final RepairFactoryReplacementRepository factoryReplacements;
@@ -52,6 +54,7 @@ public class RepairFactoryService {
 
     public RepairFactoryService(
             JdbcTemplate db,
+            RepairFactoryHeaderRepository headers,
             RepairFactoryScopeRepository scopes,
             RepairFactoryRoundRepository factoryRounds,
             RepairFactoryReplacementRepository factoryReplacements,
@@ -65,6 +68,7 @@ public class RepairFactoryService {
             com.fams.asset.AssetFactoryReplacementPort replacements,
             com.fams.inbound.FactoryReplacementInboundPort replacementInbound) {
         this.db = db;
+        this.headers = headers;
         this.scopes = scopes;
         this.factoryRounds = factoryRounds;
         this.factoryReplacements = factoryReplacements;
@@ -99,11 +103,11 @@ public class RepairFactoryService {
             throw new RepairFailure(403, "REPAIR_FACTORY_ADMIN_REQUIRED");
         }
         var row = header(id);
-        if (number(row, "version") != beforeVersion + 1
-                || !"INTERNAL_OR_FACTORY".equals(row.get("allowed_method"))
-                || row.get("approval_snapshot_json") == null
+        if (row.version() != beforeVersion + 1
+                || !"INTERNAL_OR_FACTORY".equals(row.allowedMethod())
+                || row.approvalSnapshotJson() == null
                 || !List.of("WAITING_WAREHOUSE_CLAIM", "WAREHOUSE_PROCESSING")
-                        .contains(row.get("repair_status"))
+                        .contains(row.repairStatus())
                 || scope(id, "PENDING") != null
                 || scope(id, "APPROVED") != null) {
             throw new RepairFailure(409, "REPAIR_FACTORY_INITIAL_SCOPE_NOT_AVAILABLE");
@@ -115,7 +119,7 @@ public class RepairFactoryService {
         frozen.put("costPolicy", policy.mode());
         frozen.put("costLimit", policy.limit() == null ? null : policy.limit().toPlainString());
         frozen.put("reason", reason.strip());
-        frozen.put("repairApproval", json.readTree(row.get("approval_snapshot_json").toString()));
+        frozen.put("repairApproval", json.readTree(row.approvalSnapshotJson()));
         String body = json.writeValueAsString(frozen);
         db.update(
                 "INSERT INTO"
@@ -134,12 +138,11 @@ public class RepairFactoryService {
                 current.id(),
                 now());
         long scopeId = lastId();
-        var before = new LinkedHashMap<>(row);
-        before.put("version", beforeVersion);
         audit(
                 actor,
                 current,
-                before,
+                row.id(),
+                beforeVersion,
                 "FACTORY_SCOPE_APPROVED",
                 scopeId,
                 null,
@@ -157,7 +160,7 @@ public class RepairFactoryService {
         var approved = scope(id, "APPROVED");
         var active = factory.active(id);
         boolean owner = owner(current, row);
-        boolean processing = "WAREHOUSE_PROCESSING".equals(row.get("repair_status"));
+        boolean processing = "WAREHOUSE_PROCESSING".equals(row.repairStatus());
         Long lockVersion = lockVersion(row);
         var pendingScope = pending == null ? null : RepairViews.factoryScope(json, pending);
         var approvedScope = approved == null ? null : RepairViews.factoryScope(json, approved);
@@ -235,7 +238,7 @@ public class RepairFactoryService {
         var base = roundView(selected);
         boolean writable =
                 owner(current, repair)
-                        && "WAREHOUSE_PROCESSING".equals(repair.get("repair_status"));
+                        && "WAREHOUSE_PROCESSING".equals(repair.repairStatus());
         var actions =
                 new RepairViews.FactoryRoundActions(
                         writable,
@@ -381,7 +384,7 @@ public class RepairFactoryService {
     private RepairViews.FactoryReply endScope(
             Actor actor,
             Current current,
-            Map<String, Object> row,
+            Header row,
             long version,
             UUID key,
             String operation,
@@ -389,7 +392,7 @@ public class RepairFactoryService {
             RepairFactoryInput.ScopeDecision input,
             boolean withdrawing) {
         processing(actor, current, row, version);
-        var pending = scope(number(row, "id"), "PENDING");
+        var pending = scope(row.id(), "PENDING");
         if (pending == null
                 || pending.id() != input.scopeId()
                 || pending.version() != input.scopeVersion()) {
@@ -400,16 +403,16 @@ public class RepairFactoryService {
         }
         var original = json.readTree(pending.requestSnapshotJson());
         if ("APPROVE".equals(input.result())
-                && (number(row, "asset_version") != original.path("assetVersion").asLong()
-                        || number(row, "ownership_version")
+                && (row.assetVersion() != original.path("assetVersion").asLong()
+                        || row.ownershipVersion()
                                 != original.path("ownershipVersion").asLong()
-                        || number(row, "processor_account_id")
+                        || row.processorAccountId()
                                 != original.path("processorAccountId").asLong())) {
             conflict(actor, current, row, "REPAIR_FACTORY_SCOPE_BASIS_CHANGED");
         }
         if ("APPROVE".equals(input.result())) {
             var policy = costs().policy(pending);
-            if (!policy.covers(costs().total(number(row, "id")))) {
+            if (!policy.covers(costs().total(row.id()))) {
                 throw new RepairFailure(409, "REPAIR_FACTORY_COST_SCOPE_REQUIRED");
             }
             if (original.has("costBasis")
@@ -417,7 +420,7 @@ public class RepairFactoryService {
                             .equals(
                                     json.readTree(
                                             json.writeValueAsString(
-                                                    costs().basis(number(row, "id")))))) {
+                                                    costs().basis(row.id()))))) {
                 throw new RepairFailure(409, "REPAIR_FACTORY_SCOPE_BASIS_CHANGED");
             }
         }
@@ -433,7 +436,7 @@ public class RepairFactoryService {
                                 "SELECT"
                                     + " id,judgement,method,opinion_result,occurred_at,attachment_ids_json,actor_account_id"
                                     + " FROM fams_repair_opinion WHERE repair_id=? ORDER BY id",
-                                row.get("id"))));
+                                row.id())));
         String status =
                 withdrawing
                         ? "WITHDRAWN"
@@ -449,7 +452,7 @@ public class RepairFactoryService {
                 now(),
                 input.scopeId(),
                 input.scopeVersion());
-        closeTodo(number(row, "id"), "FACTORY_SCOPE_APPROVAL");
+        closeTodo(row.id(), "FACTORY_SCOPE_APPROVAL");
         syncCostTodo(row);
         Role role = current.has(Role.ASSET_ADMIN) ? Role.ASSET_ADMIN : Role.WAREHOUSE_OPERATOR;
         advance(
@@ -462,7 +465,7 @@ public class RepairFactoryService {
                 frozen,
                 role);
         return remember(
-                current, operation, key, fingerprint, number(row, "id"), input.scopeId(), null);
+                current, operation, key, fingerprint, row.id(), input.scopeId(), null);
     }
 
     @Transactional(
@@ -506,13 +509,13 @@ public class RepairFactoryService {
                 || outstanding(id)) {
             throw new RepairFailure(409, "REPAIR_FACTORY_ROUND_NOT_AVAILABLE");
         }
-        LocalDate today = LocalDate.ofInstant(now(), ZoneId.of(row.get("timezone_id").toString()));
+        LocalDate today = LocalDate.ofInstant(now(), ZoneId.of(row.timezoneId()));
         if (input.expectedReturnDate().isBefore(today)
                 || input.expectedReturnDate().getYear() > 9999) {
             throw new RepairFailure(400, "REPAIR_FACTORY_EXPECTED_DATE_INVALID");
         }
         var identity =
-                assets.snapshot(number(row, "asset_id"), input.assetVersion(), "UNDER_REPAIR");
+                assets.snapshot(row.assetId(), input.assetVersion(), "UNDER_REPAIR");
         int next =
                 Objects.requireNonNull(
                         db.queryForObject(
@@ -525,7 +528,7 @@ public class RepairFactoryService {
                     + "provider_name,service_contact,service_phone,expected_return_date,fault,original_identity_json,created_by,created_at)"
                     + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 id,
-                row.get("asset_id"),
+                row.assetId(),
                 input.scopeId(),
                 next,
                 input.providerName().strip(),
@@ -588,7 +591,7 @@ public class RepairFactoryService {
                 input.lockVersion());
         var round = round(id, roundId);
         roundGuard(actor, current, row, round, input.roundVersion(), "PENDING_DISPATCH");
-        assets.snapshot(number(row, "asset_id"), input.assetVersion(), "UNDER_REPAIR");
+        assets.snapshot(row.assetId(), input.assetVersion(), "UNDER_REPAIR");
         db.update(
                 "UPDATE fams_repair_factory_round SET round_status='CANCELLED',cancel_reason=?,"
                         + "version=version+1 WHERE id=?",
@@ -654,13 +657,13 @@ public class RepairFactoryService {
         LocalDate due = round.expectedReturnDate();
         if (due.isBefore(
                 LocalDate.ofInstant(
-                        input.occurredAt(), ZoneId.of(row.get("timezone_id").toString())))) {
+                        input.occurredAt(), ZoneId.of(row.timezoneId())))) {
             throw new RepairFailure(400, "REPAIR_FACTORY_EXPECTED_DATE_INVALID");
         }
         selected(current, id, roundId, input.evidenceIds(), "FACTORY_ACK");
         long next =
                 assets.move(
-                        number(row, "asset_id"),
+                        row.assetId(),
                         input.assetVersion(),
                         round.originalIdentityJson(),
                         false,
@@ -682,13 +685,12 @@ public class RepairFactoryService {
                 input.evidence().strip(),
                 dispatchScope.id(),
                 roundId);
-        row.put("asset_version", next);
         closeTodo(id, "FACTORY_DISPATCH");
         todo(id, "FACTORY_RETURN", "WAREHOUSE_OPERATOR", current.id());
         advance(
                 actor,
                 current,
-                row,
+                row.withAssetVersion(next),
                 "FACTORY_ROUND_DISPATCHED",
                 round.scopeId(),
                 roundId,
@@ -718,9 +720,9 @@ public class RepairFactoryService {
         guard(actor, current, row, repairVersion, assetVersion, ownershipVersion, lockVersion);
         var round = round(repairId, roundId);
         roundGuard(actor, current, row, round, roundVersion, "DISPATCHED");
-        assets.requireOriginal(assets.snapshot(number(row, "asset_id"), assetVersion, "FACTORY_REPAIR"),
+        assets.requireOriginal(assets.snapshot(row.assetId(), assetVersion, "FACTORY_REPAIR"),
                 round.originalIdentityJson());
-        var proof = replacementScrapEvidence(repairId, roundId, replacementId, number(row, "asset_id"));
+        var proof = replacementScrapEvidence(repairId, roundId, replacementId, row.assetId());
         if (proof == null) {
             throw new RepairFailure(409, "REPAIR_FACTORY_SCRAP_EVIDENCE_CHANGED");
         }
@@ -757,7 +759,7 @@ public class RepairFactoryService {
         var round = round(repairId, roundId);
         roundGuard(actor, current, row, round, roundVersion, "DISPATCHED");
         requireOriginalNotDestroyed(repairId, roundId);
-        long assetId = number(row, "asset_id");
+        long assetId = row.assetId();
         assets.requireOriginal(assets.snapshot(assetId, assetVersion, "FACTORY_REPAIR"),
                 round.originalIdentityJson());
         return new LossSource(repairId, roundId, assetId, assetVersion, current.id(),
@@ -772,8 +774,8 @@ public class RepairFactoryService {
         requireOwner(current, row);
         var round = round(source.repairId(), source.roundId());
         if (source.processorAccountId() != current.id()
-                || source.assetId() != number(row, "asset_id")
-                || source.assetVersion() != number(row, "asset_version")
+                || source.assetId() != row.assetId()
+                || source.assetVersion() != row.assetVersion()
                 || !"DISPATCHED".equals(round.roundStatus())
                 || source.assetId() != round.assetId()) {
             throw new RepairFailure(409, "REPAIR_FACTORY_LOSS_SOURCE_CHANGED");
@@ -796,7 +798,7 @@ public class RepairFactoryService {
         var current = reader(actor);
         var row = header(repairId);
         restoreLossLock(actor, current, row, roundId, assetId, reportId, reportId,
-                number(row, "asset_version"), "FACTORY_LOSS_RETURNED");
+                row.assetVersion(), "FACTORY_LOSS_RETURNED");
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -809,12 +811,12 @@ public class RepairFactoryService {
                 assetVersion, "FACTORY_LOSS_RECOVERED");
     }
 
-    private void restoreLossLock(Actor actor, Current current, Map<String, Object> row, long roundId,
+    private void restoreLossLock(Actor actor, Current current, Header row, long roundId,
             long assetId, long reportId, long lossItemId, long assetVersion, String action) {
-        long repairId = number(row, "id");
+        long repairId = row.id();
         var round = round(repairId, roundId);
-        if (!"WAREHOUSE_PROCESSING".equals(row.get("repair_status"))
-                || number(row, "asset_id") != assetId
+        if (!"WAREHOUSE_PROCESSING".equals(row.repairStatus())
+                || row.assetId() != assetId
                 || round.assetId() != assetId
                 || !"DISPATCHED".equals(round.roundStatus())) {
             throw new RepairFailure(409, "REPAIR_FACTORY_LOSS_SOURCE_CHANGED");
@@ -827,10 +829,9 @@ public class RepairFactoryService {
                 + " AND released_at IS NULL", repairId, repairId, assetId, reportId, lossItemId) != 1) {
             throw new RepairFailure(409, "REPAIR_FACTORY_LOCK_CHANGED");
         }
-        row.put("asset_version", assetVersion);
-        todo(repairId, "FACTORY_RETURN", "WAREHOUSE_OPERATOR", (Long) row.get("processor_account_id"));
+        todo(repairId, "FACTORY_RETURN", "WAREHOUSE_OPERATOR", row.processorAccountId());
         Role role = current.has(Role.ASSET_ADMIN) ? Role.ASSET_ADMIN : Role.WAREHOUSE_OPERATOR;
-        advance(actor, current, row, action, round.scopeId(), roundId,
+        advance(actor, current, row.withAssetVersion(assetVersion), action, round.scopeId(), roundId,
                 Map.of("reportId", Long.toString(reportId)), role);
     }
 
@@ -894,7 +895,7 @@ public class RepairFactoryService {
         selected(current, id, roundId, input.evidenceIds(), "RECEIPT");
         long next =
                 assets.move(
-                        number(row, "asset_id"),
+                        row.assetId(),
                         input.assetVersion(),
                         round.originalIdentityJson(),
                         true,
@@ -921,12 +922,11 @@ public class RepairFactoryService {
                 actualCost,
                 roundId);
         syncCostTodo(row);
-        row.put("asset_version", next);
         closeTodo(id, "FACTORY_RETURN");
         advance(
                 actor,
                 current,
-                row,
+                row.withAssetVersion(next),
                 "FACTORY_ROUND_RECEIVED",
                 round.scopeId(),
                 roundId,
@@ -962,7 +962,7 @@ public class RepairFactoryService {
         readable(current, row);
         var round = round(id, roundId);
         var items = factoryReplacements.list(id, roundId);
-        boolean processing = owner(current, row) && "WAREHOUSE_PROCESSING".equals(row.get("repair_status"));
+        boolean processing = owner(current, row) && "WAREHOUSE_PROCESSING".equals(row.repairStatus());
         return new RepairViews.FactoryReplacementsPage(
                 items.stream().map(item -> replacementView(actor, item)).toList(),
                 processing && replacementPhase(id, round),
@@ -1019,14 +1019,14 @@ public class RepairFactoryService {
         }
         selected(current, id, roundId, input.evidenceIds(), "REPLACEMENT");
         UUID source = UUID.randomUUID();
-        var created = replacements.create(actor, source, number(row, "asset_id"), input.assetVersion(),
+        var created = replacements.create(actor, source, row.assetId(), input.assetVersion(),
                 id, roundId, input.newAsset());
         long asset = Long.parseLong(created.id());
-        var inbound = replacementInbound.create(actor, source, number(row, "asset_id"), asset,
+        var inbound = replacementInbound.create(actor, source, row.assetId(), asset,
                 created.version(), id, roundId, input.businessDate(),
                 input.warehouseId(), input.warehouseVersion(), input.locationId(), input.locationVersion());
         long replacement = factoryReplacements.insert(new RepairFactoryReplacementRepository.ReplacementWrite(
-                source, id, roundId, number(row, "asset_id"), asset, inbound.id(), input.originalDisposition(),
+                source, id, roundId, row.assetId(), asset, inbound.id(), input.originalDisposition(),
                 input.observedAt(), json.writeValueAsString(input.evidenceIds()), json.writeValueAsString(input),
                 current.id(), now()));
         db.update("UPDATE fams_repair_factory_round SET version=version+1 WHERE id=?", roundId);
@@ -1078,7 +1078,7 @@ public class RepairFactoryService {
                         "PARTS_COUNT_MISSING"),
                 views,
                 owner(current, row)
-                        && "WAREHOUSE_PROCESSING".equals(row.get("repair_status"))
+                        && "WAREHOUSE_PROCESSING".equals(row.repairStatus())
                         && partsPhase(id, round));
     }
 
@@ -1179,7 +1179,7 @@ public class RepairFactoryService {
                         + "snapshot_json,recorded_by,recorded_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 id,
                 roundId,
-                row.get("asset_id"),
+                row.assetId(),
                 name,
                 before,
                 after,
@@ -1192,7 +1192,7 @@ public class RepairFactoryService {
                 Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
         long next =
                 assets.recordPartsObservation(
-                        number(row, "asset_id"),
+                        row.assetId(),
                         input.assetVersion(),
                         round.originalIdentityJson(),
                         input.observedCode(),
@@ -1203,12 +1203,11 @@ public class RepairFactoryService {
                         change,
                         input.observedAt(),
                         recordedAt);
-        row.put("asset_version", next);
         db.update("UPDATE fams_repair_factory_round SET version=version+1 WHERE id=?", roundId);
         advance(
                 actor,
                 current,
-                row,
+                row.withAssetVersion(next),
                 "FACTORY_PARTS_OBSERVED",
                 round.scopeId(),
                 roundId,
@@ -1360,15 +1359,15 @@ public class RepairFactoryService {
         return new RepairFactoryCosts(db, scopes);
     }
 
-    private void syncCostTodo(Map<String, Object> row) {
-        long id = number(row, "id");
+    private void syncCostTodo(Header row) {
+        long id = row.id();
         closeTodo(id, "FACTORY_COST_FOLLOWUP");
         if (costs().blocked(id)) {
             todo(
                     id,
                     "FACTORY_COST_FOLLOWUP",
                     "WAREHOUSE_OPERATOR",
-                    number(row, "processor_account_id"));
+                    row.processorAccountId());
         }
     }
 
@@ -1525,30 +1524,30 @@ public class RepairFactoryService {
         return current;
     }
 
-    private boolean owner(Current actor, Map<String, Object> row) {
+    private boolean owner(Current actor, Header row) {
         return actor.has(Role.WAREHOUSE_OPERATOR)
-                && row.get("processor_account_id") != null
-                && actor.id() == number(row, "processor_account_id");
+                && row.processorAccountId() != null
+                && actor.id() == row.processorAccountId();
     }
 
-    private void requireOwner(Current current, Map<String, Object> row) {
+    private void requireOwner(Current current, Header row) {
         if (!owner(current, row)) {
             throw new RepairFailure(403, "REPAIR_FACTORY_NOT_PROCESSOR");
         }
     }
 
-    private void readable(Current current, Map<String, Object> row) {
+    private void readable(Current current, Header row) {
         if (!current.has(Role.ASSET_ADMIN) && !owner(current, row)) {
             throw new RepairFailure(403, "REPAIR_FACTORY_PRIVATE_ACCESS_REQUIRED");
         }
     }
 
-    private Map<String, Object> header(long id) {
-        var rows = db.queryForList("SELECT * FROM fams_repair_request WHERE id=? FOR UPDATE", id);
-        if (rows.isEmpty()) {
+    private Header header(long id) {
+        var row = headers.lock(id);
+        if (row == null) {
             throw new RepairFailure(404, "REPAIR_NOT_FOUND");
         }
-        return rows.getFirst();
+        return row;
     }
 
     private RepairFactoryRoundRepository.Round round(long repair, long id) {
@@ -1563,11 +1562,11 @@ public class RepairFactoryService {
         return scopes.lockLatest(repair, status);
     }
 
-    private void processing(Actor actor, Current current, Map<String, Object> row, long version) {
-        if (number(row, "version") != version
-                || !"WAREHOUSE_PROCESSING".equals(row.get("repair_status"))
-                || row.get("approval_snapshot_json") == null
-                || row.get("accepted_at") == null) {
+    private void processing(Actor actor, Current current, Header row, long version) {
+        if (row.version() != version
+                || !"WAREHOUSE_PROCESSING".equals(row.repairStatus())
+                || row.approvalSnapshotJson() == null
+                || row.acceptedAt() == null) {
             conflict(actor, current, row, "REPAIR_FACTORY_VERSION_CONFLICT");
         }
     }
@@ -1575,29 +1574,22 @@ public class RepairFactoryService {
     private void guard(
             Actor actor,
             Current current,
-            Map<String, Object> row,
+            Header row,
             long version,
             long assetVersion,
             long ownershipVersion,
             long lockVersion) {
         processing(actor, current, row, version);
-        if (number(row, "asset_version") != assetVersion
-                || number(row, "ownership_version") != ownershipVersion) {
+        if (row.assetVersion() != assetVersion
+                || row.ownershipVersion() != ownershipVersion) {
             conflict(actor, current, row, "REPAIR_FACTORY_OWNERSHIP_OR_ASSET_CHANGED");
         }
         lock(row, lockVersion);
     }
 
-    private void lock(Map<String, Object> row, long expected) {
-        var locks =
-                db.queryForList(
-                        "SELECT lock_version FROM fams_asset_business_lock WHERE asset_id=? AND"
-                            + " business_type='REPAIR' AND business_id=? AND business_item_id=? AND"
-                            + " released_at IS NULL FOR UPDATE",
-                        row.get("asset_id"),
-                        row.get("id"),
-                        row.get("id"));
-        if (locks.size() != 1 || number(locks.getFirst(), "lock_version") != expected) {
+    private void lock(Header row, long expected) {
+        var locks = headers.lockVersions(row.assetId(), row.id());
+        if (locks.size() != 1 || locks.getFirst() != expected) {
             throw new RepairFailure(409, "REPAIR_FACTORY_LOCK_CHANGED");
         }
     }
@@ -1605,31 +1597,31 @@ public class RepairFactoryService {
     private void roundGuard(
             Actor actor,
             Current current,
-            Map<String, Object> row,
+            Header row,
             RepairFactoryRoundRepository.Round round,
             long version,
             String status) {
         if (round.version() != version
                 || !status.equals(round.roundStatus())
-                || round.assetId() != number(row, "asset_id")) {
+                || round.assetId() != row.assetId()) {
             conflict(actor, current, row, "REPAIR_FACTORY_ROUND_CHANGED");
         }
     }
 
-    private Map<String, Object> basis(Map<String, Object> row, long lockVersion) {
+    private Map<String, Object> basis(Header row, long lockVersion) {
         var result = new LinkedHashMap<String, Object>();
-        result.put("repairId", row.get("id").toString());
-        result.put("requestVersion", row.get("version"));
-        result.put("assetVersion", row.get("asset_version"));
-        result.put("ownershipVersion", row.get("ownership_version"));
-        result.put("processorAccountId", row.get("processor_account_id"));
+        result.put("repairId", Long.toString(row.id()));
+        result.put("requestVersion", row.version());
+        result.put("assetVersion", row.assetVersion());
+        result.put("ownershipVersion", row.ownershipVersion());
+        result.put("processorAccountId", row.processorAccountId());
         result.put("lockVersion", lockVersion);
         result.put(
                 "asset",
                 assets.snapshot(
-                        number(row, "asset_id"),
-                        number(row, "asset_version"),
-                        factory.dispatchedIdentity(row) ? "FACTORY_REPAIR" : "UNDER_REPAIR"));
+                        row.assetId(),
+                        row.assetVersion(),
+                        factory.dispatchedIdentity(row.id(), row.assetId(), row.assetVersion()) ? "FACTORY_REPAIR" : "UNDER_REPAIR"));
         return result;
     }
 
@@ -1687,7 +1679,7 @@ public class RepairFactoryService {
     private <T> T replay(
             Actor actor,
             Current current,
-            Map<String, Object> row,
+            Header row,
             String operation,
             UUID key,
             String fingerprint,
@@ -1704,7 +1696,7 @@ public class RepairFactoryService {
             return null;
         }
         var receipt = receipts.getFirst();
-        if (number(receipt, "repair_id") != number(row, "id")
+        if (number(receipt, "repair_id") != row.id()
                 || !fingerprint.equals(receipt.get("payload_sha256"))) {
             conflict(actor, current, row, "REPAIR_FACTORY_IDEMPOTENCY_CONFLICT");
         }
@@ -1746,45 +1738,45 @@ public class RepairFactoryService {
     private void advance(
             Actor actor,
             Current current,
-            Map<String, Object> row,
+            Header row,
             String action,
             Long scope,
             Long round,
             Object detail,
             Role role) {
-        long version = number(row, "version");
+        long version = row.version();
         if (db.update(
                         "UPDATE fams_repair_request SET"
                                 + " version=version+1,asset_version=?,updated_at=? WHERE id=? AND"
                                 + " version=?",
-                        row.get("asset_version"),
+                        row.assetVersion(),
                         now(),
-                        row.get("id"),
+                        row.id(),
                         version)
                 != 1) {
             throw new RepairFailure(409, "REPAIR_FACTORY_VERSION_CONFLICT");
         }
-        audit(actor, current, row, action, scope, round, version + 1, detail, role);
+        audit(actor, current, row.id(), version, action, scope, round, version + 1, detail, role);
     }
 
     private void audit(
             Actor actor,
             Current current,
-            Map<String, Object> row,
+            long repairId,
+            long before,
             String action,
             Long scope,
             Long round,
             long after,
             Object detail,
             Role role) {
-        long before = number(row, "version");
         String privateBody = json.writeValueAsString(detail);
         db.update(
                 "INSERT INTO"
                     + " fams_repair_factory_event(repair_id,scope_id,round_id,action,before_version,"
                     + "after_version,actor_account_id,actor_username,actor_role,detail_json,recorded_at)"
                     + " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                row.get("id"),
+                repairId,
                 scope,
                 round,
                 action,
@@ -1802,7 +1794,7 @@ public class RepairFactoryService {
                 "INSERT INTO"
                     + " fams_repair_event(repair_id,action,before_version,after_version,actor_account_id,actor_username,actor_role,detail_json,occurred_at)"
                     + " VALUES (?,?,?,?,?,?,?,?,?)",
-                row.get("id"),
+                repairId,
                 "FACTORY_COST_RECORDED".equals(action) || "FACTORY_QUOTE_RECORDED".equals(action)
                         ? "REPAIR_FACTORY_FOLLOWUP_RECORDED"
                         : "REPAIR_" + action,
@@ -1821,28 +1813,28 @@ public class RepairFactoryService {
                 current.id(),
                 role.name(),
                 action,
-                row.get("id"),
+                repairId,
                 before,
                 after,
                 now(),
                 privateBody);
     }
 
-    private void conflict(Actor actor, Current current, Map<String, Object> row, String code) {
+    private void conflict(Actor actor, Current current, Header row, String code) {
         var fields = new LinkedHashMap<String, String>();
-        fields.put("version", row.get("version").toString());
-        fields.put("result", row.get("repair_status").toString());
+        fields.put("version", Long.toString(row.version()));
+        fields.put("result", row.repairStatus());
         fields.put(
                 "readOnlyUrl",
                 (actor.miniToken() == null ? "/repairs/" : "/api/v1/mini/repairs/")
-                        + row.get("id"));
+                        + row.id());
         var latest =
                 db.queryForList(
                         "SELECT actor_username,occurred_at FROM fams_repair_event WHERE repair_id=?"
                                 + " AND action NOT IN"
                                 + " ('REPAIR_FACTORY_CONFLICT_REJECTED','REPAIR_CONFLICT_REJECTED')"
                                 + " ORDER BY id DESC LIMIT 1 FOR SHARE",
-                        row.get("id"));
+                        row.id());
         if (!latest.isEmpty()) {
             fields.put("processedBy", latest.getFirst().get("actor_username").toString());
             fields.put("processedAt", instant(latest.getFirst().get("occurred_at")).toString());
@@ -1850,22 +1842,23 @@ public class RepairFactoryService {
         audit(
                 actor,
                 current,
-                row,
+                row.id(),
+                row.version(),
                 "FACTORY_CONFLICT_REJECTED",
                 null,
                 null,
-                number(row, "version"),
+                row.version(),
                 Map.of("code", code, "fields", fields),
                 current.has(Role.ASSET_ADMIN) ? Role.ASSET_ADMIN : Role.WAREHOUSE_OPERATOR);
         throw new RepairConflict(code, fields);
     }
 
-    private RepairViews.FactoryReply reply(Map<String, Object> row, Long scope, Long round) {
+    private RepairViews.FactoryReply reply(Header row, Long scope, Long round) {
         return reply(row, scope, round, null, null, null, null, null, null);
     }
 
     private RepairViews.FactoryReply reply(
-            Map<String, Object> row,
+            Header row,
             Long scope,
             Long round,
             String partsChangeId,
@@ -1876,8 +1869,8 @@ public class RepairFactoryService {
             String objectId) {
         Long lockVersion = lockVersion(row);
         var scopeSegment = scope == null ? null
-                : RepairViews.factoryScope(json, scopes.find(number(row, "id"), scope));
-        var roundSegment = round == null ? null : roundView(round(number(row, "id"), round));
+                : RepairViews.factoryScope(json, scopes.find(row.id(), scope));
+        var roundSegment = round == null ? null : roundView(round(row.id(), round));
         return RepairViews.factoryReply(
                 row,
                 lockVersion,
@@ -1892,14 +1885,8 @@ public class RepairFactoryService {
     }
 
     /** The frozen reply() lock chip: raw BIGINT lock_version of the single open repair lock. */
-    private Long lockVersion(Map<String, Object> row) {
-        var locks =
-                db.queryForList(
-                        "SELECT lock_version FROM fams_asset_business_lock WHERE asset_id=? AND"
-                            + " business_type='REPAIR' AND business_id=? AND released_at IS NULL",
-                        row.get("asset_id"),
-                        row.get("id"));
-        return locks.isEmpty() ? null : number(locks.getFirst(), "lock_version");
+    private Long lockVersion(Header row) {
+        return headers.findLockVersion(row.assetId(), row.id());
     }
 
     private RepairViews.FactoryRoundView roundView(RepairFactoryRoundRepository.Round row) {

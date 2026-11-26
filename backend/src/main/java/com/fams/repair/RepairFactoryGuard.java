@@ -103,15 +103,15 @@ public class RepairFactoryGuard {
         return result;
     }
 
-    public boolean dispatchedIdentity(Map<String, Object> repair) {
-        var round = active(number(repair, "id"));
+    public boolean dispatchedIdentity(long repairId, long assetId, long assetVersion) {
+        var round = active(repairId);
         if (round == null || !"DISPATCHED".equals(round.roundStatus())) {
             return false;
         }
         var current =
                 assets.snapshot(
-                        number(repair, "asset_id"),
-                        number(repair, "asset_version"),
+                        assetId,
+                        assetVersion,
                         "FACTORY_REPAIR");
         assets.requireOriginal(current, round.originalIdentityJson());
         return true;

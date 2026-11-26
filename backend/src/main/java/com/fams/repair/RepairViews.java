@@ -1369,7 +1369,7 @@ public final class RepairViews {
 
     /** The frozen reply() header plus the conditional scope/round segments and command extras. */
     static FactoryReply factoryReply(
-            Map<String, Object> row,
+            RepairFactoryHeaderRepository.Header row,
             Long lockVersion,
             FactoryScopeView scope,
             FactoryRoundView round,
@@ -1380,12 +1380,12 @@ public final class RepairViews {
             String inboundReceiptId,
             String objectId) {
         return new FactoryReply(
-                id(row, "id"),
-                num(row, "version"),
-                num(row, "asset_version"),
-                num(row, "ownership_version"),
-                (String) row.get("repair_status"),
-                id(row, "processor_account_id"),
+                Long.toString(row.id()),
+                row.version(),
+                row.assetVersion(),
+                row.ownershipVersion(),
+                row.repairStatus(),
+                Objects.toString(row.processorAccountId(), null),
                 lockVersion,
                 scope,
                 round,
@@ -1399,7 +1399,7 @@ public final class RepairViews {
 
     /** The frozen get() assembly: reply header + always-keyed scope/round/summary chips. */
     static FactoryDetail factoryDetail(
-            Map<String, Object> row,
+            RepairFactoryHeaderRepository.Header row,
             Long lockVersion,
             FactoryScopeView pendingScope,
             FactoryScopeView approvedScope,
@@ -1409,12 +1409,12 @@ public final class RepairViews {
             FactoryCostSummary costSummary,
             FactoryActions actions) {
         return new FactoryDetail(
-                id(row, "id"),
-                num(row, "version"),
-                num(row, "asset_version"),
-                num(row, "ownership_version"),
-                (String) row.get("repair_status"),
-                id(row, "processor_account_id"),
+                Long.toString(row.id()),
+                row.version(),
+                row.assetVersion(),
+                row.ownershipVersion(),
+                row.repairStatus(),
+                Objects.toString(row.processorAccountId(), null),
                 lockVersion,
                 pendingScope,
                 approvedScope,

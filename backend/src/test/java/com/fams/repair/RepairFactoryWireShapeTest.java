@@ -163,7 +163,7 @@ class RepairFactoryWireShapeTest {
                         legacyGetActions(true, true));
         var typed =
                 RepairViews.factoryDetail(
-                        row,
+                        typedHeader(row),
                         7L,
                         typedScopeView(pending),
                         null,
@@ -184,7 +184,7 @@ class RepairFactoryWireShapeTest {
                 legacyGetAssembly(row, null, null, null, null, false, cost, legacyGetActions(false, false));
         var leanTyped =
                 RepairViews.factoryDetail(
-                        row,
+                        typedHeader(row),
                         null,
                         null,
                         null,
@@ -208,7 +208,7 @@ class RepairFactoryWireShapeTest {
         var legacy = legacyReplyAssembly(headerRow(), 7L, legacyScopeView(scopeApprovedRow()), null);
         var typed =
                 RepairViews.factoryReply(
-                        headerRow(),
+                        typedHeader(headerRow()),
                         7L,
                         typedScopeView(scopeApprovedRow()),
                         null,
@@ -237,7 +237,7 @@ class RepairFactoryWireShapeTest {
                         legacyRoundView(roundReceivedRow(), List.of(quoteRow()), costRow()));
         var typed =
                 RepairViews.factoryReply(
-                        headerRow(),
+                        typedHeader(headerRow()),
                         null,
                         typedScopeView(scopeApprovedRow()),
                         typedRoundView(roundReceivedRow(), List.of(quoteRow()), costRow()),
@@ -263,7 +263,7 @@ class RepairFactoryWireShapeTest {
         assertWireEquals(
                 partsLegacy,
                 RepairViews.factoryReply(
-                        headerRow(),
+                        typedHeader(headerRow()),
                         7L,
                         typedScopeView(scopeApprovedRow()),
                         typedRoundView(roundReceivedRow(), List.of(), null),
@@ -282,7 +282,7 @@ class RepairFactoryWireShapeTest {
         assertWireEquals(
                 replacementLegacy,
                 RepairViews.factoryReply(
-                        headerRow(),
+                        typedHeader(headerRow()),
                         7L,
                         typedScopeView(scopeApprovedRow()),
                         typedRoundView(roundReceivedRow(), List.of(), null),
@@ -298,7 +298,7 @@ class RepairFactoryWireShapeTest {
         assertWireEquals(
                 evidenceLegacy,
                 RepairViews.factoryReply(
-                        headerRow(),
+                        typedHeader(headerRow()),
                         7L,
                         typedScopeView(scopeApprovedRow()),
                         typedRoundView(roundReceivedRow(), List.of(), null),
@@ -485,7 +485,7 @@ class RepairFactoryWireShapeTest {
                 RepairViews.FactoryRoundView.class);
         assertRoundTrip(
                 RepairViews.factoryReply(
-                        headerRow(),
+                        typedHeader(headerRow()),
                         7L,
                         typedScopeView(scopeApprovedRow()),
                         typedRoundView(roundReceivedRow(), List.of(quoteRow()), costRow()),
@@ -818,6 +818,13 @@ class RepairFactoryWireShapeTest {
                 (String) row.get("treatment_result"), (BigDecimal) row.get("actual_cost"),
                 (String) row.get("cancel_reason"), (Long) row.get("version"));
         return RepairViews.factoryRound(JSON, round, quotes, cost);
+    }
+
+    private static RepairFactoryHeaderRepository.Header typedHeader(Map<String, Object> row) {
+        return new RepairFactoryHeaderRepository.Header((Long) row.get("id"), (Long) row.get("asset_id"),
+                (Long) row.get("version"), (Long) row.get("asset_version"), (Long) row.get("ownership_version"),
+                (String) row.get("repair_status"), (Long) row.get("processor_account_id"),
+                null, null, "UTC", null);
     }
 
     private static RepairFactoryReplacementRepository.Replacement typedReplacement(Map<String, Object> row) {
