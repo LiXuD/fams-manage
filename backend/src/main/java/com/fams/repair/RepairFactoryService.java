@@ -38,6 +38,7 @@ import java.util.UUID;
 public class RepairFactoryService {
     private final JdbcTemplate db;
     private final RepairFactoryScopeRepository scopes;
+    private final RepairFactoryRoundRepository factoryRounds;
     private final ObjectMapper json;
     private final Clock clock;
     private final RequisitionActorContext actors;
@@ -51,6 +52,7 @@ public class RepairFactoryService {
     public RepairFactoryService(
             JdbcTemplate db,
             RepairFactoryScopeRepository scopes,
+            RepairFactoryRoundRepository factoryRounds,
             ObjectMapper json,
             Clock clock,
             RequisitionActorContext actors,
@@ -62,6 +64,7 @@ public class RepairFactoryService {
             com.fams.inbound.FactoryReplacementInboundPort replacementInbound) {
         this.db = db;
         this.scopes = scopes;
+        this.factoryRounds = factoryRounds;
         this.json = json;
         this.clock = clock;
         this.actors = actors;
@@ -188,16 +191,16 @@ public class RepairFactoryService {
                         owner
                                 && processing
                                 && active != null
-                                && "PENDING_DISPATCH".equals(active.get("round_status")),
+                                && "PENDING_DISPATCH".equals(active.roundStatus()),
                         owner
                                 && processing
                                 && active != null
-                                && "PENDING_DISPATCH".equals(active.get("round_status")),
+                                && "PENDING_DISPATCH".equals(active.roundStatus()),
                         owner
                                 && processing
                                 && active != null
-                                && "DISPATCHED".equals(active.get("round_status"))
-                                && !originalDestroyed(id, number(active, "id")),
+                                && "DISPATCHED".equals(active.roundStatus())
+                                && !originalDestroyed(id, active.id()),
                         owner && processing && active != null,
                         owner
                                 && processing
@@ -212,14 +215,7 @@ public class RepairFactoryService {
         var current = reader(actor);
         readable(current, header(id));
         return new RepairViews.Page<>(
-                db
-                        .queryForList(
-                                "SELECT * FROM fams_repair_factory_round WHERE repair_id=?"
-                                        + " ORDER BY id DESC LIMIT ? OFFSET ?",
-                                id,
-                                size,
-                                ((long) page - 1) * size)
-                        .stream()
+                factoryRounds.list(id, size, ((long) page - 1) * size).stream()
                         .map(this::roundView)
                         .toList(),
                 count("fams_repair_factory_round", id),
@@ -240,8 +236,8 @@ public class RepairFactoryService {
         var actions =
                 new RepairViews.FactoryRoundActions(
                         writable,
-                        writable && selected.get("actual_cost") == null,
-                        writable && selected.get("actual_cost") == null);
+                        writable && selected.actualCost() == null,
+                        writable && selected.actualCost() == null);
         var evidenceRows =
                 RepairViews.factoryEvidences(
                         db.queryForList(
@@ -601,12 +597,12 @@ public class RepairFactoryService {
                 current,
                 row,
                 "FACTORY_ROUND_CANCELLED",
-                number(round, "scope_id"),
+                round.scopeId(),
                 roundId,
                 input,
                 Role.WAREHOUSE_OPERATOR);
         return remember(
-                current, operation, key, fingerprint, id, number(round, "scope_id"), roundId);
+                current, operation, key, fingerprint, id, round.scopeId(), roundId);
     }
 
     @Transactional(
@@ -651,8 +647,8 @@ public class RepairFactoryService {
             throw new RepairFailure(409, "REPAIR_FACTORY_SCOPE_PENDING");
         }
         var dispatchScope = costs().dispatchScope(id, round);
-        physicalTime(input.occurredAt(), instant(round.get("created_at")));
-        LocalDate due = LocalDate.parse(round.get("expected_return_date").toString());
+        physicalTime(input.occurredAt(), round.createdAt());
+        LocalDate due = round.expectedReturnDate();
         if (due.isBefore(
                 LocalDate.ofInstant(
                         input.occurredAt(), ZoneId.of(row.get("timezone_id").toString())))) {
@@ -663,7 +659,7 @@ public class RepairFactoryService {
                 assets.move(
                         number(row, "asset_id"),
                         input.assetVersion(),
-                        round.get("original_identity_json").toString(),
+                        round.originalIdentityJson(),
                         false,
                         input.observedCode(),
                         input.observedSerial(),
@@ -691,12 +687,12 @@ public class RepairFactoryService {
                 current,
                 row,
                 "FACTORY_ROUND_DISPATCHED",
-                number(round, "scope_id"),
+                round.scopeId(),
                 roundId,
                 input,
                 Role.WAREHOUSE_OPERATOR);
         return remember(
-                current, operation, key, fingerprint, id, number(round, "scope_id"), roundId);
+                current, operation, key, fingerprint, id, round.scopeId(), roundId);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -720,7 +716,7 @@ public class RepairFactoryService {
         var round = round(repairId, roundId);
         roundGuard(actor, current, row, round, roundVersion, "DISPATCHED");
         assets.requireOriginal(assets.snapshot(number(row, "asset_id"), assetVersion, "FACTORY_REPAIR"),
-                round.get("original_identity_json").toString());
+                round.originalIdentityJson());
         var proof = replacementScrapEvidence(repairId, roundId, replacementId, number(row, "asset_id"));
         if (proof == null) {
             throw new RepairFailure(409, "REPAIR_FACTORY_SCRAP_EVIDENCE_CHANGED");
@@ -771,9 +767,9 @@ public class RepairFactoryService {
         requireOriginalNotDestroyed(repairId, roundId);
         long assetId = number(row, "asset_id");
         assets.requireOriginal(assets.snapshot(assetId, assetVersion, "FACTORY_REPAIR"),
-                round.get("original_identity_json").toString());
+                round.originalIdentityJson());
         return new LossSource(repairId, roundId, assetId, assetVersion, current.id(),
-                instant(round.get("dispatched_at")));
+                round.dispatchedAt());
     }
 
     /** Adopts the existing repair lock without changing the round's physical receipt facts. */
@@ -786,8 +782,8 @@ public class RepairFactoryService {
         if (source.processorAccountId() != current.id()
                 || source.assetId() != number(row, "asset_id")
                 || source.assetVersion() != number(row, "asset_version")
-                || !"DISPATCHED".equals(round.get("round_status"))
-                || source.assetId() != number(round, "asset_id")) {
+                || !"DISPATCHED".equals(round.roundStatus())
+                || source.assetId() != round.assetId()) {
             throw new RepairFailure(409, "REPAIR_FACTORY_LOSS_SOURCE_CHANGED");
         }
         if (db.update("UPDATE fams_asset_business_lock SET business_type='LOST_REPORT',"
@@ -798,7 +794,7 @@ public class RepairFactoryService {
             throw new RepairFailure(409, "REPAIR_FACTORY_LOCK_CHANGED");
         }
         closeTodo(source.repairId(), "FACTORY_RETURN");
-        advance(actor, current, row, "FACTORY_LOSS_HANDED_OFF", number(round, "scope_id"),
+        advance(actor, current, row, "FACTORY_LOSS_HANDED_OFF", round.scopeId(),
                 source.roundId(), Map.of("reportId", Long.toString(reportId)), Role.WAREHOUSE_OPERATOR);
     }
 
@@ -827,12 +823,12 @@ public class RepairFactoryService {
         var round = round(repairId, roundId);
         if (!"WAREHOUSE_PROCESSING".equals(row.get("repair_status"))
                 || number(row, "asset_id") != assetId
-                || number(round, "asset_id") != assetId
-                || !"DISPATCHED".equals(round.get("round_status"))) {
+                || round.assetId() != assetId
+                || !"DISPATCHED".equals(round.roundStatus())) {
             throw new RepairFailure(409, "REPAIR_FACTORY_LOSS_SOURCE_CHANGED");
         }
         assets.requireOriginal(assets.snapshot(assetId, assetVersion, "FACTORY_REPAIR"),
-                round.get("original_identity_json").toString());
+                round.originalIdentityJson());
         if (db.update("UPDATE fams_asset_business_lock SET business_type='REPAIR',"
                 + "business_id=?,business_item_id=?,lock_version=lock_version+1"
                 + " WHERE asset_id=? AND business_type='LOST_REPORT' AND business_id=? AND business_item_id=?"
@@ -842,7 +838,7 @@ public class RepairFactoryService {
         row.put("asset_version", assetVersion);
         todo(repairId, "FACTORY_RETURN", "WAREHOUSE_OPERATOR", (Long) row.get("processor_account_id"));
         Role role = current.has(Role.ASSET_ADMIN) ? Role.ASSET_ADMIN : Role.WAREHOUSE_OPERATOR;
-        advance(actor, current, row, action, number(round, "scope_id"), roundId,
+        advance(actor, current, row, action, round.scopeId(), roundId,
                 Map.of("reportId", Long.toString(reportId)), role);
     }
 
@@ -893,7 +889,7 @@ public class RepairFactoryService {
                 input.actualCost() == null
                         ? null
                         : RepairFactoryCostPolicy.amount(input.actualCost());
-        BigDecimal recordedCost = (BigDecimal) round.get("actual_cost");
+        BigDecimal recordedCost = round.actualCost();
         if (actualCost == null && !Boolean.TRUE.equals(input.costUnassessed())
                 || actualCost != null && Boolean.TRUE.equals(input.costUnassessed())) {
             throw new RepairFailure(400, "REPAIR_FACTORY_COST_ASSESSMENT_REQUIRED");
@@ -902,13 +898,13 @@ public class RepairFactoryService {
                 || actualCost != null && actualCost.signum() > 0 && recordedCost == null) {
             throw new RepairFailure(409, "REPAIR_FACTORY_COST_SCOPE_REQUIRED");
         }
-        physicalTime(input.occurredAt(), instant(round.get("dispatched_at")));
+        physicalTime(input.occurredAt(), round.dispatchedAt());
         selected(current, id, roundId, input.evidenceIds(), "RECEIPT");
         long next =
                 assets.move(
                         number(row, "asset_id"),
                         input.assetVersion(),
-                        round.get("original_identity_json").toString(),
+                        round.originalIdentityJson(),
                         true,
                         input.observedCode(),
                         input.observedSerial(),
@@ -940,12 +936,12 @@ public class RepairFactoryService {
                 current,
                 row,
                 "FACTORY_ROUND_RECEIVED",
-                number(round, "scope_id"),
+                round.scopeId(),
                 roundId,
                 input,
                 Role.WAREHOUSE_OPERATOR);
         return remember(
-                current, operation, key, fingerprint, id, number(round, "scope_id"), roundId);
+                current, operation, key, fingerprint, id, round.scopeId(), roundId);
     }
 
     private boolean originalDestroyed(long repairId, long roundId) {
@@ -965,16 +961,16 @@ public class RepairFactoryService {
         }
     }
 
-    private boolean replacementPhase(long id, Map<String, Object> round) {
-        if (!List.of("DISPATCHED", "RECEIVED").contains(round.get("round_status"))
-                || originalDestroyed(id, number(round, "id"))
+    private boolean replacementPhase(long id, RepairFactoryRoundRepository.Round round) {
+        if (!List.of("DISPATCHED", "RECEIVED").contains(round.roundStatus())
+                || originalDestroyed(id, round.id())
                 || !db.queryForList("SELECT id FROM fams_repair_factory_replacement"
-                        + " WHERE round_id=?", round.get("id")).isEmpty()) {
+                        + " WHERE round_id=?", round.id()).isEmpty()) {
             return false;
         }
         var latest = db.queryForList("SELECT id FROM fams_repair_factory_round WHERE repair_id=?"
                 + " ORDER BY id DESC LIMIT 1 FOR UPDATE", id);
-        return !latest.isEmpty() && number(latest.getFirst(), "id") == number(round, "id");
+        return !latest.isEmpty() && number(latest.getFirst(), "id") == round.id();
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
@@ -989,7 +985,7 @@ public class RepairFactoryService {
         return new RepairViews.FactoryReplacementsPage(
                 items.stream().map(item -> replacementView(actor, item)).toList(),
                 processing && replacementPhase(id, round),
-                processing && "DISPATCHED".equals(round.get("round_status"))
+                processing && "DISPATCHED".equals(round.roundStatus())
                         && lockVersion(row) != null
                         && items.stream().anyMatch(item -> List.of("FACTORY_RETAINED", "FACTORY_DESTROYED")
                                 .contains(item.get("original_disposition"))));
@@ -1027,16 +1023,16 @@ public class RepairFactoryService {
         }
         guard(actor, current, row, version, input.assetVersion(), input.ownershipVersion(), input.lockVersion());
         var round = round(id, roundId);
-        if (number(round, "version") != input.roundVersion() || !replacementPhase(id, round)) {
+        if (round.version() != input.roundVersion() || !replacementPhase(id, round)) {
             throw new RepairFailure(409, "REPAIR_FACTORY_REPLACEMENT_PHASE_INVALID");
         }
         if (!List.of("FACTORY_RETAINED", "FACTORY_DESTROYED", "CONTINUES_REPAIR")
                     .contains(input.originalDisposition())
-                || "RECEIVED".equals(round.get("round_status"))
+                || "RECEIVED".equals(round.roundStatus())
                     && !"CONTINUES_REPAIR".equals(input.originalDisposition())) {
             throw new RepairFailure(400, "REPAIR_FACTORY_REPLACEMENT_DISPOSITION_INVALID");
         }
-        physicalTime(input.observedAt(), instant(round.get("dispatched_at")));
+        physicalTime(input.observedAt(), round.dispatchedAt());
         if (input.observedAt().isAfter(now())) {
             throw new RepairFailure(400, "REPAIR_FACTORY_REPLACEMENT_TIME_INVALID");
         }
@@ -1057,13 +1053,13 @@ public class RepairFactoryService {
                 json.writeValueAsString(input), current.id(), now());
         long replacement = Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
         db.update("UPDATE fams_repair_factory_round SET version=version+1 WHERE id=?", roundId);
-        advance(actor, current, row, "FACTORY_REPLACEMENT_RECORDED", number(round, "scope_id"), roundId,
+        advance(actor, current, row, "FACTORY_REPLACEMENT_RECORDED", round.scopeId(), roundId,
                 Map.of("replacementId", Long.toString(replacement),
                         "originalDisposition", input.originalDisposition()), Role.WAREHOUSE_OPERATOR);
         var result =
                 reply(
                         header(id),
-                        number(round, "scope_id"),
+                        round.scopeId(),
                         roundId,
                         null,
                         Long.toString(replacement),
@@ -1109,8 +1105,8 @@ public class RepairFactoryService {
                         && partsPhase(id, round));
     }
 
-    private boolean partsPhase(long id, Map<String, Object> round) {
-        if (!"RECEIVED".equals(round.get("round_status"))
+    private boolean partsPhase(long id, RepairFactoryRoundRepository.Round round) {
+        if (!"RECEIVED".equals(round.roundStatus())
                 || factory.active(id) != null
                 || !db.queryForList(
                                 "SELECT id FROM fams_repair_return_handover WHERE repair_id=? AND"
@@ -1130,7 +1126,7 @@ public class RepairFactoryService {
                         "SELECT id FROM fams_repair_factory_round WHERE repair_id=? AND"
                                 + " round_status='RECEIVED' ORDER BY id DESC LIMIT 1 FOR UPDATE",
                         id);
-        return !latest.isEmpty() && number(round, "id") == number(latest.getFirst(), "id");
+        return !latest.isEmpty() && round.id() == number(latest.getFirst(), "id");
     }
 
     @Transactional(
@@ -1183,7 +1179,7 @@ public class RepairFactoryService {
         if (before.equals(after)) {
             throw new RepairFailure(400, "REPAIR_FACTORY_PARTS_CHANGE_REQUIRED");
         }
-        Instant earliest = instant(round.get("received_at"));
+        Instant earliest = round.receivedAt();
         var recollected =
                 db.queryForList(
                         "SELECT r.occurred_at FROM fams_repair_return_recollection r JOIN"
@@ -1221,7 +1217,7 @@ public class RepairFactoryService {
                 assets.recordPartsObservation(
                         number(row, "asset_id"),
                         input.assetVersion(),
-                        round.get("original_identity_json").toString(),
+                        round.originalIdentityJson(),
                         input.observedCode(),
                         input.observedSerial(),
                         current.id(),
@@ -1237,14 +1233,14 @@ public class RepairFactoryService {
                 current,
                 row,
                 "FACTORY_PARTS_OBSERVED",
-                number(round, "scope_id"),
+                round.scopeId(),
                 roundId,
                 Map.of("input", input, "partsChangeId", Long.toString(change)),
                 Role.WAREHOUSE_OPERATOR);
         var result =
                 reply(
                         header(id),
-                        number(round, "scope_id"),
+                        round.scopeId(),
                         roundId,
                         Long.toString(change),
                         null,
@@ -1321,10 +1317,10 @@ public class RepairFactoryService {
                 input.ownershipVersion(),
                 input.lockVersion());
         var round = round(id, roundId);
-        if (number(round, "version") != input.roundVersion()) {
+        if (round.version() != input.roundVersion()) {
             conflict(actor, current, row, "REPAIR_FACTORY_ROUND_CHANGED");
         }
-        if (round.get("actual_cost") != null) {
+        if (round.actualCost() != null) {
             throw new RepairFailure(409, "REPAIR_FACTORY_FINAL_COST_ALREADY_RECORDED");
         }
         var amount = RepairFactoryCostPolicy.amount(input.amount());
@@ -1375,12 +1371,12 @@ public class RepairFactoryService {
                 current,
                 row,
                 actual ? "FACTORY_COST_RECORDED" : "FACTORY_QUOTE_RECORDED",
-                number(round, "scope_id"),
+                round.scopeId(),
                 roundId,
                 frozen,
                 Role.WAREHOUSE_OPERATOR);
         return remember(
-                current, operation, key, fingerprint, id, number(round, "scope_id"), roundId);
+                current, operation, key, fingerprint, id, round.scopeId(), roundId);
     }
 
     private RepairFactoryCosts costs() {
@@ -1468,7 +1464,7 @@ public class RepairFactoryService {
         }
         guard(actor, current, row, version, assetVersion, ownershipVersion, lockVersion);
         var round = round(id, roundId);
-        if (number(round, "version") != roundVersion) {
+        if (round.version() != roundVersion) {
             conflict(actor, current, row, "REPAIR_FACTORY_ROUND_CHANGED");
         }
         boolean financial = "QUOTE".equals(purpose) || "COST_RECEIPT".equals(purpose);
@@ -1483,10 +1479,10 @@ public class RepairFactoryService {
         if (!financial
                 && !parts
                 && !replacement
-                && (!List.of("PENDING_DISPATCH", "DISPATCHED").contains(round.get("round_status"))
+                && (!List.of("PENDING_DISPATCH", "DISPATCHED").contains(round.roundStatus())
                         || !List.of("FAULT", "FACTORY_ACK", "RECEIPT").contains(purpose)
                         || "RECEIPT".equals(purpose)
-                                && !"DISPATCHED".equals(round.get("round_status")))) {
+                                && !"DISPATCHED".equals(round.roundStatus()))) {
             throw new RepairFailure(409, "REPAIR_FACTORY_EVIDENCE_PHASE_INVALID");
         }
         if (attachment.scanResult() == MalwareScanner.Result.UNAVAILABLE) {
@@ -1517,14 +1513,14 @@ public class RepairFactoryService {
                 current,
                 row,
                 "FACTORY_EVIDENCE_ADDED",
-                number(round, "scope_id"),
+                round.scopeId(),
                 roundId,
                 metadata,
                 Role.WAREHOUSE_OPERATOR);
         var result =
                 reply(
                         header(id),
-                        number(round, "scope_id"),
+                        round.scopeId(),
                         roundId,
                         null,
                         null,
@@ -1578,17 +1574,12 @@ public class RepairFactoryService {
         return rows.getFirst();
     }
 
-    private Map<String, Object> round(long repair, long id) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_repair_factory_round WHERE repair_id=? AND id=? FOR"
-                                + " UPDATE",
-                        repair,
-                        id);
-        if (rows.isEmpty()) {
+    private RepairFactoryRoundRepository.Round round(long repair, long id) {
+        var round = factoryRounds.lock(repair, id);
+        if (round == null) {
             throw new RepairFailure(404, "REPAIR_FACTORY_ROUND_NOT_FOUND");
         }
-        return rows.getFirst();
+        return round;
     }
 
     private RepairFactoryScopeRepository.Scope scope(long repair, String status) {
@@ -1638,12 +1629,12 @@ public class RepairFactoryService {
             Actor actor,
             Current current,
             Map<String, Object> row,
-            Map<String, Object> round,
+            RepairFactoryRoundRepository.Round round,
             long version,
             String status) {
-        if (number(round, "version") != version
-                || !status.equals(round.get("round_status"))
-                || number(round, "asset_id") != number(row, "asset_id")) {
+        if (round.version() != version
+                || !status.equals(round.roundStatus())
+                || round.assetId() != number(row, "asset_id")) {
             conflict(actor, current, row, "REPAIR_FACTORY_ROUND_CHANGED");
         }
     }
@@ -1934,16 +1925,16 @@ public class RepairFactoryService {
         return locks.isEmpty() ? null : number(locks.getFirst(), "lock_version");
     }
 
-    private RepairViews.FactoryRoundView roundView(Map<String, Object> row) {
+    private RepairViews.FactoryRoundView roundView(RepairFactoryRoundRepository.Round row) {
         return RepairViews.factoryRound(
                 json,
                 row,
                 db.queryForList(
                         "SELECT * FROM fams_repair_factory_quote WHERE round_id=? ORDER BY" + " id",
-                        row.get("id")),
+                        row.id()),
                 db.queryForList(
                                 "SELECT * FROM fams_repair_factory_cost WHERE round_id=?",
-                                row.get("id"))
+                                row.id())
                         .stream()
                         .findFirst()
                         .orElse(null));

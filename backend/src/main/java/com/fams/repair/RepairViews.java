@@ -1268,41 +1268,39 @@ public final class RepairViews {
 
     static FactoryRoundView factoryRound(
             ObjectMapper json,
-            Map<String, Object> row,
+            RepairFactoryRoundRepository.Round row,
             List<Map<String, Object>> quoteRows,
             Map<String, Object> costRow) {
         return new FactoryRoundView(
-                id(row, "id"),
-                id(row, "repair_id"),
-                id(row, "asset_id"),
-                id(row, "scope_id"),
-                id(row, "dispatch_scope_id"),
-                num(row, "round_number"),
-                (String) row.get("round_status"),
-                (String) row.get("provider_name"),
-                (String) row.get("service_contact"),
-                (String) row.get("service_phone"),
-                dateText(row, "expected_return_date"),
-                (String) row.get("fault"),
-                id(row, "created_by"),
-                time(row, "created_at"),
-                time(row, "dispatched_at"),
-                id(row, "dispatched_by"),
-                (String) row.get("dispatch_evidence"),
-                time(row, "received_at"),
-                id(row, "received_by"),
-                id(row, "receive_location_id"),
-                row.get("receive_location_version") == null
-                        ? null
-                        : num(row, "receive_location_version"),
-                (String) row.get("condition_result"),
-                (String) row.get("treatment_result"),
-                money(row, "actual_cost"),
-                (String) row.get("cancel_reason"),
-                num(row, "version"),
+                Long.toString(row.id()),
+                Long.toString(row.repairId()),
+                Long.toString(row.assetId()),
+                Long.toString(row.scopeId()),
+                Objects.toString(row.dispatchScopeId(), null),
+                row.roundNumber(),
+                row.roundStatus(),
+                row.providerName(),
+                row.serviceContact(),
+                row.servicePhone(),
+                row.expectedReturnDate().toString(),
+                row.fault(),
+                Long.toString(row.createdBy()),
+                row.createdAt().toString(),
+                Objects.toString(row.dispatchedAt(), null),
+                Objects.toString(row.dispatchedBy(), null),
+                row.dispatchEvidence(),
+                Objects.toString(row.receivedAt(), null),
+                Objects.toString(row.receivedBy(), null),
+                Objects.toString(row.receiveLocationId(), null),
+                row.receiveLocationVersion(),
+                row.conditionResult(),
+                row.treatmentResult(),
+                row.actualCost() == null ? null : row.actualCost().toPlainString(),
+                row.cancelReason(),
+                row.version(),
                 factoryQuotes(json, quoteRows),
                 costRow == null ? null : factoryCostFact(json, costRow),
-                node(json, row, "original_identity_json"),
+                parseReadSnapshot(json, row.originalIdentityJson()),
                 null,
                 null,
                 null);
@@ -1438,13 +1436,4 @@ public final class RepairViews {
                 : value.toString();
     }
 
-    /** The legacy wire() DATE branch: java.sql.Date becomes its ISO local-date text. */
-    private static String dateText(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        return value == null
-                ? null
-                : (value instanceof java.sql.Date date
-                        ? date.toLocalDate().toString()
-                        : value.toString());
-    }
 }

@@ -22,21 +22,19 @@ import java.util.Map;
 public class RepairFactoryGuard {
     private final JdbcTemplate db;
     private final RepairFactoryScopeRepository scopes;
+    private final RepairFactoryRoundRepository rounds;
     private final AssetFactoryRepairPort assets;
 
-    public RepairFactoryGuard(JdbcTemplate db, RepairFactoryScopeRepository scopes, AssetFactoryRepairPort assets) {
+    public RepairFactoryGuard(JdbcTemplate db, RepairFactoryScopeRepository scopes,
+            RepairFactoryRoundRepository rounds, AssetFactoryRepairPort assets) {
         this.db = db;
         this.scopes = scopes;
+        this.rounds = rounds;
         this.assets = assets;
     }
 
-    public Map<String, Object> active(long repair) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_repair_factory_round WHERE repair_id=? AND"
-                                + " round_status IN ('PENDING_DISPATCH','DISPATCHED') FOR UPDATE",
-                        repair);
-        return rows.isEmpty() ? null : rows.getFirst();
+    public RepairFactoryRoundRepository.Round active(long repair) {
+        return rounds.lockActive(repair);
     }
 
     public boolean blocked(long repair) {
@@ -107,7 +105,7 @@ public class RepairFactoryGuard {
 
     public boolean dispatchedIdentity(Map<String, Object> repair) {
         var round = active(number(repair, "id"));
-        if (round == null || !"DISPATCHED".equals(round.get("round_status"))) {
+        if (round == null || !"DISPATCHED".equals(round.roundStatus())) {
             return false;
         }
         var current =
@@ -115,7 +113,7 @@ public class RepairFactoryGuard {
                         number(repair, "asset_id"),
                         number(repair, "asset_version"),
                         "FACTORY_REPAIR");
-        assets.requireOriginal(current, round.get("original_identity_json").toString());
+        assets.requireOriginal(current, round.originalIdentityJson());
         return true;
     }
 

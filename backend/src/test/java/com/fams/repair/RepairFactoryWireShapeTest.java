@@ -61,11 +61,11 @@ class RepairFactoryWireShapeTest {
         var created = roundPendingRow();
         assertWireEquals(
                 legacyRoundView(created, List.of(), null),
-                RepairViews.factoryRound(JSON, created, List.of(), null));
+                typedRoundView(created, List.of(), null));
         var createdNode =
                 JSON.readTree(
                         JSON.writeValueAsString(
-                                RepairViews.factoryRound(JSON, created, List.of(), null)));
+                                typedRoundView(created, List.of(), null)));
         // costFact/quotes/originalIdentity were always-keyed; dispatch segments are explicit
         // nulls; the list item must not leak the detail-only actions/evidence/files keys.
         assertTrue(createdNode.has("costFact") && createdNode.get("costFact").isNull());
@@ -77,13 +77,21 @@ class RepairFactoryWireShapeTest {
         var dispatched = roundDispatchedRow();
         assertWireEquals(
                 legacyRoundView(dispatched, List.of(quoteRow()), null),
-                RepairViews.factoryRound(JSON, dispatched, List.of(quoteRow()), null));
+                typedRoundView(dispatched, List.of(quoteRow()), null));
 
         var received = roundReceivedRow();
         assertWireEquals(
                 legacyRoundView(received, List.of(quoteRow(), quoteRow2()), costRow()),
-                RepairViews.factoryRound(
-                        JSON, received, List.of(quoteRow(), quoteRow2()), costRow()));
+                typedRoundView(received, List.of(quoteRow(), quoteRow2()), costRow()));
+    }
+
+    @Test
+    void importedRetiredRoundRetainsOriginalDispatchEvidenceAndNullDispatchScope() {
+        var retired = roundDispatchedRow();
+        retired.put("round_status", "INITIAL_RETIRED");
+        retired.put("dispatch_scope_id", null);
+
+        assertWireEquals(legacyRoundView(retired, List.of(), null), typedRoundView(retired, List.of(), null));
     }
 
     // ---- detail exits ----
@@ -98,7 +106,7 @@ class RepairFactoryWireShapeTest {
         legacy.put("evidence", legacyWire(List.of(evidenceRow())));
         legacy.put("files", files);
         var typed =
-                RepairViews.factoryRound(JSON, row, quotes, costRow())
+                typedRoundView(row, quotes, costRow())
                         .withRoundDetail(
                                 new RepairViews.FactoryRoundActions(true, false, false),
                                 RepairViews.factoryEvidences(List.of(evidenceRow())),
@@ -159,7 +167,7 @@ class RepairFactoryWireShapeTest {
                         7L,
                         typedScopeView(pending),
                         null,
-                        RepairViews.factoryRound(JSON, active, List.of(quoteRow()), null),
+                        typedRoundView(active, List.of(quoteRow()), null),
                         RepairViews.factorySummary(guardMap),
                         true,
                         typedCostSummary(),
@@ -232,8 +240,7 @@ class RepairFactoryWireShapeTest {
                         headerRow(),
                         null,
                         typedScopeView(scopeApprovedRow()),
-                        RepairViews.factoryRound(
-                                JSON, roundReceivedRow(), List.of(quoteRow()), costRow()),
+                        typedRoundView(roundReceivedRow(), List.of(quoteRow()), costRow()),
                         null,
                         null,
                         null,
@@ -259,7 +266,7 @@ class RepairFactoryWireShapeTest {
                         headerRow(),
                         7L,
                         typedScopeView(scopeApprovedRow()),
-                        RepairViews.factoryRound(JSON, roundReceivedRow(), List.of(), null),
+                        typedRoundView(roundReceivedRow(), List.of(), null),
                         "110",
                         null,
                         null,
@@ -278,7 +285,7 @@ class RepairFactoryWireShapeTest {
                         headerRow(),
                         7L,
                         typedScopeView(scopeApprovedRow()),
-                        RepairViews.factoryRound(JSON, roundReceivedRow(), List.of(), null),
+                        typedRoundView(roundReceivedRow(), List.of(), null),
                         null,
                         "120",
                         "0f8fad5b-d9cb-469f-a165-70867728950e",
@@ -294,7 +301,7 @@ class RepairFactoryWireShapeTest {
                         headerRow(),
                         7L,
                         typedScopeView(scopeApprovedRow()),
-                        RepairViews.factoryRound(JSON, roundReceivedRow(), List.of(), null),
+                        typedRoundView(roundReceivedRow(), List.of(), null),
                         null,
                         null,
                         null,
@@ -474,15 +481,14 @@ class RepairFactoryWireShapeTest {
                 typedScopeView(scopeApprovedRow()),
                 RepairViews.FactoryScopeView.class);
         assertRoundTrip(
-                RepairViews.factoryRound(JSON, roundReceivedRow(), List.of(quoteRow()), costRow()),
+                typedRoundView(roundReceivedRow(), List.of(quoteRow()), costRow()),
                 RepairViews.FactoryRoundView.class);
         assertRoundTrip(
                 RepairViews.factoryReply(
                         headerRow(),
                         7L,
                         typedScopeView(scopeApprovedRow()),
-                        RepairViews.factoryRound(
-                                JSON, roundReceivedRow(), List.of(quoteRow()), costRow()),
+                        typedRoundView(roundReceivedRow(), List.of(quoteRow()), costRow()),
                         null,
                         null,
                         null,
@@ -796,6 +802,27 @@ class RepairFactoryWireShapeTest {
                 (Long) row.get("decided_by"), decidedAt == null ? null : decidedAt.toInstant(),
                 (Long) row.get("version"), (Long) row.get("pending_repair_id"),
                 (String) row.get("cost_policy"), (BigDecimal) row.get("cost_limit"));
+    }
+
+    private static RepairViews.FactoryRoundView typedRoundView(
+            Map<String, Object> row, List<Map<String, Object>> quotes, Map<String, Object> cost) {
+        var round = new RepairFactoryRoundRepository.Round((Long) row.get("id"), (Long) row.get("repair_id"),
+                (Long) row.get("asset_id"), (Long) row.get("scope_id"), (Long) row.get("dispatch_scope_id"),
+                (Integer) row.get("round_number"), (String) row.get("round_status"), (String) row.get("provider_name"),
+                (String) row.get("service_contact"), (String) row.get("service_phone"),
+                ((java.sql.Date) row.get("expected_return_date")).toLocalDate(), (String) row.get("fault"),
+                (String) row.get("original_identity_json"), (Long) row.get("created_by"), fixtureTime(row, "created_at"),
+                fixtureTime(row, "dispatched_at"), (Long) row.get("dispatched_by"), (String) row.get("dispatch_evidence"),
+                fixtureTime(row, "received_at"), (Long) row.get("received_by"), (Long) row.get("receive_location_id"),
+                (Long) row.get("receive_location_version"), (String) row.get("condition_result"),
+                (String) row.get("treatment_result"), (BigDecimal) row.get("actual_cost"),
+                (String) row.get("cancel_reason"), (Long) row.get("version"));
+        return RepairViews.factoryRound(JSON, round, quotes, cost);
+    }
+
+    private static Instant fixtureTime(Map<String, Object> row, String field) {
+        var value = (Timestamp) row.get(field);
+        return value == null ? null : value.toInstant();
     }
 
     // ---- helpers: legacy assemblies (verbatim pre-JAVA-16b RepairFactoryService code) ----

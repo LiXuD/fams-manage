@@ -93,7 +93,7 @@ final class RepairFactoryCosts {
                 blocked(repair));
     }
 
-    RepairFactoryScopeRepository.Scope dispatchScope(long repair, Map<String, Object> round) {
+    RepairFactoryScopeRepository.Scope dispatchScope(long repair, RepairFactoryRoundRepository.Round round) {
         var scope = approved(repair);
         if (scope == null || blocked(repair)) {
             throw new RepairFailure(409, "REPAIR_FACTORY_COST_SCOPE_REQUIRED");
@@ -103,14 +103,11 @@ final class RepairFactoryCosts {
                 db.queryForList(
                         "SELECT amount FROM fams_repair_factory_quote WHERE round_id=?"
                                 + " ORDER BY id DESC LIMIT 1 FOR UPDATE",
-                        round.get("id"));
+                        round.id());
         if ("LIMITED".equals(policy.mode()) && quotes.isEmpty()) {
             throw new RepairFailure(409, "REPAIR_FACTORY_QUOTE_REQUIRED");
         }
-        BigDecimal current =
-                round.get("actual_cost") == null
-                        ? BigDecimal.ZERO
-                        : (BigDecimal) round.get("actual_cost");
+        BigDecimal current = round.actualCost() == null ? BigDecimal.ZERO : round.actualCost();
         BigDecimal projected =
                 quotes.isEmpty() ? current : (BigDecimal) quotes.getFirst().get("amount");
         if (!policy.covers(total(repair).subtract(current).add(projected))) {
