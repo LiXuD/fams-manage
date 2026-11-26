@@ -27,12 +27,11 @@ class PersistenceBoundaryTest {
             "inventory.InventoryLateRepository", "inventory.InventoryLateRegistrationRepository");
 
     private static final Set<String> REMAINING_ASSET_MAP_METHODS = Set.of(
-            "tag", "tagPlacement", "timeline", "replay", "insertPrintJob", "printJob", "printItems",
-            "savedFilters", "savedFilter", "insertSavedFilter", "updateSavedFilter");
+            "tag", "tagPlacement", "timeline", "insertPrintJob", "printJob", "printItems");
 
     private static final Map<String, List<String>> XML_STATEMENTS = Map.of(
             "asset.AssetMapper", List.of("find", "lock", "list", "count", "insert", "insertInitial", "update",
-                    "referenceViews"),
+                    "referenceViews", "replay", "savedFilters", "savedFilter"),
             "auth.AccountAdminMapper", List.of("listAccounts", "findAccount", "findCurrentAuthorization",
                     "findScopes", "findOrganizationReferences", "findWarehouseReferences",
                     "findActiveAuthorizations"),

@@ -197,10 +197,7 @@ interface AssetMapper {
     @Select("SELECT COUNT(*) FROM fams_asset_timeline_event WHERE asset_id = #{id}")
     long timelineCount(@Param("id") long assetId);
 
-    @Select("SELECT response_body_json, payload_sha256 FROM fams_idempotency_record "
-            + "WHERE actor_account_id = #{actorId} AND operation_id = #{operation} "
-            + "AND idempotency_key = #{key} AND expires_at > #{now}")
-    Map<String, Object> replay(@Param("actorId") long actorId, @Param("operation") String operation,
+    AssetReceiptRow replay(@Param("actorId") long actorId, @Param("operation") String operation,
             @Param("key") String key, @Param("now") Instant now);
 
     @Insert("""
@@ -243,31 +240,30 @@ interface AssetMapper {
     @Select("SELECT * FROM fams_asset_tag_print_item WHERE print_job_id = #{id} ORDER BY id")
     List<Map<String, Object>> printItems(@Param("id") long id);
 
-    @Select("SELECT * FROM fams_asset_saved_filter WHERE owner_account_id = #{ownerId} "
-            + "ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}")
-    List<Map<String, Object>> savedFilters(@Param("ownerId") long ownerId,
+    List<AssetSavedFilterRow> savedFilters(@Param("ownerId") long ownerId,
             @Param("limit") int limit, @Param("offset") int offset);
 
     @Select("SELECT COUNT(*) FROM fams_asset_saved_filter WHERE owner_account_id = #{ownerId}")
     long savedFilterCount(@Param("ownerId") long ownerId);
 
-    @Select("SELECT * FROM fams_asset_saved_filter WHERE id = #{id} AND owner_account_id = #{ownerId} FOR UPDATE")
-    Map<String, Object> savedFilter(@Param("id") long id, @Param("ownerId") long ownerId);
+    AssetSavedFilterRow savedFilter(@Param("id") long id, @Param("ownerId") long ownerId);
 
     @Insert("""
             INSERT INTO fams_asset_saved_filter
               (owner_account_id, name, name_normalized, criteria_json, version, created_at, updated_at)
-            VALUES (#{ownerId}, #{name}, #{normalized}, #{criteria}, 0, #{now}, #{now})
+            VALUES (#{values.ownerId}, #{values.name}, #{values.normalized}, #{values.criteriaJson},
+                    0, #{values.now}, #{values.now})
             """)
-    @Options(useGeneratedKeys = true, keyProperty = "id")
-    int insertSavedFilter(Map<String, Object> values);
+    @Options(useGeneratedKeys = true, keyProperty = "key.id")
+    int insertSavedFilter(@Param("values") AssetSavedFilterWrite values, @Param("key") AssetWrite.GeneratedKey key);
 
     @Update("""
-            UPDATE fams_asset_saved_filter SET name = #{name}, name_normalized = #{normalized},
-              criteria_json = #{criteria}, version = version + 1, updated_at = #{now}
-             WHERE id = #{id} AND owner_account_id = #{ownerId} AND version = #{version}
+            UPDATE fams_asset_saved_filter SET name = #{values.name}, name_normalized = #{values.normalized},
+              criteria_json = #{values.criteriaJson}, version = version + 1, updated_at = #{values.now}
+             WHERE id = #{id} AND owner_account_id = #{values.ownerId} AND version = #{version}
             """)
-    int updateSavedFilter(Map<String, Object> values);
+    int updateSavedFilter(@Param("id") long id, @Param("version") long version,
+            @Param("values") AssetSavedFilterWrite values);
 
     @org.apache.ibatis.annotations.Delete("DELETE FROM fams_asset_saved_filter WHERE id = #{id} "
             + "AND owner_account_id = #{ownerId} AND version = #{version}")

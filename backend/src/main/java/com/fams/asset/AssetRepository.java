@@ -169,7 +169,7 @@ class AssetRepository {
         return mapper.timelineCount(assetId);
     }
 
-    Map<String, Object> replay(long actorId, String operation, String key, Instant now) {
+    AssetReceiptRow replay(long actorId, String operation, String key, Instant now) {
         return mapper.replay(actorId, operation, key, now);
     }
 
@@ -197,7 +197,7 @@ class AssetRepository {
         return mapper.printItems(id);
     }
 
-    List<Map<String, Object>> savedFilters(long ownerId, int limit, int offset) {
+    List<AssetSavedFilterRow> savedFilters(long ownerId, int limit, int offset) {
         return mapper.savedFilters(ownerId, limit, offset);
     }
 
@@ -205,16 +205,17 @@ class AssetRepository {
         return mapper.savedFilterCount(ownerId);
     }
 
-    Map<String, Object> savedFilter(long id, long ownerId) {
+    AssetSavedFilterRow savedFilter(long id, long ownerId) {
         return mapper.savedFilter(id, ownerId);
     }
 
-    int insertSavedFilter(Map<String, Object> values) {
-        return mapper.insertSavedFilter(values);
+    long insertSavedFilter(AssetSavedFilterWrite values) {
+        var key = new AssetWrite.GeneratedKey();
+        return key.requiredId(mapper.insertSavedFilter(values, key));
     }
 
-    int updateSavedFilter(Map<String, Object> values) {
-        return mapper.updateSavedFilter(values);
+    int updateSavedFilter(long id, long version, AssetSavedFilterWrite values) {
+        return mapper.updateSavedFilter(id, version, values);
     }
 
     int deleteSavedFilter(long id, long ownerId, long version) {

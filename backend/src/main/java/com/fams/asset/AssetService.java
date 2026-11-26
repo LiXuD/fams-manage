@@ -932,12 +932,12 @@ class AssetService {
     }
 
     private <T> T replay(long actorId, String operation, String key, String digest, Class<T> type) {
-        Map<String, Object> prior = assetRepository.replay(actorId, operation, key, now());
+        var prior = assetRepository.replay(actorId, operation, key, now());
         if (prior == null) { return null; }
-        if (!digest.equals(text(prior, "payload_sha256"))) {
+        if (!digest.equals(prior.payloadSha256())) {
             throw AssetOperationException.conflict("ASSET_IDEMPOTENCY_CONFLICT", "The key has another payload.");
         }
-        return json.readValue(text(prior, "response_body_json"), type);
+        return json.readValue(prior.responseBodyJson(), type);
     }
 
     private void record(long actorId, String operation, String key, String digest,

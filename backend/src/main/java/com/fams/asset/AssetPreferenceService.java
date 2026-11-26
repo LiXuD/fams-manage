@@ -5,7 +5,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
-import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -56,10 +55,8 @@ class AssetPreferenceService {
             throw AssetOperationException.conflict("ASSET_SAVED_FILTER_LIMIT_REACHED",
                     "At most 20 personal filters are allowed.");
         }
-        Map<String, Object> values = values(actor, request.getName(), request.getCriteria());
-        assetRepository.insertSavedFilter(values);
-        AssetSavedFilter result = toFilter(assetRepository.savedFilter(
-                ((Number) values.get("id")).longValue(), actor.id()));
+        long id = assetRepository.insertSavedFilter(values(actor, request.getName(), request.getCriteria()));
+        AssetSavedFilter result = toFilter(assetRepository.savedFilter(id, actor.id()));
         audit(actor, "ASSET_SAVED_FILTER_CREATED", requestId, result.getId());
         record(actor, operation, key, digest, result);
         return result;
@@ -72,16 +69,15 @@ class AssetPreferenceService {
         String digest = codec.hash(operation + id + ":" + version + json.writeValueAsString(request));
         AssetSavedFilter replay = replay(actor, operation, key, digest);
         if (replay != null) { return replay; }
-        Map<String, Object> existing = require(actor, id);
-        if (((Number) existing.get("version")).longValue() != version) { throw versionConflict(); }
-        String name = request.getName() == null ? existing.get("name").toString() : request.getName();
+        var existing = require(actor, id);
+        if (existing.version() != version) { throw versionConflict(); }
+        String name = request.getName() == null ? existing.name() : request.getName();
         AssetFilterCriteria criteria = request.getCriteria() == null
-                ? json.readValue(existing.get("criteria_json").toString(), AssetFilterCriteria.class)
+                ? json.readValue(existing.criteriaJson(), AssetFilterCriteria.class)
                 : request.getCriteria();
-        Map<String, Object> values = values(actor, name, criteria);
-        values.put("id", id);
-        values.put("version", version);
-        if (assetRepository.updateSavedFilter(values) != 1) { throw versionConflict(); }
+        if (assetRepository.updateSavedFilter(id, version, values(actor, name, criteria)) != 1) {
+            throw versionConflict();
+        }
         AssetSavedFilter result = toFilter(assetRepository.savedFilter(id, actor.id()));
         audit(actor, "ASSET_SAVED_FILTER_UPDATED", requestId, result.getId());
         record(actor, operation, key, digest, result);
@@ -92,13 +88,13 @@ class AssetPreferenceService {
     public void delete(Actor actor, long id, long version, String key, UUID requestId) {
         String operation = "deleteAssetSavedFilter";
         String digest = codec.hash(operation + id + ":" + version);
-        Map<String, Object> prior = assetRepository.replay(actor.id(), operation, key, now());
+        var prior = assetRepository.replay(actor.id(), operation, key, now());
         if (prior != null) {
-            if (!digest.equals(prior.get("payload_sha256"))) { throw idempotencyConflict(); }
+            if (!digest.equals(prior.payloadSha256())) { throw idempotencyConflict(); }
             return;
         }
-        Map<String, Object> existing = require(actor, id);
-        if (((Number) existing.get("version")).longValue() != version) { throw versionConflict(); }
+        var existing = require(actor, id);
+        if (existing.version() != version) { throw versionConflict(); }
         if (assetRepository.deleteSavedFilter(id, actor.id(), version) != 1) { throw versionConflict(); }
         audit(actor, "ASSET_SAVED_FILTER_DELETED", requestId, Long.toString(id));
         Instant timestamp = now();
@@ -106,49 +102,35 @@ class AssetPreferenceService {
                 timestamp, timestamp.plus(24, ChronoUnit.HOURS));
     }
 
-    private Map<String, Object> values(Actor actor, String name, AssetFilterCriteria criteria) {
+    private AssetSavedFilterWrite values(Actor actor, String name, AssetFilterCriteria criteria) {
         if (name == null || name.isBlank() || name.strip().length() > 64 || criteria == null
                 || json.readTree(json.writeValueAsString(criteria)).size() == 0) {
             throw AssetOperationException.invalid("ASSET_SAVED_FILTER_INVALID",
                     "A name and typed criteria are required.");
         }
-        Map<String, Object> values = new HashMap<>();
-        values.put("ownerId", actor.id());
-        values.put("name", name.strip());
-        values.put("normalized", Normalizer.normalize(name.strip(), Normalizer.Form.NFKC)
-                .toUpperCase(Locale.ROOT));
-        values.put("criteria", json.writeValueAsString(criteria));
-        values.put("now", now());
-        return values;
+        String stripped = name.strip();
+        return new AssetSavedFilterWrite(actor.id(), stripped,
+                Normalizer.normalize(stripped, Normalizer.Form.NFKC).toUpperCase(Locale.ROOT),
+                json.writeValueAsString(criteria), now());
     }
 
-    private Map<String, Object> require(Actor actor, long id) {
-        Map<String, Object> result = assetRepository.savedFilter(id, actor.id());
+    private AssetSavedFilterRow require(Actor actor, long id) {
+        var result = assetRepository.savedFilter(id, actor.id());
         if (result == null) { throw AssetOperationException.notFound(); }
         return result;
     }
 
-    private AssetSavedFilter toFilter(Map<String, Object> row) {
-        return new AssetSavedFilter(row.get("id").toString(), row.get("owner_account_id").toString(),
-                row.get("name").toString(),
-                json.readValue(row.get("criteria_json").toString(), AssetFilterCriteria.class),
-                ((Number) row.get("version")).longValue(),
-                instant(row.get("created_at")).atOffset(ZoneOffset.UTC),
-                instant(row.get("updated_at")).atOffset(ZoneOffset.UTC));
-    }
-
-    private Instant instant(Object value) {
-        if (value instanceof Instant instant) { return instant; }
-        if (value instanceof java.sql.Timestamp timestamp) { return timestamp.toInstant(); }
-        if (value instanceof java.time.LocalDateTime dateTime) { return dateTime.toInstant(ZoneOffset.UTC); }
-        throw new IllegalStateException("Unsupported database timestamp type.");
+    private AssetSavedFilter toFilter(AssetSavedFilterRow row) {
+        return new AssetSavedFilter(Long.toString(row.id()), Long.toString(row.ownerId()), row.name(),
+                json.readValue(row.criteriaJson(), AssetFilterCriteria.class), row.version(),
+                row.createdAt().atOffset(ZoneOffset.UTC), row.updatedAt().atOffset(ZoneOffset.UTC));
     }
 
     private AssetSavedFilter replay(Actor actor, String operation, String key, String digest) {
-        Map<String, Object> prior = assetRepository.replay(actor.id(), operation, key, now());
+        var prior = assetRepository.replay(actor.id(), operation, key, now());
         if (prior == null) { return null; }
-        if (!digest.equals(prior.get("payload_sha256"))) { throw idempotencyConflict(); }
-        return json.readValue(prior.get("response_body_json").toString(), AssetSavedFilter.class);
+        if (!digest.equals(prior.payloadSha256())) { throw idempotencyConflict(); }
+        return json.readValue(prior.responseBodyJson(), AssetSavedFilter.class);
     }
 
     private void record(Actor actor, String operation, String key, String digest,
