@@ -46,5 +46,13 @@ final class RepairReadRows {
             Long handoverId, Long handlerEmployeeId, Long actualLocationId, long locationVersion,
             LocalDateTime occurredAt, String evidence, Long actorAccountId, LocalDateTime recordedAt) {}
 
+    record Receipt(long repairId, String payloadSha256, String responseJson) {}
+
+    record ConflictEvent(String actorUsername, LocalDateTime occurredAt) {}
+
+    record OperatorCandidate(long id, String name) {}
+
+    record ProcessorAccount(Long employeeId, String status, boolean initialPasswordRequired) {}
+
     record ReturnOrigin(long followupId, String sourceContextJson) {}
 }

@@ -1,13 +1,17 @@
 package com.fams.repair;
 
+import com.fams.repair.RepairReadRows.ConflictEvent;
 import com.fams.repair.RepairReadRows.Decision;
 import com.fams.repair.RepairReadRows.Event;
 import com.fams.repair.RepairReadRows.Handover;
 import com.fams.repair.RepairReadRows.Header;
 import com.fams.repair.RepairReadRows.Inbound;
-import com.fams.repair.RepairReadRows.ReturnOrigin;
+import com.fams.repair.RepairReadRows.OperatorCandidate;
 import com.fams.repair.RepairReadRows.PhysicalHandling;
+import com.fams.repair.RepairReadRows.ProcessorAccount;
+import com.fams.repair.RepairReadRows.Receipt;
 import com.fams.repair.RepairReadRows.Recollection;
+import com.fams.repair.RepairReadRows.ReturnOrigin;
 import com.fams.repair.RepairReadRows.Target;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.DataClassRowMapper;
@@ -17,6 +21,7 @@ import org.springframework.stereotype.Repository;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 
 @Profile("fams-product")
 @Repository
@@ -52,6 +57,18 @@ class RepairReadRepository {
             WHERE repair_id=?
             ORDER BY id DESC
             """;
+    private static final String ACTIVE_LOCK = """
+            SELECT lock_version FROM fams_asset_business_lock
+            WHERE asset_id=? AND business_type='REPAIR' AND business_id=? AND released_at IS NULL
+            """;
+    private static final DataClassRowMapper<Receipt> RECEIPT =
+            new DataClassRowMapper<>(Receipt.class);
+    private static final DataClassRowMapper<ConflictEvent> CONFLICT_EVENT =
+            new DataClassRowMapper<>(ConflictEvent.class);
+    private static final DataClassRowMapper<OperatorCandidate> OPERATOR_CANDIDATE =
+            new DataClassRowMapper<>(OperatorCandidate.class);
+    private static final DataClassRowMapper<ProcessorAccount> PROCESSOR_ACCOUNT =
+            new DataClassRowMapper<>(ProcessorAccount.class);
     private static final DataClassRowMapper<Header> HEADER =
             new DataClassRowMapper<>(Header.class);
     private static final DataClassRowMapper<Decision> DECISION =
@@ -107,10 +124,61 @@ class RepairReadRepository {
                 + " WHERE repair_id=? ORDER BY observation_id", String.class, id);
     }
 
-    Long activeLock(long assetId, long id) {
-        return db.queryForList("SELECT lock_version FROM fams_asset_business_lock WHERE asset_id=? AND"
-                + " business_type='REPAIR' AND business_id=? AND released_at IS NULL", Long.class, assetId, id)
-                .stream().findFirst().orElse(null);
+    Long activeLock(long assetId, long repairId) {
+        return db.queryForList(ACTIVE_LOCK, Long.class, assetId, repairId).stream().findFirst().orElse(null);
+    }
+
+    Long requiredActiveLock(long assetId, long repairId) {
+        return db.queryForObject(ACTIVE_LOCK, Long.class, assetId, repairId);
+    }
+
+    List<Long> lockedActiveVersions(long assetId, long repairId) {
+        return db.queryForList(ACTIVE_LOCK + " FOR UPDATE", Long.class, assetId, repairId);
+    }
+
+    Receipt lockedReceipt(long actorId, String operation, UUID key) {
+        return db.query("""
+                SELECT repair_id, payload_sha256, response_json
+                FROM fams_repair_receipt
+                WHERE actor_account_id=? AND operation=? AND request_id=? FOR UPDATE
+                """, RECEIPT, actorId, operation, key.toString()).stream().findFirst().orElse(null);
+    }
+
+    ConflictEvent latestEventForShare(long repairId) {
+        return db.query("""
+                SELECT actor_username, occurred_at
+                FROM fams_repair_event
+                WHERE repair_id=? AND action<>'REPAIR_CONFLICT_REJECTED'
+                ORDER BY id DESC LIMIT 1 FOR SHARE
+                """, CONFLICT_EVENT, repairId).stream().findFirst().orElse(null);
+    }
+
+    List<OperatorCandidate> operatorCandidates(long excludedAccountId) {
+        return db.query("""
+                SELECT a.id, e.name
+                FROM fams_system_account a JOIN fams_employee e ON e.id=a.employee_id
+                JOIN fams_organization o ON o.id=e.organization_id
+                JOIN fams_account_role r ON r.account_id=a.id
+                WHERE a.status='ENABLED' AND a.initial_password_required=FALSE AND e.status='ACTIVE'
+                    AND o.status='ACTIVE' AND r.role_code='WAREHOUSE_OPERATOR' AND a.id<>?
+                ORDER BY a.id
+                """, OPERATOR_CANDIDATE, excludedAccountId);
+    }
+
+    ProcessorAccount lockedProcessorAccount(long accountId) {
+        return db.query("""
+                SELECT employee_id, status, initial_password_required
+                FROM fams_system_account WHERE id=? FOR UPDATE
+                """, PROCESSOR_ACCOUNT, accountId).stream().findFirst().orElse(null);
+    }
+
+    boolean lockedProcessorEligibility(long accountId, Long employeeId) {
+        return !db.queryForList("""
+                SELECT e.id FROM fams_employee e JOIN fams_organization o ON o.id=e.organization_id
+                JOIN fams_account_role r ON r.account_id=?
+                WHERE e.id=? AND e.status='ACTIVE' AND o.status='ACTIVE'
+                    AND r.role_code='WAREHOUSE_OPERATOR' FOR UPDATE
+                """, Long.class, accountId, employeeId).isEmpty();
     }
 
     ReturnOrigin returnOrigin(long id) {

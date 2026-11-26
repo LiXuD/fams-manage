@@ -532,11 +532,11 @@ public class RepairService {
                 db.queryForList(
                         "SELECT v.snapshot_json FROM fams_business_parameter_state s JOIN"
                                 + " fams_business_parameter_version v ON v.id=s.current_version_id"
-                                + " WHERE s.singleton_id=1 AND v.status='ACTIVE' FOR SHARE");
+                                + " WHERE s.singleton_id=1 AND v.status='ACTIVE' FOR SHARE", String.class);
         if (parameters.isEmpty()) {
             throw new RepairFailure(409, "REPAIR_PARAMETERS_REQUIRED");
         }
-        String parameterSnapshot = parameters.getFirst().get("snapshot_json").toString();
+        String parameterSnapshot = parameters.getFirst();
         String zone = json.readTree(parameterSnapshot).path("timezone").asText();
         try {
             ZoneId.of(zone);
@@ -1047,7 +1047,7 @@ public class RepairService {
         return !db.queryForList("SELECT a.id FROM fams_system_account a JOIN fams_account_role r ON r.account_id=a.id"
                         + " JOIN fams_employee e ON e.id=a.employee_id JOIN fams_organization o ON o.id=e.organization_id"
                         + " WHERE a.id=? AND a.status='ENABLED' AND r.role_code='WAREHOUSE_OPERATOR'"
-                        + " AND e.status='ACTIVE' AND o.status='ACTIVE' FOR UPDATE", processor).isEmpty();
+                        + " AND e.status='ACTIVE' AND o.status='ACTIVE' FOR UPDATE", Long.class, processor).isEmpty();
     }
 
     public record FactoryLossScrap(long repairId, long repairVersion, long roundId, long roundVersion,
@@ -1365,7 +1365,7 @@ public class RepairService {
 
     private boolean hasPhysicalHandling(long id) {
         return !db.queryForList(
-                        "SELECT repair_id FROM fams_repair_physical_handling WHERE repair_id=?", id)
+                        "SELECT repair_id FROM fams_repair_physical_handling WHERE repair_id=?", Long.class, id)
                 .isEmpty();
     }
 
@@ -1752,12 +1752,7 @@ public class RepairService {
                 approved == null ? null : approved.id().toString(),
                 loan == null ? null : loan.version(),
                 wire(latestPhysicalTime(row)),
-                db.queryForObject(
-                        "SELECT lock_version FROM fams_asset_business_lock WHERE asset_id=? AND"
-                            + " business_type='REPAIR' AND business_id=? AND released_at IS NULL",
-                        Long.class,
-                        item,
-                        id));
+                readRepository.requiredActiveLock(item, id));
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
@@ -1849,19 +1844,12 @@ public class RepairService {
         require(current, Role.ASSET_ADMIN);
         var row = reassignable(id);
         var snapshot = reassignmentSnapshot(row);
-        var operators =
-                db.queryForList(
-                        "SELECT a.id,e.name FROM fams_system_account a JOIN fams_employee e ON"
-                            + " e.id=a.employee_id JOIN fams_organization o ON"
-                            + " o.id=e.organization_id JOIN fams_account_role r ON"
-                            + " r.account_id=a.id WHERE a.status='ENABLED' AND"
-                            + " a.initial_password_required=FALSE AND e.status='ACTIVE' AND"
-                            + " o.status='ACTIVE' AND r.role_code='WAREHOUSE_OPERATOR' AND a.id<>?"
-                            + " ORDER BY a.id",
-                        row.processorAccountId());
+        var operators = readRepository.operatorCandidates(row.processorAccountId()).stream()
+                .map(candidate -> new RepairViews.Operator(Long.toString(candidate.id()), candidate.name()))
+                .toList();
         var declared = unavailabilityReason(id, row.ownershipVersion(), row.processorAccountId());
         return new RepairViews.ReassignmentView(
-                snapshot, RepairViews.operators(operators), declared);
+                snapshot, operators, declared);
     }
 
     @Transactional(
@@ -1944,25 +1932,11 @@ public class RepairService {
             return prior;
         }
         // Target account locks precede the header, matching execution's actor-first order.
-        var targets =
-                db.queryForList(
-                        "SELECT id,employee_id,status,initial_password_required FROM"
-                                + " fams_system_account WHERE id=? FOR UPDATE",
-                        input.processorAccountId());
-        if (targets.isEmpty()
-                || !"ENABLED".equals(targets.getFirst().get("status"))
-                || Boolean.TRUE.equals(targets.getFirst().get("initial_password_required"))) {
+        var target = readRepository.lockedProcessorAccount(input.processorAccountId());
+        if (target == null || !"ENABLED".equals(target.status()) || target.initialPasswordRequired()) {
             throw new RepairFailure(409, "REPAIR_PROCESSOR_INVALID");
         }
-        var eligible =
-                db.queryForList(
-                        "SELECT e.id FROM fams_employee e JOIN fams_organization o ON"
-                            + " o.id=e.organization_id JOIN fams_account_role r ON r.account_id=?"
-                            + " WHERE e.id=? AND e.status='ACTIVE' AND o.status='ACTIVE' AND"
-                            + " r.role_code='WAREHOUSE_OPERATOR' FOR UPDATE",
-                        input.processorAccountId(),
-                        targets.getFirst().get("employee_id"));
-        if (eligible.isEmpty()) {
+        if (!readRepository.lockedProcessorEligibility(input.processorAccountId(), target.employeeId())) {
             throw new RepairFailure(409, "REPAIR_PROCESSOR_INVALID");
         }
         var row = reassignable(id);
@@ -2070,12 +2044,7 @@ public class RepairService {
                             .asText());
         }
         Long lockVersion =
-                db.queryForObject(
-                        "SELECT lock_version FROM fams_asset_business_lock WHERE asset_id=? AND"
-                            + " business_type='REPAIR' AND business_id=? AND released_at IS NULL",
-                        Long.class,
-                        assetId,
-                        id);
+                readRepository.requiredActiveLock(assetId, id);
         var physicalHandling =
                 readRepository.physicalHandlings(id).stream()
                         .map(RepairViews::physicalHandling).toList();
@@ -2120,6 +2089,7 @@ public class RepairService {
         return !db.queryForList(
                         "SELECT id FROM fams_repair_request WHERE id=? AND processor_account_id=?"
                                 + (locked ? " FOR UPDATE" : ""),
+                        Long.class,
                         id,
                         account)
                 .isEmpty();
@@ -2178,12 +2148,7 @@ public class RepairService {
                 target,
                 loanWire(loan),
                 approved == null ? null : approved.id().toString(),
-                db.queryForObject(
-                        "SELECT lock_version FROM fams_asset_business_lock WHERE asset_id=? AND"
-                            + " business_type='REPAIR' AND business_id=? AND released_at IS NULL",
-                        Long.class,
-                        item,
-                        id));
+                readRepository.requiredActiveLock(item, id));
     }
 
     @Transactional(
@@ -2405,24 +2370,16 @@ public class RepairService {
             UUID key,
             String fingerprint,
             Class<T> type) {
-        var rows =
-                db.queryForList(
-                        "SELECT repair_id,payload_sha256,response_json FROM fams_repair_receipt"
-                                + " WHERE actor_account_id=? AND operation=? AND request_id=? FOR"
-                                + " UPDATE",
-                        current.id(),
-                        operation,
-                        key.toString());
-        if (rows.isEmpty()) {
+        var prior = readRepository.lockedReceipt(current.id(), operation, key);
+        if (prior == null) {
             return null;
         }
-        var prior = rows.getFirst();
-        var row = header(number(prior, "repair_id"));
+        var row = header(prior.repairId());
         visible(current, row);
-        if (!fingerprint.equals(prior.get("payload_sha256"))) {
+        if (!fingerprint.equals(prior.payloadSha256())) {
             reject(actor, current, row, "REPAIR_IDEMPOTENCY_CONFLICT");
         }
-        return json.readValue(prior.get("response_json").toString(), type);
+        return json.readValue(prior.responseJson(), type);
     }
 
     private RepairViews.RepairSummary remember(
@@ -2498,16 +2455,8 @@ public class RepairService {
     }
 
     private void lock(Header row, Long version) {
-        var rows =
-                db.queryForList(
-                        "SELECT lock_version FROM fams_asset_business_lock WHERE asset_id=? AND"
-                            + " business_type='REPAIR' AND business_id=? AND released_at IS NULL"
-                            + " FOR UPDATE",
-                        row.assetId(),
-                        row.id());
-        if (rows.size() != 1
-                || version != null
-                        && ((Number) rows.getFirst().get("lock_version")).longValue() != version) {
+        var versions = readRepository.lockedActiveVersions(row.assetId(), row.id());
+        if (versions.size() != 1 || version != null && versions.getFirst().longValue() != version) {
             throw new RepairFailure(409, "REPAIR_LOCK_CHANGED");
         }
     }
@@ -2573,15 +2522,10 @@ public class RepairService {
                 "readOnlyUrl",
                 (actor.miniToken() == null ? "/repairs/" : "/api/v1/mini/repairs/")
                         + row.id());
-        var latest =
-                db.queryForList(
-                        "SELECT actor_username,occurred_at FROM fams_repair_event WHERE repair_id=?"
-                            + " AND action<>'REPAIR_CONFLICT_REJECTED' ORDER BY id DESC LIMIT 1 FOR"
-                            + " SHARE",
-                        row.id());
-        if (!latest.isEmpty()) {
-            fields.put("processedBy", latest.getFirst().get("actor_username").toString());
-            fields.put("processedAt", wire(latest.getFirst().get("occurred_at")).toString());
+        var latest = readRepository.latestEventForShare(row.id());
+        if (latest != null) {
+            fields.put("processedBy", latest.actorUsername());
+            fields.put("processedAt", RepairViews.timeValue(latest.occurredAt()));
         }
         audit(
                 actor,
@@ -2725,10 +2669,6 @@ public class RepairService {
 
     private Instant now() {
         return clock.instant().truncatedTo(ChronoUnit.MILLIS);
-    }
-
-    private long number(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
     }
 
     private Long reference(tools.jackson.databind.JsonNode row, String key) {
