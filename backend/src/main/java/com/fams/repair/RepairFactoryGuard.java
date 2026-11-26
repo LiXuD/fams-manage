@@ -117,8 +117,7 @@ public class RepairFactoryGuard {
         return true;
     }
 
-    public Instant latestPhysicalTime(Map<String, Object> repair) {
-        long id = number(repair, "id");
+    public Instant latestPhysicalTime(long id, LocalDateTime acceptedAt) {
         var recollections =
                 db.queryForList(
                         "SELECT r.occurred_at AS actual_time FROM fams_repair_return_recollection r"
@@ -137,7 +136,7 @@ public class RepairFactoryGuard {
                                 ? recollections.getFirst().get("actual_time")
                                 : !handling.isEmpty()
                                         ? handling.getFirst().get("actual_time")
-                                        : repair.get("accepted_at"));
+                                        : acceptedAt);
         var receipts =
                 db.queryForList(
                         "SELECT received_at AS actual_time FROM fams_repair_factory_round"
@@ -164,9 +163,5 @@ public class RepairFactoryGuard {
             return local.toInstant(ZoneOffset.UTC);
         }
         return value instanceof Instant time ? time : Instant.parse(value.toString());
-    }
-
-    private long number(Map<String, Object> row, String field) {
-        return ((Number) row.get(field)).longValue();
     }
 }

@@ -140,6 +140,12 @@ GitNexus 将原机销毁读取判为关键影响，命中 4 个直接调用及 6
 
 GitNexus 将返厂主单加锁读取判为关键影响，识别出 26 个直接调用及 11 类关联流程，整批改动检测列出 10 条关联流程。真实 MySQL 的返厂 HTTP/原生 47 项、转派 HTTP/原生 18 项、响应结构 16 项及持久层架构 2 项通过，覆盖并发锁等待、处理权转移、报失续修和晚审计回滚。Checkstyle 0，Compose 资源已清理，日志为 `.worktrees/backend-persistence-repair-factory-header-r1.log`。维修主服务的通用主单、报废主单及返厂剩余独立快照查询继续分批处理。
 
+### 通用维修主单与事务读取
+
+`RepairService` 复用 `RepairReadRepository.lockedHeader` 的具名主单投影，补齐借用快照、业务时区和创建时间，并使用显式列代替事务主单的 `SELECT *`。可见性、处理人、状态、版本、实物守卫、退回和改派直接读取具名字段。审计调用仅传主单 ID，移除三个为传递 ID 创建的临时 Map。原锁定顺序、404 错误、快照 JSON、HTTP 响应及回执序列化由原业务入口继续处理。
+
+GitNexus 将主单入口列为 CRITICAL，识别 33 个直接调用。暂存区检测识别 23 条关联执行流程，覆盖维修提交、受理、完工、退回及跨域关联。定向验证共执行 223 项，222 项通过。隔离 MySQL 下的审批、实物、归还、改派、返厂、报失、报废及盘点关联均通过，含 18 项响应结构和 2 项架构检查。代确认原生登录 1 项返回 HTTP 500，纯远端基线 `d947f397` 单独复现同一 HTTP 500，均因 `localMiniWechatIdentity` 与 `requisitionWechatFixture` 重复注册，按既有身份问题登记。Checkstyle 0，Compose 资源已清理，日志为 `.worktrees/backend-persistence-repair-main-runtime.log` 和 `.worktrees/backend-persistence-repair-proxy-baseline.log`。下一批核对归还交接、已批准目标、来源及冲突记录等独立查询。
+
 ### 报失列表与待跟进
 
 `LossReadRepository` 承接报失列表及待跟进的分页与计数，选择显式列并映射为具名投影。普通列表的仓库可见范围仍以审批快照为条件，待跟进继续保留仓库角色例外和原审查日期排序。已存回执与详情使用的旧行映射和新投影共用响应序列化。详情主行、履历、找回及写操作的锁定读取仍待迁移。

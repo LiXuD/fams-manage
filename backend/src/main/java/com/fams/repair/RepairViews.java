@@ -369,7 +369,7 @@ public final class RepairViews {
                 readNullableLong(row.get("responsible_employee_id")),
                 readNullableLong(row.get("shared_responsible_employee_id")),
                 readNullableLong(row.get("using_organization_id")),
-                (String) row.get("approval_snapshot_json")));
+                (String) row.get("approval_snapshot_json"), null, null, null));
     }
 
     static RepairSummary summary(ObjectMapper json, RepairReadRows.Header row) {

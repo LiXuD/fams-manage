@@ -2,7 +2,7 @@ package com.fams.repair;
 
 import java.time.LocalDateTime;
 
-/** Fixed repair read projections. Snapshot values keep their stored JSON shape. */
+/** Fixed repair persistence projections. Snapshot values keep their stored JSON shape. */
 final class RepairReadRows {
     private RepairReadRows() {}
 
@@ -11,7 +11,8 @@ final class RepairReadRows {
             String fault, String impact, LocalDateTime occurredAt, String allowedMethod, Long processorAccountId,
             long ownershipVersion, LocalDateTime claimedAt, LocalDateTime acceptedAt, LocalDateTime completedAt,
             String sourceSnapshotJson, Long responsibleEmployeeId, Long sharedResponsibleEmployeeId,
-            Long usingOrganizationId, String approvalSnapshotJson) {}
+            Long usingOrganizationId, String approvalSnapshotJson, String loanSnapshotJson, String timezoneId,
+            LocalDateTime createdAt) {}
 
     record Decision(
             Long id, Long repairId, long beforeVersion, long afterVersion, String result, String allowedMethod,

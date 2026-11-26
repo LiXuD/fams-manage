@@ -35,7 +35,7 @@ class RepairReadRepository {
             id, asset_id, creator_account_id, version, asset_version, repair_status, fault, impact, occurred_at,
             allowed_method, processor_account_id, ownership_version, claimed_at, accepted_at, completed_at,
             source_snapshot_json, responsible_employee_id, shared_responsible_employee_id, using_organization_id,
-            approval_snapshot_json
+            approval_snapshot_json, loan_snapshot_json, timezone_id, created_at
             """;
     private static final String APPROVED_TARGETS = """
             SELECT
