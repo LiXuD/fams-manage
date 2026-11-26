@@ -100,6 +100,9 @@ class RepairCoreWireShapeTest {
     void physicalHandlingAndInboundRowsMatchLegacyWire() {
         var handling = handlingRow();
         assertWireEquals(legacyWire(handling), RepairViews.physicalHandling(handling));
+        assertEquals(
+                JSON.writeValueAsString(legacyWire(List.of(handling))),
+                JSON.writeValueAsString(List.of(RepairViews.physicalHandling(handling))));
         var handlingLocal = new LinkedHashMap<>(handling);
         handlingLocal.put("occurred_at", LocalDateTime.of(2026, 11, 20, 1, 2, 3));
         handlingLocal.put("recorded_at", LocalDateTime.of(2026, 11, 20, 1, 2, 4));
@@ -133,6 +136,9 @@ class RepairCoreWireShapeTest {
     void approvedTargetAndRecollectionRowsMatchLegacyWire() {
         var target = approvedTargetRow();
         assertWireEquals(legacyWire(target), RepairViews.approvedTarget(JSON, target));
+        assertEquals(
+                JSON.writeValueAsString(legacyWire(target)),
+                JSON.writeValueAsString(RepairViews.approvedTarget(JSON, target)));
 
         var recollection = recollectionRow();
         assertWireEquals(legacyWire(recollection), RepairViews.recollection(recollection));

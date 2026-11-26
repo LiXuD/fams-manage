@@ -196,19 +196,12 @@ public class RepairService {
         return remember(current, operation, key, fingerprint, header(id));
     }
 
-    private Map<String, Object> returnOrigin(long repair) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_repair_return_origin WHERE repair_id=?", repair);
-        return rows.isEmpty() ? null : rows.getFirst();
-    }
-
     private void requireRepairSource(Header row) {
-        var origin = returnOrigin(row.id());
+        var origin = readRepository.returnOrigin(row.id());
         if (origin == null) {
             assets.requireSubmitted(row.assetId(), row.assetVersion());
         } else {
-            var source = json.readTree(origin.get("source_context_json").toString());
+            var source = json.readTree(origin.sourceContextJson());
             assets.damagedReturnSource(
                     row.assetId(),
                     row.assetVersion(),
@@ -218,11 +211,11 @@ public class RepairService {
     }
 
     private void releaseOrRestoreReturn(Header row, String status) {
-        var origin = returnOrigin(row.id());
+        var origin = readRepository.returnOrigin(row.id());
         if (origin == null) {
             release(row, "REPAIR_" + status);
         } else {
-            returned.progress(number(origin, "followup_id"), row.id(), status, null);
+            returned.progress(origin.followupId(), row.id(), status, null);
         }
     }
 
@@ -272,8 +265,8 @@ public class RepairService {
                 port == null
                         ? List.<RepairService.Photo>of()
                         : photoProjection(port.list("REPAIR", id));
-        String origin = readRepository.returnOrigin(id);
-        var returnOrigin = origin == null ? null : json.readTree(origin);
+        var origin = readRepository.returnOrigin(id);
+        var returnOrigin = origin == null ? null : json.readTree(origin.sourceContextJson());
         boolean inheritedReturn = origin != null;
         var physicalHandling = readRepository.physicalHandlings(id).stream()
                 .map(RepairViews::physicalHandling).toList();
@@ -648,13 +641,13 @@ public class RepairService {
                         ? new RepairInput.Decision(
                                 input.result(), input.allowedMethod(), "已批准内部或必要返厂范围，具体依据按权限保存")
                         : input;
-        var origin = returnOrigin(id);
+        var origin = readRepository.returnOrigin(id);
         var basis = new LinkedHashMap<String, Object>();
         basis.put(
                 "returnOrigin",
                 origin == null
                         ? null
-                        : json.readTree(origin.get("source_context_json").toString()));
+                        : json.readTree(origin.sourceContextJson()));
         basis.put("source", json.readTree(row.sourceSnapshotJson()));
         basis.put(
                 "loan",
@@ -726,7 +719,7 @@ public class RepairService {
                         now(),
                         id);
                 todo(id, "PROCESS", "WAREHOUSE_OPERATOR", row.processorAccountId().longValue());
-                returned.progress(number(origin, "followup_id"), id, "WAREHOUSE_PROCESSING", null);
+                returned.progress(origin.followupId(), id, "WAREHOUSE_PROCESSING", null);
             }
         } else {
             releaseOrRestoreReturn(row, "REJECTED");
@@ -858,7 +851,7 @@ public class RepairService {
         }
         lock(row, input.lockVersion());
         factory.requireInternal(id);
-        if (returnOrigin(id) != null
+        if (readRepository.returnOrigin(id) != null
                 || !input.neverLeftCustodian()
                 || hasPhysicalHandling(id)
                 || input.assetVersion() != row.assetVersion()
@@ -948,8 +941,10 @@ public class RepairService {
         var context = new LinkedHashMap<String, Object>();
         context.put("acceptedAt", wire(row.acceptedAt()));
         context.put("approval", json.readTree(row.approvalSnapshotJson()));
-        context.put("physicalHandling", wire(db.queryForList("SELECT * FROM fams_repair_physical_handling WHERE repair_id=?", id)));
-        context.put("approvedReturnTarget", wire(approvedTarget(row)));
+        context.put("physicalHandling",
+                readRepository.physicalHandlings(id).stream().map(RepairViews::physicalHandling).toList());
+        var approved = readRepository.latestApprovedTarget(id);
+        context.put("approvedReturnTarget", approved == null ? null : RepairViews.approvedTarget(json, approved));
         context.put("ownershipVersion", ownership);
         return new ScrapSource(id, asset, version, current.id(), row.sourceSnapshotJson(),
                 json.writeValueAsString(context), borrowing);
@@ -1118,9 +1113,9 @@ public class RepairService {
         long repair = row.id();
         db.update("UPDATE fams_repair_request SET repair_status='COMPLETED',completed_at=?,asset_version=?,"
                 + "version=version+1,updated_at=? WHERE id=?", now(), assetVersion + 1, now(), repair);
-        var origin = returnOrigin(repair);
+        var origin = readRepository.returnOrigin(repair);
         if (origin != null) {
-            returned.progress(number(origin, "followup_id"), repair, "COMPLETED", null);
+            returned.progress(origin.followupId(), repair, "COMPLETED", null);
         }
         closeCollaborations(repair);
         closeTodos(repair);
@@ -1181,13 +1176,13 @@ public class RepairService {
         }
         physicalTime(
                 input.occurredAt(),
-                returnOrigin(id) != null
+                readRepository.returnOrigin(id) != null
                         ? row.claimedAt()
                         : row.acceptedAt() == null
                                 ? row.createdAt()
                                 : row.acceptedAt());
         loans.requireIdentity(row.assetId(), originalLoan(row), input.loanVersion());
-        if (returnOrigin(id) != null) {
+        if (readRepository.returnOrigin(id) != null) {
             requireRepairSource(row);
         }
         long next =
@@ -1306,9 +1301,9 @@ public class RepairService {
                 next,
                 now(),
                 id);
-        var origin = returnOrigin(id);
+        var origin = readRepository.returnOrigin(id);
         if (origin != null) {
-            returned.progress(number(origin, "followup_id"), id, "COMPLETED", null);
+            returned.progress(origin.followupId(), id, "COMPLETED", null);
         }
         release(row, "REPAIR_COMPLETED_INBOUND");
         closeCollaborations(id);
@@ -1340,7 +1335,7 @@ public class RepairService {
         }
         lock(row, lockVersion);
         factory.requireInternal(row.id());
-        if (outstandingReturn(row.id()) != null) {
+        if (readRepository.lockedOutstandingReturn(row.id()) != null) {
             throw new RepairFailure(409, "REPAIR_RETURN_RECOLLECTION_REQUIRED");
         }
         if (!noCostHandling(row.allowedMethod())) {
@@ -1416,9 +1411,9 @@ public class RepairService {
             throw new RepairFailure(409, "REPAIR_PHYSICAL_ACCEPTANCE_REQUIRED");
         }
         physicalTime(input.occurredAt(), latestPhysicalTime(row));
-        var approved = approvedTarget(row);
+        var approved = readRepository.latestApprovedTarget(row.id());
         if (approved != null) {
-            physicalTime(input.occurredAt(), approved.get("approved_at"));
+            physicalTime(input.occurredAt(), approved.approvedAt());
         }
         loans.requireContinuable(
                 row.assetId(),
@@ -1481,8 +1476,8 @@ public class RepairService {
         var current = actors.revalidateLocked(actor);
         var row = header(id);
         visible(current, row);
-        var handover = returnHandover(id, input.handoverId());
-        if (!isReturnReceiver(current, handover)) {
+        var handover = readRepository.lockedReturnHandover(id, input.handoverId());
+        if (!isReturnReceiver(current, handover.targetSnapshotJson())) {
             throw new RepairFailure(403, "REPAIR_RETURN_RECEIVER_REQUIRED");
         }
         String operation = (refuse ? "RETURN_REFUSE:" : "RETURN_RECEIVE:") + id,
@@ -1494,12 +1489,12 @@ public class RepairService {
         }
         guard(actor, current, row, version, "WAREHOUSE_PROCESSING");
         lock(row, input.lockVersion());
-        if (!"WAITING_RECEIPT".equals(handover.get("handover_status"))
+        if (!"WAITING_RECEIPT".equals(handover.handoverStatus())
                 || !input.physicalChecked()
                 || input.assetVersion() != row.assetVersion()) {
             throw new RepairFailure(409, "REPAIR_RETURN_RECEIPT_CHANGED");
         }
-        physicalTime(input.occurredAt(), handover.get("delivered_at"));
+        physicalTime(input.occurredAt(), handover.deliveredAt());
         long next = input.assetVersion();
         if (!refuse) {
             loans.requireContinuable(
@@ -1508,14 +1503,14 @@ public class RepairService {
                     input.loanVersion(),
                     LocalDate.ofInstant(
                             clock.instant(), ZoneId.of(row.timezoneId())));
-            var target = json.readTree(handover.get("target_snapshot_json").toString());
-            if (approvedTarget(row) != null) {
+            var target = json.readTree(handover.targetSnapshotJson());
+            if (readRepository.latestApprovedTarget(row.id()) != null) {
                 next =
                         assets.closeApprovedReturn(
                                 row.assetId(),
                                 input.assetVersion(),
                                 row.sourceSnapshotJson(),
-                                handover.get("target_snapshot_json").toString(),
+                                handover.targetSnapshotJson(),
                                 input.observedCode(),
                                 current.id(),
                                 id,
@@ -1592,18 +1587,18 @@ public class RepairService {
         }
         guard(actor, current, row, version, "WAREHOUSE_PROCESSING");
         lock(row, input.lockVersion());
-        var handover = returnHandover(id, input.handoverId());
+        var handover = readRepository.lockedReturnHandover(id, input.handoverId());
         if (input.assetVersion() != row.assetVersion()
                 || input.ownershipVersion() != row.ownershipVersion()
                 || !List.of("WAITING_RECEIPT", "REFUSED")
-                        .contains(handover.get("handover_status"))) {
+                        .contains(handover.handoverStatus())) {
             throw new RepairFailure(409, "REPAIR_RETURN_RECEIPT_CHANGED");
         }
         physicalTime(
                 input.occurredAt(),
-                handover.get("receipt_at") == null
-                        ? handover.get("delivered_at")
-                        : handover.get("receipt_at"));
+                handover.receiptAt() == null
+                        ? handover.deliveredAt()
+                        : handover.receiptAt());
         assets.checkRepairPhysical(
                 row.assetId(),
                 input.assetVersion(),
@@ -1629,32 +1624,6 @@ public class RepairService {
         todo(id, "PROCESS", "WAREHOUSE_OPERATOR", current.id());
         advanceReturn(actor, current, row, version, "REPAIR_RETURN_RECOLLECTED", input);
         return remember(current, operation, key, fingerprint, header(id));
-    }
-
-    private Map<String, Object> outstandingReturn(long id) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_repair_return_handover WHERE repair_id=? AND"
-                                + " handover_status IN ('WAITING_RECEIPT','REFUSED') FOR UPDATE",
-                        id);
-        return rows.isEmpty() ? null : rows.getFirst();
-    }
-
-    private Map<String, Object> returnHandover(long repair, long id) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_repair_return_handover WHERE repair_id=? AND id=?"
-                                + " FOR UPDATE",
-                        repair,
-                        id);
-        if (rows.isEmpty()) {
-            throw new RepairFailure(404, "REPAIR_RETURN_NOT_FOUND");
-        }
-        return rows.getFirst();
-    }
-
-    private boolean isReturnReceiver(Current current, Map<String, Object> handover) {
-        return isReturnReceiver(current, handover.get("target_snapshot_json").toString());
     }
 
     private boolean isReturnReceiver(Current current, String targetSnapshot) {
@@ -1684,17 +1653,8 @@ public class RepairService {
         audit(actor, current, row.id(), action, version, version + 1, input, role(current));
     }
 
-    private Map<String, Object> approvedTarget(Header row) {
-        var targets =
-                db.queryForList(
-                        "SELECT * FROM fams_repair_approved_return_target WHERE repair_id=? ORDER"
-                                + " BY id DESC LIMIT 1",
-                        row.id());
-        return targets.isEmpty() ? null : targets.getFirst();
-    }
-
     private AssetRepairPort.ReturnTarget effectiveReturnTarget(Header row) {
-        var approved = approvedTarget(row);
+        var approved = readRepository.latestApprovedTarget(row.id());
         return approved == null
                 ? assets.returnTarget(
                         row.assetId(),
@@ -1704,14 +1664,14 @@ public class RepairService {
                         row.assetId(),
                         row.assetVersion(),
                         row.sourceSnapshotJson(),
-                        approved.get("target_json").toString());
+                        approved.targetJson());
     }
 
     private boolean approvedReceiver(Current current, Header row) {
-        var target = approvedTarget(row);
-        return target != null && matchesApprovedReceiver(current, number(target, "receiver_account_id"),
-                nullable(target.get("employee_id")), nullable(target.get("organization_id")),
-                (String) target.get("custody_type"));
+        var target = readRepository.latestApprovedTarget(row.id());
+        return target != null && matchesApprovedReceiver(current, target.receiverAccountId(),
+                target.employeeId(), target.organizationId(),
+                target.custodyType());
     }
 
     private boolean matchesApprovedReceiver(Current current, long accountId, Long employeeId, Long organizationId,
@@ -1748,7 +1708,7 @@ public class RepairService {
                 || !hasPhysicalHandling(id)) {
             throw new RepairFailure(409, "REPAIR_PHYSICAL_ACCEPTANCE_REQUIRED");
         }
-        if (outstandingReturn(id) != null) {
+        if (readRepository.lockedOutstandingReturn(id) != null) {
             throw new RepairFailure(409, "REPAIR_RETURN_RECOLLECTION_REQUIRED");
         }
         lock(row, null);
@@ -1760,12 +1720,12 @@ public class RepairService {
         }
         assets.checkRepairIdentity(
                 item, row.assetVersion(), source.path("assetCode").asText());
-        var approved = approvedTarget(row);
+        var approved = readRepository.latestApprovedTarget(row.id());
         var target = new LinkedHashMap<String, Object>();
         if (approved != null) {
             target.putAll(
                     json.readValue(
-                            approved.get("target_json").toString(),
+                            approved.targetJson(),
                             new tools.jackson.core.type.TypeReference<Map<String, Object>>() {}));
         } else {
             target.put("custodyType", source.path("custodyType").asText());
@@ -1789,7 +1749,7 @@ public class RepairService {
                 row.assetVersion(),
                 source.path("assetCode").asText(),
                 target,
-                approved == null ? null : approved.get("id").toString(),
+                approved == null ? null : approved.id().toString(),
                 loan == null ? null : loan.version(),
                 wire(latestPhysicalTime(row)),
                 db.queryForObject(
@@ -1813,11 +1773,11 @@ public class RepairService {
                         row.assetVersion(),
                         row.sourceSnapshotJson(),
                         json.writeValueAsString(target));
-        var approved = approvedTarget(row);
+        var approved = readRepository.latestApprovedTarget(row.id());
         var old =
                 approved == null
                         ? json.readTree(row.sourceSnapshotJson())
-                        : json.readTree(approved.get("target_json").toString());
+                        : json.readTree(approved.targetJson());
         boolean original = approved == null;
         String oldCustody = old.path("custodyType").asText();
         String oldPerson =
@@ -2041,10 +2001,10 @@ public class RepairService {
                 WHERE business_type='REPAIR' AND business_id=? AND todo_type='REASSIGNMENT_REQUIRED'
                     AND active_guard=1
                 """, now(), id);
-        var origin = returnOrigin(id);
+        var origin = readRepository.returnOrigin(id);
         if (origin != null) {
             returned.progress(
-                    number(origin, "followup_id"),
+                    origin.followupId(),
                     id,
                     "WAREHOUSE_PROCESSING",
                     input.processorAccountId());
@@ -2117,13 +2077,11 @@ public class RepairService {
                         assetId,
                         id);
         var physicalHandling =
-                RepairViews.physicalHandlings(
-                        db.queryForList(
-                                "SELECT * FROM fams_repair_physical_handling WHERE repair_id=?",
-                                id));
-        var outstanding = outstandingReturn(id);
+                readRepository.physicalHandlings(id).stream()
+                        .map(RepairViews::physicalHandling).toList();
+        var outstanding = readRepository.lockedOutstandingReturn(id);
         Instant lastPhysicalTime = latestPhysicalTime(row);
-        var approved = approvedTarget(row);
+        var approved = readRepository.latestApprovedTarget(row.id());
         var factorySummary = factory.summary(id);
         return new RepairViews.ReassignmentSnapshot(
                 Long.toString(id),
@@ -2136,7 +2094,7 @@ public class RepairService {
                 physicalHandling,
                 outstanding == null ? null : RepairViews.returnHandover(json, outstanding),
                 lastPhysicalTime,
-                approved == null ? null : approved.get("id").toString(),
+                approved == null ? null : approved.id().toString(),
                 loan == null ? null : RepairViews.loanRef(loan),
                 factorySummary == null ? null : RepairViews.factorySummary(factorySummary));
     }
@@ -2177,12 +2135,12 @@ public class RepairService {
         } else {
             require(current, Role.ASSET_ADMIN);
         }
-        var handover = outstandingReturn(id);
+        var handover = readRepository.lockedOutstandingReturn(id);
         if (item != row.assetId()
                 || !"WAREHOUSE_PROCESSING".equals(row.repairStatus())
                 || !hasPhysicalHandling(id)
                 || handover == null
-                || !"WAITING_RECEIPT".equals(handover.get("handover_status"))) {
+                || !"WAITING_RECEIPT".equals(handover.handoverStatus())) {
             throw new RepairFailure(409, "REPAIR_PROXY_RECEIPT_NOT_PENDING");
         }
         lock(row, null);
@@ -2197,11 +2155,11 @@ public class RepairService {
                         item,
                         row.assetVersion(),
                         row.sourceSnapshotJson(),
-                        handover.get("target_snapshot_json").toString());
-        if (number(handover, "before_asset_version") != row.assetVersion()) {
+                        handover.targetSnapshotJson());
+        if (handover.beforeAssetVersion() != row.assetVersion()) {
             throw new RepairFailure(409, "REPAIR_RETURN_RECEIPT_CHANGED");
         }
-        var approved = approvedTarget(row);
+        var approved = readRepository.latestApprovedTarget(row.id());
         return new com.fams.proxy.ProxyViews.RepairSnapshot(
                 "REPAIR",
                 Long.toString(id),
@@ -2214,12 +2172,12 @@ public class RepairService {
                 json.readTree(row.sourceSnapshotJson())
                         .path("assetCode")
                         .asText(),
-                handover.get("id").toString(),
-                wire(handover.get("delivered_at")),
+                handover.id().toString(),
+                wire(handover.deliveredAt()),
                 target.employeeId(),
                 target,
                 loanWire(loan),
-                approved == null ? null : approved.get("id").toString(),
+                approved == null ? null : approved.id().toString(),
                 db.queryForObject(
                         "SELECT lock_version FROM fams_asset_business_lock WHERE asset_id=? AND"
                             + " business_type='REPAIR' AND business_id=? AND released_at IS NULL",
@@ -2252,8 +2210,8 @@ public class RepairService {
                 .equals(json.readTree(json.writeValueAsString(expected)))) {
             throw new RepairFailure(409, "PROXY_RECEIPT_SCOPE_CHANGED");
         }
-        var handover = returnHandover(id, Long.parseLong(actual.handoverId()));
-        physicalTime(proof.actualReceivedAt(), handover.get("delivered_at"));
+        var handover = readRepository.lockedReturnHandover(id, Long.parseLong(actual.handoverId()));
+        physicalTime(proof.actualReceivedAt(), handover.deliveredAt());
         if (confirmation < 1
                 || proof.actualSigner() == null
                 || proof.actualSigner().isBlank()
@@ -2270,7 +2228,7 @@ public class RepairService {
                         item,
                         row.assetVersion(),
                         row.sourceSnapshotJson(),
-                        handover.get("target_snapshot_json").toString(),
+                        handover.targetSnapshotJson(),
                         observed,
                         current.id(),
                         id,
@@ -2282,13 +2240,13 @@ public class RepairService {
                 proof.actualReceivedAt(),
                 "经管理员批准的异常代确认 #" + confirmation + "；实际签收人：" + proof.actualSigner(),
                 current.id(),
-                handover.get("id"));
+                handover.id());
         db.update(
                 "INSERT INTO"
                     + " fams_repair_proxy_return_evidence(handover_id,repair_id,confirmation_id,"
                     + "actual_signer,actual_signer_employee_id,delegated_receipt,actual_received_at,approved_by,executed_by,metadata_json,evidence_json,recorded_at)"
                     + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                handover.get("id"),
+                handover.id(),
                 id,
                 confirmation,
                 proof.actualSigner(),
@@ -2322,7 +2280,7 @@ public class RepairService {
                         "confirmationId",
                         Long.toString(confirmation),
                         "handoverId",
-                        handover.get("id").toString(),
+                        handover.id().toString(),
                         "actualSigner",
                         proof.actualSigner(),
                         "actualReceivedAt",
@@ -2771,10 +2729,6 @@ public class RepairService {
 
     private long number(Map<String, Object> row, String key) {
         return ((Number) row.get(key)).longValue();
-    }
-
-    private Long nullable(Object value) {
-        return value == null ? null : ((Number) value).longValue();
     }
 
     private Long reference(tools.jackson.databind.JsonNode row, String key) {

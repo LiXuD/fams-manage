@@ -146,6 +146,12 @@ GitNexus 将返厂主单加锁读取判为关键影响，识别出 26 个直接�
 
 GitNexus 将主单入口列为 CRITICAL，识别 33 个直接调用。暂存区检测识别 23 条关联执行流程，覆盖维修提交、受理、完工、退回及跨域关联。定向验证共执行 223 项，222 项通过。隔离 MySQL 下的审批、实物、归还、改派、返厂、报失、报废及盘点关联均通过，含 18 项响应结构和 2 项架构检查。代确认原生登录 1 项返回 HTTP 500，纯远端基线 `d947f397` 单独复现同一 HTTP 500，均因 `localMiniWechatIdentity` 与 `requisitionWechatFixture` 重复注册，按既有身份问题登记。Checkstyle 0，Compose 资源已清理，日志为 `.worktrees/backend-persistence-repair-main-runtime.log` 和 `.worktrees/backend-persistence-repair-proxy-baseline.log`。下一批核对归还交接、已批准目标、来源及冲突记录等独立查询。
 
+### 维修归还交接与来源
+
+`RepairReadRepository` 统一读取归还来源、待处理交接、指定交接、已批准目标及实物处理。交接列表和事务读取共用显式列，指定交接继续按维修单与交接 ID 锁定，待处理查询仍锁定待签收及拒收记录。可见性、目标变更、再次送达、撤回、归还转维修及代确认通过具名字段读取。关联报废及改派的实物和目标快照复用现有线形投影。
+
+GitNexus 将来源和详情列为 CRITICAL，分别识别 9 个和 5 个直接调用。交接与目标为 HIGH。暂存改动检测列出 25 条关联执行流程。隔离 MySQL 执行 102 项 HTTP 及原生用例，101 项通过，另有 18 项响应结构及 2 项架构检查通过。报废引用中的实物处理与已批准目标按原 LinkedHashMap 组装逐字节核对。唯一失败仍为已在纯远端基线复现的代确认原生登录 500，测试环境的微信身份 Bean 重复注册。Checkstyle 0，隔离数据库资源已清理，日志为 `.worktrees/backend-persistence-repair-return-rows.log`。后续收敛维修回执、冲突履历及业务锁等固定查询。
+
 ### 报失列表与待跟进
 
 `LossReadRepository` 承接报失列表及待跟进的分页与计数，选择显式列并映射为具名投影。普通列表的仓库可见范围仍以审批快照为条件，待跟进继续保留仓库角色例外和原审查日期排序。已存回执与详情使用的旧行映射和新投影共用响应序列化。详情主行、履历、找回及写操作的锁定读取仍待迁移。

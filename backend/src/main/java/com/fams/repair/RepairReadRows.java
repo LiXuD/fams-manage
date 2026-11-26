@@ -46,5 +46,5 @@ final class RepairReadRows {
             Long handoverId, Long handlerEmployeeId, Long actualLocationId, long locationVersion,
             LocalDateTime occurredAt, String evidence, Long actorAccountId, LocalDateTime recordedAt) {}
 
-    record Outstanding(String handoverStatus, String targetSnapshotJson) {}
+    record ReturnOrigin(long followupId, String sourceContextJson) {}
 }

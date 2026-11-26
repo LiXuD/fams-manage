@@ -5,7 +5,7 @@ import com.fams.repair.RepairReadRows.Event;
 import com.fams.repair.RepairReadRows.Handover;
 import com.fams.repair.RepairReadRows.Header;
 import com.fams.repair.RepairReadRows.Inbound;
-import com.fams.repair.RepairReadRows.Outstanding;
+import com.fams.repair.RepairReadRows.ReturnOrigin;
 import com.fams.repair.RepairReadRows.PhysicalHandling;
 import com.fams.repair.RepairReadRows.Recollection;
 import com.fams.repair.RepairReadRows.Target;
@@ -37,6 +37,13 @@ class RepairReadRepository {
             source_snapshot_json, responsible_employee_id, shared_responsible_employee_id, using_organization_id,
             approval_snapshot_json, loan_snapshot_json, timezone_id, created_at
             """;
+    private static final String RETURN_HANDOVERS = """
+            SELECT
+                id, repair_id, round_number, handover_status, active_repair_id, target_snapshot_json,
+                before_asset_version, delivered_at, delivery_evidence, delivered_by, recorded_at, receipt_at,
+                receipt_evidence, received_by
+            FROM fams_repair_return_handover
+            """;
     private static final String APPROVED_TARGETS = """
             SELECT
             id, repair_id, proposal_id, target_json, receiver_account_id, employee_id, organization_id,
@@ -61,8 +68,8 @@ class RepairReadRepository {
             new DataClassRowMapper<>(Target.class);
     private static final DataClassRowMapper<Recollection> RECOLLECTION =
             new DataClassRowMapper<>(Recollection.class);
-    private static final DataClassRowMapper<Outstanding> OUTSTANDING =
-            new DataClassRowMapper<>(Outstanding.class);
+    private static final DataClassRowMapper<ReturnOrigin> RETURN_ORIGIN =
+            new DataClassRowMapper<>(ReturnOrigin.class);
 
     record Visibility(boolean administrator, long accountId, long employeeId, long organizationId,
             boolean departmentManager, boolean warehouse) {
@@ -106,18 +113,25 @@ class RepairReadRepository {
                 .stream().findFirst().orElse(null);
     }
 
-    String returnOrigin(long id) {
-        return db.queryForList("SELECT source_context_json FROM fams_repair_return_origin WHERE repair_id=?",
-                String.class, id).stream().findFirst().orElse(null);
+    ReturnOrigin returnOrigin(long id) {
+        return db.query("""
+                SELECT followup_id, source_context_json
+                FROM fams_repair_return_origin
+                WHERE repair_id=?
+                """, RETURN_ORIGIN, id).stream().findFirst().orElse(null);
     }
 
-    Outstanding lockedOutstandingReturn(long id) {
-        return db.query("""
-                SELECT handover_status, target_snapshot_json
-                FROM fams_repair_return_handover
+    Handover lockedOutstandingReturn(long id) {
+        return db.query(RETURN_HANDOVERS + """
                 WHERE repair_id=? AND handover_status IN ('WAITING_RECEIPT','REFUSED')
                 FOR UPDATE
-                """, OUTSTANDING, id).stream().findFirst().orElse(null);
+                """, HANDOVER, id).stream().findFirst().orElse(null);
+    }
+
+    Handover lockedReturnHandover(long repairId, long handoverId) {
+        return db.query(RETURN_HANDOVERS + " WHERE repair_id=? AND id=? FOR UPDATE",
+                        HANDOVER, repairId, handoverId).stream().findFirst()
+                .orElseThrow(() -> new RepairFailure(404, "REPAIR_RETURN_NOT_FOUND"));
     }
 
     long historyTotal(long id) {
@@ -184,14 +198,7 @@ class RepairReadRepository {
     }
 
     List<Handover> returnHandovers(long id) {
-        return db.query("""
-                SELECT
-                    id, repair_id, round_number, handover_status, active_repair_id, target_snapshot_json,
-                    before_asset_version, delivered_at, delivery_evidence, delivered_by, recorded_at, receipt_at,
-                    receipt_evidence, received_by
-                FROM fams_repair_return_handover
-                WHERE repair_id=? ORDER BY id DESC LIMIT 100
-                """, HANDOVER, id);
+        return db.query(RETURN_HANDOVERS + " WHERE repair_id=? ORDER BY id DESC LIMIT 100", HANDOVER, id);
     }
 
     List<Recollection> recollections(long id) {
