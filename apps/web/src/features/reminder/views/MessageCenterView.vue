@@ -77,10 +77,10 @@ function destinationOf(message: ReminderMessage): RouteLocationRaw | undefined {
     return parent ? { path: message.businessType === "TRANSFER_ITEM" ? "/transfers" : "/requisitions",
       query: { id: parent } } : undefined;
   }
-  if (message.businessType === "LOAN") return { path: "/loans", query: { loan: message.businessId } };
+  if (message.businessType === "LOAN") return { name: "loan-detail", params: { id: message.businessId } };
   if (message.businessType === "LOAN_EXTENSION") {
     if (!parent) return undefined;
-    if (message.parentBusinessType === "LOAN") return { path: "/loans", query: { loan: parent } };
+    if (message.parentBusinessType === "LOAN") return { name: "loan-detail", params: { id: parent } };
     if (message.parentBusinessType === "REQUISITION") return { path: "/requisitions", query: { id: parent } };
     return undefined;
   }

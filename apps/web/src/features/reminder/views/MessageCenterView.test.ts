@@ -141,10 +141,12 @@ describe("message centre", () => {
       { ...reminder, id: "81", businessId: "31", businessType: "REQUISITION_ALLOCATION", parentBusinessId: parent },
       { ...reminder, id: "82", businessId: "32", businessType: "TRANSFER_ITEM", parentBusinessId: "720" },
       { ...reminder, id: "83", businessId: "33", businessType: "REPAIR_FACTORY_ROUND", parentBusinessId: "721" },
-      { ...reminder, id: "84", businessId: "34", businessType: "LOAN", },
+      { ...reminder, id: "84", businessId: "34", businessType: "LOAN" },
       { ...reminder, id: "85", businessId: "35", businessType: "LOAN_EXTENSION", parentBusinessId: "722", parentBusinessType: "REQUISITION" },
       { ...reminder, id: "86", businessId: "36", businessType: "PROXY_CONFIRMATION" },
       { ...reminder, id: "87", businessId: "37", businessType: "TRANSFER_ITEM" },
+      { ...reminder, id: "88", businessId: "38", businessType: "LOAN_EXTENSION",
+        parentBusinessId: parent, parentBusinessType: "LOAN" },
     ];
     api.request.mockResolvedValue({ items: rows, total: rows.length, unread: rows.length, view: "INBOX" });
     const wrapper = mount(MessageCenterView, {
@@ -155,9 +157,10 @@ describe("message centre", () => {
       { path: "/requisitions", query: { id: parent } },
       { path: "/transfers", query: { id: "720" } },
       { path: "/repairs/721" },
-      { path: "/loans", query: { loan: "34" } },
+      { name: "loan-detail", params: { id: "34" } },
       { path: "/requisitions", query: { id: "722" } },
       { path: "/proxy-confirmations", query: { id: "36" } },
+      { name: "loan-detail", params: { id: parent } },
     ]);
     wrapper.unmount();
   });
