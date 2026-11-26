@@ -9,6 +9,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Profile;
@@ -19,6 +20,7 @@ import org.springframework.stereotype.Component;
 @Profile("fams-product")
 class NotificationDeliveryWorker {
     private static final int MAX_ATTEMPTS = 5;
+    private static final Pattern TEMPLATE_ID = Pattern.compile("[A-Za-z0-9_-]{1,80}");
     private static final DateTimeFormatter DISPLAY_TIME =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneOffset.UTC);
     private final DurableJobService jobs;
@@ -43,9 +45,10 @@ class NotificationDeliveryWorker {
     void poll() {
         var sender = provider.getIfUnique();
         String template = channels.currentTemplates().smsTemplate();
-        if (sender != null && template.matches("[A-Za-z0-9_-]{1,80}")) {
+        if (sender != null && TEMPLATE_ID.matcher(template).matches()) {
             queue.enqueue(template);
-            for (int index = 0; index < 100; index++) {
+            for (int index = 0; index < 100
+                    && TEMPLATE_ID.matcher(channels.currentTemplates().smsTemplate()).matches(); index++) {
                 var claimed = jobs.claim(NotificationDeliveryQueue.KIND, owner, Duration.ofMinutes(2));
                 if (claimed.isEmpty()) {
                     break;
@@ -55,7 +58,7 @@ class NotificationDeliveryWorker {
         }
         var wechatSender = wechatProvider.getIfUnique();
         String wechatTemplate = channels.currentTemplates().wechatTemplate();
-        if (wechatSender != null && wechatTemplate.matches("[A-Za-z0-9_-]{1,80}")) {
+        if (wechatSender != null && TEMPLATE_ID.matcher(wechatTemplate).matches()) {
             queue.enqueueWechat(wechatTemplate);
             for (int index = 0; index < 100; index++) {
                 var claimed = jobs.claim(NotificationDeliveryQueue.WECHAT_KIND, owner, Duration.ofMinutes(2));
