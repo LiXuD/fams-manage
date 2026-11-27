@@ -721,7 +721,11 @@ public final class FindingViews {
     }
 
     static TaskRow task(ObjectMapper json, InventoryTaskRepository.Task row) {
-        return new TaskRow(Long.toString(row.id()), row.name(), row.taskStatus(), wiredColumn(json, row.rangeJson()),
+        return task(row, wiredColumn(json, row.rangeJson()));
+    }
+
+    static TaskRow task(InventoryTaskRepository.Task row, JsonNode range) {
+        return new TaskRow(Long.toString(row.id()), row.name(), row.taskStatus(), range,
                 reviewTime(row.startsAt()), reviewTime(row.dueAt()), row.timezoneId(),
                 Objects.toString(row.parameterVersionId(), null), row.expectedCount(), row.capturedResultCount(),
                 row.assignmentVersion(), row.version(), Long.toString(row.creatorAccountId()),
@@ -731,8 +735,12 @@ public final class FindingViews {
     }
 
     static ItemRow item(ObjectMapper json, InventoryTaskRepository.Item row) {
+        return item(row, wiredColumn(json, row.snapshotJson()));
+    }
+
+    static ItemRow item(InventoryTaskRepository.Item row, JsonNode snapshot) {
         return new ItemRow(Long.toString(row.id()), Long.toString(row.taskId()), Long.toString(row.assetId()),
-                row.assetVersion(), wiredColumn(json, row.snapshotJson()), Objects.toString(row.executorAccountId(), null),
+                row.assetVersion(), snapshot, Objects.toString(row.executorAccountId(), null),
                 row.assignmentVersion(), row.resultCount(), row.recheckGeneration());
     }
 
@@ -754,7 +762,7 @@ public final class FindingViews {
         return observation(row, wiredColumn(json, row.factsJson()), wiredColumn(json, row.receiptJson()));
     }
 
-    private static ObservationRow observation(InventoryNormalReviewRepository.Observation row,
+    static ObservationRow observation(InventoryNormalReviewRepository.Observation row,
             JsonNode facts, JsonNode receipt) {
         return new ObservationRow(Long.toString(row.id()), Long.toString(row.taskId()), row.clientEventId(),
                 Long.toString(row.actorAccountId()), Objects.toString(row.bindingId(), null), row.deviceId(),

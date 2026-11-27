@@ -13,7 +13,6 @@ import tools.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.sql.Timestamp;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -134,8 +133,8 @@ public class InventoryLateEvidencePort {
             } else {
                 var review = sealSources.acceptedReview(task.id(), itemId);
                 if (review != null) {
-                    acceptedId = review.data().observationId();
-                    packet.put("acceptedReviewAtTerminal", wire(review.snapshot()));
+                    acceptedId = review.observationId();
+                    packet.put("acceptedReviewAtTerminal", FindingViews.normalReviewState(review));
                 }
             }
         }
@@ -210,35 +209,6 @@ public class InventoryLateEvidencePort {
                     observationId,
                     raw.receivedAt());
         }
-    }
-
-    private Map<String, Object> wire(Map<String, Object> source) {
-        var target = new LinkedHashMap<String, Object>();
-        source.forEach(
-                (key, value) ->
-                        target.put(
-                                key,
-                                value == null
-                                        ? null
-                                        : key.equals("id") || key.endsWith("_id")
-                                                ? value.toString()
-                                                : value instanceof Timestamp
-                                                                || value
-                                                                        instanceof
-                                                                        java.time.LocalDateTime
-                                                        ? instant(value)
-                                                        : value));
-        return target;
-    }
-
-    private String instant(Object value) {
-        if (value == null) {
-            return null;
-        }
-        return (value instanceof Timestamp time
-                        ? time.toInstant()
-                        : ((java.time.LocalDateTime) value).toInstant(java.time.ZoneOffset.UTC))
-                .toString();
     }
 
     private String hash(String value) {

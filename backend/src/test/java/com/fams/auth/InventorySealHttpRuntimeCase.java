@@ -777,6 +777,10 @@ class InventorySealHttpRuntimeCase {
                         Integer.class));
         var preflight = ok(call("GET", "", null, null, 0, false));
         assertEquals(0, preflight.path("blockerCount").asInt(), preflight.toString());
+        var taskAtSeal = new java.util.LinkedHashMap<>(
+                db.queryForMap("SELECT * FROM fams_inventory_task WHERE id=947000"));
+        taskAtSeal.put("task_status", "COMPLETED");
+        taskAtSeal.put("version", version() + 1);
         var result =
                 ok(
                         call(
@@ -792,12 +796,32 @@ class InventorySealHttpRuntimeCase {
         var frozenItem = JSON.readTree(db.queryForObject(
                 "SELECT snapshot_json FROM fams_inventory_sealed_item WHERE task_id=947000 AND item_id=947010",
                 String.class));
+        var frozenHeader = JSON.readTree(db.queryForObject(
+                "SELECT snapshot_json FROM fams_inventory_sealed_report WHERE task_id=947000", String.class));
+        assertEquals(JSON.writeValueAsString(legacySealSnapshot(taskAtSeal)),
+                JSON.writeValueAsString(frozenHeader.path("task")));
+        var itemSource = db.queryForMap("SELECT * FROM fams_inventory_item WHERE id=947010");
+        assertEquals(JSON.writeValueAsString(legacySealSnapshot(itemSource)),
+                JSON.writeValueAsString(frozenItem.path("item")));
+        var reviewSource = new java.util.LinkedHashMap<>(db.queryForMap(
+                "SELECT * FROM fams_inventory_item_review WHERE item_id=947010 AND recheck_generation=0"));
+        reviewSource.put("asset_id", itemSource.get("asset_id"));
+        assertEquals(JSON.writeValueAsString(legacySealSnapshot(reviewSource)),
+                JSON.writeValueAsString(frozenItem.path("review")));
+        var frozenUnobserved = JSON.readTree(db.queryForObject(
+                "SELECT snapshot_json FROM fams_inventory_sealed_item WHERE task_id=947000 AND item_id=947011",
+                String.class));
+        assertSnapshotRows(frozenUnobserved.path("unobservedHistory"), db.queryForList(
+                "SELECT * FROM fams_inventory_unobserved_reason WHERE item_id=947011 ORDER BY recheck_generation"));
         assertSnapshotRows(frozenItem.path("selectionHistory"), db.queryForList(
                 "SELECT * FROM fams_inventory_selection_event WHERE item_id=947010"
                         + " ORDER BY recheck_generation,review_version"));
         var frozenEvidence = JSON.readTree(db.queryForObject(
                 "SELECT snapshot_json FROM fams_inventory_sealed_evidence WHERE task_id=947000 AND observation_id=?",
                 String.class, counter));
+        assertEquals(JSON.writeValueAsString(legacySealSnapshot(
+                        db.queryForMap("SELECT * FROM fams_inventory_observation WHERE id=?", counter))),
+                JSON.writeValueAsString(frozenEvidence.path("observation")));
         assertSnapshotRows(frozenEvidence.path("subjects"), db.queryForList(
                 "SELECT * FROM fams_inventory_review_subject WHERE observation_id=?", counter));
         assertSnapshotRows(frozenEvidence.path("decisions"), db.queryForList(

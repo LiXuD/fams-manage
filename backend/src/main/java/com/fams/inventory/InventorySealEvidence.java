@@ -128,18 +128,22 @@ public class InventorySealEvidence {
 
     /** Historical and itemless obligations remain independently visible and nonwaivable. */
     public void subjects(Task task, Observation observation) {
+        subjects(task, observation.id(), new InventoryDifferenceService.DimensionEvidence(
+                observation.itemId(), observation.recheckGeneration(), observation.outcome(),
+                observation.receiptJson(), observation.factsJson()));
+    }
+
+    void subjects(Task task, long observationId, InventoryDifferenceService.DimensionEvidence observation) {
         if (List.of("DUPLICATE", "EXPIRED").contains(observation.outcome())) {
             return;
         }
         if (observation.itemId() == null && "TIME_REVIEW".equals(observation.outcome())
-                && !sources.hasItemlessRecollection(observation.id())) {
+                && !sources.hasItemlessRecollection(observationId)) {
             fail("INVENTORY_SEAL_ITEMLESS_TIME_AND_FINDING_REQUIRED");
         }
-        var rows = selection.subjectStates(observation.id());
+        var rows = selection.subjectStates(observationId);
         var publishedAt = task.publishedAt() == null ? null : task.publishedAt().toInstant(java.time.ZoneOffset.UTC);
-        var required = differences.requiredDimensions(task.id(), publishedAt,
-                new InventoryDifferenceService.DimensionEvidence(observation.itemId(), observation.recheckGeneration(),
-                        observation.outcome(), observation.receiptJson(), observation.factsJson()));
+        var required = differences.requiredDimensions(task.id(), publishedAt, observation);
         if (!rows.stream().map(InventorySelectionRepository.SubjectState::dimension)
                         .collect(java.util.stream.Collectors.toSet()).containsAll(required)
                 || rows.stream().anyMatch(row -> !List.of("CLOSED", "TRANSFERRED").contains(row.subjectStatus()))) {

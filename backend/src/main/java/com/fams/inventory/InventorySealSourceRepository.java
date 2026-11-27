@@ -1,16 +1,12 @@
 package com.fams.inventory;
 
 import org.springframework.context.annotation.Profile;
-import org.springframework.jdbc.core.ColumnMapRowMapper;
 import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 /** Loads sealed source rows in legacy snapshot column order and preserves the seal's locks. */
@@ -53,18 +49,16 @@ class InventorySealSourceRepository {
             FROM fams_inventory_unobserved_reason WHERE item_id=? ORDER BY recheck_generation
             """;
 
-    // Snapshot writers historically serialize SQL column order and retain explicit nulls.
-    private static final ColumnMapRowMapper SNAPSHOT = new ColumnMapRowMapper();
-    private static final RowMapper<Source<InventoryTaskRepository.Task>> TASK_SOURCE =
-            source(InventoryTaskRepository.Task.class);
-    private static final RowMapper<Source<InventoryTaskRepository.Item>> ITEM_SOURCE =
-            source(InventoryTaskRepository.Item.class);
-    private static final RowMapper<Source<InventorySelectionRepository.Review>> REVIEW_SOURCE =
-            source(InventorySelectionRepository.Review.class);
-    private static final RowMapper<Source<InventorySelectionRepository.Observation>> OBSERVATION_SOURCE =
-            source(InventorySelectionRepository.Observation.class);
-    private static final RowMapper<Source<InventoryReadinessRepository.Reason>> REASON_SOURCE =
-            source(InventoryReadinessRepository.Reason.class);
+    private static final DataClassRowMapper<InventoryTaskRepository.Task> TASK_SOURCE =
+            new DataClassRowMapper<>(InventoryTaskRepository.Task.class);
+    private static final DataClassRowMapper<InventoryTaskRepository.Item> ITEM_SOURCE =
+            new DataClassRowMapper<>(InventoryTaskRepository.Item.class);
+    private static final DataClassRowMapper<InventorySelectionRepository.Review> REVIEW_SOURCE =
+            new DataClassRowMapper<>(InventorySelectionRepository.Review.class);
+    private static final DataClassRowMapper<InventoryNormalReviewRepository.Observation> OBSERVATION_SOURCE =
+            new DataClassRowMapper<>(InventoryNormalReviewRepository.Observation.class);
+    private static final DataClassRowMapper<InventoryReadinessRepository.Reason> REASON_SOURCE =
+            new DataClassRowMapper<>(InventoryReadinessRepository.Reason.class);
     private static final DataClassRowMapper<InventorySelectionRepository.Receipt> RECEIPT =
             new DataClassRowMapper<>(InventorySelectionRepository.Receipt.class);
     private static final DataClassRowMapper<LineageEvent> EVENT = new DataClassRowMapper<>(LineageEvent.class);
@@ -92,27 +86,27 @@ class InventorySealSourceRepository {
         this.db = db;
     }
 
-    Source<InventoryTaskRepository.Task> task(long id) {
+    InventoryTaskRepository.Task task(long id) {
         return db.query(TASK, TASK_SOURCE, id).stream().findFirst()
                 .orElseThrow(() -> new InventoryFailure(404, "INVENTORY_REVIEW_TASK_NOT_FOUND"));
     }
 
-    List<Source<InventoryTaskRepository.Item>> items(long taskId) {
+    List<InventoryTaskRepository.Item> items(long taskId) {
         return db.query(ITEMS, ITEM_SOURCE, taskId);
     }
 
-    Source<InventorySelectionRepository.Review> review(long itemId, long generation) {
+    InventorySelectionRepository.Review review(long itemId, long generation) {
         return db.query(REVIEW + " WHERE item_id=? AND recheck_generation=? FOR SHARE",
                 REVIEW_SOURCE, itemId, generation).stream().findFirst().orElse(null);
     }
 
-    Source<InventorySelectionRepository.Review> acceptedReview(long taskId, long itemId) {
+    InventorySelectionRepository.Review acceptedReview(long taskId, long itemId) {
         return db.query(REVIEW + " WHERE task_id=? AND item_id=? AND review_status='ACCEPTED'"
                 + " ORDER BY recheck_generation DESC LIMIT 1 FOR SHARE", REVIEW_SOURCE, taskId, itemId)
                 .stream().findFirst().orElse(null);
     }
 
-    List<Source<InventorySelectionRepository.Observation>> observations(long taskId) {
+    List<InventoryNormalReviewRepository.Observation> observations(long taskId) {
         return db.query(OBSERVATIONS, OBSERVATION_SOURCE, taskId);
     }
 
@@ -126,7 +120,7 @@ class InventorySealSourceRepository {
         return db.query(HISTORY, SELECTION_EVENT, itemId);
     }
 
-    List<Source<InventoryReadinessRepository.Reason>> reasonHistory(long itemId) {
+    List<InventoryReadinessRepository.Reason> reasonHistory(long itemId) {
         return db.query(REASONS, REASON_SOURCE, itemId);
     }
 
@@ -222,17 +216,6 @@ class InventorySealSourceRepository {
                 FROM fams_inventory_review_receipt
                 WHERE task_id=? AND actor_account_id=? AND operation='SEAL' AND request_id=?
                 """, RECEIPT, taskId, actorId, key.toString()).stream().findFirst().orElse(null);
-    }
-
-    private static <T> RowMapper<Source<T>> source(Class<T> type) {
-        var mapper = new DataClassRowMapper<>(type);
-        return (rs, rowNum) -> new Source<>(mapper.mapRow(rs, rowNum), SNAPSHOT.mapRow(rs, rowNum));
-    }
-
-    record Source<T>(T data, Map<String, Object> snapshot) {
-        Map<String, Object> copySnapshot() {
-            return new LinkedHashMap<>(snapshot);
-        }
     }
 
     record LineageEvent(long observationId, LocalDateTime verifiedObservedAt, String movementDigest) {}
