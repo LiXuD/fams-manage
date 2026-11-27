@@ -32,6 +32,14 @@ class LoanRepository {
             FROM fams_loan_extension
             """;
 
+    private static final String OPEN_BORROWING = """
+            SELECT id,version,borrower_employee_id,using_organization_id,expected_return_date
+            FROM fams_loan WHERE asset_id=? AND relation_status='OPEN'
+            """;
+
+    private static final DataClassRowMapper<OpenBorrowingRow> OPEN = new DataClassRowMapper<>(OpenBorrowingRow.class);
+    private static final DataClassRowMapper<InitialBorrowingRow> INITIAL = new DataClassRowMapper<>(InitialBorrowingRow.class);
+
     private static final DataClassRowMapper<LoanRow> LOAN = new DataClassRowMapper<>(LoanRow.class);
     private static final DataClassRowMapper<AssetRow> ASSET = new DataClassRowMapper<>(AssetRow.class);
     private static final RowMapper<LoanWithAsset> LOAN_WITH_ASSET =
@@ -111,6 +119,27 @@ class LoanRepository {
                   AND idempotency_key=? FOR UPDATE
                 """, RECEIPT, account, operation, key).stream().findFirst().orElse(null);
     }
+
+    List<OpenBorrowingRow> lockOpenBorrowing(long assetId) {
+        return db.query(OPEN_BORROWING + "FOR UPDATE", OPEN, assetId);
+    }
+
+    List<OpenBorrowingRow> lockOpenBorrowing(long assetId, long borrower, long organization) {
+        return db.query(OPEN_BORROWING + "AND borrower_employee_id=? AND using_organization_id=? FOR UPDATE",
+                OPEN, assetId, borrower, organization);
+    }
+
+    List<InitialBorrowingRow> lockInitialBorrowing(long assetId) {
+        return db.query("""
+                SELECT source_type,initial_batch_id,relation_status,version
+                FROM fams_loan WHERE asset_id=? FOR UPDATE
+                """, INITIAL, assetId);
+    }
+
+    record OpenBorrowingRow(long id, long version, long borrowerEmployeeId, long usingOrganizationId,
+            LocalDate expectedReturnDate) {}
+
+    record InitialBorrowingRow(String sourceType, String initialBatchId, String relationStatus, long version) {}
 
     record LoanRow(long id, long assetId, long borrowerEmployeeId, long usingOrganizationId, String sourceType,
             Long sourceRequestId, Long sourceAllocationId, String initialBatchId, Long initialSheetRow,

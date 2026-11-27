@@ -31,20 +31,16 @@ public class LoanRepairPort {
     }
 
     private final JdbcTemplate db;
+    private final LoanRepository repository;
 
-    public LoanRepairPort(JdbcTemplate db) {
+    LoanRepairPort(JdbcTemplate db, LoanRepository repository) {
         this.db = db;
+        this.repository = repository;
     }
 
     public Context open(long assetId) {
         LOG.debug("Locking open fams_loan FOR UPDATE for repair asset={}", assetId);
-        var rows =
-                db.queryForList(
-                        "SELECT"
-                            + " id,version,borrower_employee_id,using_organization_id,expected_return_date"
-                            + " FROM fams_loan WHERE asset_id=? AND relation_status='OPEN' FOR"
-                            + " UPDATE",
-                        assetId);
+        var rows = repository.lockOpenBorrowing(assetId);
         if (rows.isEmpty()) {
             return null;
         }
@@ -52,15 +48,8 @@ public class LoanRepairPort {
             throw new Failure("REPAIR_LOAN_CHANGED");
         }
         var row = rows.getFirst();
-        Object value = row.get("expected_return_date");
-        LocalDate due =
-                value instanceof java.sql.Date date ? date.toLocalDate() : (LocalDate) value;
-        return new Context(
-                ((Number) row.get("id")).longValue(),
-                ((Number) row.get("version")).longValue(),
-                ((Number) row.get("borrower_employee_id")).longValue(),
-                ((Number) row.get("using_organization_id")).longValue(),
-                due);
+        return new Context(row.id(), row.version(), row.borrowerEmployeeId(), row.usingOrganizationId(),
+                row.expectedReturnDate());
     }
 
     public void requireUnchanged(long assetId, Context expected, LocalDate businessDate) {

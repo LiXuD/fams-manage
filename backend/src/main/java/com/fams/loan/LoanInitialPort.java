@@ -21,9 +21,11 @@ public class LoanInitialPort implements com.fams.business.InitialBorrowingPort {
     private static final Logger LOG = LoggerFactory.getLogger(LoanInitialPort.class);
 
     private final JdbcTemplate db;
+    private final LoanRepository repository;
 
-    LoanInitialPort(JdbcTemplate db) {
+    LoanInitialPort(JdbcTemplate db, LoanRepository repository) {
         this.db = db;
+        this.repository = repository;
     }
 
     public void open(long asset, long employee, long organization, UUID batch, int row,
@@ -51,15 +53,15 @@ public class LoanInitialPort implements com.fams.business.InitialBorrowingPort {
 
     public void assertReversible(long asset, UUID batch) {
         LOG.debug("Locking fams_loan rows FOR UPDATE for asset={} batch={}", asset, batch);
-        var rows = db.queryForList("SELECT * FROM fams_loan WHERE asset_id=? FOR UPDATE", asset);
+        var rows = repository.lockInitialBorrowing(asset);
         if (rows.isEmpty()) {
             return;
         }
         var loan = rows.getFirst();
-        if (rows.size() != 1 || !"INITIAL_IMPORT".equals(loan.get("source_type"))
-                || !batch.toString().equals(loan.get("initial_batch_id"))
-                || !"OPEN".equals(loan.get("relation_status"))
-                || ((Number) loan.get("version")).longValue() != 0) {
+        if (rows.size() != 1 || !"INITIAL_IMPORT".equals(loan.sourceType())
+                || !batch.toString().equals(loan.initialBatchId())
+                || !"OPEN".equals(loan.relationStatus())
+                || loan.version() != 0) {
             throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_DOWNSTREAM");
         }
     }

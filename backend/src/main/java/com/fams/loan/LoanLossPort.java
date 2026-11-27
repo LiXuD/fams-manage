@@ -16,10 +16,12 @@ public class LoanLossPort {
     private static final Logger LOG = LoggerFactory.getLogger(LoanLossPort.class);
 
     private final JdbcTemplate db;
+    private final LoanRepository repository;
     private final LoanReminderService reminders;
 
-    public LoanLossPort(JdbcTemplate db, LoanReminderService reminders) {
+    LoanLossPort(JdbcTemplate db, LoanRepository repository, LoanReminderService reminders) {
         this.db = db;
+        this.repository = repository;
         this.reminders = reminders;
     }
 
@@ -51,20 +53,18 @@ public class LoanLossPort {
     public java.util.Optional<OpenBorrowing> openBorrowing(long asset, long borrower, long organization) {
         LOG.debug("Locking open fams_loan FOR UPDATE asset={} borrower={} organization={}",
                 asset, borrower, organization);
-        var rows = db.queryForList("SELECT id,version FROM fams_loan WHERE asset_id=? AND borrower_employee_id=?"
-                + " AND using_organization_id=? AND relation_status='OPEN' FOR UPDATE", asset, borrower, organization);
+        var rows = repository.lockOpenBorrowing(asset, borrower, organization);
         if (rows.size() != 1) {
             return java.util.Optional.empty();
         }
         var loan = rows.getFirst();
-        return java.util.Optional.of(new OpenBorrowing(((Number) loan.get("id")).longValue(),
-                ((Number) loan.get("version")).longValue()));
+        return java.util.Optional.of(new OpenBorrowing(loan.id(), loan.version()));
     }
 
     public boolean hasOpenBorrowing(long asset) {
         LOG.debug("Checking locked open fams_loan rows for asset={}", asset);
         return !db.queryForList("SELECT id FROM fams_loan WHERE asset_id=? AND relation_status='OPEN' FOR UPDATE",
-                asset).isEmpty();
+                Long.class, asset).isEmpty();
     }
 
     public void terminateLost(long asset, long borrower, long organization, long loanId, long version,
@@ -83,17 +83,13 @@ public class LoanLossPort {
 
     public void requireRecovery(long asset, String lifecycle, Long borrower, Long organization) {
         LOG.debug("Locking open fams_loan for recovery check asset={} lifecycle={}", asset, lifecycle);
-        var rows =
-                db.queryForList(
-                        "SELECT borrower_employee_id,using_organization_id FROM fams_loan WHERE"
-                                + " asset_id=? AND relation_status='OPEN' FOR UPDATE",
-                        asset);
+        var rows = repository.lockOpenBorrowing(asset);
         if ("BORROWED".equals(lifecycle)
                 ? rows.size() != 1
                         || !java.util.Objects.equals(
-                                rows.getFirst().get("borrower_employee_id"), borrower)
+                                rows.getFirst().borrowerEmployeeId(), borrower)
                         || !java.util.Objects.equals(
-                                rows.getFirst().get("using_organization_id"), organization)
+                                rows.getFirst().usingOrganizationId(), organization)
                 : !rows.isEmpty()) {
             throw new Failure("LOSS_LOAN_IDENTITY_CHANGED");
         }
