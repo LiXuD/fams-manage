@@ -4,12 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.asset.AssetRepairPort.AssetState;
 import com.fams.asset.AssetRepairPort.EligiblePage;
 import com.fams.asset.AssetRepairPort.InitialSource;
 import com.fams.asset.AssetRepairPort.LocationTarget;
 import com.fams.asset.AssetRepairPort.PhysicalPage;
 import com.fams.asset.AssetRepairPort.ReturnTarget;
-import com.fams.asset.AssetRepairPort.Snapshot;
 import com.fams.asset.AssetRepairPort.WarehouseTarget;
 import com.fams.proxy.ProxyViews;
 
@@ -43,9 +43,11 @@ class AssetRepairPortWireShapeTest {
     @Test
     void snapshotKeepsPersistedRepairSourceSnapshotShape() {
         var row = assetRow(9L, 3L, "FA-001", "投影仪", "BORROWED", 4L, 5L, 6L, 7L, 8L, 2L, "A区货架");
-        assertWireEquals(legacySnapshot(row), Snapshot.fromRow(row));
+        assertWireEquals(legacySnapshot(row), AssetRepairPort.toSnapshot(assetState(row)));
+        assertEquals(JSON.writeValueAsString(legacySnapshot(row)),
+                AssetRepairPort.submissionSnapshot(JSON, assetState(row)));
 
-        var stored = JSON.readTree(JSON.writeValueAsString(Snapshot.fromRow(row)));
+        var stored = JSON.readTree(JSON.writeValueAsString(AssetRepairPort.toSnapshot(assetState(row))));
         var keys = new java.util.TreeSet<String>();
         keys.addAll(stored.propertyNames());
         assertEquals(java.util.Set.of(
@@ -59,21 +61,23 @@ class AssetRepairPortWireShapeTest {
         // Missing warehouse custody: owning id, warehouse and joined location stay explicit nulls.
         var bare = assetRow(10L, 4L, "FA-002", "显示器", "IN_USE", null, 6L, 11L, null, null,
                 null, null);
-        assertWireEquals(legacySnapshot(bare), Snapshot.fromRow(bare));
-        var bareTree = JSON.readTree(JSON.writeValueAsString(Snapshot.fromRow(bare)));
+        assertWireEquals(legacySnapshot(bare), AssetRepairPort.toSnapshot(assetState(bare)));
+        assertEquals(JSON.writeValueAsString(legacySnapshot(bare)),
+                AssetRepairPort.submissionSnapshot(JSON, assetState(bare)));
+        var bareTree = JSON.readTree(JSON.writeValueAsString(AssetRepairPort.toSnapshot(assetState(bare))));
         assertTrue(bareTree.get("locationName").isNull());
         assertTrue(bareTree.has("owningOrganizationId"));
 
         // JDBC integral-width variant.
         var wide = assetRow(10L, 4L, "FA-002", "显示器", "IN_USE", 7L, 6L, 11L, 12L, 8L, 2L, "B");
         wide.put("storage_warehouse_id", Integer.valueOf(8));
-        assertWireEquals(legacySnapshot(wide), Snapshot.fromRow(wide));
+        assertWireEquals(legacySnapshot(wide), AssetRepairPort.toSnapshot(assetState(wide)));
     }
 
     @Test
     void initialSourceEnvelopeKeepsStoredAndApprovalShapes() {
         var row = assetRow(9L, 3L, "FA-001", "投影仪", "IN_USE", 4L, 5L, 6L, 7L, 8L, 2L, "A区");
-        var snapshot = Snapshot.fromRow(row);
+        var snapshot = AssetRepairPort.toSnapshot(assetState(row));
         var origin = new LinkedHashMap<String, Object>();
         origin.put("batchId", "b-1");
         origin.put("sheetRow", 3);
@@ -106,7 +110,7 @@ class AssetRepairPortWireShapeTest {
         var row = assetRow(9L, 3L, "FA-001", "投影仪", "IN_STOCK", 4L, 5L, 6L, 7L, 8L, 2L, "A");
         var legacy = Map.of("items", List.of(legacySnapshot(row)), "total", 5L,
                 "page", 3, "pageSize", 20);
-        assertWireEquals(legacy, new EligiblePage(List.of(Snapshot.fromRow(row)), 5L, 3, 20));
+        assertWireEquals(legacy, new EligiblePage(List.of(AssetRepairPort.toSnapshot(assetState(row))), 5L, 3, 20));
     }
 
     // ---- physical catalog (response body of GET /repairs/physical-catalog/{kind}) ----
@@ -199,6 +203,18 @@ class AssetRepairPortWireShapeTest {
         assertEquals(
                 JSON.readTree(JSON.writeValueAsString(replayed)),
                 JSON.readTree(JSON.writeValueAsString(typedSnapshot)));
+    }
+
+    private static AssetState assetState(Map<String, Object> fixture) {
+        return new AssetState(
+                (Long) fixture.get("id"), (String) fixture.get("asset_code"), (String) fixture.get("name"),
+                (Long) fixture.get("version"), (String) fixture.get("lifecycle_status"),
+                (String) fixture.get("custody_type"), (Long) fixture.get("using_organization_id"),
+                (Long) fixture.get("owning_organization_id"), (Long) fixture.get("responsible_employee_id"),
+                (Long) fixture.get("department_responsible_employee_id"),
+                fixture.get("storage_warehouse_id") instanceof Number warehouse ? warehouse.longValue() : null,
+                (Long) fixture.get("current_location_id"), (String) fixture.get("location_name"),
+                "ACTIVE", "NORMAL", "INITIAL_IMPORT");
     }
 
     // ---- frozen legacy oracles (verbatim pre-JAVA-10b projections) ----

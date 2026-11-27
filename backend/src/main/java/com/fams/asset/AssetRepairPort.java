@@ -7,11 +7,13 @@ import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
 
 import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
@@ -47,28 +49,6 @@ public class AssetRepairPort {
             @JsonProperty("warehouseId") String warehouseId,
             @JsonProperty("locationId") String locationId,
             @JsonProperty("locationName") String locationName) {
-
-        static Snapshot fromRow(Map<String, Object> row) {
-            return new Snapshot(
-                    stringify(row.get("id")),
-                    stringify(row.get("asset_code")),
-                    stringify(row.get("name")),
-                    ((Number) row.get("version")).longValue(),
-                    stringify(row.get("lifecycle_status")),
-                    stringify(row.get("custody_type")),
-                    stringify(row.get("using_organization_id")),
-                    stringify(row.get("owning_organization_id")),
-                    stringify(row.get("responsible_employee_id")),
-                    stringify(row.get("department_responsible_employee_id")),
-                    stringify(row.get("storage_warehouse_id")),
-                    stringify(row.get("current_location_id")),
-                    stringify(row.get("location_name")));
-        }
-
-        /** Mirrors the legacy snapshot(): every Number except the version key became a String. */
-        private static String stringify(Object value) {
-            return value == null ? null : value.toString();
-        }
     }
 
     /** Eligible page envelope for repair submission pickers; keys mirror the Map.of assembly. */
@@ -153,6 +133,22 @@ public class AssetRepairPort {
             @JsonProperty("receiverAccountId") String receiverAccountId) {
     }
 
+    private static final String ASSET_COLUMNS = """
+            a.id, a.asset_code, a.name, a.version, a.lifecycle_status, a.custody_type,
+            a.using_organization_id, a.owning_organization_id, a.responsible_employee_id,
+            a.department_responsible_employee_id, a.storage_warehouse_id, a.current_location_id,
+            l.name AS location_name, a.card_stage, a.exception_status, a.source_text
+            """;
+    private static final DataClassRowMapper<AssetState> ASSET_ROW = new DataClassRowMapper<>(AssetState.class);
+
+    record AssetState(
+            long id, String assetCode, String name, long version, String lifecycleStatus,
+            String custodyType, Long usingOrganizationId, Long owningOrganizationId,
+            Long responsibleEmployeeId, Long departmentResponsibleEmployeeId, Long storageWarehouseId,
+            Long currentLocationId, String locationName, String cardStage, String exceptionStatus,
+            String sourceText) {
+    }
+
     private final JdbcTemplate db;
     private final ObjectMapper json;
     private final AssetMapper mapper;
@@ -204,10 +200,11 @@ public class AssetRepairPort {
                     + " fams_asset_business_lock b WHERE b.asset_id=a.id AND b.released_at IS"
                     + " NULL)";
         var rows =
-                db.queryForList(
-                        "SELECT a.*,l.name AS location_name"
+                db.query(
+                        "SELECT " + ASSET_COLUMNS
                                 + where
                                 + " ORDER BY a.id DESC LIMIT ? OFFSET ?",
+                        ASSET_ROW,
                         global,
                         actor.employeeId(),
                         actor.organizationId(),
@@ -226,7 +223,7 @@ public class AssetRepairPort {
                                 department,
                                 actor.organizationId()));
         return new EligiblePage(
-                rows.stream().map(Snapshot::fromRow).toList(),
+                rows.stream().map(AssetRepairPort::toSnapshot).toList(),
                 total,
                 page,
                 size);
@@ -253,17 +250,17 @@ public class AssetRepairPort {
     public String submission(Current actor, long assetId, long version) {
         var row = locked(assetId, -1);
         if (!(actor.globalApplicant()
-                || Objects.equals(actor.employeeId(), nullable(row.get("responsible_employee_id")))
+                || Objects.equals(actor.employeeId(), row.responsibleEmployeeId())
                 || Objects.equals(
-                        actor.employeeId(), nullable(row.get("department_responsible_employee_id")))
-                || ("SHARED".equals(row.get("custody_type"))
+                        actor.employeeId(), row.departmentResponsibleEmployeeId())
+                || ("SHARED".equals(row.custodyType())
                                 || actor.has(Role.DEPARTMENT_ASSET_MANAGER))
                         && Objects.equals(
                                 actor.organizationId(),
-                                nullable(row.get("using_organization_id"))))) {
+                                row.usingOrganizationId()))) {
             throw new AssetHandoverPort.Failure("REPAIR_ASSET_NOT_ELIGIBLE", 403);
         }
-        if (!available(row) || ((Number) row.get("version")).longValue() != version) {
+        if (!available(row) || row.version() != version) {
             throw new AssetHandoverPort.Failure("REPAIR_ASSET_CHANGED", 409);
         }
         if (!db.queryForList(
@@ -273,7 +270,7 @@ public class AssetRepairPort {
                 .isEmpty()) {
             throw new AssetHandoverPort.Failure("REPAIR_ASSET_LOCKED", 409);
         }
-        return json.writeValueAsString(snapshot(row));
+        return submissionSnapshot(json, row);
     }
 
     /** A loss owner has verified the recovered original; adopt its still-active lock atomically. */
@@ -322,7 +319,7 @@ public class AssetRepairPort {
                         != 1) {
             throw new AssetHandoverPort.Failure("REPAIR_LOSS_LOCK_CHANGED", 409);
         }
-        return json.writeValueAsString(snapshot(row));
+        return submissionSnapshot(json, row);
     }
 
     /**
@@ -347,18 +344,18 @@ public class AssetRepairPort {
     /** A completed damaged return is already in repair custody, not a new ordinary report. */
     public String damagedReturnSource(long assetId, long version, long warehouse, long location) {
         var row = locked(assetId, version);
-        if (!"ACTIVE".equals(row.get("card_stage"))
-                || !"NORMAL".equals(row.get("exception_status"))
-                || !"UNDER_REPAIR".equals(row.get("lifecycle_status"))
-                || !"STORAGE".equals(row.get("custody_type"))
-                || row.get("using_organization_id") != null
-                || row.get("responsible_employee_id") != null
-                || row.get("department_responsible_employee_id") != null
-                || !Objects.equals(warehouse, nullable(row.get("storage_warehouse_id")))
-                || !Objects.equals(location, nullable(row.get("current_location_id")))) {
+        if (!"ACTIVE".equals(row.cardStage())
+                || !"NORMAL".equals(row.exceptionStatus())
+                || !"UNDER_REPAIR".equals(row.lifecycleStatus())
+                || !"STORAGE".equals(row.custodyType())
+                || row.usingOrganizationId() != null
+                || row.responsibleEmployeeId() != null
+                || row.departmentResponsibleEmployeeId() != null
+                || !Objects.equals(warehouse, row.storageWarehouseId())
+                || !Objects.equals(location, row.currentLocationId())) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_SOURCE_CHANGED", 409);
         }
-        return json.writeValueAsString(snapshot(row));
+        return submissionSnapshot(json, row);
     }
 
     /**
@@ -378,10 +375,10 @@ public class AssetRepairPort {
      */
     public Snapshot beginInitialRepair(long asset, boolean factory) {
         var row = locked(asset, 0);
-        if (!available(row) || !"INITIAL_IMPORT".equals(row.get("source_text"))) {
+        if (!available(row) || !"INITIAL_IMPORT".equals(row.sourceText())) {
             throw new AssetHandoverPort.Failure("REPAIR_ASSET_CHANGED", 409);
         }
-        var source = Snapshot.fromRow(row);
+        var source = toSnapshot(row);
         if (db.update("UPDATE fams_asset SET lifecycle_status=? WHERE id=? AND version=0",
                 factory ? "FACTORY_REPAIR" : "UNDER_REPAIR", asset) != 1) {
             throw new AssetHandoverPort.Failure("REPAIR_ASSET_CHANGED", 409);
@@ -420,7 +417,7 @@ public class AssetRepairPort {
             Instant time) {
         var row = locked(assetId, version);
         if (!available(row)
-                || !Objects.equals(location, nullable(row.get("current_location_id")))) {
+                || !Objects.equals(location, row.currentLocationId())) {
             throw new AssetHandoverPort.Failure("REPAIR_ASSET_CHANGED", 409);
         }
         identity.observedCode(assetId, observed);
@@ -479,32 +476,14 @@ public class AssetRepairPort {
             Instant time) {
         var row = locked(assetId, version);
         var source = json.readTree(sourceJson);
-        if (!"UNDER_REPAIR".equals(row.get("lifecycle_status"))
-                || !"NORMAL".equals(row.get("exception_status"))
-                || !"ACTIVE".equals(row.get("card_stage"))
-                || !Objects.equals(location, nullable(row.get("current_location_id")))
-                || !Objects.equals(row.get("custody_type"), source.path("custodyType").asText())) {
+        if (!"UNDER_REPAIR".equals(row.lifecycleStatus())
+                || !"NORMAL".equals(row.exceptionStatus())
+                || !"ACTIVE".equals(row.cardStage())
+                || !Objects.equals(location, row.currentLocationId())
+                || !Objects.equals(row.custodyType(), source.path("custodyType").asText())) {
             throw new AssetHandoverPort.Failure("REPAIR_ASSET_CHANGED", 409);
         }
-        for (var entry :
-                Map.of(
-                                "using_organization_id",
-                                "usingOrganizationId",
-                                "responsible_employee_id",
-                                "responsibleEmployeeId",
-                                "department_responsible_employee_id",
-                                "departmentResponsibleEmployeeId",
-                                "storage_warehouse_id",
-                                "warehouseId",
-                                "current_location_id",
-                                "locationId")
-                        .entrySet()) {
-            var value = source.path(entry.getValue());
-            Long expected = value.isNull() || value.isMissingNode() ? null : value.asLong();
-            if (!Objects.equals(expected, nullable(row.get(entry.getKey())))) {
-                throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
-            }
-        }
+        requireOriginalCustody(row, source);
         requireActiveTarget(row);
         String lifecycle = source.path("lifecycle").asText();
         if (!List.of("IN_STOCK", "IN_USE", "BORROWED").contains(lifecycle)) {
@@ -624,9 +603,9 @@ public class AssetRepairPort {
             Instant time) {
         var row = locked(assetId, version);
         if (!(available(row)
-                || "UNDER_REPAIR".equals(row.get("lifecycle_status"))
-                        && "ACTIVE".equals(row.get("card_stage"))
-                        && "NORMAL".equals(row.get("exception_status")))) {
+                || "UNDER_REPAIR".equals(row.lifecycleStatus())
+                        && "ACTIVE".equals(row.cardStage())
+                        && "NORMAL".equals(row.exceptionStatus()))) {
             throw new AssetHandoverPort.Failure("REPAIR_ASSET_CHANGED", 409);
         }
         activeLocation(location, locationVersion);
@@ -692,9 +671,9 @@ public class AssetRepairPort {
             long repair,
             Instant time) {
         var row = locked(assetId, version);
-        if (!"UNDER_REPAIR".equals(row.get("lifecycle_status"))
-                || !"NORMAL".equals(row.get("exception_status"))
-                || !"ACTIVE".equals(row.get("card_stage"))) {
+        if (!"UNDER_REPAIR".equals(row.lifecycleStatus())
+                || !"NORMAL".equals(row.exceptionStatus())
+                || !"ACTIVE".equals(row.cardStage())) {
             throw new AssetHandoverPort.Failure("REPAIR_ASSET_CHANGED", 409);
         }
         var warehouses =
@@ -745,37 +724,19 @@ public class AssetRepairPort {
     public ReturnTarget returnTarget(long assetId, long version, String sourceJson) {
         var row = locked(assetId, version);
         var source = json.readTree(sourceJson);
-        if (!"UNDER_REPAIR".equals(row.get("lifecycle_status"))
-                || !"ACTIVE".equals(row.get("card_stage"))
-                || !"NORMAL".equals(row.get("exception_status"))
+        if (!"UNDER_REPAIR".equals(row.lifecycleStatus())
+                || !"ACTIVE".equals(row.cardStage())
+                || !"NORMAL".equals(row.exceptionStatus())
                 || !List.of("PERSONAL", "SHARED").contains(source.path("custodyType").asText())
-                || !Objects.equals(row.get("custody_type"), source.path("custodyType").asText())) {
+                || !Objects.equals(row.custodyType(), source.path("custodyType").asText())) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
         }
-        for (var field :
-                Map.of(
-                                "using_organization_id", "usingOrganizationId",
-                                "responsible_employee_id", "responsibleEmployeeId",
-                                "department_responsible_employee_id",
-                                        "departmentResponsibleEmployeeId",
-                                "storage_warehouse_id", "warehouseId",
-                                "current_location_id", "locationId")
-                        .entrySet()) {
-            var value = source.path(field.getValue());
-            Long expected = value.isNull() || value.isMissingNode() ? null : value.asLong();
-            if (!Objects.equals(expected, nullable(row.get(field.getKey())))) {
-                throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
-            }
-        }
+        requireOriginalCustody(row, source);
         return resolveReturnTarget(
-                row.get("custody_type").toString(),
-                nullable(row.get("using_organization_id")),
-                nullable(
-                        row.get(
-                                "PERSONAL".equals(row.get("custody_type"))
-                                        ? "responsible_employee_id"
-                                        : "department_responsible_employee_id")),
-                nullable(row.get("current_location_id")));
+                row.custodyType(),
+                row.usingOrganizationId(),
+                responsibleCustodian(row),
+                row.currentLocationId());
     }
 
     private ReturnTarget resolveReturnTarget(
@@ -838,31 +799,13 @@ public class AssetRepairPort {
         // Identity and frozen source fields must still match even when the old employee is
         // inactive.
         var row = locked(assetId, version);
-        if (!"UNDER_REPAIR".equals(row.get("lifecycle_status"))
-                || !"ACTIVE".equals(row.get("card_stage"))
-                || !"NORMAL".equals(row.get("exception_status"))
-                || !Objects.equals(row.get("custody_type"), source.path("custodyType").asText())) {
+        if (!"UNDER_REPAIR".equals(row.lifecycleStatus())
+                || !"ACTIVE".equals(row.cardStage())
+                || !"NORMAL".equals(row.exceptionStatus())
+                || !Objects.equals(row.custodyType(), source.path("custodyType").asText())) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
         }
-        for (var field :
-                Map.of(
-                                "using_organization_id",
-                                "usingOrganizationId",
-                                "responsible_employee_id",
-                                "responsibleEmployeeId",
-                                "department_responsible_employee_id",
-                                "departmentResponsibleEmployeeId",
-                                "storage_warehouse_id",
-                                "warehouseId",
-                                "current_location_id",
-                                "locationId")
-                        .entrySet()) {
-            var value = source.path(field.getValue());
-            Long expected = value.isNull() || value.isMissingNode() ? null : value.asLong();
-            if (!Objects.equals(expected, nullable(row.get(field.getKey())))) {
-                throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
-            }
-        }
+        requireOriginalCustody(row, source);
         var input = json.readTree(targetJson);
         String custody = input.path("custodyType").asText();
         if (!List.of("PERSONAL", "SHARED").contains(custody)
@@ -972,32 +915,14 @@ public class AssetRepairPort {
             long assetId, long version, String sourceJson, String deliveredTargetJson) {
         var row = locked(assetId, version);
         var source = json.readTree(sourceJson);
-        if (!"UNDER_REPAIR".equals(row.get("lifecycle_status"))
-                || !"ACTIVE".equals(row.get("card_stage"))
-                || !"NORMAL".equals(row.get("exception_status"))
-                || !Objects.equals(row.get("custody_type"), source.path("custodyType").asText())
+        if (!"UNDER_REPAIR".equals(row.lifecycleStatus())
+                || !"ACTIVE".equals(row.cardStage())
+                || !"NORMAL".equals(row.exceptionStatus())
+                || !Objects.equals(row.custodyType(), source.path("custodyType").asText())
                 || !List.of("IN_USE", "BORROWED").contains(source.path("lifecycle").asText())) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
         }
-        for (var field :
-                Map.of(
-                                "using_organization_id",
-                                "usingOrganizationId",
-                                "responsible_employee_id",
-                                "responsibleEmployeeId",
-                                "department_responsible_employee_id",
-                                "departmentResponsibleEmployeeId",
-                                "storage_warehouse_id",
-                                "warehouseId",
-                                "current_location_id",
-                                "locationId")
-                        .entrySet()) {
-            var value = source.path(field.getValue());
-            Long expected = value.isNull() || value.isMissingNode() ? null : value.asLong();
-            if (!Objects.equals(expected, nullable(row.get(field.getKey())))) {
-                throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
-            }
-        }
+        requireOriginalCustody(row, source);
         var frozen = json.readTree(deliveredTargetJson);
         String custody = frozen.path("custodyType").asText();
         long person = frozen.path("employeeId").asLong(),
@@ -1170,9 +1095,9 @@ public class AssetRepairPort {
      */
     public void checkRepairIdentity(long assetId, long version, String observed) {
         var row = locked(assetId, version);
-        if (!"UNDER_REPAIR".equals(row.get("lifecycle_status"))
-                || !"ACTIVE".equals(row.get("card_stage"))
-                || !"NORMAL".equals(row.get("exception_status"))) {
+        if (!"UNDER_REPAIR".equals(row.lifecycleStatus())
+                || !"ACTIVE".equals(row.cardStage())
+                || !"NORMAL".equals(row.exceptionStatus())) {
             throw new AssetHandoverPort.Failure("REPAIR_ASSET_CHANGED", 409);
         }
         identity.observedCode(assetId, observed);
@@ -1199,9 +1124,9 @@ public class AssetRepairPort {
     public void checkRepairPhysical(
             long assetId, long version, String observed, long location, long locationVersion) {
         var row = locked(assetId, version);
-        if (!"UNDER_REPAIR".equals(row.get("lifecycle_status"))
-                || !"ACTIVE".equals(row.get("card_stage"))
-                || !"NORMAL".equals(row.get("exception_status"))) {
+        if (!"UNDER_REPAIR".equals(row.lifecycleStatus())
+                || !"ACTIVE".equals(row.cardStage())
+                || !"NORMAL".equals(row.exceptionStatus())) {
             throw new AssetHandoverPort.Failure("REPAIR_ASSET_CHANGED", 409);
         }
         identity.observedCode(assetId, observed);
@@ -1317,16 +1242,16 @@ public class AssetRepairPort {
         return place;
     }
 
-    private void requireActiveTarget(Map<String, Object> row) {
-        Long location = nullable(row.get("current_location_id"));
+    private void requireActiveTarget(AssetState row) {
+        Long location = row.currentLocationId();
         if (location == null
                 || !exists(
                         "SELECT COUNT(*) FROM fams_location WHERE id=? AND status='ACTIVE'",
                         location)) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_INACTIVE", 409);
         }
-        if ("STORAGE".equals(row.get("custody_type"))) {
-            Long warehouse = nullable(row.get("storage_warehouse_id"));
+        if ("STORAGE".equals(row.custodyType())) {
+            Long warehouse = row.storageWarehouseId();
             if (warehouse == null
                     || !exists(
                             "SELECT COUNT(*) FROM fams_warehouse w JOIN fams_location l ON"
@@ -1338,12 +1263,8 @@ public class AssetRepairPort {
             }
         } else {
             Long person =
-                    nullable(
-                            row.get(
-                                    "PERSONAL".equals(row.get("custody_type"))
-                                            ? "responsible_employee_id"
-                                            : "department_responsible_employee_id"));
-            Long organization = nullable(row.get("using_organization_id"));
+                    responsibleCustodian(row);
+            Long organization = row.usingOrganizationId();
             if (person == null
                     || organization == null
                     || !exists(
@@ -1354,7 +1275,7 @@ public class AssetRepairPort {
                             organization)) {
                 throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_INACTIVE", 409);
             }
-            if ("SHARED".equals(row.get("custody_type"))
+            if ("SHARED".equals(row.custodyType())
                     && !exists(
                             "SELECT COUNT(*) FROM fams_system_account a JOIN fams_account_role r ON"
                                 + " r.account_id=a.id WHERE a.employee_id=? AND a.status='ENABLED'"
@@ -1365,30 +1286,65 @@ public class AssetRepairPort {
         }
     }
 
-    private Map<String, Object> locked(long id, long version) {
-        var rows =
-                db.queryForList(
-                        "SELECT a.*,l.name AS location_name FROM fams_asset a LEFT JOIN"
-                                + " fams_location l ON l.id=a.current_location_id WHERE a.id=? FOR"
-                                + " UPDATE",
-                        id);
+    private AssetState locked(long id, long version) {
+        var rows = db.query(
+                "SELECT " + ASSET_COLUMNS + """
+                FROM fams_asset a LEFT JOIN fams_location l ON l.id=a.current_location_id
+                WHERE a.id=? FOR UPDATE
+                """,
+                ASSET_ROW,
+                id);
         if (rows.isEmpty()) {
             throw new AssetHandoverPort.Failure("ASSET_NOT_FOUND", 404);
         }
-        if (version >= 0 && ((Number) rows.getFirst().get("version")).longValue() != version) {
+        if (version >= 0 && rows.getFirst().version() != version) {
             throw new AssetHandoverPort.Failure("REPAIR_ASSET_CHANGED", 409);
         }
         return rows.getFirst();
     }
 
-    private boolean available(Map<String, Object> row) {
-        return "ACTIVE".equals(row.get("card_stage"))
-                && "NORMAL".equals(row.get("exception_status"))
-                && List.of("IN_STOCK", "IN_USE", "BORROWED").contains(row.get("lifecycle_status"));
+    private boolean available(AssetState row) {
+        return "ACTIVE".equals(row.cardStage())
+                && "NORMAL".equals(row.exceptionStatus())
+                && List.of("IN_STOCK", "IN_USE", "BORROWED").contains(row.lifecycleStatus());
     }
 
-    private Map<String, Object> snapshot(Map<String, Object> row) {
-        var result = new LinkedHashMap<String, Object>();
+    private static void requireOriginalCustody(AssetState row, JsonNode source) {
+        if (!matchesFrozenId(source, "usingOrganizationId", row.usingOrganizationId())
+                || !matchesFrozenId(source, "responsibleEmployeeId", row.responsibleEmployeeId())
+                || !matchesFrozenId(source, "departmentResponsibleEmployeeId", row.departmentResponsibleEmployeeId())
+                || !matchesFrozenId(source, "warehouseId", row.storageWarehouseId())
+                || !matchesFrozenId(source, "locationId", row.currentLocationId())) {
+            throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
+        }
+    }
+
+    private static boolean matchesFrozenId(JsonNode source, String field, Long actual) {
+        var value = source.path(field);
+        Long expected = value.isNull() || value.isMissingNode() ? null : value.asLong();
+        return Objects.equals(expected, actual);
+    }
+
+    private static Long responsibleCustodian(AssetState row) {
+        return "PERSONAL".equals(row.custodyType())
+                ? row.responsibleEmployeeId()
+                : row.departmentResponsibleEmployeeId();
+    }
+
+    static Snapshot toSnapshot(AssetState row) {
+        return new Snapshot(
+                Long.toString(row.id()), row.assetCode(), row.name(), row.version(), row.lifecycleStatus(),
+                row.custodyType(), Objects.toString(row.usingOrganizationId(), null),
+                Objects.toString(row.owningOrganizationId(), null), Objects.toString(row.responsibleEmployeeId(), null),
+                Objects.toString(row.departmentResponsibleEmployeeId(), null),
+                Objects.toString(row.storageWarehouseId(), null), Objects.toString(row.currentLocationId(), null),
+                row.locationName());
+    }
+
+    static String submissionSnapshot(ObjectMapper json, AssetState row) {
+        JsonNode values = json.valueToTree(toSnapshot(row));
+        var result = json.createObjectNode();
+        // Keep the original storage order while writing values from the typed snapshot.
         for (var entry :
                 Map.ofEntries(
                                 Map.entry("id", "id"),
@@ -1406,15 +1362,10 @@ public class AssetRepairPort {
                                 Map.entry("storage_warehouse_id", "warehouseId"),
                                 Map.entry("current_location_id", "locationId"))
                         .entrySet()) {
-            Object value = row.get(entry.getKey());
-            result.put(
-                    entry.getValue(),
-                    value instanceof Number && !"version".equals(entry.getKey())
-                            ? value.toString()
-                            : value);
+            result.set(entry.getValue(), values.path(entry.getValue()));
         }
-        result.put("locationName", row.get("location_name"));
-        return result;
+        result.set("locationName", values.path("locationName"));
+        return json.writeValueAsString(result);
     }
 
     private boolean exists(String sql, Object... args) {
