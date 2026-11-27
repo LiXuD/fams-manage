@@ -23,7 +23,7 @@ class PersistenceBoundaryTest {
             "repair.RepairFactoryScopeRepository", "repair.RepairFactoryRoundRepository", "repair.RepairFactoryFactsRepository",
             "repair.RepairFactoryReplacementRepository", "repair.RepairFactoryHeaderRepository",
             "loss.LossReadRepository", "transfer.TransferReadRepository",
-            "inventory.InventoryTaskRepository", "inventory.InventoryObservationRepository",
+            "inventory.InventoryTaskRepository", "inventory.InventoryObservationRepository", "inventory.InventoryNormalReviewRepository",
             "inventory.InventorySelectionRepository", "inventory.InventoryReadinessRepository",
             "inventory.InventorySealRepository", "inventory.InventorySealSourceRepository",
             "inventory.InventoryLateRepository", "inventory.InventoryLateRegistrationRepository");

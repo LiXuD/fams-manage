@@ -15,6 +15,7 @@ import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Typed wire shapes of the inventory finding/review/photo HTTP exits (JAVA-17c), mirroring the
@@ -690,6 +691,51 @@ public final class FindingViews {
                 text(row, "reviewer_username"),
                 time(row, "reviewed_at"),
                 num(row, "version"));
+    }
+
+    static TaskRow task(ObjectMapper json, InventoryTaskRepository.Task row) {
+        return new TaskRow(Long.toString(row.id()), row.name(), row.taskStatus(), wiredColumn(json, row.rangeJson()),
+                reviewTime(row.startsAt()), reviewTime(row.dueAt()), row.timezoneId(),
+                Objects.toString(row.parameterVersionId(), null), row.expectedCount(), row.capturedResultCount(),
+                row.assignmentVersion(), row.version(), Long.toString(row.creatorAccountId()),
+                Objects.toString(row.publisherAccountId(), null), Objects.toString(row.copiedFromTaskId(), null),
+                reviewTime(row.createdAt()), reviewTime(row.updatedAt()), reviewTime(row.publishedAt()),
+                reviewTime(row.startedAt()), reviewTime(row.endedAt()), row.endReason());
+    }
+
+    static ItemRow item(ObjectMapper json, InventoryTaskRepository.Item row) {
+        return new ItemRow(Long.toString(row.id()), Long.toString(row.taskId()), Long.toString(row.assetId()),
+                row.assetVersion(), wiredColumn(json, row.snapshotJson()), Objects.toString(row.executorAccountId(), null),
+                row.assignmentVersion(), row.resultCount(), row.recheckGeneration());
+    }
+
+    static ReviewState normalReviewState(InventorySelectionRepository.Review row) {
+        if (row == null) {
+            return new InitialReview(0);
+        }
+        return new ItemReviewRow(Long.toString(row.itemId()), row.recheckGeneration(), Long.toString(row.taskId()),
+                Objects.toString(row.observationId(), null), row.reviewStatus(), reviewTime(row.verifiedObservedAt()),
+                row.reviewedAssetVersion(), row.reason(), row.evidence(), Long.toString(row.reviewerAccountId()),
+                row.reviewerUsername(), reviewTime(row.reviewedAt()), row.version());
+    }
+
+    static ObservationRow reviewObservation(ObjectMapper json, InventoryNormalReviewRepository.Observation row) {
+        return new ObservationRow(Long.toString(row.id()), Long.toString(row.taskId()), row.clientEventId(),
+                Long.toString(row.actorAccountId()), Objects.toString(row.bindingId(), null), row.deviceId(),
+                Objects.toString(row.itemId(), null), row.assignmentVersion(), row.recheckGeneration(),
+                row.snapshotAssetVersion(), row.source(), row.assetCode(), reviewTime(row.rawObservedAt()),
+                reviewTime(row.firstPersistedAt()), reviewTime(row.clientExpiresAt()),
+                reviewTime(row.calibratedObservedAt()), reviewTime(row.calibratedPersistedAt()), row.calibrationId(),
+                reviewTime(row.receivedAt()), wiredColumn(json, row.factsJson()), row.payloadSha256(), row.factSha256(),
+                row.outcome(), wiredColumn(json, row.receiptJson()));
+    }
+
+    private static String reviewTime(LocalDateTime time) {
+        return time == null ? null : time.toInstant(ZoneOffset.UTC).toString();
+    }
+
+    private static JsonNode wiredColumn(ObjectMapper json, String value) {
+        return value == null ? null : wiredTree(json, json.readValue(value, Object.class));
     }
 
     /**

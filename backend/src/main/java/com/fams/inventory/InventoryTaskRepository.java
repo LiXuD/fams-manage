@@ -121,6 +121,16 @@ class InventoryTaskRepository {
                 .stream().findFirst().orElseThrow(() -> new InventoryFailure(404, "INVENTORY_ITEM_NOT_FOUND"));
     }
 
+    List<Item> sharedReviewItems(long taskId, int size, long offset) {
+        return db.query(ITEM_COLUMNS + ITEM_FROM + " WHERE i.task_id=? ORDER BY i.asset_id LIMIT ? OFFSET ? FOR SHARE",
+                ITEM, taskId, size, offset);
+    }
+
+    Item findLockedReviewItem(long taskId, long itemId) {
+        return db.query(ITEM_COLUMNS + ITEM_FROM + " WHERE i.task_id=? AND i.id=? FOR UPDATE", ITEM, taskId, itemId)
+                .stream().findFirst().orElse(null);
+    }
+
     Item itemForAsset(long taskId, String assetId) {
         return db.query(ITEM_COLUMNS + ITEM_FROM + " WHERE i.task_id=? AND i.asset_id=?", ITEM, taskId, assetId)
                 .stream().findFirst().orElse(null);
