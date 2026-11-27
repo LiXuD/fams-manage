@@ -19,7 +19,7 @@ class PersistenceBoundaryTest {
             "masterdata.IdentityMasterDataMapper", "masterdata.IdentityMasterDataRepository",
             "masterdata.LocationMapper", "masterdata.LocationRepository",
             "scrap.ScrapReadRepository", "scrap.ScrapFollowUpRepository", "scrap.ScrapReviewRepository",
-            "scrap.ScrapInitialRepository", "repair.RepairReadRepository",
+            "scrap.ScrapInitialRepository", "repair.RepairReadRepository", "repair.RepairCollaborationRepository",
             "repair.RepairFactoryScopeRepository", "repair.RepairFactoryRoundRepository",
             "repair.RepairFactoryReplacementRepository", "repair.RepairFactoryHeaderRepository",
             "loss.LossReadRepository", "transfer.TransferReadRepository",

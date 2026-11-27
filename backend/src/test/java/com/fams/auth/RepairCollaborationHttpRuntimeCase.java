@@ -376,7 +376,28 @@ class RepairCollaborationHttpRuntimeCase {
                         "SELECT approval_snapshot_json FROM fams_repair_request WHERE id=?",
                         String.class,
                         repair);
-        assertEquals(1, JSON.readTree(frozen).path("technicalOpinions").size());
+        var opinions = JSON.readTree(frozen).path("technicalOpinions");
+        assertEquals(1, opinions.size());
+        var stored = db.queryForMap("""
+                SELECT id, invitation_id, judgement, method, opinion_result, occurred_at,
+                    attachment_ids_json, actor_account_id, actor_username, recorded_at
+                FROM fams_repair_opinion WHERE repair_id=?
+                """, repair);
+        var legacy = new java.util.LinkedHashMap<String, Object>();
+        stored.forEach((key, value) -> {
+            if (key.equals("id") || key.endsWith("_id")) {
+                legacy.put(key, value.toString());
+            } else if (key.endsWith("_json")) {
+                legacy.put(key, JSON.readValue(value.toString(), Object.class));
+            } else if (value instanceof java.sql.Timestamp time) {
+                legacy.put(key, time.toInstant().toString());
+            } else if (value instanceof java.time.LocalDateTime time) {
+                legacy.put(key, time.toInstant(java.time.ZoneOffset.UTC).toString());
+            } else {
+                legacy.put(key, value);
+            }
+        });
+        assertEquals(JSON.writeValueAsString(legacy), JSON.writeValueAsString(opinions.get(0)));
         ok(
                 api(
                         tech,

@@ -13,6 +13,7 @@ import com.fams.loan.LoanRepairPort;
 import com.fams.loan.LoanReturnRepairPort;
 import com.fams.loan.LoanViews;
 import com.fams.repair.RepairReadRows.Header;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Profile;
@@ -22,6 +23,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
@@ -44,8 +46,26 @@ public class RepairService {
     private static final tools.jackson.core.type.TypeReference<Map<String, Object>> WIRE_MAP =
             new tools.jackson.core.type.TypeReference<>() {};
 
+    private record ApprovalPhoto(
+            @JsonProperty("object_id") String objectId,
+            @JsonProperty("content_sha256") String contentSha256,
+            String purpose) {}
+
+    private record ApprovalOpinion(
+            String id,
+            @JsonProperty("invitation_id") String invitationId,
+            String judgement,
+            String method,
+            @JsonProperty("opinion_result") String opinionResult,
+            @JsonProperty("occurred_at") String occurredAt,
+            @JsonProperty("attachment_ids_json") JsonNode attachmentIdsJson,
+            @JsonProperty("actor_account_id") String actorAccountId,
+            @JsonProperty("actor_username") String actorUsername,
+            @JsonProperty("recorded_at") String recordedAt) {}
+
     private final JdbcTemplate db;
     private final RepairReadRepository readRepository;
+    private final RepairCollaborationRepository collaboration;
     private final ObjectMapper json;
     private final Clock clock;
     private final RequisitionActorContext actors;
@@ -60,6 +80,7 @@ public class RepairService {
     public RepairService(
             JdbcTemplate db,
             RepairReadRepository readRepository,
+            RepairCollaborationRepository collaboration,
             ObjectMapper json,
             Clock clock,
             RequisitionActorContext actors,
@@ -72,6 +93,7 @@ public class RepairService {
             RepairFactoryService factoryOperations) {
         this.db = db;
         this.readRepository = readRepository;
+        this.collaboration = collaboration;
         this.json = json;
         this.clock = clock;
         this.actors = actors;
@@ -656,22 +678,16 @@ public class RepairService {
                         : json.readTree(row.loanSnapshotJson()));
         basis.put("fault", row.fault());
         basis.put("impact", row.impact());
-        basis.put("occurredAt", wire(row.occurredAt()));
-        basis.put(
-                "photos",
-                wire(
-                        db.queryForList(
-                                "SELECT object_id,content_sha256,purpose FROM fams_repair_photo"
-                                        + " WHERE repair_id=? ORDER BY object_id",
-                                id)));
-        basis.put(
-                "technicalOpinions",
-                wire(
-                        db.queryForList(
-                                "SELECT"
-                                    + " id,invitation_id,judgement,method,opinion_result,occurred_at,attachment_ids_json,actor_account_id,actor_username,recorded_at"
-                                    + " FROM fams_repair_opinion WHERE repair_id=? ORDER BY id",
-                                id)));
+        basis.put("occurredAt", wireTime(row.occurredAt()));
+        basis.put("photos", collaboration.approvalPhotos(id).stream()
+                .map(photo -> new ApprovalPhoto(photo.objectId(), photo.contentSha256(), photo.purpose())).toList());
+        basis.put("technicalOpinions", collaboration.approvalOpinions(id).stream()
+                .map(opinion -> new ApprovalOpinion(
+                        Long.toString(opinion.id()), Long.toString(opinion.invitationId()), opinion.judgement(),
+                        opinion.method(), opinion.opinionResult(), RepairViews.timeValue(opinion.occurredAt()),
+                        json.readTree(opinion.attachmentIdsJson()), Long.toString(opinion.actorAccountId()),
+                        opinion.actorUsername(), RepairViews.timeValue(opinion.recordedAt())))
+                .toList());
         basis.put("allowedMethod", input.allowedMethod());
         basis.put("requestVersion", version);
         String frozen = json.writeValueAsString(basis);
@@ -939,7 +955,7 @@ public class RepairService {
         var borrowing = loans.open(asset);
         loans.requireIdentity(asset, originalLoan(row), borrowing == null ? null : borrowing.version());
         var context = new LinkedHashMap<String, Object>();
-        context.put("acceptedAt", wire(row.acceptedAt()));
+        context.put("acceptedAt", wireTime(row.acceptedAt()));
         context.put("approval", json.readTree(row.approvalSnapshotJson()));
         context.put("physicalHandling",
                 readRepository.physicalHandlings(id).stream().map(RepairViews::physicalHandling).toList());
@@ -958,7 +974,7 @@ public class RepairService {
         var source = scrapSource(actor, id, version, assetVersion, ownership, lockVersion);
         var row = header(id);
         return new LossSource(id, source.assetId(), version, source.processorAccountId(),
-                Instant.parse(wire(row.acceptedAt()).toString()), source.contextJson());
+                Instant.parse(wireTime(row.acceptedAt()).toString()), source.contextJson());
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -1355,7 +1371,7 @@ public class RepairService {
     }
 
     private void physicalTime(Instant actual, Object earliest) {
-        Instant start = Instant.parse(wire(earliest).toString());
+        Instant start = Instant.parse(wireTime(earliest).toString());
         if (!actual.equals(actual.truncatedTo(ChronoUnit.MILLIS))
                 || actual.isBefore(start)
                 || actual.isAfter(clock.instant().plusSeconds(2))) {
@@ -1751,7 +1767,7 @@ public class RepairService {
                 target,
                 approved == null ? null : approved.id().toString(),
                 loan == null ? null : loan.version(),
-                wire(latestPhysicalTime(row)),
+                wireTime(latestPhysicalTime(row)),
                 readRepository.requiredActiveLock(item, id));
     }
 
@@ -2143,7 +2159,7 @@ public class RepairService {
                         .path("assetCode")
                         .asText(),
                 handover.id().toString(),
-                wire(handover.deliveredAt()),
+                wireTime(handover.deliveredAt()),
                 target.employeeId(),
                 target,
                 loanWire(loan),
@@ -2579,7 +2595,7 @@ public class RepairService {
     }
 
     /**
-     * Frozen wire() projection of the attachment list rows surfaced under the photos key:
+     * Frozen wire projection of the attachment list rows surfaced under the photos key:
      * no key matches the id stringification or _json parsing rules, so only createdAt is
      * rewritten (Timestamp/LocalDateTime become ISO instant strings, anything else passes
      * through).
@@ -2605,38 +2621,11 @@ public class RepairService {
                                         row.sizeBytes(),
                                         row.scanStatus(),
                                         row.businessVersion(),
-                                        photoTime(row.createdAt())))
+                                        wireTime(row.createdAt())))
                 .toList();
     }
 
-    private static Object photoTime(Object value) {
-        if (value instanceof java.sql.Timestamp time) {
-            return time.toInstant().toString();
-        }
-        if (value instanceof java.time.LocalDateTime time) {
-            return time.toInstant(java.time.ZoneOffset.UTC).toString();
-        }
-        return value;
-    }
-
-    private Object wire(Object value) {
-        if (value instanceof Map<?, ?> map) {
-            var result = new LinkedHashMap<String, Object>();
-            map.forEach(
-                    (k, v) ->
-                            result.put(
-                                    k.toString(),
-                                    k.toString().equals("id") || k.toString().endsWith("_id")
-                                            ? v == null ? null : v.toString()
-                                            : k.toString().endsWith("_json")
-                                                            && v instanceof String text
-                                                    ? json.readValue(text, Object.class)
-                                                    : wire(v)));
-            return result;
-        }
-        if (value instanceof List<?> list) {
-            return list.stream().map(this::wire).toList();
-        }
+    private static Object wireTime(Object value) {
         if (value instanceof java.sql.Timestamp time) {
             return time.toInstant().toString();
         }
