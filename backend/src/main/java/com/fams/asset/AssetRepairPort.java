@@ -708,8 +708,8 @@ public class AssetRepairPort {
             throw new AssetHandoverPort.Failure("REPAIR_INBOUND_TARGET_CHANGED", 409);
         }
         var place = activeLocation(location, locationVersion);
-        if (!"BIN".equals(place.get("location_type"))
-                || !Objects.equals(warehouse, nullable(place.get("warehouse_id")))) {
+        if (!"BIN".equals(place.type())
+                || !Objects.equals(warehouse, place.warehouseId())) {
             throw new AssetHandoverPort.Failure("REPAIR_INBOUND_TARGET_CHANGED", 409);
         }
         identity.observedCode(assetId, observed);
@@ -826,7 +826,7 @@ public class AssetRepairPort {
                 (String) people.getFirst().get("organization_name"),
                 ((Number) people.getFirst().get("organization_version")).longValue(),
                 location.toString(),
-                (String) place.get("name"),
+                place.name(),
                 placeVersion,
                 accounts.getFirst().get("id").toString());
     }
@@ -894,7 +894,7 @@ public class AssetRepairPort {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
         }
         var place = activeLocation(location, target.locationVersion());
-        if ("BIN".equals(place.get("location_type"))) {
+        if ("BIN".equals(place.type())) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
         }
         return target;
@@ -1042,7 +1042,7 @@ public class AssetRepairPort {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_INACTIVE", 409);
         }
         var place = activeLocation(location, frozen.path("locationVersion").asLong());
-        if ("BIN".equals(place.get("location_type"))) {
+        if ("BIN".equals(place.type())) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
         }
         return new ReturnTarget(
@@ -1054,7 +1054,7 @@ public class AssetRepairPort {
                 (String) people.getFirst().get("organization_name"),
                 ((Number) people.getFirst().get("organization_version")).longValue(),
                 Long.toString(location),
-                (String) place.get("name"),
+                place.name(),
                 frozen.path("locationVersion").asLong(),
                 Long.toString(account));
     }
@@ -1281,20 +1281,36 @@ public class AssetRepairPort {
         return version + 1;
     }
 
-    private Map<String, Object> activeLocation(long location, long version) {
-        var places = db.queryForList("SELECT * FROM fams_location WHERE id=? FOR SHARE", location);
+    private record LockedLocation(
+            String name, String type, Long warehouseId, String status, long version) {
+    }
+
+    private LockedLocation activeLocation(long location, long version) {
+        var places = db.query(
+                """
+                SELECT name, location_type, warehouse_id, status, version
+                FROM fams_location
+                WHERE id=? FOR SHARE
+                """,
+                (rs, rowNum) -> new LockedLocation(
+                        rs.getString("name"),
+                        rs.getString("location_type"),
+                        rs.getObject("warehouse_id", Long.class),
+                        rs.getString("status"),
+                        rs.getLong("version")),
+                location);
         if (places.size() != 1
-                || !"ACTIVE".equals(places.getFirst().get("status"))
-                || ((Number) places.getFirst().get("version")).longValue() != version) {
+                || !"ACTIVE".equals(places.getFirst().status())
+                || places.getFirst().version() != version) {
             throw new AssetHandoverPort.Failure("REPAIR_INBOUND_TARGET_CHANGED", 409);
         }
         var place = places.getFirst();
-        if (place.get("warehouse_id") != null) {
-            var warehouses =
-                    db.queryForList(
-                            "SELECT status FROM fams_warehouse WHERE id=? FOR SHARE",
-                            place.get("warehouse_id"));
-            if (warehouses.size() != 1 || !"ACTIVE".equals(warehouses.getFirst().get("status"))) {
+        if (place.warehouseId() != null) {
+            var statuses = db.queryForList(
+                    "SELECT status FROM fams_warehouse WHERE id=? FOR SHARE",
+                    String.class,
+                    place.warehouseId());
+            if (statuses.size() != 1 || !"ACTIVE".equals(statuses.getFirst())) {
                 throw new AssetHandoverPort.Failure("REPAIR_INBOUND_TARGET_CHANGED", 409);
             }
         }
