@@ -52,6 +52,10 @@ public class AssetInventoryReviewPort {
         }
     }
 
+    private record PublishedSnapshot(long assetId, String snapshotJson) {}
+
+    private record AssetVersion(long version, String cardStage) {}
+
     private final JdbcTemplate db;
 
     /**
@@ -87,39 +91,29 @@ public class AssetInventoryReviewPort {
         }
         var sorted = assets.stream().distinct().sorted().toList();
         String marks = String.join(",", java.util.Collections.nCopies(sorted.size(), "?"));
-        var rows =
-                db.queryForList(
-                        "SELECT asset_id,CAST(snapshot_json AS CHAR) AS snapshot FROM"
-                                + " fams_asset_inventory_source_v1 WHERE asset_id IN ("
-                                + marks
-                                + ") ORDER BY asset_id FOR SHARE",
-                        sorted.toArray());
+        var snapshots = db.query(
+                "SELECT asset_id,CAST(snapshot_json AS CHAR) AS snapshot"
+                        + " FROM fams_asset_inventory_source_v1 WHERE asset_id IN ("
+                        + marks + ") ORDER BY asset_id FOR SHARE",
+                (rs, rowNum) -> new PublishedSnapshot(rs.getLong("asset_id"), rs.getString("snapshot")),
+                sorted.toArray());
         var args = new ArrayList<Object>(sorted);
         args.add(Timestamp.from(publishedAt));
-        var movements =
-                db.queryForList(
-                        "SELECT id,asset_id,event_type,occurred_at FROM fams_asset_timeline_event"
-                            + " WHERE asset_id IN ("
-                                + marks
-                                + ") AND occurred_at>=? AND event_type NOT IN"
-                                + " ('ASSET_UPDATED','ASSET_TAG_REPLACED','ASSET_TAG_REPRINT_REQUESTED',"
-                                + " 'ASSET_TAG_BATCH_PRINT_REQUESTED') ORDER BY asset_id,id FOR"
-                                + " SHARE",
-                        args.toArray());
+        Map<Long, List<Movement>> movementsByAsset = new LinkedHashMap<>();
+        db.query("SELECT id,asset_id,event_type,occurred_at FROM fams_asset_timeline_event"
+                        + " WHERE asset_id IN (" + marks + ") AND occurred_at>=? AND event_type NOT IN"
+                        + " ('ASSET_UPDATED','ASSET_TAG_REPLACED','ASSET_TAG_REPRINT_REQUESTED',"
+                        + " 'ASSET_TAG_BATCH_PRINT_REQUESTED') ORDER BY asset_id,id FOR SHARE",
+                rs -> {
+                    var event = new Movement(rs.getString("id"), rs.getString("event_type"),
+                            instant(rs.getObject("occurred_at")));
+                    movementsByAsset.computeIfAbsent(rs.getLong("asset_id"), id -> new ArrayList<>()).add(event);
+                },
+                args.toArray());
         Map<Long, Context> result = new LinkedHashMap<>();
-        for (var row : rows) {
-            long id = ((Number) row.get("asset_id")).longValue();
-            var history =
-                    movements.stream()
-                            .filter(event -> ((Number) event.get("asset_id")).longValue() == id)
-                            .map(
-                                    event ->
-                                            new Movement(
-                                                    event.get("id").toString(),
-                                                    event.get("event_type").toString(),
-                                                    instant(event.get("occurred_at"))))
-                            .toList();
-            result.put(id, new Context(row.get("snapshot").toString(), history));
+        for (var snapshot : snapshots) {
+            result.put(snapshot.assetId(), new Context(snapshot.snapshotJson(),
+                    movementsByAsset.getOrDefault(snapshot.assetId(), List.of())));
         }
         return Map.copyOf(result);
     }
@@ -136,12 +130,13 @@ public class AssetInventoryReviewPort {
      *     equals {@code expectedVersion}
      */
     public boolean matchesVersion(long asset, long expectedVersion) {
-        var rows =
-                db.queryForList(
-                        "SELECT version,card_stage FROM fams_asset WHERE id=? FOR UPDATE", asset);
+        var rows = db.query(
+                "SELECT version,card_stage FROM fams_asset WHERE id=? FOR UPDATE",
+                (rs, rowNum) -> new AssetVersion(rs.getLong("version"), rs.getString("card_stage")),
+                asset);
         return !rows.isEmpty()
-                && "ACTIVE".equals(rows.getFirst().get("card_stage"))
-                && ((Number) rows.getFirst().get("version")).longValue() == expectedVersion;
+                && "ACTIVE".equals(rows.getFirst().cardStage())
+                && rows.getFirst().version() == expectedVersion;
     }
 
     private Instant instant(Object value) {

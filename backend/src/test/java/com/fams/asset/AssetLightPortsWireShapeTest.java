@@ -36,7 +36,7 @@ class AssetLightPortsWireShapeTest {
         // A null model keeps the explicit key in the legacy map and in the typed record alike.
         var row = assetRow(9L, 3L, "FA-001", "笔记本电脑", null, 7L, 8L);
         var legacy = legacyStockProjection(row);
-        var typed = AssetHandoverPort.Stock.fromRow(row);
+        var typed = stockFixture(row);
         assertWireEquals(legacy, typed);
 
         // Stored column proof: exactly the eight frozen snake_case keys, explicit null retained.
@@ -52,19 +52,26 @@ class AssetLightPortsWireShapeTest {
         // JDBC integral-width variant: Integer vs Long serialize to the same JSON bytes.
         var wideRow = assetRow(9L, 3L, "FA-001", "笔记本电脑", "M1", 7L, 8L);
         wideRow.put("version", Integer.valueOf(3));
-        assertWireEquals(legacyStockProjection(wideRow), AssetHandoverPort.Stock.fromRow(wideRow));
+        assertWireEquals(legacyStockProjection(wideRow), stockFixture(wideRow));
     }
 
     @Test
     void stockConsumersReadAssetCodeOnly() {
         var row = assetRow(9L, 3L, "FA-001", "笔记本电脑", "M1", 7L, 8L);
         var legacy = legacyStockProjection(row);
-        var typed = AssetHandoverPort.Stock.fromRow(row);
+        var typed = stockFixture(row);
         // ProxyViews.RequisitionSnapshot and TargetChangeViews.RequisitionContext embed the
         // same value under the same key before and after typing.
         assertWireEquals(
                 Map.of("assetCode", legacy.get("asset_code")),
                 Map.of("assetCode", typed.assetCode()));
+    }
+
+    private static AssetHandoverPort.Stock stockFixture(Map<String, Object> row) {
+        return new AssetHandoverPort.Stock((Long) row.get("id"), ((Number) row.get("version")).longValue(),
+                (String) row.get("asset_code"), (String) row.get("name"), (String) row.get("model"),
+                (String) row.get("custody_type"), (Long) row.get("storage_warehouse_id"),
+                (Long) row.get("current_location_id"));
     }
 
     // ---- AssetReturnPort.adoptLossRecovery -> discarded row becomes narrow identity ----

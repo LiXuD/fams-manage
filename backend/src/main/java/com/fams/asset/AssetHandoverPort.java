@@ -33,21 +33,9 @@ public class AssetHandoverPort {
             @JsonProperty("custody_type") String custodyType,
             @JsonProperty("storage_warehouse_id") Long storageWarehouseId,
             @JsonProperty("current_location_id") Long currentLocationId) {
-        static Stock fromRow(Map<String, Object> row) {
-            return new Stock(
-                    ((Number) row.get("id")).longValue(),
-                    ((Number) row.get("version")).longValue(),
-                    (String) row.get("asset_code"),
-                    (String) row.get("name"),
-                    (String) row.get("model"),
-                    (String) row.get("custody_type"),
-                    row.get("storage_warehouse_id") == null
-                            ? null
-                            : ((Number) row.get("storage_warehouse_id")).longValue(),
-                    row.get("current_location_id") == null
-                            ? null
-                            : ((Number) row.get("current_location_id")).longValue());
-        }
+    }
+
+    private record LockedStock(Stock stock, String cardStage, String lifecycleStatus, String exceptionStatus) {
     }
 
     /**
@@ -108,19 +96,31 @@ public class AssetHandoverPort {
      *     the version, card stage, lifecycle, exception status or custody type no longer match
      */
     public Stock stock(long id, long version) {
-        var rows = db.queryForList("SELECT * FROM fams_asset WHERE id=? FOR UPDATE", id);
+        var rows = db.query("""
+                SELECT id,version,asset_code,name,model,custody_type,storage_warehouse_id,
+                       current_location_id,card_stage,lifecycle_status,exception_status
+                FROM fams_asset WHERE id=? FOR UPDATE
+                """,
+                (rs, rowNum) -> new LockedStock(
+                        new Stock(rs.getLong("id"), rs.getLong("version"), rs.getString("asset_code"),
+                                rs.getString("name"), rs.getString("model"), rs.getString("custody_type"),
+                                rs.getObject("storage_warehouse_id", Long.class),
+                                rs.getObject("current_location_id", Long.class)),
+                        rs.getString("card_stage"), rs.getString("lifecycle_status"),
+                        rs.getString("exception_status")),
+                id);
         if (rows.isEmpty()) {
             throw new Failure("ASSET_NOT_FOUND", 404);
         }
         var row = rows.getFirst();
-        if (((Number) row.get("version")).longValue() != version
-                || !"ACTIVE".equals(row.get("card_stage"))
-                || !"IN_STOCK".equals(row.get("lifecycle_status"))
-                || !"NORMAL".equals(row.get("exception_status"))
-                || !"STORAGE".equals(row.get("custody_type"))) {
+        if (row.stock().version() != version
+                || !"ACTIVE".equals(row.cardStage())
+                || !"IN_STOCK".equals(row.lifecycleStatus())
+                || !"NORMAL".equals(row.exceptionStatus())
+                || !"STORAGE".equals(row.stock().custodyType())) {
             throw new Failure("ASSET_HANDOVER_CHANGED", 409);
         }
-        return Stock.fromRow(row);
+        return row.stock();
     }
 
     /**
@@ -138,11 +138,11 @@ public class AssetHandoverPort {
      *     when the observed value is neither the asset code nor a tag token of that same asset
      */
     public String observedCode(long assetId, String observed) {
-        var row = db.queryForList("SELECT asset_code FROM fams_asset WHERE id=?", assetId);
+        var row = db.queryForList("SELECT asset_code FROM fams_asset WHERE id=?", String.class, assetId);
         if (row.isEmpty()) {
             throw new Failure("ASSET_NOT_FOUND", 404);
         }
-        String code = row.getFirst().get("asset_code").toString();
+        String code = row.getFirst();
         if (code.equals(observed)) {
             return code;
         }

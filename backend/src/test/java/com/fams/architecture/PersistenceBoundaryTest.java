@@ -16,6 +16,7 @@ class PersistenceBoundaryTest {
     private static final List<String> TYPED_BOUNDARIES = List.of(
             "asset.AssetMapper", "asset.AssetRepository", "asset.AssetScrapPort",
             "asset.AssetLossPort", "asset.AssetLossRepository", "asset.AssetRepairPort",
+            "asset.AssetHandoverPort", "asset.AssetInventoryReadPort", "asset.AssetInventorySealPort",
             "auth.AccountAdminMapper", "auth.AccountAdminRepository", "auth.AuthAccountMapper", "auth.MyBatisAuthAccountStore",
             "masterdata.AssetCategoryMapper", "masterdata.AssetCategoryRepository",
             "masterdata.BrandMapper", "masterdata.BrandRepository",

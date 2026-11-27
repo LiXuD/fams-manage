@@ -74,14 +74,9 @@ public class AssetInventorySealPort {
         }
         var sorted = assets.stream().sorted().toList();
         String marks = String.join(",", java.util.Collections.nCopies(sorted.size(), "?"));
-        var rows =
-                db.queryForList(
-                        "SELECT id,card_stage FROM fams_asset WHERE id IN ("
-                                + marks
-                                + ") ORDER BY id FOR UPDATE",
-                        sorted.toArray());
-        return rows.size() == sorted.size()
-                && rows.stream().allMatch(row -> "ACTIVE".equals(row.get("card_stage")));
+        var stages = db.queryForList("SELECT card_stage FROM fams_asset WHERE id IN ("
+                + marks + ") ORDER BY id FOR UPDATE", String.class, sorted.toArray());
+        return stages.size() == sorted.size() && stages.stream().allMatch("ACTIVE"::equals);
     }
 
     /**

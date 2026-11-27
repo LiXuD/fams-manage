@@ -470,6 +470,14 @@ Java 21 与独立 MySQL 的定向验证覆盖标签更换、贴标确认、打�
 
 隔离 MySQL 的 57 项真实 HTTP 检查、18 项序列化和架构检查全部通过。领用与调拨的 23 项覆盖原签名、列表范围、竞争、审计回滚、同键重放和已批准代确认失效；维修归还与代确认 34 项覆盖接收目标、角色、版本、保管变更和重复提交。定向选择避开已登记的小程序原生登录冲突。Checkstyle 0，Compose 已清理，日志为 `.worktrees/backend-persistence-target-change.log`。后续优先核对资产交接与盘点 Port 的锁定投影。
 
+### 资产交接与盘点识别、复核及封存
+
+资产交接库存使用显式行锁列和具名库存状态，实物核身以单列读取资产编码。库存的八字段冻结 JSON 继续使用原数字 ID、键名和显式空值。盘点编号与扫码识别直接映射具名结果，扫码元数据按 JDBC 原值传递，源快照保持数据库原文。复核的快照与移动分别读取并按资产 ID 归集，保留加锁顺序、移动筛选和事件排序；复核及封存的版本和卡片阶段按具名字段或单列校验。复核返回的资产 ID 索引继续使用 `Map<Long, Context>`。GitNexus 将库存入口评为 HIGH，实物核身为 CRITICAL，识别 21 个直接调用和 3 条关联流程。
+
+组合回归执行 311 项真实 MySQL 检查、63 项响应和架构检查，组合有 3 项失败。两项盘点原生登录失败与纯远端基线的重复身份 Bean 一致。第三项盘点异常待办计数在共享数据库中期望 1、实际 14，纯远端同一组合也复现；在独立数据库复跑通过。合计 309 项真实 MySQL 和 63 项结构与架构检查通过。领用、调拨、借用和归还交接 79 项通过。首轮编译发现两个旧测试夹具仍调用已移除的 Map 工厂，改为直接构建记录后通过编译及该组测试。Checkstyle 0，Compose 均清理。日志为 `.worktrees/backend-persistence-asset-handover-inventory-r2.log`、`.worktrees/backend-persistence-asset-handover-inventory-isolated.log`、`.worktrees/backend-persistence-inventory-task-remote-baseline.log` 和 `.worktrees/backend-persistence-inventory-shared-db-baseline.log`。
+
+后续优先处理资产归还与调拨的锁定主行，并核对返厂资产、替换来源及报废剩余单列查询。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。

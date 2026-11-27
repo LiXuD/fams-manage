@@ -179,7 +179,8 @@ class SmallPortsWireShapeTest {
         scan.put("tag_version", 4L);
         scan.put("issued_at", issuedAt);
 
-        var typed = AssetInventoryReadPort.Identification.fromRow(scan);
+        var typed = new AssetInventoryReadPort.Identification(
+                "42", "FA-001", "笔记本电脑", scan.get("tag_version"), issuedAt);
         // tagVersion/issuedAt are bound straight into the tag-recognition insert: identical objects.
         assertSame(scan.get("tag_version"), typed.tagVersion());
         assertSame(issuedAt, typed.issuedAt());
@@ -211,7 +212,7 @@ class SmallPortsWireShapeTest {
         code.put("asset_code", "FA-001");
         code.put("name", "笔记本电脑");
 
-        var typed = AssetInventoryReadPort.Identification.fromRow(code);
+        var typed = new AssetInventoryReadPort.Identification("42", "FA-001", "笔记本电脑", null, null);
         assertNull(typed.tagVersion());
         assertNull(typed.issuedAt());
         // InventoryFindingService reads id().toString() only; the typed accessor yields the value.
