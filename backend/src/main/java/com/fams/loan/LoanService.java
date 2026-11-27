@@ -17,7 +17,6 @@ import tools.jackson.databind.ObjectMapper;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.Map;
 import java.util.HexFormat;
 
@@ -27,15 +26,19 @@ import java.util.HexFormat;
 class LoanService {
     private static final Logger LOG = LoggerFactory.getLogger(LoanService.class);
 
+    private record DueDate(long version, LocalDate expectedReturnDate, String parameterSnapshotJson) {}
+
     private final JdbcTemplate db;
+    private final LoanRepository repository;
     private final ObjectMapper json;
     private final Clock clock;
     private final RequisitionActorContext actors;
     private final BorrowRequestDatePort requests;
 
-    LoanService(JdbcTemplate db, ObjectMapper json, Clock clock,
+    LoanService(JdbcTemplate db, LoanRepository repository, ObjectMapper json, Clock clock,
             RequisitionActorContext actors, BorrowRequestDatePort requests) {
         this.db = db;
+        this.repository = repository;
         this.json = json;
         this.clock = clock;
         this.actors = actors;
@@ -46,14 +49,12 @@ class LoanService {
     public LoanViews.Page<LoanViews.Loan> list(Actor actor, int page, int size) {
         LOG.debug("Listing loans actor={} page={} size={}", actor.id(), page, size);
         var current = actors.revalidateLocked(actor);
-        String scope = scope(current);
-        long total = java.util.Objects.requireNonNull(
-                db.queryForObject("SELECT COUNT(*) FROM fams_loan l WHERE " + scope, Long.class), "LOAN_COUNT_MISSING");
-        var rows = db.queryForList("SELECT l.*,a.asset_code,a.name,a.lifecycle_status,a.exception_status,"
-                + "a.version AS current_asset_version"
-                + " FROM fams_loan l JOIN fams_asset a ON a.id=l.asset_id WHERE " + scope
-                + " ORDER BY l.id DESC LIMIT ? OFFSET ?", size, (page - 1) * size);
-        return new LoanViews.Page<>(rows.stream().map(row -> LoanViews.loan(json, clock, row)).toList(),
+        boolean departmentManager = current.has(Role.DEPARTMENT_ASSET_MANAGER);
+        long total = repository.countLoans(current.globalApplicant(), current.employeeId(),
+                departmentManager, current.organizationId());
+        var rows = repository.listLoans(current.globalApplicant(), current.employeeId(),
+                departmentManager, current.organizationId(), size, (page - 1) * size);
+        return new LoanViews.Page<>(rows.stream().map(row -> LoanViews.loan(json, clock, row.loan(), row.asset())).toList(),
                 total, page, size);
     }
 
@@ -69,27 +70,21 @@ class LoanService {
     public LoanViews.LoanDetail get(Actor actor, long id) {
         LOG.debug("Reading loan detail actor={} loanId={}", actor.id(), id);
         var current = actors.revalidateLocked(actor);
-        var loan = loan(id);
+        var loan = repository.lockLoan(id);
         visible(current, loan);
-        loan.putAll(one("SELECT asset_code,name,lifecycle_status,exception_status,version AS current_asset_version"
-                + " FROM fams_asset WHERE id=?", loan.get("asset_id")));
-        return LoanViews.loanDetail(json, clock, loan,
-                db.queryForList("SELECT * FROM fams_loan_extension WHERE loan_id=? ORDER BY id", id)
-                        .stream().map(LoanViews::extension).toList(),
-                db.queryForList("SELECT * FROM fams_loan_reminder WHERE loan_id=? ORDER BY id", id)
-                        .stream().map(LoanViews::reminder).toList());
+        var base = LoanViews.loan(json, clock, loan, repository.asset(loan.assetId()));
+        return LoanViews.loanDetail(base,
+                repository.extensions(id).stream().map(LoanViews::extension).toList(),
+                repository.reminders(id).stream().map(LoanViews::reminder).toList());
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public LoanViews.Page<LoanViews.Extension> extensions(Actor actor, int page, int size) {
         LOG.debug("Listing loan extensions actor={} page={} size={}", actor.id(), page, size);
         var current = actors.revalidateLocked(actor);
-        String predicate = current.has(Role.ASSET_ADMIN) ? "1=1" : "proposed_by=" + current.id();
-        var rows = db.queryForList("SELECT * FROM fams_loan_extension WHERE " + predicate
-                + " ORDER BY id DESC LIMIT ? OFFSET ?", size, (page - 1) * size);
-        long total = java.util.Objects.requireNonNull(
-                db.queryForObject("SELECT COUNT(*) FROM fams_loan_extension WHERE " + predicate, Long.class),
-                "LOAN_COUNT_MISSING");
+        boolean administrator = current.has(Role.ASSET_ADMIN);
+        var rows = repository.listExtensions(administrator, current.id(), size, (page - 1) * size);
+        long total = repository.countExtensions(administrator, current.id());
         return new LoanViews.Page<>(rows.stream().map(LoanViews::extension).toList(), total, page, size);
     }
 
@@ -98,27 +93,28 @@ class LoanService {
             String key, LoanController.Extension input) {
         var current = actors.revalidateLocked(actor);
         String hash = digest("extend:" + id + ":" + beforeReceipt + ":" + version, input);
-        var target = beforeReceipt ? requestSnapshot(id) : loan(id);
         if (beforeReceipt) {
+            var request = requestSnapshot(id);
             var owners = db.queryForList("SELECT processor_account_id FROM fams_requisition_ownership"
                     + " WHERE request_id=? AND archived_at IS NULL", Long.class, id);
             Long owner = owners.isEmpty() ? null : owners.getFirst();
-            if (!current.has(Role.ASSET_ADMIN) && current.id() != number(target, "creator_account_id")
+            if (!current.has(Role.ASSET_ADMIN) && current.id() != request.creatorAccountId()
                     && (owner == null || current.id() != owner || !current.has(Role.WAREHOUSE_OPERATOR))) {
                 throw new LoanFailure("LOAN_FORBIDDEN", 403);
             }
         } else {
-            visible(current, target);
-            if (current.employeeId() != number(target, "borrower_employee_id")
+            var loan = repository.lockLoan(id);
+            visible(current, loan);
+            if (current.employeeId() != loan.borrowerEmployeeId()
                     && !current.has(Role.ASSET_ADMIN)) {
                 throw new LoanFailure("LOAN_FORBIDDEN", 403);
             }
         }
         var replay = replay(current, "propose", key, hash, LoanViews.Extension.class);
         if (replay != null) { return replay; }
-        target = target(id, beforeReceipt);
-        checkVersion(target, version);
-        LocalDate old = date(target, "expected_return_date");
+        var target = target(id, beforeReceipt, true);
+        checkVersion(target.version(), version);
+        LocalDate old = target.expectedReturnDate();
         if (!input.expectedReturnDate().isAfter(old) || !input.expectedReturnDate().isAfter(today(target))) {
             throw new LoanFailure("LOAN_RETURN_DATE_INVALID", 400);
         }
@@ -136,7 +132,7 @@ class LoanService {
         LOG.info("Proposed loan extension actor={} extensionId={} targetId={} beforeReceipt={}",
                 current.id(), extension, id, beforeReceipt);
         return finish(current, "propose", key, hash,
-                LoanViews.extension(one("SELECT * FROM fams_loan_extension WHERE id=?", extension)));
+                LoanViews.extension(repository.extension(extension, false)));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
@@ -146,27 +142,27 @@ class LoanService {
         String hash = digest("decision:" + id + ":" + version, input);
         var replay = replay(current, "decision", key, hash, LoanViews.Extension.class);
         if (replay != null) { return replay; }
-        var extension = one("SELECT * FROM fams_loan_extension WHERE id=? FOR UPDATE", id);
-        checkVersion(extension, version);
-        if (!"PENDING".equals(extension.get("extension_status"))) {
+        var extension = repository.extension(id, true);
+        checkVersion(extension.version(), version);
+        if (!"PENDING".equals(extension.extensionStatus())) {
             throw new LoanFailure("LOAN_ALREADY_DECIDED", 409); }
-        boolean beforeReceipt = extension.get("loan_id") == null;
-        long targetId = number(extension, beforeReceipt ? "request_id" : "loan_id");
-        var target = input.approved() ? target(targetId, beforeReceipt)
-                : beforeReceipt ? requestSnapshot(targetId) : loan(targetId);
-        LocalDate today = today(target), old = date(extension, "original_due_date");
+        boolean beforeReceipt = extension.loanId() == null;
+        long targetId = beforeReceipt ? extension.requestId() : extension.loanId();
+        var target = target(targetId, beforeReceipt, input.approved());
+        LocalDate today = today(target);
+        LocalDate old = extension.originalDueDate();
         if (input.approved()) {
-            checkVersion(target, number(extension, "target_version"));
-            if (!old.equals(date(target, "expected_return_date"))
-                    || !date(extension, "requested_due_date").isAfter(today)) {
+            checkVersion(target.version(), extension.targetVersion());
+            if (!old.equals(target.expectedReturnDate())
+                    || !extension.requestedDueDate().isAfter(today)) {
                 throw new LoanFailure("LOAN_TARGET_CHANGED", 409);
             }
             if (beforeReceipt) {
-                requests.extend(targetId, number(extension, "target_version"), date(extension, "requested_due_date"),
+                requests.extend(targetId, extension.targetVersion(), extension.requestedDueDate(),
                         clock.instant());
             } else {
                 db.update("UPDATE fams_loan SET expected_return_date=?,version=version+1,updated_at=? WHERE id=?",
-                        date(extension, "requested_due_date"), now(), targetId);
+                        extension.requestedDueDate(), now(), targetId);
             }
         }
         db.update("UPDATE fams_loan_extension SET extension_status=?,decided_by=?,decision_reason=?,"
@@ -180,10 +176,10 @@ class LoanService {
         LOG.info("Decided loan extension actor={} extensionId={} approved={} targetId={}",
                 current.id(), id, input.approved(), targetId);
         return finish(current, "decision", key, hash,
-                LoanViews.extension(one("SELECT * FROM fams_loan_extension WHERE id=?", id)));
+                LoanViews.extension(repository.extension(id, false)));
     }
 
-    private Map<String, Object> requestSnapshot(long id) {
+    private BorrowRequestDatePort.BorrowRequestSnapshot requestSnapshot(long id) {
         try { return requests.snapshot(id); }
         catch (IllegalStateException failure) {
             throw new LoanFailure(failure.getMessage(),
@@ -201,54 +197,49 @@ class LoanService {
                 role, action, id, before, after, now(), json.writeValueAsString(detail));
     }
 
-    private Map<String, Object> target(long id, boolean beforeReceipt) {
+    private DueDate target(long id, boolean beforeReceipt, boolean requireOpen) {
         if (beforeReceipt) {
-            try { return requests.outstanding(id); }
-            catch (IllegalStateException failure) { throw new LoanFailure(failure.getMessage(), 409); }
+            BorrowRequestDatePort.BorrowRequestSnapshot request;
+            if (requireOpen) {
+                try { request = requests.outstanding(id); }
+                catch (IllegalStateException failure) { throw new LoanFailure(failure.getMessage(), 409); }
+            } else {
+                request = requestSnapshot(id);
+            }
+            return new DueDate(request.version(), request.expectedReturnDate(), request.parameterSnapshotJson());
         }
-        var loan = loan(id);
-        if (!"OPEN".equals(loan.get("relation_status"))) { throw new LoanFailure("LOAN_CLOSED", 409); }
-        String exception = db.queryForObject("SELECT exception_status FROM fams_asset WHERE id=? FOR UPDATE",
-                String.class, number(loan, "asset_id"));
-        if ("LOST".equals(exception)) { throw new LoanFailure("LOAN_LOST_LIABILITY", 409); }
-        return loan;
+        var loan = repository.lockLoan(id);
+        if (requireOpen) {
+            if (!"OPEN".equals(loan.relationStatus())) { throw new LoanFailure("LOAN_CLOSED", 409); }
+            String exception = db.queryForObject("SELECT exception_status FROM fams_asset WHERE id=? FOR UPDATE",
+                    String.class, loan.assetId());
+            if ("LOST".equals(exception)) { throw new LoanFailure("LOAN_LOST_LIABILITY", 409); }
+        }
+        return new DueDate(loan.version(), loan.expectedReturnDate(), loan.parameterSnapshotJson());
     }
 
-    private Map<String, Object> loan(long id) {
-        return one("SELECT * FROM fams_loan WHERE id=? FOR UPDATE", id);
-    }
-
-    private void visible(Current current, Map<String, Object> loan) {
-        if (!current.globalApplicant() && current.employeeId() != number(loan, "borrower_employee_id")
+    private void visible(Current current, LoanRepository.LoanRow loan) {
+        if (!current.globalApplicant() && current.employeeId() != loan.borrowerEmployeeId()
                 && !(current.has(Role.DEPARTMENT_ASSET_MANAGER)
-                    && current.organizationId() == number(loan, "using_organization_id"))) {
+                    && current.organizationId() == loan.usingOrganizationId())) {
             throw new LoanFailure("LOAN_NOT_FOUND", 404);
         }
     }
 
-    private String scope(Current current) {
-        if (current.globalApplicant()) { return "1=1"; }
-        return "l.borrower_employee_id=" + current.employeeId()
-                + (current.has(Role.DEPARTMENT_ASSET_MANAGER)
-                        ? " OR l.using_organization_id=" + current.organizationId() : "");
-    }
-
     private <T extends LoanViews.Reply> T replay(
             Current current, String action, String key, String hash, Class<T> type) {
-        var rows = db.queryForList("SELECT * FROM fams_idempotency_record WHERE actor_account_id=?"
-                + " AND operation_id=? AND idempotency_key=? FOR UPDATE", current.id(), "loan:" + action, key);
-        if (rows.isEmpty()) { return null; }
-        var row = rows.getFirst();
+        var row = repository.lockReceipt(current.id(), "loan:" + action, key);
+        if (row == null) { return null; }
         Timestamp expiry = java.util.Objects.requireNonNull(
                 db.queryForObject("SELECT expires_at FROM fams_idempotency_record WHERE id=?",
-                        Timestamp.class, row.get("id")), "LOAN_REPLAY_EXPIRY_MISSING");
+                        Timestamp.class, row.id()), "LOAN_REPLAY_EXPIRY_MISSING");
         if (!expiry.toInstant().isAfter(clock.instant())) {
-            db.update("DELETE FROM fams_idempotency_record WHERE id=?", row.get("id"));
+            db.update("DELETE FROM fams_idempotency_record WHERE id=?", row.id());
             return null;
         }
-        if (!hash.equals(row.get("payload_sha256"))) { throw new LoanFailure("LOAN_IDEMPOTENCY_CONFLICT", 409); }
+        if (!hash.equals(row.payloadSha256())) { throw new LoanFailure("LOAN_IDEMPOTENCY_CONFLICT", 409); }
         // Each response is owned by the currently revalidated proposer or administrator account.
-        return json.readValue(row.get("response_body_json").toString(), type);
+        return json.readValue(row.responseBodyJson(), type);
     }
 
     private <T extends LoanViews.Reply> T finish(Current current, String action, String key, String hash, T result) {
@@ -261,23 +252,14 @@ class LoanService {
         return result;
     }
 
-    private Map<String, Object> one(String sql, Object... args) {
-        var rows = db.queryForList(sql, args);
-        if (rows.isEmpty()) { throw new LoanFailure("LOAN_NOT_FOUND", 404); }
-        return rows.getFirst();
+    private void checkVersion(long actual, long expected) {
+        if (actual != expected) { throw new LoanFailure("LOAN_VERSION_CONFLICT", 409); }
     }
 
-    private void checkVersion(Map<String, Object> row, long version) {
-        if (number(row, "version") != version) { throw new LoanFailure("LOAN_VERSION_CONFLICT", 409); }
+    private LocalDate today(DueDate row) {
+        return LoanViews.today(json, clock, row.parameterSnapshotJson());
     }
 
-    private LocalDate today(Map<String, Object> row) {
-        var zone = ZoneId.of(json.readTree(row.get("parameter_snapshot_json").toString()).get("timezone").asText());
-        return clock.instant().atZone(zone).toLocalDate();
-    }
-
-    private LocalDate date(Map<String, Object> row, String key) { return LocalDate.parse(row.get(key).toString()); }
-    private long number(Map<String, Object> row, String key) { return ((Number) row.get(key)).longValue(); }
     private Timestamp now() { return Timestamp.from(clock.instant()); }
 
     private String digest(String prefix, Object body) {

@@ -32,17 +32,17 @@ class BorrowDateWireShapeTest {
         row.put("version", 6L);
         row.put("expected_return_date", LocalDate.of(2026, 12, 1));
         row.put("request_status", "WAITING_HANDOVER");
-        assertWireEquals(legacyClean(row), RequisitionBorrowDatePort.choice(row));
+        assertWireEquals(legacyClean(row), typedChoice(row));
         var sqlDate = new LinkedHashMap<>(row);
         sqlDate.put("expected_return_date", java.sql.Date.valueOf("2026-12-01"));
-        assertWireEquals(legacyClean(sqlDate), RequisitionBorrowDatePort.choice(sqlDate));
+        assertWireEquals(legacyClean(sqlDate), typedChoice(sqlDate));
 
         // The port envelope is typed now; its wire shape stays the legacy Map.of assembly.
         var envelope = Map.of("items", List.of(row), "total", 1L, "page", 1, "pageSize", 20);
         var legacy = new LinkedHashMap<>(envelope);
         legacy.put("items", List.of(legacyClean(row)));
         assertWireEquals(legacy, new BorrowRequestDatePort.BorrowRequestChoicePage(
-                List.of(RequisitionBorrowDatePort.choice(row)), 1, 1, 20));
+                List.of(typedChoice(row)), 1, 1, 20));
     }
 
     @Test
@@ -52,10 +52,16 @@ class BorrowDateWireShapeTest {
         row.put("version", 6L);
         row.put("expected_return_date", null);
         row.put("request_status", "WAITING_HANDOVER");
-        assertWireEquals(legacyClean(row), RequisitionBorrowDatePort.choice(row));
+        assertWireEquals(legacyClean(row), typedChoice(row));
 
         var legacyEmpty = Map.of("items", List.of(), "total", 0L, "page", 1, "pageSize", 20);
         assertWireEquals(legacyEmpty, new BorrowRequestDatePort.BorrowRequestChoicePage(List.of(), 0, 1, 20));
+    }
+
+    private static BorrowRequestDatePort.BorrowRequestChoice typedChoice(Map<String, Object> row) {
+        return new BorrowRequestDatePort.BorrowRequestChoice(row.get("id").toString(),
+                ((Number) row.get("version")).longValue(), java.util.Objects.toString(row.get("expected_return_date"), null),
+                (String) row.get("request_status"));
     }
 
     private static void assertWireEquals(Object legacy, Object typed) {

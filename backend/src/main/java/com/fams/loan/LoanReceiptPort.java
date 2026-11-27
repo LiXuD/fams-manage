@@ -3,6 +3,7 @@ package com.fams.loan;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -19,6 +20,9 @@ import java.time.LocalDate;
 public class LoanReceiptPort {
     private static final Logger LOG = LoggerFactory.getLogger(LoanReceiptPort.class);
 
+    private record ApprovedSource(String requestType, LocalDate expectedReturnDate, long assetId, long requestId) {}
+
+    private static final DataClassRowMapper<ApprovedSource> SOURCE = new DataClassRowMapper<>(ApprovedSource.class);
     private final JdbcTemplate db;
 
     LoanReceiptPort(JdbcTemplate db) {
@@ -33,14 +37,14 @@ public class LoanReceiptPort {
         }
         // Read the approved business again inside the transaction rather than trust client dates.
         LOG.debug("Locking fams_requisition_allocation FOR UPDATE allocation={}", allocation);
-        var source = db.queryForMap(
+        var source = db.queryForObject(
                 "SELECT r.request_type,r.expected_return_date,a.asset_id,a.request_id"
                         + " FROM fams_requisition_allocation a JOIN fams_requisition r ON r.id=a.request_id"
-                        + " WHERE a.id=? FOR UPDATE", allocation);
-        if (!"BORROW".equals(source.get("request_type"))
-                || ((Number) source.get("asset_id")).longValue() != asset
-                || ((Number) source.get("request_id")).longValue() != request
-                || !dueDate.toString().equals(source.get("expected_return_date").toString())) {
+                        + " WHERE a.id=? FOR UPDATE", SOURCE, allocation);
+        if (!"BORROW".equals(source.requestType())
+                || source.assetId() != asset
+                || source.requestId() != request
+                || !dueDate.equals(source.expectedReturnDate())) {
             throw new IllegalStateException("LOAN_RECEIPT_SOURCE_CHANGED");
         }
         db.update(

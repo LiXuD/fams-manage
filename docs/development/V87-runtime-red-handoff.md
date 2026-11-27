@@ -55,3 +55,7 @@ public class LocalMiniServerApplication {
 在该红修复前，CONV 系列的**运行时验证层不可用**：167 个 docker 支撑的并发/幂等/原子性用例无法跑完，
 因此 CONV-07 的 138 条写链首次进事务、以及 CONV-08 将补的 70 个无事务入口，都只能拿单元测试与
 人工读码作为证据。这是当前整改线最大的不确定性来源。
+
+## 6. 借用原生回归的同类基线失败
+
+2026-11-27，独立 MySQL 中的 `HandoverHttpTest.nativeBorrowReceiptAndM05HandlersPersistOneExtensionAndReturnAfterLostResponses` 在整改工作树和干净远端基线 `d947f397` 均于原生脚本登录阶段返回 HTTP 500，尚未执行借用签收。两边为同一 `NoUniqueBeanDefinitionException`，冲突 Bean 是 `localMiniWechatIdentity` 与该测试的 `requisitionWechatFixture`。本次只登记于此。整改工作树日志 `.worktrees/backend-persistence-loan-persistence.log`，基线隔离复验日志 `.worktrees/backend-persistence-loan-baseline-r1.log`。

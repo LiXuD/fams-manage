@@ -36,27 +36,27 @@ class LoanWireShapeTest {
     @Test
     void loanMatchesLegacyProjectionAcrossDriverDateShapesAndStates() {
         var row = loanRow();
-        assertWireEquals(legacyLoanView(row), LoanViews.loan(JSON, CLOCK, row));
+        assertWireEquals(legacyLoanView(row), projectLoan(row));
 
         var sqlDates = new LinkedHashMap<>(row);
         sqlDates.put("borrowed_date", java.sql.Date.valueOf("2026-11-01"));
         sqlDates.put("original_return_date", java.sql.Date.valueOf("2026-11-10"));
         sqlDates.put("expected_return_date", java.sql.Date.valueOf("2026-11-10"));
-        assertWireEquals(legacyLoanView(sqlDates), LoanViews.loan(JSON, CLOCK, sqlDates));
+        assertWireEquals(legacyLoanView(sqlDates), projectLoan(sqlDates));
 
         var closed = new LinkedHashMap<>(row);
         closed.put("relation_status", "RETURNED");
         closed.put("closed_at", Timestamp.from(Instant.parse("2026-11-12T06:00:00Z")));
         closed.put("open_asset_id", null);
-        assertWireEquals(legacyLoanView(closed), LoanViews.loan(JSON, CLOCK, closed));
+        assertWireEquals(legacyLoanView(closed), projectLoan(closed));
 
         var lost = new LinkedHashMap<>(row);
         lost.put("exception_status", "LOST");
-        assertWireEquals(legacyLoanView(lost), LoanViews.loan(JSON, CLOCK, lost));
+        assertWireEquals(legacyLoanView(lost), projectLoan(lost));
 
         var scrapped = new LinkedHashMap<>(row);
         scrapped.put("lifecycle_status", "SCRAPPED");
-        assertWireEquals(legacyLoanView(scrapped), LoanViews.loan(JSON, CLOCK, scrapped));
+        assertWireEquals(legacyLoanView(scrapped), projectLoan(scrapped));
 
         var initial = new LinkedHashMap<>(row);
         initial.put("source_type", "INITIAL_IMPORT");
@@ -64,7 +64,7 @@ class LoanWireShapeTest {
         initial.put("source_allocation_id", null);
         initial.put("initial_batch_id", "3f2b8c1e-9d4a-4e7f-8a1b-2c3d4e5f6a7b");
         initial.put("initial_sheet_row", 2);
-        assertWireEquals(legacyLoanView(initial), LoanViews.loan(JSON, CLOCK, initial));
+        assertWireEquals(legacyLoanView(initial), projectLoan(initial));
     }
 
     @Test
@@ -75,18 +75,18 @@ class LoanWireShapeTest {
         var legacy = new LinkedHashMap<>(legacyLoanView(row));
         legacy.put("extensions", List.of(legacyClean(extension)));
         legacy.put("reminders", List.of(legacyClean(reminder)));
-        var typed = LoanViews.loanDetail(JSON, CLOCK, row,
-                List.of(LoanViews.extension(extension)), List.of(LoanViews.reminder(reminder)));
+        var typed = LoanViews.loanDetail(projectLoan(row),
+                List.of(LoanViews.extension(typedExtension(extension))), List.of(LoanViews.reminder(typedReminder(reminder))));
         assertWireEquals(legacy, typed);
 
         var legacyPage = Map.of("items", List.of(legacyLoanView(row)), "total", 1L, "page", 1, "pageSize", 20);
-        assertWireEquals(legacyPage, new LoanViews.Page<>(List.of(LoanViews.loan(JSON, CLOCK, row)), 1, 1, 20));
+        assertWireEquals(legacyPage, new LoanViews.Page<>(List.of(projectLoan(row)), 1, 1, 20));
     }
 
     @Test
     void extensionMatchesLegacyProjectionPendingDecidedAndBeforeReceipt() {
         var pending = extensionRow();
-        assertWireEquals(legacyClean(pending), LoanViews.extension(pending));
+        assertWireEquals(legacyClean(pending), LoanViews.extension(typedExtension(pending)));
 
         var decided = new LinkedHashMap<>(pending);
         decided.put("extension_status", "APPROVED");
@@ -98,30 +98,30 @@ class LoanWireShapeTest {
         decided.put("decided_at", Timestamp.from(Instant.parse("2026-11-20T01:00:00Z")));
         decided.put("version", 1L);
         decided.put("pending_target", null);
-        assertWireEquals(legacyClean(decided), LoanViews.extension(decided));
+        assertWireEquals(legacyClean(decided), LoanViews.extension(typedExtension(decided)));
 
         var beforeReceipt = new LinkedHashMap<>(pending);
         beforeReceipt.put("loan_id", null);
         beforeReceipt.put("request_id", 2L);
         beforeReceipt.put("pending_target", "REQUEST:2");
-        assertWireEquals(legacyClean(beforeReceipt), LoanViews.extension(beforeReceipt));
+        assertWireEquals(legacyClean(beforeReceipt), LoanViews.extension(typedExtension(beforeReceipt)));
 
         var sqlDates = new LinkedHashMap<>(pending);
         sqlDates.put("original_due_date", java.sql.Date.valueOf("2026-11-10"));
         sqlDates.put("requested_due_date", java.sql.Date.valueOf("2026-12-10"));
-        assertWireEquals(legacyClean(sqlDates), LoanViews.extension(sqlDates));
+        assertWireEquals(legacyClean(sqlDates), LoanViews.extension(typedExtension(sqlDates)));
 
         var legacyPage = Map.of("items", List.of(legacyClean(pending)), "total", 1L, "page", 1, "pageSize", 20);
-        assertWireEquals(legacyPage, new LoanViews.Page<>(List.of(LoanViews.extension(pending)), 1, 1, 20));
+        assertWireEquals(legacyPage, new LoanViews.Page<>(List.of(LoanViews.extension(typedExtension(pending))), 1, 1, 20));
     }
 
     @Test
     void reminderMatchesLegacyProjection() {
         var row = reminderRow();
-        assertWireEquals(legacyClean(row), LoanViews.reminder(row));
+        assertWireEquals(legacyClean(row), LoanViews.reminder(typedReminder(row)));
         var withoutOverdue = new LinkedHashMap<>(row);
         withoutOverdue.put("overdue_from", null);
-        assertWireEquals(legacyClean(withoutOverdue), LoanViews.reminder(withoutOverdue));
+        assertWireEquals(legacyClean(withoutOverdue), LoanViews.reminder(typedReminder(withoutOverdue)));
     }
 
     @Test
@@ -269,7 +269,7 @@ class LoanWireShapeTest {
 
     @Test
     void idempotencyReplayRoundTripsStoredReplies() {
-        var extension = LoanViews.extension(extensionRow());
+        var extension = LoanViews.extension(typedExtension(extensionRow()));
         assertRoundTrip(extension, LoanViews.Extension.class);
 
         var lossRecovery = new LinkedHashMap<>(returnRow());
@@ -326,6 +326,51 @@ class LoanWireShapeTest {
         assertEquals(
                 JSON.readTree(JSON.writeValueAsString(legacy)),
                 JSON.readTree(JSON.writeValueAsString(typed)));
+    }
+
+    private static LoanViews.Loan projectLoan(Map<String, Object> row) {
+        var loan = new LoanRepository.LoanRow(number(row, "id"), number(row, "asset_id"),
+                number(row, "borrower_employee_id"), number(row, "using_organization_id"),
+                (String) row.get("source_type"), number(row, "source_request_id"), number(row, "source_allocation_id"),
+                (String) row.get("initial_batch_id"), number(row, "initial_sheet_row"), date(row, "borrowed_date"),
+                date(row, "original_return_date"), date(row, "expected_return_date"),
+                (String) row.get("parameter_snapshot_json"), (String) row.get("relation_status"),
+                time(row, "closed_at"), number(row, "version"), time(row, "created_at"), time(row, "updated_at"),
+                number(row, "open_asset_id"));
+        var asset = new LoanRepository.AssetRow((String) row.get("asset_code"), (String) row.get("name"),
+                (String) row.get("lifecycle_status"), (String) row.get("exception_status"),
+                number(row, "current_asset_version"));
+        return LoanViews.loan(JSON, CLOCK, loan, asset);
+    }
+
+    private static LoanRepository.ExtensionRow typedExtension(Map<String, Object> row) {
+        return new LoanRepository.ExtensionRow(number(row, "id"), number(row, "loan_id"), number(row, "request_id"),
+                number(row, "target_version"), date(row, "original_due_date"), date(row, "requested_due_date"),
+                (String) row.get("reason"), number(row, "proposed_by"), (String) row.get("extension_status"),
+                number(row, "decided_by"), (String) row.get("decision_reason"), date(row, "decided_business_date"),
+                date(row, "overdue_from"), date(row, "overdue_through"), time(row, "created_at"),
+                time(row, "decided_at"), number(row, "version"));
+    }
+
+    private static LoanRepository.ReminderRow typedReminder(Map<String, Object> row) {
+        return new LoanRepository.ReminderRow(number(row, "id"), number(row, "loan_id"),
+                date(row, "expected_return_date"), date(row, "reminder_business_date"),
+                (String) row.get("reminder_type"), date(row, "overdue_from"), time(row, "created_at"));
+    }
+
+    private static Long number(Map<String, Object> row, String key) {
+        return row.get(key) instanceof Number value ? value.longValue() : null;
+    }
+
+    private static LocalDate date(Map<String, Object> row, String key) {
+        Object value = row.get(key);
+        return value == null ? null : LocalDate.parse(value.toString());
+    }
+
+    private static LocalDateTime time(Map<String, Object> row, String key) {
+        Object value = row.get(key);
+        return value instanceof Timestamp timestamp
+                ? LocalDateTime.ofInstant(timestamp.toInstant(), ZoneOffset.UTC) : (LocalDateTime) value;
     }
 
     private static Map<String, Object> loanRow() {

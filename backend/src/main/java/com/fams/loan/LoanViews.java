@@ -19,6 +19,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Typed wire shapes of the loan domain, mirroring contracts/fams-core-v1.yaml.
@@ -308,42 +309,40 @@ public final class LoanViews {
         }
     }
 
-    static Loan loan(ObjectMapper json, Clock clock, Map<String, Object> row) {
-        boolean open = "OPEN".equals(row.get("relation_status")) && !"SCRAPPED".equals(row.get("lifecycle_status"));
-        boolean lost = "LOST".equals(row.get("exception_status"));
-        boolean overdue = open && !lost && dateValue(row, "expected_return_date").isBefore(today(json, clock, row));
-        return new Loan(
-                id(row, "id"),
-                id(row, "asset_id"),
-                id(row, "borrower_employee_id"),
-                id(row, "using_organization_id"),
-                (String) row.get("source_type"),
-                id(row, "source_request_id"),
-                id(row, "source_allocation_id"),
-                (String) row.get("initial_batch_id"),
-                numOrNull(row, "initial_sheet_row"),
-                date(row, "borrowed_date"),
-                date(row, "original_return_date"),
-                date(row, "expected_return_date"),
-                (String) row.get("relation_status"),
-                time(row, "closed_at"),
-                num(row, "version"),
-                time(row, "created_at"),
-                time(row, "updated_at"),
-                id(row, "open_asset_id"),
-                (String) row.get("asset_code"),
-                (String) row.get("name"),
-                (String) row.get("lifecycle_status"),
-                (String) row.get("exception_status"),
-                num(row, "current_asset_version"),
-                overdue,
-                open && lost);
+    static Loan loan(ObjectMapper json, Clock clock, LoanRepository.LoanRow loan, LoanRepository.AssetRow asset) {
+        boolean open = "OPEN".equals(loan.relationStatus()) && !"SCRAPPED".equals(asset.lifecycleStatus());
+        boolean lost = "LOST".equals(asset.exceptionStatus());
+        boolean overdue = open && !lost
+                && loan.expectedReturnDate().isBefore(today(json, clock, loan.parameterSnapshotJson()));
+        return new Loan(Long.toString(loan.id()), Long.toString(loan.assetId()), Long.toString(loan.borrowerEmployeeId()),
+                Long.toString(loan.usingOrganizationId()), loan.sourceType(), Objects.toString(loan.sourceRequestId(), null),
+                Objects.toString(loan.sourceAllocationId(), null), loan.initialBatchId(), loan.initialSheetRow(),
+                loan.borrowedDate().toString(), loan.originalReturnDate().toString(), loan.expectedReturnDate().toString(),
+                loan.relationStatus(), time(loan.closedAt()), loan.version(), time(loan.createdAt()), time(loan.updatedAt()),
+                Objects.toString(loan.openAssetId(), null), asset.assetCode(), asset.name(), asset.lifecycleStatus(),
+                asset.exceptionStatus(), asset.currentAssetVersion(), overdue, open && lost);
     }
 
-    static LoanDetail loanDetail(
-            ObjectMapper json, Clock clock, Map<String, Object> row, List<Extension> extensions,
-            List<Reminder> reminders) {
-        var base = loan(json, clock, row);
+    static Extension extension(LoanRepository.ExtensionRow row) {
+        return new Extension(Long.toString(row.id()), Objects.toString(row.loanId(), null),
+                Objects.toString(row.requestId(), null), row.targetVersion(), row.originalDueDate().toString(),
+                row.requestedDueDate().toString(), row.reason(), Long.toString(row.proposedBy()), row.extensionStatus(),
+                Objects.toString(row.decidedBy(), null), row.decisionReason(), Objects.toString(row.decidedBusinessDate(), null),
+                Objects.toString(row.overdueFrom(), null), Objects.toString(row.overdueThrough(), null),
+                time(row.createdAt()), time(row.decidedAt()), row.version());
+    }
+
+    static Reminder reminder(LoanRepository.ReminderRow row) {
+        return new Reminder(Long.toString(row.id()), Long.toString(row.loanId()), row.expectedReturnDate().toString(),
+                row.reminderBusinessDate().toString(), row.reminderType(), Objects.toString(row.overdueFrom(), null),
+                time(row.createdAt()));
+    }
+
+    private static String time(LocalDateTime value) {
+        return value == null ? null : value.toInstant(ZoneOffset.UTC).toString();
+    }
+
+    static LoanDetail loanDetail(Loan base, List<Extension> extensions, List<Reminder> reminders) {
         return new LoanDetail(
                 base.id(),
                 base.assetId(),
@@ -372,38 +371,6 @@ public final class LoanViews {
                 base.lostLiability(),
                 extensions,
                 reminders);
-    }
-
-    static Extension extension(Map<String, Object> row) {
-        return new Extension(
-                id(row, "id"),
-                id(row, "loan_id"),
-                id(row, "request_id"),
-                num(row, "target_version"),
-                date(row, "original_due_date"),
-                date(row, "requested_due_date"),
-                (String) row.get("reason"),
-                id(row, "proposed_by"),
-                (String) row.get("extension_status"),
-                id(row, "decided_by"),
-                (String) row.get("decision_reason"),
-                date(row, "decided_business_date"),
-                date(row, "overdue_from"),
-                date(row, "overdue_through"),
-                time(row, "created_at"),
-                time(row, "decided_at"),
-                num(row, "version"));
-    }
-
-    static Reminder reminder(Map<String, Object> row) {
-        return new Reminder(
-                id(row, "id"),
-                id(row, "loan_id"),
-                date(row, "expected_return_date"),
-                date(row, "reminder_business_date"),
-                (String) row.get("reminder_type"),
-                date(row, "overdue_from"),
-                time(row, "created_at"));
     }
 
     static AssetReturn assetReturn(ObjectMapper json, Map<String, Object> row) {
@@ -584,8 +551,8 @@ public final class LoanViews {
         return snapshot.has("lossRecovery") ? snapshot.get("lossRecovery") : null;
     }
 
-    private static LocalDate today(ObjectMapper json, Clock clock, Map<String, Object> row) {
-        var zone = ZoneId.of(json.readTree(row.get("parameter_snapshot_json").toString()).get("timezone").asText());
+    static LocalDate today(ObjectMapper json, Clock clock, String parameterSnapshotJson) {
+        var zone = ZoneId.of(json.readTree(parameterSnapshotJson).get("timezone").asText());
         return clock.instant().atZone(zone).toLocalDate();
     }
 
@@ -612,17 +579,5 @@ public final class LoanViews {
                 ? time.toInstant()
                 : ((LocalDateTime) value).toInstant(ZoneOffset.UTC);
         return instant.toString();
-    }
-
-    // clean() stringifies DATE columns; drivers surface them as java.sql.Date or LocalDate
-    // and both toString to the same yyyy-MM-dd wire form.
-    private static LocalDate dateValue(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        return value == null ? null : LocalDate.parse(value.toString());
-    }
-
-    private static String date(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        return value == null ? null : value.toString();
     }
 }
