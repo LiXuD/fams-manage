@@ -14,10 +14,13 @@ import java.util.Map;
 /** Keeps the migrated JDBC and MyBatis boundaries on named application types. */
 class PersistenceBoundaryTest {
     private static final List<String> TYPED_BOUNDARIES = List.of(
-            "asset.AssetMapper", "asset.AssetRepository",
-            "auth.AccountAdminMapper", "auth.AccountAdminRepository",
+            "asset.AssetMapper", "asset.AssetRepository", "asset.AssetScrapPort",
+            "auth.AccountAdminMapper", "auth.AccountAdminRepository", "auth.AuthAccountMapper", "auth.MyBatisAuthAccountStore",
+            "masterdata.AssetCategoryMapper", "masterdata.AssetCategoryRepository",
+            "masterdata.BrandMapper", "masterdata.BrandRepository",
             "masterdata.IdentityMasterDataMapper", "masterdata.IdentityMasterDataRepository",
             "masterdata.LocationMapper", "masterdata.LocationRepository",
+            "masterdata.WarehouseMapper", "masterdata.WarehouseRepository",
             "scrap.ScrapReadRepository", "scrap.ScrapFollowUpRepository", "scrap.ScrapReviewRepository",
             "scrap.ScrapInitialRepository", "repair.RepairReadRepository", "repair.RepairCollaborationRepository",
             "repair.RepairFactoryScopeRepository", "repair.RepairFactoryRoundRepository", "repair.RepairFactoryFactsRepository",
@@ -35,10 +38,15 @@ class PersistenceBoundaryTest {
             "auth.AccountAdminMapper", List.of("listAccounts", "findAccount", "findCurrentAuthorization",
                     "findScopes", "findOrganizationReferences", "findWarehouseReferences",
                     "findActiveAuthorizations"),
+            "auth.AuthAccountMapper", List.of("findByNormalizedUsername", "findById"),
+            "masterdata.AssetCategoryMapper", List.of("find", "findForUpdate", "findByCode", "list", "listActive"),
+            "masterdata.BrandMapper", List.of("find", "findByCode", "list", "listActive"),
             "masterdata.IdentityMasterDataMapper", List.of("listOrganizations", "findOrganization",
-                    "findOrganizationByCode", "listEmployees", "findEmployee", "findEmployeeByNumber"),
+                    "findOrganizationByCode", "listEmployees", "findEmployee", "findEmployeeByNumber",
+                    "countActiveAuthorizationScopes", "countOrganizationCycle"),
             "masterdata.LocationMapper", List.of("find", "findForUpdate", "findByCode", "list", "listActive",
-                    "countActive", "findOpenInboundReferenceIdForUpdate"));
+                    "countActive", "findOpenInboundReferenceIdForUpdate"),
+            "masterdata.WarehouseMapper", List.of("findOpenInboundReferenceIdForUpdate"));
 
     @Test
     void migratedPersistenceBoundariesUseNamedParametersAndResults() throws ClassNotFoundException {
