@@ -22,11 +22,13 @@ public class LoanReminderService {
     private static final Logger LOG = LoggerFactory.getLogger(LoanReminderService.class);
 
     private final JdbcTemplate db;
+    private final LoanRepository repository;
     private final ObjectMapper json;
     private final Clock clock;
 
-    LoanReminderService(JdbcTemplate db, ObjectMapper json, Clock clock) {
+    LoanReminderService(JdbcTemplate db, LoanRepository repository, ObjectMapper json, Clock clock) {
         this.db = db;
+        this.repository = repository;
         this.json = json;
         this.clock = clock;
     }
@@ -34,18 +36,16 @@ public class LoanReminderService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void refresh(long id) {
         LOG.debug("Refreshing LOAN reminder state for loan id={}", id);
-        var rows = db.queryForList("SELECT * FROM fams_loan WHERE id=? FOR UPDATE", id);
-        if (rows.isEmpty()) { return; }
-        var loan = rows.getFirst();
-        var asset = db.queryForMap("SELECT lifecycle_status,exception_status FROM fams_asset WHERE id=? FOR UPDATE",
-                loan.get("asset_id"));
+        var loan = repository.findLockedLoan(id).orElse(null);
+        if (loan == null) { return; }
+        var asset = repository.lockReminderAsset(loan.assetId());
         Timestamp now = Timestamp.from(clock.instant());
         String type = null;
-        LocalDate today = clock.instant().atZone(ZoneId.of(json.readTree(loan.get("parameter_snapshot_json").toString())
+        LocalDate today = clock.instant().atZone(ZoneId.of(json.readTree(loan.parameterSnapshotJson())
                 .path("timezone").asText())).toLocalDate();
-        LocalDate due = LocalDate.parse(loan.get("expected_return_date").toString());
-        if ("OPEN".equals(loan.get("relation_status")) && !"SCRAPPED".equals(asset.get("lifecycle_status"))) {
-            if ("LOST".equals(asset.get("exception_status"))) { type = "LOST_LIABILITY"; }
+        LocalDate due = loan.expectedReturnDate();
+        if ("OPEN".equals(loan.relationStatus()) && !"SCRAPPED".equals(asset.lifecycleStatus())) {
+            if ("LOST".equals(asset.exceptionStatus())) { type = "LOST_LIABILITY"; }
             else {
                 long remaining = ChronoUnit.DAYS.between(today, due);
                 if (remaining < 0) { type = "OVERDUE"; }
@@ -64,9 +64,9 @@ public class LoanReminderService {
                 + " VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id", id, due, today, type,
                 due.isBefore(today) ? due.plusDays(1) : null, now);
         var accounts = db.queryForList("SELECT id FROM fams_system_account WHERE employee_id=? AND status='ENABLED'",
-                Long.class, loan.get("borrower_employee_id"));
+                Long.class, loan.borrowerEmployeeId());
         boolean disabled = "DISABLED".equals(db.queryForObject("SELECT status FROM fams_employee WHERE id=?",
-                String.class, loan.get("borrower_employee_id")));
+                String.class, loan.borrowerEmployeeId()));
         Long assignee = disabled || accounts.isEmpty() || "LOST_LIABILITY".equals(type) ? null : accounts.getFirst();
         db.update("INSERT INTO fams_todo"
                 + " (pool_type,assignee_account_id,business_type,business_id,todo_type,todo_status,opened_at)"

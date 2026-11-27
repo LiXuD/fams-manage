@@ -10,15 +10,12 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.sql.Timestamp;
 import java.time.Clock;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -432,45 +429,15 @@ public final class LoanViews {
                 followups);
     }
 
-    /** Verbatim port-side wire() row mapping; {@code *_id} columns stringify when non-null. */
-    static RepairFollowupSource repairFollowupSource(Map<String, Object> row) {
-        return new RepairFollowupSource(
-                id(row, "id"),
-                id(row, "return_id"),
-                id(row, "asset_id"),
-                id(row, "loan_id"),
-                (String) row.get("followup_status"),
-                id(row, "processor_account_id"),
-                (String) row.get("reason"),
-                num(row, "version"),
-                id(row, "linked_repair_id"),
-                id(row, "last_repair_id"),
-                (String) row.get("repair_status"));
+    static RepairFollowupSource repairFollowupSource(AssetReturnRepository.FollowupRow row) {
+        return new RepairFollowupSource(Long.toString(row.id()), Long.toString(row.returnId()), Long.toString(row.assetId()),
+                Objects.toString(row.loanId(), null), row.followupStatus(), Long.toString(row.processorAccountId()),
+                row.reason(), row.version(), Objects.toString(row.linkedRepairId(), null),
+                Objects.toString(row.lastRepairId(), null), row.repairStatus());
     }
 
-    /** checks() rows already use camel keys; values stay the raw JDBC numbers. */
     static LocalDate today(ObjectMapper json, Clock clock, String parameterSnapshotJson) {
         var zone = ZoneId.of(json.readTree(parameterSnapshotJson).get("timezone").asText());
         return clock.instant().atZone(zone).toLocalDate();
-    }
-
-    private static String id(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        return value == null ? null : value.toString();
-    }
-
-    private static long num(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
-    }
-
-    private static String time(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        if (value == null) {
-            return null;
-        }
-        Instant instant = value instanceof Timestamp time
-                ? time.toInstant()
-                : ((LocalDateTime) value).toInstant(ZoneOffset.UTC);
-        return instant.toString();
     }
 }

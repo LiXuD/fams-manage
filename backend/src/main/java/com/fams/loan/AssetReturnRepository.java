@@ -37,6 +37,9 @@ class AssetReturnRepository {
             FROM fams_return_followup
             """;
 
+    private static final String REPAIR_FOLLOWUP_SCOPE = "business_type='REPAIR'";
+    private static final DataClassRowMapper<RepairSourceRow> REPAIR_SOURCE = new DataClassRowMapper<>(RepairSourceRow.class);
+
     private static final DataClassRowMapper<ReturnRow> RETURN = new DataClassRowMapper<>(ReturnRow.class);
     private static final DataClassRowMapper<AssetState> ASSET = new DataClassRowMapper<>(AssetState.class);
     private static final DataClassRowMapper<WarehouseTarget> WAREHOUSE = new DataClassRowMapper<>(WarehouseTarget.class);
@@ -212,6 +215,40 @@ class AssetReturnRepository {
                 RECEIPT, accountId, operation, key).stream().findFirst().orElse(null);
     }
 
+    List<FollowupRow> repairFollowups(int limit, long offset) {
+        return db.query(FOLLOWUPS + "WHERE " + REPAIR_FOLLOWUP_SCOPE + " ORDER BY id DESC LIMIT ? OFFSET ?",
+                FOLLOWUP, limit, offset);
+    }
+
+    long countRepairFollowups() {
+        return Objects.requireNonNull(db.queryForObject(
+                "SELECT COUNT(*) FROM fams_return_followup WHERE " + REPAIR_FOLLOWUP_SCOPE, Long.class));
+    }
+
+    RepairSourceRow lockRepairSource(long followupId) {
+        return db.query("""
+                SELECT f.version,f.return_id,f.asset_id,f.loan_id,f.processor_account_id,f.reason,
+                       f.business_type,f.followup_status,f.linked_repair_id,r.return_status,r.inspection_result,
+                       r.completed_at,r.warehouse_id,r.location_id,r.parameter_snapshot_json
+                FROM fams_return_followup f JOIN fams_asset_return r ON r.id=f.return_id
+                WHERE f.id=? FOR UPDATE
+                """, REPAIR_SOURCE, followupId).stream().findFirst().orElse(null);
+    }
+
+    List<Long> lockRepairSourceVersions(long assetId, long followupId) {
+        return db.queryForList("""
+                SELECT lock_version FROM fams_asset_business_lock WHERE asset_id=? AND business_type='RETURN_REPAIR'
+                  AND business_id=? AND business_item_id=? AND released_at IS NULL FOR UPDATE
+                """, Long.class, assetId, followupId, followupId);
+    }
+
+    Long lockLinkedRepairAsset(long followupId, long repairId) {
+        return db.queryForList("""
+                SELECT asset_id FROM fams_return_followup WHERE id=? AND business_type='REPAIR'
+                  AND linked_repair_id=? AND followup_status='ACCEPTED' FOR UPDATE
+                """, Long.class, followupId, repairId).stream().findFirst().orElse(null);
+    }
+
     private static <T> T required(List<T> rows) {
         if (rows.isEmpty()) {
             throw new LoanFailure("RETURN_NOT_FOUND", 404);
@@ -228,6 +265,11 @@ class AssetReturnRepository {
     record FollowupRow(long id, long returnId, long assetId, Long loanId, String businessType, String followupStatus,
             long processorAccountId, String reason, LocalDateTime createdAt, long version,
             Long linkedRepairId, Long lastRepairId, String repairStatus) {}
+
+    record RepairSourceRow(long version, long returnId, long assetId, Long loanId, long processorAccountId,
+            String reason, String businessType, String followupStatus, Long linkedRepairId, String returnStatus,
+            String inspectionResult, LocalDateTime completedAt, Long warehouseId, Long locationId,
+            String parameterSnapshotJson) {}
 
     record FollowupLink(long id, long returnId) {}
 

@@ -27,7 +27,7 @@ class LoanDeepWireShapeTest {
     @Test
     void repairFollowupSourceMatchesLegacyWireProjectionForPendingAndLinkedRows() {
         var pending = followupSourceRow();
-        assertWireEquals(legacyWire(pending), LoanViews.repairFollowupSource(pending));
+        assertWireEquals(legacyWire(pending), LoanViews.repairFollowupSource(typedFollowup(pending)));
 
         var linked = new LinkedHashMap<>(pending);
         linked.put("loan_id", null);
@@ -36,25 +36,25 @@ class LoanDeepWireShapeTest {
         linked.put("last_repair_id", 76L);
         linked.put("repair_status", "WAREHOUSE_PROCESSING");
         linked.put("version", 1L);
-        assertWireEquals(legacyWire(linked), LoanViews.repairFollowupSource(linked));
+        assertWireEquals(legacyWire(linked), LoanViews.repairFollowupSource(typedFollowup(linked)));
 
         var closed = new LinkedHashMap<>(linked);
         closed.put("followup_status", "CLOSED");
         closed.put("repair_status", "COMPLETED");
         closed.put("version", 2L);
-        assertWireEquals(legacyWire(closed), LoanViews.repairFollowupSource(closed));
+        assertWireEquals(legacyWire(closed), LoanViews.repairFollowupSource(typedFollowup(closed)));
 
         // Integral width variants: text round-trip normalizes them, wire()/typed agree.
         var narrowWidths = new LinkedHashMap<>(pending);
         narrowWidths.put("id", 32);
         narrowWidths.put("version", 0);
-        assertWireEquals(legacyWire(narrowWidths), LoanViews.repairFollowupSource(narrowWidths));
+        assertWireEquals(legacyWire(narrowWidths), LoanViews.repairFollowupSource(typedFollowup(narrowWidths)));
     }
 
     @Test
     void repairFollowupSourceKeepsEveryKeyWithExplicitNulls() {
         var row = followupSourceRow();
-        var typed = LoanViews.repairFollowupSource(row);
+        var typed = LoanViews.repairFollowupSource(typedFollowup(row));
         // wire() always emitted all 11 snake_case keys; nullable ids/repair_status stay as null.
         // Exact-tree equality against the full key set also freezes the key set itself.
         assertEquals(
@@ -82,7 +82,7 @@ class LoanDeepWireShapeTest {
                         20);
         assertWireEquals(
                 legacy,
-                new LoanViews.Page<>(List.of(LoanViews.repairFollowupSource(row)), 1, 1, 20));
+                new LoanViews.Page<>(List.of(LoanViews.repairFollowupSource(typedFollowup(row))), 1, 1, 20));
     }
 
     @Test
@@ -143,6 +143,17 @@ class LoanDeepWireShapeTest {
         row.put("last_repair_id", null);
         row.put("repair_status", null);
         return row;
+    }
+
+    private static AssetReturnRepository.FollowupRow typedFollowup(Map<String, Object> row) {
+        return new AssetReturnRepository.FollowupRow(number(row, "id"), number(row, "return_id"),
+                number(row, "asset_id"), number(row, "loan_id"), "REPAIR", (String) row.get("followup_status"),
+                number(row, "processor_account_id"), (String) row.get("reason"), null, number(row, "version"),
+                number(row, "linked_repair_id"), number(row, "last_repair_id"), (String) row.get("repair_status"));
+    }
+
+    private static Long number(Map<String, Object> row, String key) {
+        return row.get(key) instanceof Number value ? value.longValue() : null;
     }
 
     /** Frozen pre-JAVA-08 LoanReturnRepairPort.wire projection; reference oracle only. */

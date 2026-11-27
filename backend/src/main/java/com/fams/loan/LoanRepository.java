@@ -10,6 +10,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 @Repository
 @Profile("fams-product")
@@ -59,8 +60,16 @@ class LoanRepository {
     }
 
     LoanRow lockLoan(long id) {
+        return findLockedLoan(id).orElseThrow(() -> new LoanFailure("LOAN_NOT_FOUND", 404));
+    }
+
+    Optional<LoanRow> findLockedLoan(long id) {
         return db.query("SELECT " + LOAN_COLUMNS + " FROM fams_loan l WHERE l.id=? FOR UPDATE", LOAN, id)
-                .stream().findFirst().orElseThrow(() -> new LoanFailure("LOAN_NOT_FOUND", 404));
+                .stream().findFirst();
+    }
+
+    AssetRow lockReminderAsset(long id) {
+        return db.queryForObject("SELECT " + ASSET_COLUMNS + " FROM fams_asset a WHERE a.id=? FOR UPDATE", ASSET, id);
     }
 
     AssetRow asset(long id) {
