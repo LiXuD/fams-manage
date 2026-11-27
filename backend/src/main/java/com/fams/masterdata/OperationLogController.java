@@ -5,6 +5,7 @@ import jakarta.validation.constraints.Min;
 
 import com.fams.product.contract.model.PageOperationLog;
 import org.springframework.context.annotation.Profile;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -32,7 +33,7 @@ class OperationLogController {
             @RequestParam(required = false) String actorAccountId,
             @RequestParam(required = false) String occurredFrom,
             @RequestParam(required = false) String occurredTo) {
-        return ResponseEntity.ok(service.list(page, pageSize, source, actorAccountId,
-                occurredFrom, occurredTo));
+        var query = new OperationLogService.Query(page, pageSize, source, actorAccountId, occurredFrom, occurredTo);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.list(query));
     }
 }

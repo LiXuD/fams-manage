@@ -74,6 +74,8 @@ class SystemSettingsHttpRuntimeCase {
         var employee = login("p25employee");
 
         // The log is closed to unrelated roles and to an audit role without the field grant.
+        assertEquals(401, code(http.send(HttpRequest.newBuilder(URI.create(base() + "/operation-logs"))
+                .GET().build(), HttpResponse.BodyHandlers.ofString())));
         assertEquals(403, code(get(employee, "/operation-logs")));
         var denied = get(auditor, "/operation-logs");
         assertEquals(403, code(denied));
@@ -109,7 +111,9 @@ class SystemSettingsHttpRuntimeCase {
 
         String window = "/operation-logs?source=SECURITY&actorAccountId=932002"
                 + "&occurredFrom=2026-11-01T00:00:00Z&occurredTo=2026-11-01T00:24:00Z";
-        var pageOne = ok(get(system, window + "&page=1&pageSize=20"));
+        var firstPage = get(system, window + "&page=1&pageSize=20");
+        assertEquals("no-store", firstPage.headers().firstValue("Cache-Control").orElseThrow());
+        var pageOne = ok(firstPage);
         assertEquals(25, pageOne.path("total").asLong());
         assertEquals(20, pageOne.path("items").size());
         assertEquals("2026-11-01T00:24:00Z", pageOne.path("items").get(0).path("occurredAt").asText());
@@ -123,6 +127,10 @@ class SystemSettingsHttpRuntimeCase {
         assertEquals(5, pageTwo.path("items").size());
         assertEquals("2026-11-01T00:00:00Z", pageTwo.path("items").get(4).path("occurredAt").asText());
         assertEquals(400, code(get(system, "/operation-logs?source=UNKNOWN")));
+        assertEquals(400, code(get(system, window + "&pageSize=201")));
+        var beyondRange = ok(get(system, window + "&page=2147483647&pageSize=200"));
+        assertEquals(25, beyondRange.path("total").asLong());
+        assertEquals(0, beyondRange.path("items").size());
 
         // Granting the field permission invalidates the old session immediately; a fresh login can read.
         var grant = replaceAuthorization(system, 0, "[\"SYSTEM_OPERATION_LOG\"]");

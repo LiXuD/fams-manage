@@ -12734,10 +12734,15 @@ paths:
       responses:
         '200':
           description: Masked operation-log page ordered by occurredAt descending.
+          headers:
+            Cache-Control:
+              description: The operation-log page must not be stored by client or proxy caches.
+              schema: { type: string, enum: [no-store] }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/PageOperationLog'
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 

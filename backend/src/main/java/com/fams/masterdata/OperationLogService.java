@@ -43,36 +43,41 @@ class OperationLogService {
         this.masker = new OperationLogMasker(objectMapper);
     }
 
+    record Query(int page, int pageSize, String source, String actorAccountId, String occurredFrom, String occurredTo) {}
+
     @Transactional
-    public PageOperationLog list(int page, int pageSize, String source, String actorAccountId,
-            String occurredFrom, String occurredTo) {
+    public PageOperationLog list(Query query) {
         access.require();
         List<Object> arguments = new ArrayList<>();
         StringBuilder filter = new StringBuilder(" WHERE 1=1");
-        if (present(source)) {
+        if (present(query.source())) {
             filter.append(" AND source = ?");
-            arguments.add(parseSource(source));
+            arguments.add(parseSource(query.source()));
         }
-        if (present(actorAccountId)) {
+        if (present(query.actorAccountId())) {
             filter.append(" AND actor_account_id = ?");
-            arguments.add(parseId(actorAccountId));
+            arguments.add(parseId(query.actorAccountId()));
         }
-        if (present(occurredFrom)) {
+        if (present(query.occurredFrom())) {
             filter.append(" AND occurred_at >= ?");
-            arguments.add(java.sql.Timestamp.from(parseInstant(occurredFrom)));
+            arguments.add(java.sql.Timestamp.from(parseInstant(query.occurredFrom())));
         }
-        if (present(occurredTo)) {
+        if (present(query.occurredTo())) {
             filter.append(" AND occurred_at <= ?");
-            arguments.add(java.sql.Timestamp.from(parseInstant(occurredTo)));
+            arguments.add(java.sql.Timestamp.from(parseInstant(query.occurredTo())));
         }
         String where = filter.toString();
         Long total = db.queryForObject("SELECT COUNT(*) FROM (" + UNION + ") merged" + where,
                 Long.class, arguments.toArray());
         List<Object> pageArguments = new ArrayList<>(arguments);
-        pageArguments.add(pageSize);
-        pageArguments.add((page - 1) * pageSize);
+        pageArguments.add(query.pageSize());
+        pageArguments.add((query.page() - 1L) * query.pageSize());
         List<OperationLogEntry> items = db.query(
-                "SELECT * FROM (" + UNION + ") merged" + where
+                """
+                SELECT source, event_id, event_type, actor_account_id, actor_role, request_id,
+                       resource_type, resource_id, occurred_at, detail_json
+                FROM (
+                """ + UNION + ") merged" + where
                         + " ORDER BY occurred_at DESC, source ASC, event_id DESC LIMIT ? OFFSET ?",
                 (rs, rowNum) -> {
                     OperationLogEntry entry = new OperationLogEntry(
@@ -102,7 +107,7 @@ class OperationLogService {
                     return entry;
                 },
                 pageArguments.toArray());
-        return new PageOperationLog(page, pageSize, total == null ? Long.valueOf(0) : total, items);
+        return new PageOperationLog(query.page(), query.pageSize(), total == null ? Long.valueOf(0) : total, items);
     }
 
     private boolean present(String value) {
