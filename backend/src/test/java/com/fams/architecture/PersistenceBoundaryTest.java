@@ -44,7 +44,7 @@ class PersistenceBoundaryTest {
     void migratedPersistenceBoundariesUseNamedParametersAndResults() throws ClassNotFoundException {
         for (String boundary : TYPED_BOUNDARIES) {
             for (var method : Class.forName("com.fams." + boundary).getDeclaredMethods()) {
-                if (method.isSynthetic() || allowedMap(boundary, method.getName())) {
+                if (method.isSynthetic()) {
                     continue;
                 }
                 assertTrue(!containsMap(method.getGenericReturnType())
@@ -67,12 +67,6 @@ class PersistenceBoundaryTest {
                         () -> statementId + " should load from its Mapper XML, got " + statement.getResource());
             }
         }
-    }
-
-    private static boolean allowedMap(String boundary, String method) {
-        // The original packet serializer preserves the sealed JSON field order and explicit null values.
-        return boundary.equals("inventory.InventorySealSourceRepository")
-                && (method.equals("selectionHistory") || method.equals("evidenceRows"));
     }
 
     private static boolean containsMap(Type type) {

@@ -69,6 +69,23 @@ class InventorySealSourceRepository {
             new DataClassRowMapper<>(InventorySelectionRepository.Receipt.class);
     private static final DataClassRowMapper<LineageEvent> EVENT = new DataClassRowMapper<>(LineageEvent.class);
 
+    private static final DataClassRowMapper<InventorySelectionRepository.Event> SELECTION_EVENT =
+            new DataClassRowMapper<>(InventorySelectionRepository.Event.class);
+    private static final DataClassRowMapper<InventorySelectionRepository.Subject> SUBJECTS =
+            new DataClassRowMapper<>(InventorySelectionRepository.Subject.class);
+    private static final DataClassRowMapper<InventorySelectionRepository.Decision> DECISIONS =
+            new DataClassRowMapper<>(InventorySelectionRepository.Decision.class);
+    private static final DataClassRowMapper<InventorySelectionRepository.TransferLink> TRANSFERS =
+            new DataClassRowMapper<>(InventorySelectionRepository.TransferLink.class);
+    private static final DataClassRowMapper<InventorySelectionRepository.RepairLink> REPAIRS =
+            new DataClassRowMapper<>(InventorySelectionRepository.RepairLink.class);
+    private static final DataClassRowMapper<InventorySelectionRepository.Disposition> DISPOSITION =
+            new DataClassRowMapper<>(InventorySelectionRepository.Disposition.class);
+    private static final DataClassRowMapper<FindingLink> FINDING_LINKS =
+            new DataClassRowMapper<>(FindingLink.class);
+    private static final DataClassRowMapper<Recollection> RECOLLECTIONS =
+            new DataClassRowMapper<>(Recollection.class);
+
     private final JdbcTemplate db;
 
     InventorySealSourceRepository(JdbcTemplate db) {
@@ -105,8 +122,8 @@ class InventorySealSourceRepository {
                 """, Long.class, taskId);
     }
 
-    List<Map<String, Object>> selectionHistory(long itemId) {
-        return db.query(HISTORY, SNAPSHOT, itemId);
+    List<InventorySelectionRepository.Event> selectionHistory(long itemId) {
+        return db.query(HISTORY, SELECTION_EVENT, itemId);
     }
 
     List<Source<InventoryReadinessRepository.Reason>> reasonHistory(long itemId) {
@@ -144,8 +161,59 @@ class InventorySealSourceRepository {
                 """, Long.class, observationId).isEmpty();
     }
 
-    List<Map<String, Object>> evidenceRows(EvidenceRelation relation, long observationId) {
-        return db.query(relation.sql, SNAPSHOT, observationId);
+    List<InventorySelectionRepository.Subject> subjects(long observationId) {
+        return db.query("""
+                SELECT observation_id, dimension, task_id, item_id, recheck_generation, subject_status,
+                       method, reason, evidence, reviewer_account_id, reviewer_username, reviewed_at, version
+                FROM fams_inventory_review_subject WHERE observation_id=?
+                """, SUBJECTS, observationId);
+    }
+
+    List<InventorySelectionRepository.Decision> decisions(long observationId) {
+        return db.query("""
+                SELECT id, task_id, observation_id, dimension, before_version, after_version, method, subject_status,
+                       reason, evidence, reviewed_asset_version, actor_account_id, actor_username, occurred_at
+                FROM fams_inventory_review_decision WHERE observation_id=?
+                """, DECISIONS, observationId);
+    }
+
+    List<InventorySelectionRepository.TransferLink> transfers(long observationId) {
+        return db.query("""
+                SELECT observation_id, dimension, decision_version, transfer_id, transfer_item_id, created_at
+                FROM fams_inventory_review_transfer WHERE observation_id=?
+                """, TRANSFERS, observationId);
+    }
+
+    List<InventorySelectionRepository.RepairLink> repairs(long observationId) {
+        return db.query("""
+                SELECT observation_id, dimension, decision_version, repair_id, created_at
+                FROM fams_inventory_review_repair WHERE observation_id=?
+                """, REPAIRS, observationId);
+    }
+
+    List<InventorySelectionRepository.Disposition> dispositions(long observationId) {
+        return db.query("""
+                SELECT observation_id, task_id, item_id, recheck_generation, counter_observation_id,
+                       counter_review_version, disposition, reviewed_asset_version, context_digest, reason, evidence,
+                       actor_account_id, actor_username, recorded_at, version
+                FROM fams_inventory_evidence_disposition WHERE observation_id=?
+                """, DISPOSITION, observationId);
+    }
+
+    List<FindingLink> findingLinks(long observationId) {
+        return db.query("""
+                SELECT observation_id, dimension, decision_version, task_id, link_kind, asset_id,
+                       inbound_receipt_id, owner_version, created_at
+                FROM fams_inventory_finding_link WHERE observation_id=?
+                """, FINDING_LINKS, observationId);
+    }
+
+    List<Recollection> recollections(long observationId) {
+        return db.query("""
+                SELECT observation_id, dimension, decision_version, task_id, counter_observation_id,
+                       counter_observed_at, created_at
+                FROM fams_inventory_finding_recollection WHERE observation_id=?
+                """, RECOLLECTIONS, observationId);
     }
 
     InventorySelectionRepository.Receipt receipt(long taskId, long actorId, UUID key) {
@@ -169,46 +237,9 @@ class InventorySealSourceRepository {
 
     record LineageEvent(long observationId, LocalDateTime verifiedObservedAt, String movementDigest) {}
 
-    enum EvidenceRelation {
-        SUBJECTS("""
-                SELECT observation_id, dimension, task_id, item_id, recheck_generation, subject_status,
-                       method, reason, evidence, reviewer_account_id, reviewer_username, reviewed_at, version
-                FROM fams_inventory_review_subject WHERE observation_id=?
-                """),
-        DECISIONS("""
-                SELECT id, task_id, observation_id, dimension, before_version, after_version, method, subject_status,
-                       reason, evidence, reviewed_asset_version, actor_account_id, actor_username, occurred_at
-                FROM fams_inventory_review_decision WHERE observation_id=?
-                """),
-        TRANSFERS("""
-                SELECT observation_id, dimension, decision_version, transfer_id, transfer_item_id, created_at
-                FROM fams_inventory_review_transfer WHERE observation_id=?
-                """),
-        REPAIRS("""
-                SELECT observation_id, dimension, decision_version, repair_id, created_at
-                FROM fams_inventory_review_repair WHERE observation_id=?
-                """),
-        DISPOSITION("""
-                SELECT observation_id, task_id, item_id, recheck_generation, counter_observation_id,
-                       counter_review_version, disposition, reviewed_asset_version, context_digest, reason, evidence,
-                       actor_account_id, actor_username, recorded_at, version
-                FROM fams_inventory_evidence_disposition WHERE observation_id=?
-                """),
-        FINDING_LINKS("""
-                SELECT observation_id, dimension, decision_version, task_id, link_kind, asset_id,
-                       inbound_receipt_id, owner_version, created_at
-                FROM fams_inventory_finding_link WHERE observation_id=?
-                """),
-        RECOLLECTIONS("""
-                SELECT observation_id, dimension, decision_version, task_id, counter_observation_id,
-                       counter_observed_at, created_at
-                FROM fams_inventory_finding_recollection WHERE observation_id=?
-                """);
+    record FindingLink(long observationId, String dimension, long decisionVersion, long taskId,
+            String linkKind, long assetId, Long inboundReceiptId, long ownerVersion, LocalDateTime createdAt) {}
 
-        private final String sql;
-
-        EvidenceRelation(String sql) {
-            this.sql = sql;
-        }
-    }
+    record Recollection(long observationId, String dimension, long decisionVersion, long taskId,
+            long counterObservationId, LocalDateTime counterObservedAt, LocalDateTime createdAt) {}
 }

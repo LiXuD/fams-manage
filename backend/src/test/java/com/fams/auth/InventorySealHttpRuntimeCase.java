@@ -1,6 +1,7 @@
 package com.fams.auth;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.AfterEach;
@@ -788,6 +789,50 @@ class InventorySealHttpRuntimeCase {
         assertEquals(1, result.path("acceptedCount").asInt());
         assertEquals(
                 2, ok(call("GET", "/report/evidence", null, null, 0, false)).path("total").asInt());
+        var frozenItem = JSON.readTree(db.queryForObject(
+                "SELECT snapshot_json FROM fams_inventory_sealed_item WHERE task_id=947000 AND item_id=947010",
+                String.class));
+        assertSnapshotRows(frozenItem.path("selectionHistory"), db.queryForList(
+                "SELECT * FROM fams_inventory_selection_event WHERE item_id=947010"
+                        + " ORDER BY recheck_generation,review_version"));
+        var frozenEvidence = JSON.readTree(db.queryForObject(
+                "SELECT snapshot_json FROM fams_inventory_sealed_evidence WHERE task_id=947000 AND observation_id=?",
+                String.class, counter));
+        assertSnapshotRows(frozenEvidence.path("subjects"), db.queryForList(
+                "SELECT * FROM fams_inventory_review_subject WHERE observation_id=?", counter));
+        assertSnapshotRows(frozenEvidence.path("decisions"), db.queryForList(
+                "SELECT * FROM fams_inventory_review_decision WHERE observation_id=?", counter));
+        assertSnapshotRows(frozenEvidence.path("disposition"), db.queryForList(
+                "SELECT * FROM fams_inventory_evidence_disposition WHERE observation_id=?", counter));
+    }
+
+    private void assertSnapshotRows(JsonNode actual, java.util.List<java.util.Map<String, Object>> source) {
+        assertFalse(source.isEmpty());
+        assertEquals(JSON.writeValueAsString(legacySealSnapshot(source)), JSON.writeValueAsString(actual));
+    }
+
+    private Object legacySealSnapshot(Object value) {
+        if (value instanceof java.util.Map<?, ?> map) {
+            var fields = new java.util.LinkedHashMap<String, Object>();
+            map.forEach((key, item) -> {
+                String field = key.toString();
+                Object content = field.endsWith("_json") && item instanceof String text
+                        ? JSON.readValue(text, Object.class) : item;
+                fields.put(field, item != null && (field.equals("id") || field.endsWith("_id"))
+                        ? item.toString() : legacySealSnapshot(content));
+            });
+            return fields;
+        }
+        if (value instanceof java.util.List<?> rows) {
+            return rows.stream().map(this::legacySealSnapshot).toList();
+        }
+        if (value instanceof java.sql.Timestamp time) {
+            return time.toInstant().toString();
+        }
+        if (value instanceof java.time.LocalDateTime time) {
+            return time.toInstant(java.time.ZoneOffset.UTC).toString();
+        }
+        return value;
     }
 
     @Test

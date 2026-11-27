@@ -7,7 +7,6 @@ import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
 
-import com.fams.inventory.InventorySealSourceRepository.EvidenceRelation;
 import com.fams.inventory.InventorySealSourceRepository.Source;
 import com.fams.inventory.InventorySelectionRepository.Observation;
 import com.fams.inventory.InventorySelectionRepository.Review;
@@ -23,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
@@ -31,11 +31,13 @@ import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 /** Task lock freezes reports, accepted dates and original receipts in one transaction. */
@@ -194,7 +196,7 @@ public class InventorySealService {
             packet.put("review", wire(reviewSnapshot));
             packet.put("current",
                     json.readValue(evaluation.contexts().get(item.assetId()).snapshotJson(), Object.class));
-            packet.put("selectionHistory", wire(sources.selectionHistory(item.id())));
+            packet.put("selectionHistory", sources.selectionHistory(item.id()).stream().map(this::selectionSnapshot).toList());
             var unobservedHistory = sources.reasonHistory(item.id());
             packet.put("unobservedHistory", wire(unobservedHistory.stream().map(Source::snapshot).toList()));
             var reports = unobservedHistory.stream().map(Source::data)
@@ -438,17 +440,43 @@ public class InventorySealService {
     private Map<String, Object> evidencePacket(Source<Observation> observation) {
         var result = new LinkedHashMap<String, Object>();
         result.put("observation", wire(observation.snapshot()));
-        for (var relation : Map.of(
-                "subjects", EvidenceRelation.SUBJECTS,
-                "decisions", EvidenceRelation.DECISIONS,
-                "transfers", EvidenceRelation.TRANSFERS,
-                "repairs", EvidenceRelation.REPAIRS,
-                "disposition", EvidenceRelation.DISPOSITION,
-                "findingLinks", EvidenceRelation.FINDING_LINKS,
-                "recollections", EvidenceRelation.RECOLLECTIONS).entrySet()) {
-            result.put(relation.getKey(), wire(sources.evidenceRows(relation.getValue(), observation.data().id())));
-        }
+        long id = observation.data().id();
+        var relations = Map.<String, java.util.function.Supplier<List<?>>>of(
+                "subjects", () -> sources.subjects(id).stream().map(FindingViews::subject).toList(),
+                "decisions", () -> sources.decisions(id).stream().map(SelectionViews::decision).toList(),
+                "transfers", () -> sources.transfers(id).stream().map(SelectionViews::transferLink).toList(),
+                "repairs", () -> sources.repairs(id).stream().map(SelectionViews::repairLink).toList(),
+                "disposition", () -> sources.dispositions(id).stream().map(SelectionViews::evidenceDisposition).toList(),
+                "findingLinks", () -> sources.findingLinks(id).stream().map(this::findingLinkSnapshot).toList(),
+                "recollections", () -> sources.recollections(id).stream().map(this::recollectionSnapshot).toList());
+        relations.forEach((key, projection) -> result.put(key, projection.get()));
         return result;
+    }
+
+    private SelectionViews.SelectionEventRow selectionSnapshot(InventorySelectionRepository.Event row) {
+        JsonNode snapshot = row.physicalSnapshotJson() == null ? null
+                : json.valueToTree(wire(json.readValue(row.physicalSnapshotJson(), Object.class)));
+        return new SelectionViews.SelectionEventRow(Long.toString(row.itemId()), row.recheckGeneration(),
+                row.reviewVersion(), Long.toString(row.taskId()), Long.toString(row.observationId()), row.reviewStatus(),
+                snapshotTime(row.verifiedObservedAt()), row.timeSource(), row.reviewedAssetVersion(), snapshot,
+                row.movementDigest(), row.movementCount(), row.reason(), row.evidence(), Long.toString(row.actorAccountId()),
+                row.actorUsername(), snapshotTime(row.recordedAt()));
+    }
+
+    private SealViews.FindingLinkSnapshot findingLinkSnapshot(InventorySealSourceRepository.FindingLink row) {
+        return new SealViews.FindingLinkSnapshot(Long.toString(row.observationId()), row.dimension(), row.decisionVersion(),
+                Long.toString(row.taskId()), row.linkKind(), Long.toString(row.assetId()),
+                Objects.toString(row.inboundReceiptId(), null), row.ownerVersion(), snapshotTime(row.createdAt()));
+    }
+
+    private SealViews.RecollectionSnapshot recollectionSnapshot(InventorySealSourceRepository.Recollection row) {
+        return new SealViews.RecollectionSnapshot(Long.toString(row.observationId()), row.dimension(), row.decisionVersion(),
+                Long.toString(row.taskId()), Long.toString(row.counterObservationId()), snapshotTime(row.counterObservedAt()),
+                snapshotTime(row.createdAt()));
+    }
+
+    private String snapshotTime(LocalDateTime time) {
+        return time == null ? null : instant(time).toString();
     }
 
     private Map<String, Object> dateChange(AssetInventorySealPort.DateChange change) {

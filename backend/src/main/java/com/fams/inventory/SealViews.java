@@ -150,6 +150,26 @@ public final class SealViews {
             @JsonProperty("snapshot_json") JsonNode snapshotJson,
             @JsonProperty("snapshot_sha256") String snapshotSha256) {}
 
+    record FindingLinkSnapshot(
+            @JsonProperty("observation_id") String observationId,
+            @JsonProperty("dimension") String dimension,
+            @JsonProperty("decision_version") long decisionVersion,
+            @JsonProperty("task_id") String taskId,
+            @JsonProperty("link_kind") String linkKind,
+            @JsonProperty("asset_id") String assetId,
+            @JsonProperty("inbound_receipt_id") String inboundReceiptId,
+            @JsonProperty("owner_version") long ownerVersion,
+            @JsonProperty("created_at") String createdAt) {}
+
+    record RecollectionSnapshot(
+            @JsonProperty("observation_id") String observationId,
+            @JsonProperty("dimension") String dimension,
+            @JsonProperty("decision_version") long decisionVersion,
+            @JsonProperty("task_id") String taskId,
+            @JsonProperty("counter_observation_id") String counterObservationId,
+            @JsonProperty("counter_observed_at") String counterObservedAt,
+            @JsonProperty("created_at") String createdAt) {}
+
     /**
      * One device chip of the synchronization roster. {@code bindingId} was always put (explicit
      * null for an unbound observation), while the three declaration keys were only put when a
