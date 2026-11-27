@@ -8,9 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fams.asset.AssetLossPort.EligiblePage;
 import com.fams.asset.AssetLossPort.RecoveryLocation;
 import com.fams.asset.AssetLossPort.RecoveryLocationPage;
-import com.fams.asset.AssetLossPort.RecoverySource;
 import com.fams.asset.AssetLossPort.RecoveryView;
-import com.fams.asset.AssetLossPort.Snapshot;
 import com.fams.asset.AssetLossPort.StoredSource;
 
 import org.junit.jupiter.api.Test;
@@ -43,11 +41,12 @@ class AssetLossPortWireShapeTest {
     @Test
     void snapshotKeepsPersistedLossSourceSnapshotShape() {
         var row = assetRow(9L, 3L, "FA-001", "投影仪", "BORROWED", 4L, 5L, 6L, 7L, 8L);
-        assertWireEquals(legacySnapshot(row), Snapshot.fromRow(row));
+        assertWireEquals(legacySnapshot(row), AssetLossPort.toSnapshot(typedAsset(row)));
+        assertEquals(JSON.writeValueAsString(legacySnapshot(row)), AssetLossPort.submissionSnapshot(JSON, typedAsset(row)));
 
         // Stored column proof: exactly the eleven frozen camelCase keys; unowned custody ids
         // keep their explicit null keys; ids are strings while the version stays numeric.
-        var stored = JSON.readTree(JSON.writeValueAsString(Snapshot.fromRow(row)));
+        var stored = JSON.readTree(JSON.writeValueAsString(AssetLossPort.toSnapshot(typedAsset(row))));
         var keys = new java.util.TreeSet<String>();
         keys.addAll(stored.propertyNames());
         assertEquals(java.util.Set.of(
@@ -61,8 +60,10 @@ class AssetLossPortWireShapeTest {
 
         // Shared custody: personal responsible id is null and stays an explicit key.
         var shared = assetRow(10L, 4L, "FA-002", "显示器", "IN_USE", null, 6L, null, 11L, 8L);
-        var sharedStored = JSON.readTree(JSON.writeValueAsString(Snapshot.fromRow(shared)));
-        assertWireEquals(legacySnapshot(shared), Snapshot.fromRow(shared));
+        var sharedStored = JSON.readTree(JSON.writeValueAsString(AssetLossPort.toSnapshot(typedAsset(shared))));
+        assertWireEquals(legacySnapshot(shared), AssetLossPort.toSnapshot(typedAsset(shared)));
+        assertEquals(JSON.writeValueAsString(legacySnapshot(shared)),
+                AssetLossPort.submissionSnapshot(JSON, typedAsset(shared)));
         assertTrue(sharedStored.get("responsibleEmployeeId").isNull());
         assertTrue(sharedStored.has("warehouseId"));
         assertEquals("11", sharedStored.get("departmentResponsibleEmployeeId").asText());
@@ -70,13 +71,13 @@ class AssetLossPortWireShapeTest {
         // JDBC integral-width variant: Integer vs Long ids serialize to the same JSON text.
         var narrow = assetRow(10L, 4L, "FA-002", "显示器", "IN_USE", 7L, 6L, 11L, 12L, 8L);
         narrow.put("using_organization_id", Integer.valueOf(7));
-        assertWireEquals(legacySnapshot(narrow), Snapshot.fromRow(narrow));
+        assertWireEquals(legacySnapshot(narrow), AssetLossPort.toSnapshot(typedAsset(narrow)));
     }
 
     @Test
     void storedSourceKeepsConditionalHandoffKeysFlat() {
         var row = assetRow(9L, 3L, "FA-001", "投影仪", "IN_USE", 4L, 5L, 6L, null, 8L);
-        var snapshot = Snapshot.fromRow(row);
+        var snapshot = AssetLossPort.toSnapshot(typedAsset(row));
 
         // Legacy assemblies: the snapshot map plus exactly one flow-specific handoff key.
         var bare = legacySnapshot(row);
@@ -120,7 +121,7 @@ class AssetLossPortWireShapeTest {
         // same text values, including the null-versus-missing equivalence on both sides.
         var row = assetRow(9L, 3L, "FA-001", "投影仪", "IN_USE", null, 5L, null, 6L, 8L);
         var storedLegacy = JSON.readTree(JSON.writeValueAsString(legacySnapshot(row)));
-        var typed = Snapshot.fromRow(row);
+        var typed = AssetLossPort.toSnapshot(typedAsset(row));
         for (String[] field : new String[][] {
             {"lifecycle", typed.lifecycle()},
             {"custodyType", typed.custodyType()},
@@ -144,7 +145,7 @@ class AssetLossPortWireShapeTest {
     void eligiblePageMatchesLegacyMapOfEnvelope() {
         var row = assetRow(9L, 3L, "FA-001", "投影仪", "IN_STOCK", 4L, 5L, 6L, 7L, 8L);
         var legacy = Map.of("items", List.of(legacySnapshot(row)), "total", 42L, "page", 2, "pageSize", 20);
-        assertWireEquals(legacy, new EligiblePage(List.of(Snapshot.fromRow(row)), 42L, 2, 20));
+        assertWireEquals(legacy, new EligiblePage(List.of(AssetLossPort.toSnapshot(typedAsset(row))), 42L, 2, 20));
         var empty = Map.of("items", List.of(), "total", 0L, "page", 1, "pageSize", 20);
         assertWireEquals(empty, new EligiblePage(List.of(), 0L, 1, 20));
     }
@@ -202,7 +203,7 @@ class AssetLossPortWireShapeTest {
     @Test
     void recoverySourceCarriesTheFactsConsumersRead() {
         var row = assetRow(9L, 3L, "FA-001", "投影仪", "BORROWED", 4L, 5L, 6L, 7L, 8L);
-        var source = RecoverySource.fromRow(row);
+        var source = AssetLossPort.toRecoverySource(typedAsset(row));
         assertEquals("BORROWED", source.lifecycleStatus());
         assertEquals(6L, source.responsibleEmployeeId());
         assertEquals(4L, source.usingOrganizationId());
@@ -210,9 +211,23 @@ class AssetLossPortWireShapeTest {
         // Shared custody: the personal responsible id is null and the consumer passes null on,
         // matching the pre-typing (Long) row.get cast.
         var shared = assetRow(9L, 3L, "FA-001", "投影仪", "IN_USE", 4L, 5L, null, 7L, 8L);
-        var sharedSource = RecoverySource.fromRow(shared);
+        var sharedSource = AssetLossPort.toRecoverySource(typedAsset(shared));
         assertNull(sharedSource.responsibleEmployeeId());
         assertEquals("IN_USE", sharedSource.lifecycleStatus());
+    }
+
+    private static AssetLossRepository.AssetState typedAsset(Map<String, Object> row) {
+        return new AssetLossRepository.AssetState(number(row, "id"), (String) row.get("asset_code"),
+                (String) row.get("name"), number(row, "version"), (String) row.get("lifecycle_status"),
+                (String) row.get("custody_type"), number(row, "using_organization_id"),
+                number(row, "responsible_employee_id"), number(row, "department_responsible_employee_id"),
+                number(row, "storage_warehouse_id"), number(row, "current_location_id"),
+                (String) row.get("card_stage"), (String) row.get("exception_status"), (String) row.get("serial_number"),
+                (String) row.get("source_text"));
+    }
+
+    private static Long number(Map<String, Object> row, String key) {
+        return row.get(key) instanceof Number value ? value.longValue() : null;
     }
 
     // ---- frozen legacy oracles (verbatim pre-JAVA-10b projections) ----

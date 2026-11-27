@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 
+import com.fams.asset.AssetLossRepository.AssetState;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
 
@@ -13,10 +14,10 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -46,26 +47,6 @@ public class AssetLossPort {
             @JsonProperty("departmentResponsibleEmployeeId") String departmentResponsibleEmployeeId,
             @JsonProperty("warehouseId") String warehouseId,
             @JsonProperty("locationId") String locationId) {
-
-        static Snapshot fromRow(Map<String, Object> row) {
-            return new Snapshot(
-                    stringify(row.get("id")),
-                    stringify(row.get("asset_code")),
-                    stringify(row.get("name")),
-                    ((Number) row.get("version")).longValue(),
-                    stringify(row.get("lifecycle_status")),
-                    stringify(row.get("custody_type")),
-                    stringify(row.get("using_organization_id")),
-                    stringify(row.get("responsible_employee_id")),
-                    stringify(row.get("department_responsible_employee_id")),
-                    stringify(row.get("storage_warehouse_id")),
-                    stringify(row.get("current_location_id")));
-        }
-
-        /** Mirrors the legacy snapshot(): every Number except the version key became a String. */
-        private static String stringify(Object value) {
-            return value == null ? null : value.toString();
-        }
     }
 
     /** Eligible page envelope for loss submission pickers; keys mirror the pre-typing Map.of assembly. */
@@ -148,17 +129,6 @@ public class AssetLossPort {
      */
     public record RecoverySource(
             String lifecycleStatus, Long responsibleEmployeeId, Long usingOrganizationId) {
-
-        static RecoverySource fromRow(Map<String, Object> row) {
-            return new RecoverySource(
-                    (String) row.get("lifecycle_status"),
-                    row.get("responsible_employee_id") == null
-                            ? null
-                            : ((Number) row.get("responsible_employee_id")).longValue(),
-                    row.get("using_organization_id") == null
-                            ? null
-                            : ((Number) row.get("using_organization_id")).longValue());
-        }
     }
 
     /** Recovery location picker row; id stringified and version numeric exactly as before typing. */
@@ -180,20 +150,23 @@ public class AssetLossPort {
     }
 
     private final JdbcTemplate db;
+    private final AssetLossRepository repository;
     private final ObjectMapper json;
     private final AssetMapper mapper;
 
     /**
-     * Wires the port to raw JDBC, the JSON codec and the mapper. The class-level {@code MANDATORY}
+     * Wires the port to the asset repository, JDBC, the JSON codec and the mapper. The class-level {@code MANDATORY}
      * propagation makes the loss application own the transaction, so the asset locks taken here are
      * held together with the loss report and business-lock writes that surround them.
      *
-     * @param db JDBC handle for the locked fams_asset reads and the exception-status updates
+     * @param db JDBC handle for the exception-status updates
+     * @param repository reads asset and custody facts
      * @param json codec used to serialize frozen snapshots and to replay stored source JSON
      * @param mapper timeline-event writer for every loss movement recorded here
      */
-    public AssetLossPort(JdbcTemplate db, ObjectMapper json, AssetMapper mapper) {
+    AssetLossPort(JdbcTemplate db, AssetLossRepository repository, ObjectMapper json, AssetMapper mapper) {
         this.db = db;
+        this.repository = repository;
         this.json = json;
         this.mapper = mapper;
     }
@@ -213,35 +186,12 @@ public class AssetLossPort {
      * @return eligible page of snapshots plus the total count of matches
      */
     public EligiblePage eligible(Current actor, int page, int size) {
-        String where =
-                " FROM fams_asset a WHERE a.card_stage='ACTIVE' AND a.exception_status='NORMAL' AND"
-                    + " a.lifecycle_status IN ('IN_STOCK','IN_USE','BORROWED') AND (? OR"
-                    + " a.responsible_employee_id=? OR a.department_responsible_employee_id=? OR (?"
-                    + " AND a.using_organization_id=?)) AND NOT EXISTS(SELECT 1 FROM"
-                    + " fams_asset_business_lock b WHERE b.asset_id=a.id AND b.released_at IS"
-                    + " NULL)";
-        Object[] scope = {
-            actor.globalApplicant(),
-            actor.employeeId(),
-            actor.employeeId(),
-            actor.has(Role.DEPARTMENT_ASSET_MANAGER),
-            actor.organizationId()
-        };
-        var args = new java.util.ArrayList<Object>(java.util.Arrays.asList(scope));
-        args.add(size);
-        args.add(((long) page - 1) * size);
-        return new EligiblePage(
-                db
-                        .queryForList(
-                                "SELECT a.*" + where + " ORDER BY a.id DESC LIMIT ? OFFSET ?",
-                                args.toArray())
-                        .stream()
-                        .map(Snapshot::fromRow)
-                        .toList(),
-                Objects.requireNonNull(
-                        db.queryForObject("SELECT COUNT(*)" + where, Long.class, scope)),
-                page,
-                size);
+        boolean global = actor.globalApplicant();
+        boolean manager = actor.has(Role.DEPARTMENT_ASSET_MANAGER);
+        var rows = repository.eligible(global, actor.employeeId(), manager, actor.organizationId(),
+                size, ((long) page - 1) * size);
+        long total = repository.countEligible(global, actor.employeeId(), manager, actor.organizationId());
+        return new EligiblePage(rows.stream().map(AssetLossPort::toSnapshot).toList(), total, page, size);
     }
 
     /**
@@ -264,26 +214,22 @@ public class AssetLossPort {
     public String submission(Current actor, long id, long version) {
         var row = locked(id, version, "NORMAL");
         if (!(actor.globalApplicant()
-                || Objects.equals(actor.employeeId(), row.get("responsible_employee_id"))
-                || Objects.equals(actor.employeeId(), row.get("department_responsible_employee_id"))
+                || Objects.equals(actor.employeeId(), row.responsibleEmployeeId())
+                || Objects.equals(actor.employeeId(), row.departmentResponsibleEmployeeId())
                 || actor.has(Role.DEPARTMENT_ASSET_MANAGER)
                         && Objects.equals(
-                                actor.organizationId(), row.get("using_organization_id")))) {
+                                actor.organizationId(), row.usingOrganizationId()))) {
             throw new AssetHandoverPort.Failure("LOSS_ASSET_NOT_ELIGIBLE", 403);
         }
-        if (!db.queryForList(
-                        "SELECT id FROM fams_asset_business_lock WHERE asset_id=? AND released_at"
-                                + " IS NULL FOR UPDATE",
-                        id)
-                .isEmpty()) {
+        if (repository.hasActiveLock(id, true)) {
             throw new AssetHandoverPort.Failure("LOSS_ASSET_LOCKED", 409);
         }
-        return json.writeValueAsString(snapshot(row));
+        return submissionSnapshot(json, row);
     }
 
     /** The return owner already holds and validates the source business lock. */
     public Snapshot returnSubmission(long id, long version) {
-        return Snapshot.fromRow(locked(id, version, "NORMAL"));
+        return toSnapshot(locked(id, version, "NORMAL"));
     }
 
     /**
@@ -300,15 +246,15 @@ public class AssetLossPort {
      */
     public Snapshot initialLossSnapshot(long id) {
         var row = locked(id, 0, "NORMAL");
-        if (!"INITIAL_IMPORT".equals(row.get("source_text"))) {
+        if (!"INITIAL_IMPORT".equals(row.sourceText())) {
             throw new AssetHandoverPort.Failure("LOSS_ASSET_CHANGED", 409);
         }
-        return Snapshot.fromRow(row);
+        return toSnapshot(row);
     }
 
     /** Captures custody for a factory loss after the repair owner validates its active lock. */
     public Snapshot factorySubmission(long id, long version) {
-        return Snapshot.fromRow(lockFactoryAsset(id, version, "NORMAL"));
+        return toSnapshot(lockFactoryAsset(id, version, "NORMAL"));
     }
 
     /**
@@ -324,23 +270,19 @@ public class AssetLossPort {
      *     UNDER_REPAIR at that version
      */
     public Snapshot internalRepairSubmission(long id, long version) {
-        return Snapshot.fromRow(lockRepairAsset(id, version, "NORMAL", "UNDER_REPAIR"));
+        return toSnapshot(lockRepairAsset(id, version, "NORMAL", "UNDER_REPAIR"));
     }
 
-    private Map<String, Object> lockFactoryAsset(long id, long version, String exception) {
+    private AssetState lockFactoryAsset(long id, long version, String exception) {
         return lockRepairAsset(id, version, exception, "FACTORY_REPAIR");
     }
 
-    private Map<String, Object> lockRepairAsset(long id, long version, String exception, String lifecycle) {
-        var rows = db.queryForList("SELECT * FROM fams_asset WHERE id=? FOR UPDATE", id);
-        if (rows.isEmpty()) {
-            throw new AssetHandoverPort.Failure("ASSET_NOT_FOUND", 404);
-        }
-        var row = rows.getFirst();
-        if (!"ACTIVE".equals(row.get("card_stage"))
-                || !lifecycle.equals(row.get("lifecycle_status"))
-                || !exception.equals(row.get("exception_status"))
-                || ((Number) row.get("version")).longValue() != version) {
+    private AssetState lockRepairAsset(long id, long version, String exception, String lifecycle) {
+        var row = lockAsset(id);
+        if (!"ACTIVE".equals(row.cardStage())
+                || !lifecycle.equals(row.lifecycleStatus())
+                || !exception.equals(row.exceptionStatus())
+                || row.version() != version) {
             throw new AssetHandoverPort.Failure("LOSS_ASSET_CHANGED", 409);
         }
         return row;
@@ -456,15 +398,10 @@ public class AssetLossPort {
      * Follow-up observes an outstanding loss; it never writes custody or overrides another owner.
      */
     public void requireLost(long id) {
-        var rows =
-                db.queryForList(
-                        "SELECT card_stage,lifecycle_status,exception_status"
-                                + " FROM fams_asset WHERE id=? FOR UPDATE",
-                        id);
-        if (rows.size() != 1
-                || !"ACTIVE".equals(rows.getFirst().get("card_stage"))
-                || !"LOST".equals(rows.getFirst().get("exception_status"))
-                || List.of("SCRAPPED", "PENDING_SCRAP").contains(rows.getFirst().get("lifecycle_status"))) {
+        var row = repository.findLocked(id);
+        if (row == null || !"ACTIVE".equals(row.cardStage())
+                || !"LOST".equals(row.exceptionStatus())
+                || List.of("SCRAPPED", "PENDING_SCRAP").contains(row.lifecycleStatus())) {
             throw new AssetHandoverPort.Failure("LOSS_ASSET_CHANGED", 409);
         }
     }
@@ -485,95 +422,36 @@ public class AssetLossPort {
      *     because the projection reads exactly one row and does not translate the miss itself
      */
     public RecoveryView recoveryView(long id) {
-        var row =
-                db.queryForMap(
-                        "SELECT"
-                            + " a.asset_code,a.serial_number,a.version,a.lifecycle_status,a.exception_status,"
-                            + "a.card_stage,a.current_location_id,l.name"
-                            + " location_name,l.version location_version FROM fams_asset a LEFT"
-                            + " JOIN fams_location l ON l.id=a.current_location_id WHERE a.id=?",
-                        id);
-        return new RecoveryView(
-                (String) row.get("asset_code"),
-                (String) row.get("serial_number"),
-                ((Number) row.get("version")).longValue(),
-                (String) row.get("lifecycle_status"),
-                (String) row.get("exception_status"),
-                row.get("current_location_id") == null
-                        ? null
-                        : row.get("current_location_id").toString(),
-                row.get("location_version") == null
-                        ? null
-                        : ((Number) row.get("location_version")).longValue(),
-                (String) row.get("location_name"),
-                "ACTIVE".equals(row.get("card_stage"))
-                        && List.of("IN_STOCK", "IN_USE", "BORROWED")
-                                .contains(row.get("lifecycle_status"))
-                        && List.of("SEARCHING", "LOST").contains(row.get("exception_status")),
-                !db.queryForList(
-                                "SELECT id FROM fams_asset_business_lock WHERE asset_id=? AND"
-                                        + " released_at IS NULL",
-                                id)
-                        .isEmpty(),
-                "ACTIVE".equals(row.get("card_stage"))
-                        && "FACTORY_REPAIR".equals(row.get("lifecycle_status"))
-                        && "LOST".equals(row.get("exception_status")));
+        var row = repository.recoveryDetails(id);
+        return new RecoveryView(row.assetCode(), row.serialNumber(), row.version(), row.lifecycleStatus(),
+                row.exceptionStatus(), Objects.toString(row.currentLocationId(), null), row.locationVersion(),
+                row.locationName(),
+                "ACTIVE".equals(row.cardStage()) && List.of("IN_STOCK", "IN_USE", "BORROWED").contains(row.lifecycleStatus())
+                        && List.of("SEARCHING", "LOST").contains(row.exceptionStatus()),
+                repository.hasActiveLock(id, false),
+                "ACTIVE".equals(row.cardStage()) && "FACTORY_REPAIR".equals(row.lifecycleStatus())
+                        && "LOST".equals(row.exceptionStatus()));
     }
 
     /** Revalidate the unchanged lawful custodian; other destinations must use a linked workflow. */
     public RecoverySource requireOriginalRecovery(
             long id, long version, String exception, String original) {
-        return RecoverySource.fromRow(requireOriginalRecoveryRow(id, version, exception, original));
+        return toRecoverySource(requireOriginalRecoveryRow(id, version, exception, original));
     }
 
-    private Map<String, Object> requireOriginalRecoveryRow(
+    private AssetState requireOriginalRecoveryRow(
             long id, long version, String exception, String original) {
         var row = locked(id, version, exception);
-        var frozen = json.readTree(original);
-        for (String[] field :
-                new String[][] {
-                    {"lifecycle_status", "lifecycle"},
-                    {"custody_type", "custodyType"},
-                    {"using_organization_id", "usingOrganizationId"},
-                    {"responsible_employee_id", "responsibleEmployeeId"},
-                    {"department_responsible_employee_id", "departmentResponsibleEmployeeId"},
-                    {"storage_warehouse_id", "warehouseId"},
-                    {"current_location_id", "locationId"}
-                }) {
-            Object value = row.get(field[0]);
-            var expected = frozen.path(field[1]);
-            if (!Objects.equals(
-                    value == null ? null : value.toString(),
-                    expected.isNull() || expected.isMissingNode() ? null : expected.asText())) {
-                throw new AssetHandoverPort.Failure("LOSS_LINKED_RECOVERY_REQUIRED", 409);
-            }
+        if (!matchesCustody(row, json.readTree(original))) {
+            throw new AssetHandoverPort.Failure("LOSS_LINKED_RECOVERY_REQUIRED", 409);
         }
-        Long person =
-                (Long)
-                        ("SHARED".equals(row.get("custody_type"))
-                                ? row.get("department_responsible_employee_id")
-                                : row.get("responsible_employee_id"));
-        if (!"IN_STOCK".equals(row.get("lifecycle_status"))
-                && (person == null
-                        || db.queryForList(
-                                                "SELECT e.id FROM fams_employee e JOIN"
-                                                    + " fams_organization o ON"
-                                                    + " o.id=e.organization_id WHERE e.id=? AND"
-                                                    + " e.status='ACTIVE' AND o.status='ACTIVE' AND"
-                                                    + " e.organization_id=? FOR SHARE",
-                                                person,
-                                                row.get("using_organization_id"))
-                                        .size()
-                                != 1)) {
+        Long person = "SHARED".equals(row.custodyType())
+                ? row.departmentResponsibleEmployeeId() : row.responsibleEmployeeId();
+        if (!"IN_STOCK".equals(row.lifecycleStatus())
+                && (person == null || !repository.lockActiveCustodian(person, row.usingOrganizationId()))) {
             throw new AssetHandoverPort.Failure("LOSS_CUSTODIAN_CHANGED", 409);
         }
-        if ("IN_STOCK".equals(row.get("lifecycle_status"))
-                && db.queryForList(
-                                        "SELECT id FROM fams_warehouse WHERE id=? AND"
-                                            + " status='ACTIVE' FOR SHARE",
-                                        row.get("storage_warehouse_id"))
-                                .size()
-                        != 1) {
+        if ("IN_STOCK".equals(row.lifecycleStatus()) && !repository.lockActiveWarehouse(row.storageWarehouseId())) {
             throw new AssetHandoverPort.Failure("LOSS_CUSTODIAN_CHANGED", 409);
         }
         return row;
@@ -611,13 +489,13 @@ public class AssetLossPort {
             String observedSerial,
             long location,
             long locationVersion) {
-        return RecoverySource.fromRow(
+        return toRecoverySource(
                 validateOriginalRecoveryRow(
                         id, version, exception, original, observedCode, observedSerial,
                         location, locationVersion));
     }
 
-    private Map<String, Object> validateOriginalRecoveryRow(
+    private AssetState validateOriginalRecoveryRow(
             long id,
             long version,
             String exception,
@@ -627,21 +505,11 @@ public class AssetLossPort {
             long location,
             long locationVersion) {
         var row = requireOriginalRecoveryRow(id, version, exception, original);
-        String serial = row.get("serial_number") == null ? "" : row.get("serial_number").toString();
-        if (!row.get("asset_code").equals(observedCode.strip())
-                || !serial.strip()
-                        .equalsIgnoreCase(observedSerial == null ? "" : observedSerial.strip())) {
-            throw new AssetHandoverPort.Failure("LOSS_PHYSICAL_IDENTITY_MISMATCH", 409);
-        }
-        var places = db.queryForList("SELECT * FROM fams_location WHERE id=? FOR SHARE", location);
-        if (!Objects.equals(row.get("current_location_id"), location)
-                || places.size() != 1
-                || !"ACTIVE".equals(places.getFirst().get("status"))
-                || ((Number) places.getFirst().get("version")).longValue() != locationVersion
-                || "IN_STOCK".equals(row.get("lifecycle_status"))
-                        && !Objects.equals(
-                                row.get("storage_warehouse_id"),
-                                places.getFirst().get("warehouse_id"))) {
+        verifyIdentity(row, observedCode, observedSerial);
+        var place = repository.lockLocation(location);
+        if (!Objects.equals(row.currentLocationId(), location)
+                || place == null || !"ACTIVE".equals(place.status()) || place.version() != locationVersion
+                || "IN_STOCK".equals(row.lifecycleStatus()) && !Objects.equals(row.storageWarehouseId(), place.warehouseId())) {
             throw new AssetHandoverPort.Failure("LOSS_LOCATION_CHANGED", 409);
         }
         return row;
@@ -714,7 +582,7 @@ public class AssetLossPort {
     /** Recovery to a formal return preserves recorded custody, even when its person is inactive. */
     public RecoverySource requireReturnRecovery(
             long id, long version, String exception, String original) {
-        return RecoverySource.fromRow(
+        return toRecoverySource(
                 requireLinkedRecovery(id, version, exception, original, "RETURN",
                         List.of("IN_USE", "BORROWED")));
     }
@@ -737,27 +605,19 @@ public class AssetLossPort {
      *     IN_STOCK, and 409 with code LOSS_TRANSFER_SOURCE_CHANGED when a frozen custody field drifted
      */
     public RecoverySource requireTransferRecovery(long id, long version, String exception, String original) {
-        return RecoverySource.fromRow(
+        return toRecoverySource(
                 requireLinkedRecovery(id, version, exception, original, "TRANSFER",
                         List.of("IN_USE", "IN_STOCK")));
     }
 
-    private Map<String, Object> requireLinkedRecovery(long id, long version, String exception,
+    private AssetState requireLinkedRecovery(long id, long version, String exception,
             String original, String destination, List<String> lifecycles) {
         var row = locked(id, version, exception);
-        if (!lifecycles.contains(row.get("lifecycle_status"))) {
+        if (!lifecycles.contains(row.lifecycleStatus())) {
             throw new AssetHandoverPort.Failure("LOSS_" + destination + "_SOURCE_REQUIRED", 409);
         }
-        var frozen = json.readTree(original);
-        var current = snapshot(row);
-        for (String field : List.of("lifecycle", "custodyType", "usingOrganizationId",
-                "responsibleEmployeeId", "departmentResponsibleEmployeeId", "warehouseId", "locationId")) {
-            Object value = current.get(field);
-            var expected = frozen.path(field);
-            if (!Objects.equals(value == null ? null : value.toString(),
-                    expected.isNull() || expected.isMissingNode() ? null : expected.asText())) {
-                throw new AssetHandoverPort.Failure("LOSS_" + destination + "_SOURCE_CHANGED", 409);
-            }
+        if (!matchesCustody(row, json.readTree(original))) {
+            throw new AssetHandoverPort.Failure("LOSS_" + destination + "_SOURCE_CHANGED", 409);
         }
         return row;
     }
@@ -789,7 +649,7 @@ public class AssetLossPort {
         var row = requireLinkedRecovery(id, version, exception, original, "RETURN",
                 List.of("IN_USE", "BORROWED"));
         verifyLinkedRecoveryFacts(row, observedCode, observedSerial, location, locationVersion);
-        return RecoverySource.fromRow(row);
+        return toRecoverySource(row);
     }
 
     /**
@@ -818,19 +678,13 @@ public class AssetLossPort {
         var row = requireLinkedRecovery(id, version, exception, original, "TRANSFER",
                 List.of("IN_USE", "IN_STOCK"));
         verifyLinkedRecoveryFacts(row, observedCode, observedSerial, location, locationVersion);
-        return RecoverySource.fromRow(row);
+        return toRecoverySource(row);
     }
 
-    private void verifyLinkedRecoveryFacts(Map<String, Object> row, String observedCode, String observedSerial,
+    private void verifyLinkedRecoveryFacts(AssetState row, String observedCode, String observedSerial,
             long location, long locationVersion) {
-        String serial = row.get("serial_number") == null ? "" : row.get("serial_number").toString();
-        if (!row.get("asset_code").equals(observedCode.strip())
-                || !serial.strip().equalsIgnoreCase(observedSerial == null ? "" : observedSerial.strip())) {
-            throw new AssetHandoverPort.Failure("LOSS_PHYSICAL_IDENTITY_MISMATCH", 409);
-        }
-        var places = db.queryForList("SELECT id FROM fams_location WHERE id=? AND version=?"
-                + " AND status='ACTIVE' FOR SHARE", location, locationVersion);
-        if (places.size() != 1) {
+        verifyIdentity(row, observedCode, observedSerial);
+        if (!repository.lockActiveLocation(location, locationVersion)) {
             throw new AssetHandoverPort.Failure("LOSS_LOCATION_CHANGED", 409);
         }
     }
@@ -848,15 +702,8 @@ public class AssetLossPort {
      * @return page of active location rows with a stringified id and a numeric version
      */
     public RecoveryLocationPage recoveryLocations(int page, int size) {
-        var items = db.queryForList("SELECT id,name,version FROM fams_location WHERE status='ACTIVE'"
-                + " ORDER BY id LIMIT ? OFFSET ?", size, ((long) page - 1) * size);
-        return new RecoveryLocationPage(
-                items.stream().map(r -> new RecoveryLocation(r.get("id").toString(),
-                        (String) r.get("name"), ((Number) r.get("version")).longValue())).toList(),
-                Objects.requireNonNull(
-                        db.queryForObject("SELECT COUNT(*) FROM fams_location WHERE status='ACTIVE'", Long.class)),
-                page,
-                size);
+        var items = repository.recoveryLocations(size, ((long) page - 1) * size);
+        return new RecoveryLocationPage(items, repository.countRecoveryLocations(), page, size);
     }
 
     /**
@@ -1070,23 +917,63 @@ public class AssetLossPort {
         return version + 1;
     }
 
-    private Map<String, Object> locked(long id, long version, String exception) {
-        var rows = db.queryForList("SELECT * FROM fams_asset WHERE id=? FOR UPDATE", id);
-        if (rows.isEmpty()) {
-            throw new AssetHandoverPort.Failure("ASSET_NOT_FOUND", 404);
-        }
-        var row = rows.getFirst();
-        if (!"ACTIVE".equals(row.get("card_stage"))
-                || !exception.equals(row.get("exception_status"))
-                || !List.of("IN_STOCK", "IN_USE", "BORROWED").contains(row.get("lifecycle_status"))
-                || ((Number) row.get("version")).longValue() != version) {
+    private AssetState locked(long id, long version, String exception) {
+        var row = lockAsset(id);
+        if (!"ACTIVE".equals(row.cardStage())
+                || !exception.equals(row.exceptionStatus())
+                || !List.of("IN_STOCK", "IN_USE", "BORROWED").contains(row.lifecycleStatus())
+                || row.version() != version) {
             throw new AssetHandoverPort.Failure("LOSS_ASSET_CHANGED", 409);
         }
         return row;
     }
 
-    private Map<String, Object> snapshot(Map<String, Object> row) {
-        var result = new LinkedHashMap<String, Object>();
+    private AssetState lockAsset(long id) {
+        var row = repository.findLocked(id);
+        if (row == null) {
+            throw new AssetHandoverPort.Failure("ASSET_NOT_FOUND", 404);
+        }
+        return row;
+    }
+
+    static Snapshot toSnapshot(AssetState row) {
+        return new Snapshot(Long.toString(row.id()), row.assetCode(), row.name(), row.version(), row.lifecycleStatus(),
+                row.custodyType(), Objects.toString(row.usingOrganizationId(), null),
+                Objects.toString(row.responsibleEmployeeId(), null),
+                Objects.toString(row.departmentResponsibleEmployeeId(), null),
+                Objects.toString(row.storageWarehouseId(), null), Objects.toString(row.currentLocationId(), null));
+    }
+
+    static RecoverySource toRecoverySource(AssetState row) {
+        return new RecoverySource(row.lifecycleStatus(), row.responsibleEmployeeId(), row.usingOrganizationId());
+    }
+
+    private static boolean matchesCustody(AssetState row, JsonNode frozen) {
+        return sameField(frozen, "lifecycle", row.lifecycleStatus())
+                && sameField(frozen, "custodyType", row.custodyType())
+                && sameField(frozen, "usingOrganizationId", row.usingOrganizationId())
+                && sameField(frozen, "responsibleEmployeeId", row.responsibleEmployeeId())
+                && sameField(frozen, "departmentResponsibleEmployeeId", row.departmentResponsibleEmployeeId())
+                && sameField(frozen, "warehouseId", row.storageWarehouseId())
+                && sameField(frozen, "locationId", row.currentLocationId());
+    }
+
+    private static boolean sameField(JsonNode frozen, String key, Object current) {
+        return Objects.equals(Objects.toString(current, null), frozen.path(key).asText(null));
+    }
+
+    private static void verifyIdentity(AssetState row, String observedCode, String observedSerial) {
+        String serial = Objects.toString(row.serialNumber(), "");
+        if (!row.assetCode().equals(observedCode.strip())
+                || !serial.strip().equalsIgnoreCase(Objects.toString(observedSerial, "").strip())) {
+            throw new AssetHandoverPort.Failure("LOSS_PHYSICAL_IDENTITY_MISMATCH", 409);
+        }
+    }
+
+    static String submissionSnapshot(ObjectMapper json, AssetState row) {
+        JsonNode values = json.valueToTree(toSnapshot(row));
+        var ordered = json.createObjectNode();
+        // Preserve the old projection's key iteration for the stored submission payload.
         for (var field :
                 Map.ofEntries(
                                 Map.entry("id", "id"),
@@ -1103,13 +990,8 @@ public class AssetLossPort {
                                 Map.entry("storage_warehouse_id", "warehouseId"),
                                 Map.entry("current_location_id", "locationId"))
                         .entrySet()) {
-            var value = row.get(field.getKey());
-            result.put(
-                    field.getValue(),
-                    value instanceof Number && !"version".equals(field.getKey())
-                            ? value.toString()
-                            : value);
+            ordered.set(field.getValue(), values.get(field.getValue()));
         }
-        return result;
+        return json.writeValueAsString(ordered);
     }
 }
