@@ -320,7 +320,7 @@ Java 21 与独立 MySQL 的定向验证覆盖标签更换、贴标确认、打�
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。
 
-根工作树共有 33 个已跟踪文件的未提交改动和 13 个未跟踪文件。以下为路径层面的初步分组，未据此判断两边行为相同或不同。需要纳入的功能和文档分别核对来源后独立整合。对 33 个已跟踪文件以 `6a273bf` 为共同祖先做只读三方比较，12 个有文本冲突，8 个可作文本合并，12 个在远端区间内未改，1 个（`apps/web/src/router.test.ts`）的文本变化已由远端覆盖。文本合并结果仅用于定位，功能是否重复仍需使用各自的接口、持久化和用例证据。
+根工作树共有 33 个已跟踪文件的未提交改动和 13 个未跟踪文件。下表记录 46 个路径的语义核对与去向，需接续的验证也列在相应路径。对 33 个已跟踪文件以 `6a273bf` 为共同祖先做只读三方比较，12 个有文本冲突，8 个可作文本合并，12 个在远端区间内未改，1 个（`apps/web/src/router.test.ts`）的文本变化已由远端覆盖。文本合并结果仅用于定位，功能是否重复仍需使用各自的接口、持久化和用例证据。
 
 远端已有 `V86__create_notification_channel_config.sql` 和 `V87__create_wechat_subscription_grants.sql`。本地未跟踪的 `V86__create_notification_channel_settings.sql` 与远端 V86 的版本号冲突。操作日志及微信订阅在远端也有独立入口。整合时逐项比较业务契约和存储差异，以远端已入库迁移为基础处理确有欠缺的增量。
 
@@ -345,6 +345,8 @@ Java 21 与独立 MySQL 的定向验证覆盖标签更换、贴标确认、打�
 
 当前证据为直接比对现役代码、契约、用例及计划中的真实 Chrome 验证记录。通知通道的远端 V86 配置表和页面已经替代本地同号迁移，已补齐短信投递循环的暂停语义。领取前重新读取现役 V86 配置，停用后停止领取下一项，已领取任务按原规则处理。回归用例在修改前复现多领取一次，修改后通知和持久层架构共 3 项通过。隔离 MySQL 上的职责投递链路及操作日志与配置版本链均通过，任务数据库已清理。日志为 `.worktrees/backend-persistence-notification-pause-green.log` 和 `.worktrees/backend-persistence-p25-pause-runtime.log`。
 
+补齐旧接口已有的 `Cache-Control: no-store` 行为到现役路径。Service 使用具名查询，SQL 指定投影列并让列表与计数共用过滤条件，最大合法页号的偏移以长整数计算。隔离 MySQL 的 P25 和职责/报表 HTTP 各 1 项，以及 2 项架构检查通过，覆盖匿名拒绝、动态撤权、脱敏、页大小上限、极大页号与导出，Checkstyle 0。证据见 `.worktrees/backend-persistence-root-operation-log.log`。
+
 ### P25 通知通道 V86 升级验证
 
 根工作树的升级用例依赖旧版同号迁移及默认启用记录。已按远端生效的 V86 状态表和版本表移植验证意图，保持迁移脚本历史。用例从有审计数据的 V85 升级，核对旧审计行、版本 0 的初始空配置、版本链写入及重复迁移后的已配置状态。产品门禁在 V83 夹具之后执行本项，并要求其 Surefire 报告存在且通过。
@@ -367,57 +369,65 @@ D6-26 覆盖表已纳入本地 P24/P25 补充，并按实际路由统一到 `/as
 
 README 已接入第六阶段检查点入口。D6-24 任务卡将本地的跨 JVM 恢复摘要指向现有受控发送器证据，并由现役 V87 订阅契约和故障交接承接旧 M09 说明。核对了目标文档和章节入口；历史用例记录继续按对应候选使用。
 
+### 11 月 19 日报表历史证据
+
+根工作树 `output/stage6-1119-p25-d624-d625/` 仍保存产品接口造数后的 Chrome、CSV 和持久化记录。核对了 `browser-product-inbound.json`、`browser-product-inbound-reassignment.json`、`browser-product-repair.json`、`browser-product-loss.json`、`loan-after-return.json`、`sealed-inventory-web.json` 和 `browser-product-scrap-overdue.json` 的文件入口。它们随原工作树哈希记录保留，用于定位入库、维修、报失、借用退出、封存与处置实样本。第六阶段最终候选仍需覆盖规定的专题样本、页间游标、CSV 勾稽、抽样和独立复核。当前双 HTTP 复验可证明数据库与契约路径，浏览器和固定候选证据分别登记。
+
 ### 已被远端修改的路径（21）
 
-- `DESIGN-HANDOFF.md`
-- `apps/miniprogram/native/pages/receipts/index.wxml`
-- `apps/miniprogram/src/receipt-pages.ts`
-- `apps/miniprogram/test/receipt-pages.test.mjs`
-- `apps/web/src/components/AppChrome.vue`
-- `apps/web/src/features/reminder/views/MessageCenterView.vue`
-- `apps/web/src/router.test.ts`
-- `apps/web/src/router.ts`
-- `backend/src/main/java/com/fams/reminder/NotificationDeliveryWorker.java`
-- `backend/src/main/java/com/fams/report/AssetTimelineReportService.java`
-- `backend/src/main/java/com/fams/report/SealedInventoryReportService.java`
-- `backend/src/test/java/com/fams/reminder/DutyHttpRuntimeCase.java`
-- `contracts/fams-core-v1.yaml`
-- `docs/development/ARCH-03-shared-http-base.md`
-- `docs/development/ARCH-16-loss-linked-scrap-zero-frontend-delta.md`
-- `docs/development/ARCH-21-masterdata-account-message-closeout.md`
-- `docs/development/D6-24-task-card.md`
-- `docs/development/D6-26-coverage.md`
-- `docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md`
-- `scripts/run-arch-ui-stack.py`
-- `scripts/verify-d6-03a.py`
+| 根工作树路径 | 语义核对与去向 |
+|---|---|
+| `DESIGN-HANDOFF.md` | 本次更新现役整改入口，远端各阶段和旧章节锚点保留。 |
+| `apps/miniprogram/native/pages/receipts/index.wxml` | 现役 V87 由 `1d3a41a9` 承接，使用可见性查询及服务端单次额度。 接收详情展示主动订阅入口及站内降级提示。 |
+| `apps/miniprogram/src/receipt-pages.ts` | 现役 V87 由 `1d3a41a9` 承接，使用可见性查询及服务端单次额度。 按签收分配 ID 登记额度，旧版完成后仅本地接受的入口保留在根工作树。 |
+| `apps/miniprogram/test/receipt-pages.test.mjs` | 现役 V87 由 `1d3a41a9` 承接，使用可见性查询及服务端单次额度。 现役签收页面测试沿用模板获取与额度登记流程。V87 运行时失败继续登记。 |
+| `apps/web/src/components/AppChrome.vue` | 现役 P25 路由及授权由 `0518820e` 承接。日志保留系统管理员与已授权审计员两个入口。 |
+| `apps/web/src/features/reminder/views/MessageCenterView.vue` | 已由 `6f76f6a8` 纳入，借用及延期跳转到原单详情。 |
+| `apps/web/src/router.test.ts` | 现役用例断言 48 条懒加载路由并解析全部工厂。 |
+| `apps/web/src/router.ts` | 现役 P25 路由及授权由 `0518820e` 承接。日志保留系统管理员与已授权审计员两个入口。 |
+| `backend/src/main/java/com/fams/reminder/NotificationDeliveryWorker.java` | 已由 `6f19a16a` 纳入领取下一项前重读 SMS 配置。 |
+| `backend/src/main/java/com/fams/report/AssetTimelineReportService.java` | 已由 `19661971` 纳入同资产维修来源，历史无效引用保留资产来源。 |
+| `backend/src/main/java/com/fams/report/SealedInventoryReportService.java` | 已由 `7e5f866e` 纳入只统计带非 NORMAL 主题的观察。 |
+| `backend/src/test/java/com/fams/reminder/DutyHttpRuntimeCase.java` | 封存计数、流水来源、三个 CSV 及 SMS 暂停和恢复夹具均已复验。当前报告仍与 11 月 19 日 Chrome 证据按候选分别登记。 |
+| `contracts/fams-core-v1.yaml` | 本地新增的三个 CSV 已纳入。日志、通道及订阅沿用现役操作及版本模型，日志缓存约束随 `f2452350` 纳入。 |
+| `docs/development/ARCH-03-shared-http-base.md` | 已由 `bc3e4534` 纳入调用方 Java 与 Node 环境入口，保留原历史结果。 |
+| `docs/development/ARCH-16-loss-linked-scrap-zero-frontend-delta.md` | 已由 `bc3e4534` 纳入调用方 Java 与 Node 环境入口，保留原历史结果。 |
+| `docs/development/ARCH-21-masterdata-account-message-closeout.md` | 已由 `bc3e4534` 纳入调用方 Java 与 Node 环境入口，保留原历史结果。 |
+| `docs/development/D6-24-task-card.md` | 已由 `fad414c7` 纳入恢复证据入口。旧 M09 工作树记录由现役 V87 交接承接。 |
+| `docs/development/D6-26-coverage.md` | 已由 `c073899b` 纳入 P24/P25 路由及覆盖，历史样本仍需在最终候选执行。 |
+| `docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md` | 现役状态和远端证据优先，本次接入根工作树的 D6-25 历史证据和待复验项。 |
+| `scripts/run-arch-ui-stack.py` | 已由 `2d51f91d` 纳入环境继承，保留显式覆盖。 |
+| `scripts/verify-d6-03a.py` | 现役 V86 升级用例已由 `70c63b09` 接入原门禁顺序。 |
 
 ### 远端提交区间未改动的本地路径（25）
 
-- `README.md`
-- `apps/miniprogram/src/pages/receipts/index.ts`
-- `apps/miniprogram/src/wechat-subscription.ts`
-- `apps/web/src/features/auth/views/SystemOperationLogView.test.ts`
-- `apps/web/src/features/auth/views/SystemOperationLogView.vue`
-- `apps/web/src/features/reminder/views/MessageCenterView.test.ts`
-- `apps/web/src/features/reminder/views/NotificationChannelsView.vue`
-- `apps/web/src/features/report/panels/AssetDistribution.vue`
-- `apps/web/src/features/report/panels/AssetMovementTrend.vue`
-- `apps/web/src/features/report/panels/InboundTimingReport.vue`
-- `apps/web/src/features/report/panels/InventoryLateReport.vue`
-- `apps/web/src/features/report/panels/InventoryProgressReport.vue`
-- `apps/web/src/features/report/panels/OverdueLoanReport.vue`
-- `backend/src/main/java/com/fams/auth/SystemOperationLogController.java`
-- `backend/src/main/java/com/fams/auth/SystemOperationLogService.java`
-- `backend/src/main/java/com/fams/reminder/MiniSubscriptionOfferController.java`
-- `backend/src/main/java/com/fams/reminder/NotificationChannelSettings.java`
-- `backend/src/main/java/com/fams/reminder/NotificationChannelSettingsController.java`
-- `backend/src/main/java/com/fams/report/ReportSummaryCsvController.java`
-- `backend/src/main/java/com/fams/report/ReportSummaryCsvService.java`
-- `backend/src/main/resources/db/migration/d6_04/V86__create_notification_channel_settings.sql`
-- `backend/src/test/java/com/fams/auth/AuthHttpTest.java`
-- `backend/src/test/java/com/fams/auth/MiniSessionHttpTest.java`
-- `backend/src/test/java/com/fams/reminder/NotificationChannelSettingsUpgradeRuntimeCase.java`
-- `docs/development/2026-11-18-current-progress-handoff.md`
+| 根工作树路径 | 语义核对与去向 |
+|---|---|
+| `README.md` | 已由 `fad414c7` 纳入第六阶段检查点入口。 |
+| `apps/miniprogram/src/pages/receipts/index.ts` | 现役 V87 由 `1d3a41a9` 承接，使用可见性查询及服务端单次额度。 平台订阅能力由应用根服务接入。 |
+| `apps/miniprogram/src/wechat-subscription.ts` | 现役 V87 由 `1d3a41a9` 承接，使用可见性查询及服务端单次额度。 现役实现集中在 subscription.ts。 |
+| `apps/web/src/features/auth/views/SystemOperationLogView.test.ts` | 现役 P25 合并日志与字段授权由 `0518820e` 承接，采用 /operation-logs。 现役 OperationLogView 测试覆盖筛选和分页。 |
+| `apps/web/src/features/auth/views/SystemOperationLogView.vue` | 现役 P25 合并日志与字段授权由 `0518820e` 承接，采用 /operation-logs。 |
+| `apps/web/src/features/reminder/views/MessageCenterView.test.ts` | 已由 `6f76f6a8` 纳入，借用及延期跳转到原单详情。 保留借用及以借用为父单的延期断言。 |
+| `apps/web/src/features/reminder/views/NotificationChannelsView.vue` | 现役 V86 版本链由 `0518820e` 承接。未配置用空模板表示，暂停会停止领取后续任务。 现役页面为 NotificationChannelView。 |
+| `apps/web/src/features/report/panels/AssetDistribution.vue` | 已由 `3b653b3b` 纳入，复用具名投影和独立导出权限。 |
+| `apps/web/src/features/report/panels/AssetMovementTrend.vue` | 已由 `3b653b3b` 纳入，复用具名投影和独立导出权限。 |
+| `apps/web/src/features/report/panels/InboundTimingReport.vue` | 已由 `6c4cb79e` 纳入入库原单下钻。 |
+| `apps/web/src/features/report/panels/InventoryLateReport.vue` | 已由 `6c4cb79e` 纳入补盘待闭环与封存待确认的提示。 |
+| `apps/web/src/features/report/panels/InventoryProgressReport.vue` | 已由 `3b653b3b` 纳入，复用具名投影和独立导出权限。 |
+| `apps/web/src/features/report/panels/OverdueLoanReport.vue` | 已由 `6c4cb79e` 纳入借用原单下钻。 |
+| `backend/src/main/java/com/fams/auth/SystemOperationLogController.java` | 现役 P25 合并日志与字段授权由 `0518820e` 承接，采用 /operation-logs。 缓存控制由 `f2452350` 纳入现役路径。 |
+| `backend/src/main/java/com/fams/auth/SystemOperationLogService.java` | 现役 P25 合并日志与字段授权由 `0518820e` 承接，采用 /operation-logs。 现役服务使用具名查询及显式结果列。 |
+| `backend/src/main/java/com/fams/reminder/MiniSubscriptionOfferController.java` | 现役 V87 由 `1d3a41a9` 承接，使用可见性查询及服务端单次额度。 旧 offer 路径留在根工作树。现役订阅可见性路由的缓存行为仍需随 V87 对照。 |
+| `backend/src/main/java/com/fams/reminder/NotificationChannelSettings.java` | 现役 V86 版本链由 `0518820e` 承接。未配置用空模板表示，暂停会停止领取后续任务。 |
+| `backend/src/main/java/com/fams/reminder/NotificationChannelSettingsController.java` | 现役 V86 版本链由 `0518820e` 承接。未配置用空模板表示，暂停会停止领取后续任务。 保存使用整组模板的新版本接口。 |
+| `backend/src/main/java/com/fams/report/ReportSummaryCsvController.java` | 已由 `3b653b3b` 纳入，复用具名投影和独立导出权限。 |
+| `backend/src/main/java/com/fams/report/ReportSummaryCsvService.java` | 已由 `3b653b3b` 纳入，复用具名投影和独立导出权限。 |
+| `backend/src/main/resources/db/migration/d6_04/V86__create_notification_channel_settings.sql` | 现役 V86 版本链由 `0518820e` 承接。未配置用空模板表示，暂停会停止领取后续任务。 同版本旧表迁移留在根工作树。 |
+| `backend/src/test/java/com/fams/auth/AuthHttpTest.java` | 授权、脱敏、分页和通道版本冲突由现役 SystemSettingsHttpRuntimeCase 覆盖。缓存、匿名拒绝及分页边界由 `f2452350` 复验。 |
+| `backend/src/test/java/com/fams/auth/MiniSessionHttpTest.java` | 现役 V87 由 `1d3a41a9` 承接，使用可见性查询及服务端单次额度。 旧 offer 会话测试随旧接口保留。当前 V87 实际登录 HTTP 500 已转交。 |
+| `backend/src/test/java/com/fams/reminder/NotificationChannelSettingsUpgradeRuntimeCase.java` | 已由 `70c63b09` 移植为现役 V85→V86 有数据升级用例。 |
+| `docs/development/2026-11-18-current-progress-handoff.md` | 已由 `c073899b` 接入现役计划，同时保留历史交接时间点。 |
 
 ## 纳入基线的 77 个提交
 
