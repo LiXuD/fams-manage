@@ -1271,6 +1271,15 @@ public final class RepairViews {
             RepairFactoryRoundRepository.Round row,
             List<Map<String, Object>> quoteRows,
             Map<String, Object> costRow) {
+        return factoryRound(json, row, factoryQuotes(json, quoteRows),
+                costRow == null ? null : factoryCostFact(json, costRow));
+    }
+
+    static FactoryRoundView factoryRound(
+            ObjectMapper json,
+            RepairFactoryRoundRepository.Round row,
+            List<FactoryQuoteRow> quotes,
+            FactoryCostFactRow cost) {
         return new FactoryRoundView(
                 Long.toString(row.id()),
                 Long.toString(row.repairId()),
@@ -1298,8 +1307,8 @@ public final class RepairViews {
                 row.actualCost() == null ? null : row.actualCost().toPlainString(),
                 row.cancelReason(),
                 row.version(),
-                factoryQuotes(json, quoteRows),
-                costRow == null ? null : factoryCostFact(json, costRow),
+                quotes,
+                cost,
                 parseReadSnapshot(json, row.originalIdentityJson()),
                 null,
                 null,
@@ -1351,6 +1360,34 @@ public final class RepairViews {
                 time(row, "recorded_at"),
                 node(json, row, "evidence_ids_json"),
                 id(row, "recorded_by"));
+    }
+
+    static FactoryQuoteRow factoryQuote(ObjectMapper json, RepairFactoryFactsRepository.Quote row) {
+        return new FactoryQuoteRow(Long.toString(row.id()), Long.toString(row.roundId()),
+                row.amount().toPlainString(), Long.toString(row.createdBy()), timeValue(row.createdAt()),
+                parseReadSnapshot(json, row.evidenceIdsJson()));
+    }
+
+    static FactoryCostFactRow factoryCostFact(ObjectMapper json, RepairFactoryFactsRepository.Cost row) {
+        return new FactoryCostFactRow(Long.toString(row.roundId()), row.amount().toPlainString(),
+                Long.toString(row.recordedBy()), timeValue(row.recordedAt()), parseReadSnapshot(json, row.evidenceIdsJson()));
+    }
+
+    static FactoryEventRow factoryEvent(ObjectMapper json, RepairFactoryFactsRepository.Event row) {
+        return new FactoryEventRow(row.id(), row.repairId(), row.scopeId(), row.roundId(), row.action(),
+                row.beforeVersion(), row.afterVersion(), row.actorAccountId(), row.actorUsername(), row.actorRole(),
+                parseReadSnapshot(json, row.detailJson()), timeValue(row.recordedAt()));
+    }
+
+    static FactoryEvidenceRow factoryEvidence(RepairFactoryFactsRepository.Evidence row) {
+        return new FactoryEvidenceRow(row.objectId(), row.purpose(), row.contentSha256(), row.uploaderAccountId(),
+                timeValue(row.recordedAt()));
+    }
+
+    static FactoryPartRow factoryPart(ObjectMapper json, RepairFactoryFactsRepository.Part row) {
+        return new FactoryPartRow(Long.toString(row.id()), Long.toString(row.roundId()), Long.toString(row.assetId()),
+                row.partName(), row.beforeInfo(), row.afterInfo(), timeValue(row.observedAt()), timeValue(row.recordedAt()),
+                parseReadSnapshot(json, row.evidenceIdsJson()), Long.toString(row.recordedBy()));
     }
 
     static FactoryReplacementRow factoryReplacement(ObjectMapper json,

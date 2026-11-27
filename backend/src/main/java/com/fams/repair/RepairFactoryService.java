@@ -10,6 +10,7 @@ import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
 import com.fams.repair.RepairFactoryHeaderRepository.Header;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Profile;
@@ -19,13 +20,16 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,7 +41,19 @@ import java.util.UUID;
 @Service
 @Profile("fams-product")
 public class RepairFactoryService {
+    private record ScopeOpinion(
+            long id,
+            String judgement,
+            String method,
+            @JsonProperty("opinion_result") String opinionResult,
+            @JsonProperty("occurred_at") String occurredAt,
+            @JsonProperty("attachment_ids_json") JsonNode attachmentIdsJson,
+            @JsonProperty("actor_account_id") long actorAccountId) {}
+
     private final JdbcTemplate db;
+    private final RepairFactoryFactsRepository facts;
+    private final RepairReadRepository repairsRead;
+    private final RepairCollaborationRepository collaboration;
     private final RepairFactoryHeaderRepository headers;
     private final RepairFactoryScopeRepository scopes;
     private final RepairFactoryRoundRepository factoryRounds;
@@ -54,6 +70,9 @@ public class RepairFactoryService {
 
     public RepairFactoryService(
             JdbcTemplate db,
+            RepairFactoryFactsRepository facts,
+            RepairReadRepository repairsRead,
+            RepairCollaborationRepository collaboration,
             RepairFactoryHeaderRepository headers,
             RepairFactoryScopeRepository scopes,
             RepairFactoryRoundRepository factoryRounds,
@@ -68,6 +87,9 @@ public class RepairFactoryService {
             com.fams.asset.AssetFactoryReplacementPort replacements,
             com.fams.inbound.FactoryReplacementInboundPort replacementInbound) {
         this.db = db;
+        this.facts = facts;
+        this.repairsRead = repairsRead;
+        this.collaboration = collaboration;
         this.headers = headers;
         this.scopes = scopes;
         this.factoryRounds = factoryRounds;
@@ -244,15 +266,7 @@ public class RepairFactoryService {
                         writable,
                         writable && selected.actualCost() == null,
                         writable && selected.actualCost() == null);
-        var evidenceRows =
-                RepairViews.factoryEvidences(
-                        db.queryForList(
-                                "SELECT"
-                                    + " object_id,purpose,content_sha256,uploader_account_id,recorded_at"
-                                    + " FROM fams_repair_factory_evidence WHERE repair_id=? AND"
-                                    + " round_id=? ORDER BY recorded_at,object_id",
-                                id,
-                                round));
+        var evidenceRows = facts.evidence(id, round).stream().map(RepairViews::factoryEvidence).toList();
         var port = evidence.getIfAvailable();
         return base.withRoundDetail(
                 actions,
@@ -268,14 +282,8 @@ public class RepairFactoryService {
         var current = reader(actor);
         readable(current, header(id));
         return new RepairViews.Page<>(
-                RepairViews.factoryEvents(
-                        json,
-                        db.queryForList(
-                                "SELECT * FROM fams_repair_factory_event WHERE repair_id=?"
-                                        + " ORDER BY id DESC LIMIT ? OFFSET ?",
-                                id,
-                                size,
-                                ((long) page - 1) * size)),
+                facts.history(id, size, ((long) page - 1) * size).stream()
+                        .map(event -> RepairViews.factoryEvent(json, event)).toList(),
                 count("fams_repair_factory_event", id),
                 page,
                 size);
@@ -429,14 +437,11 @@ public class RepairFactoryService {
         frozen.put("request", original);
         frozen.put("currentBasis", basis(row, original.path("lockVersion").asLong()));
         frozen.put("decision", input);
-        frozen.put(
-                "technicalOpinions",
-                wire(
-                        db.queryForList(
-                                "SELECT"
-                                    + " id,judgement,method,opinion_result,occurred_at,attachment_ids_json,actor_account_id"
-                                    + " FROM fams_repair_opinion WHERE repair_id=? ORDER BY id",
-                                row.id())));
+        frozen.put("technicalOpinions", collaboration.approvalOpinions(row.id()).stream()
+                .map(opinion -> new ScopeOpinion(opinion.id(), opinion.judgement(), opinion.method(),
+                        opinion.opinionResult(), RepairViews.timeValue(opinion.occurredAt()),
+                        json.readTree(opinion.attachmentIdsJson()), opinion.actorAccountId()))
+                .toList());
         String status =
                 withdrawing
                         ? "WITHDRAWN"
@@ -1055,27 +1060,12 @@ public class RepairFactoryService {
         var row = header(id);
         readable(current, row);
         var round = round(id, roundId);
-        var items =
-                db.queryForList(
-                        "SELECT * FROM fams_repair_factory_parts_change WHERE repair_id=? AND"
-                                + " round_id=? ORDER BY id DESC LIMIT ? OFFSET ?",
-                        id,
-                        roundId,
-                        size,
-                        (page - 1L) * size);
-        var views =
-                items.stream().map(item -> RepairViews.factoryPart(json, item, roundId)).toList();
+        var views = facts.parts(id, roundId, size, (page - 1L) * size).stream()
+                .map(item -> RepairViews.factoryPart(json, item)).toList();
         return new RepairViews.FactoryPartsPage(
                 page,
                 size,
-                Objects.requireNonNull(
-                        db.queryForObject(
-                                "SELECT COUNT(*) FROM fams_repair_factory_parts_change WHERE"
-                                    + " repair_id=? AND round_id=?",
-                                Long.class,
-                                id,
-                                roundId),
-                        "PARTS_COUNT_MISSING"),
+                Objects.requireNonNull(facts.partsCount(id, roundId), "PARTS_COUNT_MISSING"),
                 views,
                 owner(current, row)
                         && "WAREHOUSE_PROCESSING".equals(row.repairStatus())
@@ -1089,12 +1079,12 @@ public class RepairFactoryService {
                                 "SELECT id FROM fams_repair_return_handover WHERE repair_id=? AND"
                                         + " handover_status IN ('WAITING_RECEIPT','REFUSED') FOR"
                                         + " UPDATE",
-                                id)
+                                Long.class, id)
                         .isEmpty()
                 || db.queryForList(
                                 "SELECT repair_id FROM fams_repair_physical_handling"
                                         + " WHERE repair_id=? FOR UPDATE",
-                                id)
+                                Long.class, id)
                         .isEmpty()) {
             return false;
         }
@@ -1102,8 +1092,8 @@ public class RepairFactoryService {
                 db.queryForList(
                         "SELECT id FROM fams_repair_factory_round WHERE repair_id=? AND"
                                 + " round_status='RECEIVED' ORDER BY id DESC LIMIT 1 FOR UPDATE",
-                        id);
-        return !latest.isEmpty() && round.id() == number(latest.getFirst(), "id");
+                        Long.class, id);
+        return !latest.isEmpty() && round.id() == latest.getFirst();
     }
 
     @Transactional(
@@ -1162,10 +1152,13 @@ public class RepairFactoryService {
                         "SELECT r.occurred_at FROM fams_repair_return_recollection r JOIN"
                                 + " fams_repair_return_handover h ON h.id=r.handover_id WHERE"
                                 + " h.repair_id=? ORDER BY r.occurred_at DESC LIMIT 1 FOR UPDATE",
+                        LocalDateTime.class,
                         id);
-        if (!recollected.isEmpty()
-                && instant(recollected.getFirst().get("occurred_at")).isAfter(earliest)) {
-            earliest = instant(recollected.getFirst().get("occurred_at"));
+        if (!recollected.isEmpty()) {
+            var lastRecollection = recollected.getFirst().toInstant(ZoneOffset.UTC);
+            if (lastRecollection.isAfter(earliest)) {
+                earliest = lastRecollection;
+            }
         }
         physicalTime(input.observedAt(), earliest);
         if (input.observedAt().isAfter(now())) {
@@ -1653,6 +1646,7 @@ public class RepairFactoryService {
                     db.queryForList(
                             "SELECT uploader_account_id FROM fams_repair_factory_evidence WHERE"
                                     + " repair_id=? AND round_id=? AND object_id=? AND purpose=?",
+                            Long.class,
                             repair,
                             round,
                             object.toString(),
@@ -1661,7 +1655,7 @@ public class RepairFactoryService {
                     || !port.clean(
                             "REPAIR_FACTORY",
                             round,
-                            number(rows.getFirst(), "uploader_account_id"),
+                            rows.getFirst(),
                             object)) {
                 throw new RepairFailure(409, "REPAIR_FACTORY_EVIDENCE_CHANGED");
             }
@@ -1684,23 +1678,14 @@ public class RepairFactoryService {
             UUID key,
             String fingerprint,
             Class<T> type) {
-        var receipts =
-                db.queryForList(
-                        "SELECT repair_id,payload_sha256,response_json FROM fams_repair_receipt"
-                                + " WHERE actor_account_id=? AND operation=? AND request_id=? FOR"
-                                + " UPDATE",
-                        current.id(),
-                        operation,
-                        key.toString());
-        if (receipts.isEmpty()) {
+        var receipt = repairsRead.lockedReceipt(current.id(), operation, key);
+        if (receipt == null) {
             return null;
         }
-        var receipt = receipts.getFirst();
-        if (number(receipt, "repair_id") != row.id()
-                || !fingerprint.equals(receipt.get("payload_sha256"))) {
+        if (receipt.repairId() != row.id() || !fingerprint.equals(receipt.payloadSha256())) {
             conflict(actor, current, row, "REPAIR_FACTORY_IDEMPOTENCY_CONFLICT");
         }
-        return json.readValue(receipt.get("response_json").toString(), type);
+        return json.readValue(receipt.responseJson(), type);
     }
 
     private RepairViews.FactoryReply remember(
@@ -1828,16 +1813,10 @@ public class RepairFactoryService {
                 "readOnlyUrl",
                 (actor.miniToken() == null ? "/repairs/" : "/api/v1/mini/repairs/")
                         + row.id());
-        var latest =
-                db.queryForList(
-                        "SELECT actor_username,occurred_at FROM fams_repair_event WHERE repair_id=?"
-                                + " AND action NOT IN"
-                                + " ('REPAIR_FACTORY_CONFLICT_REJECTED','REPAIR_CONFLICT_REJECTED')"
-                                + " ORDER BY id DESC LIMIT 1 FOR SHARE",
-                        row.id());
-        if (!latest.isEmpty()) {
-            fields.put("processedBy", latest.getFirst().get("actor_username").toString());
-            fields.put("processedAt", instant(latest.getFirst().get("occurred_at")).toString());
+        var latest = facts.latestNonConflictEventForShare(row.id());
+        if (latest != null) {
+            fields.put("processedBy", latest.actorUsername());
+            fields.put("processedAt", RepairViews.timeValue(latest.occurredAt()));
         }
         audit(
                 actor,
@@ -1890,24 +1869,15 @@ public class RepairFactoryService {
     }
 
     private RepairViews.FactoryRoundView roundView(RepairFactoryRoundRepository.Round row) {
-        return RepairViews.factoryRound(
-                json,
-                row,
-                db.queryForList(
-                        "SELECT * FROM fams_repair_factory_quote WHERE round_id=? ORDER BY" + " id",
-                        row.id()),
-                db.queryForList(
-                                "SELECT * FROM fams_repair_factory_cost WHERE round_id=?",
-                                row.id())
-                        .stream()
-                        .findFirst()
-                        .orElse(null));
+        var quotes = facts.quotes(row.id()).stream().map(quote -> RepairViews.factoryQuote(json, quote)).toList();
+        var cost = facts.cost(row.id());
+        return RepairViews.factoryRound(json, row, quotes, cost == null ? null : RepairViews.factoryCostFact(json, cost));
     }
 
     /**
-     * Frozen wire() projection of the attachment list rows surfaced under the files key:
+     * Frozen wire projection of the attachment list rows surfaced under the files key:
      * no key ends in _json and sizeBytes is a BIGINT, so only createdAt is rewritten
-     * (Timestamp/LocalDateTime/Instant become ISO instant strings via instant(), anything
+     * (Timestamp/LocalDateTime/Instant become ISO instant strings via fileTime(), anything
      * else passes through).
      */
     public record EvidenceFile(
@@ -1946,32 +1916,6 @@ public class RepairFactoryService {
             return time.toString();
         }
         return value;
-    }
-
-    private Object wire(Object value) {
-        if (value instanceof Map<?, ?> map) {
-            var result = new LinkedHashMap<String, Object>();
-            map.forEach(
-                    (k, v) ->
-                            result.put(
-                                    k.toString(),
-                                    k.toString().endsWith("_json") && v instanceof String text
-                                            ? json.readTree(text)
-                                            : wire(v)));
-            return result;
-        }
-        if (value instanceof List<?> list) {
-            return list.stream().map(this::wire).toList();
-        }
-        if (value instanceof java.sql.Date date) {
-            return date.toLocalDate().toString();
-        }
-        if (value instanceof java.sql.Timestamp
-                || value instanceof java.time.LocalDateTime
-                || value instanceof Instant) {
-            return instant(value).toString();
-        }
-        return value instanceof BigDecimal decimal ? decimal.toPlainString() : value;
     }
 
     private void todo(long id, String type, String pool, Long owner) {
@@ -2014,19 +1958,5 @@ public class RepairFactoryService {
 
     private Instant now() {
         return clock.instant().truncatedTo(ChronoUnit.MILLIS);
-    }
-
-    private Instant instant(Object value) {
-        if (value instanceof java.sql.Timestamp time) {
-            return time.toInstant();
-        }
-        if (value instanceof java.time.LocalDateTime time) {
-            return time.toInstant(java.time.ZoneOffset.UTC);
-        }
-        return value instanceof Instant time ? time : Instant.parse(value.toString());
-    }
-
-    private long number(Map<String, Object> row, String field) {
-        return ((Number) row.get(field)).longValue();
     }
 }
