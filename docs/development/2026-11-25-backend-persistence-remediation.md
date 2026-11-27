@@ -84,6 +84,14 @@ GitNexus 把 `AssetMapper.insertInitial` 标为高风险，期初发布是直接
 
 `ScrapSubmitHttpRuntimeCase` 13 项、`ScrapWireShapeTest` 12 项通过。HTTP 用例覆盖报废全流程、权限、原路回滚和迟到审计失败，线形用例与旧投影比对字段、显式空值和时间类型。D6-24 Duty 联合运行时用例 1 项通过，共 26 项。Checkstyle 为 0，隔离 MySQL 容器和数据卷已清理。原始日志为 `.worktrees/backend-persistence-scrap-read-r1.log`。
 
+### 报废资产锁定读取与恢复
+
+独立、报失和维修来源读取直接返回资产来源对象。原保管关系、纠正、冲正、找回、处置核身与资格列表使用具名字段，目标库位返回仓库 ID。锁谓词、取得锁的顺序、错误码及历史快照的数字 ID 规则沿用原实现。
+
+GitNexus 将来源资产锁定及独立报废恢复判为高风险，各有 3 个直接调用方。暂存区检查命中报失报废执行及来源资产锁定的一条流程，整体风险为中。
+
+同一隔离 MySQL 中，普通报废、报失及返厂的 105 项真实 HTTP 和响应、架构的 18 项检查均通过。提交后实际落库的来源快照与旧 JDBC 行序列化结果逐字节一致。覆盖授权、审计失败回滚、原保管关系恢复、冲正、关联报废和遗失核销后找回。Checkstyle 0，Compose 已清理。日志为 `.worktrees/backend-persistence-asset-scrap-locks.log`。
+
 ### 报废纠正、冲正和找回写入
 
 `ScrapFollowUpRepository` 以显式列和具名记录提供纠正、冲正、找回的锁定读取，覆盖审批、认领和执行。纠正保持子记录后父单的加锁顺序以及执行前的经办人检查；冲正和找回仍按父单、子记录、处置行的顺序加锁。沿用历史证据时间转换、授权错误码、审计载荷和幂等回执结构。架构检查覆盖新 Repository 签名。

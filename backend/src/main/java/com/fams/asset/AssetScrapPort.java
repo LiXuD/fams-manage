@@ -8,6 +8,7 @@ import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
 
 import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -65,28 +66,6 @@ public class AssetScrapPort {
             @JsonProperty("responsible_employee_id") Long responsibleEmployeeId,
             @JsonProperty("department_responsible_employee_id") Long departmentResponsibleEmployeeId,
             @JsonProperty("version") long version) {
-
-        static SourceRow fromRow(Map<String, Object> row) {
-            return new SourceRow(
-                    ((Number) row.get("id")).longValue(),
-                    (String) row.get("asset_code"),
-                    (String) row.get("name"),
-                    (String) row.get("serial_number"),
-                    (String) row.get("lifecycle_status"),
-                    (String) row.get("exception_status"),
-                    (String) row.get("card_stage"),
-                    (String) row.get("custody_type"),
-                    numberOrNull(row.get("storage_warehouse_id")),
-                    numberOrNull(row.get("current_location_id")),
-                    numberOrNull(row.get("using_organization_id")),
-                    numberOrNull(row.get("responsible_employee_id")),
-                    numberOrNull(row.get("department_responsible_employee_id")),
-                    ((Number) row.get("version")).longValue());
-        }
-
-        private static Long numberOrNull(Object value) {
-            return value == null ? null : ((Number) value).longValue();
-        }
     }
 
     /**
@@ -108,6 +87,26 @@ public class AssetScrapPort {
             @JsonProperty("initialSource")
             Object initialSource) {
     }
+
+    private static final String SOURCE_COLUMNS = """
+            SELECT id,asset_code,name,serial_number,lifecycle_status,exception_status,card_stage,
+                   custody_type,storage_warehouse_id,current_location_id,using_organization_id,
+                   responsible_employee_id,department_responsible_employee_id,version
+            FROM fams_asset
+            """;
+    private static final DataClassRowMapper<SourceRow> SOURCE_ROW = new DataClassRowMapper<>(SourceRow.class);
+    private static final DataClassRowMapper<AssetIdentity> ASSET_IDENTITY = new DataClassRowMapper<>(AssetIdentity.class);
+    private static final DataClassRowMapper<AssetCustody> ASSET_CUSTODY = new DataClassRowMapper<>(AssetCustody.class);
+    private static final DataClassRowMapper<CustodyLocation> CUSTODY_LOCATION =
+            new DataClassRowMapper<>(CustodyLocation.class);
+
+    private record AssetIdentity(String assetCode, String serialNumber, String lifecycleStatus,
+            String exceptionStatus) {}
+
+    private record AssetCustody(String custodyType, Long storageWarehouseId, Long currentLocationId,
+            Long usingOrganizationId, Long responsibleEmployeeId, Long departmentResponsibleEmployeeId) {}
+
+    private record CustodyLocation(Long warehouseId, String locationType) {}
 
     private final JdbcTemplate db;
     private final AssetMapper mapper;
@@ -131,29 +130,24 @@ public class AssetScrapPort {
 
     /** Locks and snapshots a visible source before the application inserts the request and its lock. */
     public SourceRow standaloneSource(Current actor, long assetId, long version) {
-        var rows = db.queryForList(
-                "SELECT id,asset_code,name,serial_number,lifecycle_status,exception_status,card_stage,"
-                        + "custody_type,storage_warehouse_id,current_location_id,using_organization_id,"
-                        + "responsible_employee_id,department_responsible_employee_id,version"
-                        + " FROM fams_asset WHERE id=? FOR UPDATE",
-                assetId);
+        var rows = db.query(SOURCE_COLUMNS + "WHERE id=? FOR UPDATE", SOURCE_ROW, assetId);
         if (rows.isEmpty()) {
             throw new AssetHandoverPort.Failure("ASSET_NOT_FOUND", 404);
         }
         var source = rows.getFirst();
         if (!(actor.globalApplicant()
                 || actor.has(Role.EMPLOYEE)
-                        && Objects.equals(actor.employeeId(), source.get("responsible_employee_id"))
+                        && Objects.equals(actor.employeeId(), source.responsibleEmployeeId())
                 || actor.has(Role.DEPARTMENT_ASSET_MANAGER)
-                        && Objects.equals(actor.organizationId(), source.get("using_organization_id")))) {
+                        && Objects.equals(actor.organizationId(), source.usingOrganizationId()))) {
             throw new AssetHandoverPort.Failure("SCRAP_ASSET_NOT_ELIGIBLE", 403);
         }
-        if (((Number) source.get("version")).longValue() != version) {
+        if (source.version() != version) {
             throw new AssetHandoverPort.Failure("SCRAP_ASSET_CHANGED", 409);
         }
-        if (!"ACTIVE".equals(source.get("card_stage"))
-                || !"NORMAL".equals(source.get("exception_status"))
-                || !List.of("IN_STOCK", "IN_USE").contains(source.get("lifecycle_status"))) {
+        if (!"ACTIVE".equals(source.cardStage())
+                || !"NORMAL".equals(source.exceptionStatus())
+                || !List.of("IN_STOCK", "IN_USE").contains(source.lifecycleStatus())) {
             throw new AssetHandoverPort.Failure("SCRAP_SOURCE_NOT_ELIGIBLE", 409);
         }
         if (!db.queryForList(
@@ -163,7 +157,7 @@ public class AssetScrapPort {
                 .isEmpty()) {
             throw new AssetHandoverPort.Failure("SCRAP_ASSET_LOCKED", 409);
         }
-        return SourceRow.fromRow(source);
+        return source;
     }
 
     private static final Map<String, String> ORIGINAL_CUSTODY = Map.of(
@@ -196,7 +190,7 @@ public class AssetScrapPort {
                         + " AND released_at IS NULL FOR UPDATE", assetId).isEmpty()) {
             throw new AssetHandoverPort.Failure("SCRAP_ASSET_OR_LOCK_CHANGED", 409);
         }
-        return SourceRow.fromRow(row);
+        return row;
     }
 
     /**
@@ -216,20 +210,21 @@ public class AssetScrapPort {
                 Objects.equals(frozen.path(field.getKey()).asText(null), original.path(field.getValue()).asText(null)));
     }
 
-    private Map<String, Object> lockedSourceAsset(long id, long version, String lifecycle, String exception) {
-        var rows = db.queryForList(
-                "SELECT id,asset_code,name,serial_number,lifecycle_status,exception_status,card_stage,"
-                + "custody_type,storage_warehouse_id,current_location_id,using_organization_id,responsible_employee_id,"
-                + "department_responsible_employee_id,version FROM fams_asset WHERE id=? AND version=?"
+    private SourceRow lockedSourceAsset(long id, long version, String lifecycle, String exception) {
+        var rows = db.query(SOURCE_COLUMNS + "WHERE id=? AND version=?"
                 + " AND card_stage='ACTIVE' AND lifecycle_status=? AND exception_status=? FOR UPDATE",
-                id, version, lifecycle, exception);
+                SOURCE_ROW, id, version, lifecycle, exception);
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
     private boolean hasFrozenCustody(long id, long version, JsonNode source, String exception) {
         var row = lockedSourceAsset(id, version, "PENDING_SCRAP", exception);
-        return row != null && ORIGINAL_CUSTODY.keySet().stream().allMatch(field ->
-                Objects.equals(Objects.toString(row.get(field), null), source.path(field).asText(null)));
+        if (row == null) {
+            return false;
+        }
+        JsonNode custody = json.valueToTree(row);
+        return ORIGINAL_CUSTODY.keySet().stream().allMatch(field ->
+                Objects.equals(custody.path(field).asText(null), source.path(field).asText(null)));
     }
 
     /**
@@ -272,7 +267,7 @@ public class AssetScrapPort {
         if (row == null) {
             throw new AssetHandoverPort.Failure("SCRAP_ASSET_CHANGED", 409);
         }
-        return SourceRow.fromRow(row);
+        return row;
     }
 
     /**
@@ -534,18 +529,17 @@ public class AssetScrapPort {
         var warehouses = db.queryForList("SELECT l.warehouse_id FROM fams_location l"
                 + " JOIN fams_warehouse w ON w.id=l.warehouse_id WHERE l.id=? AND l.version=?"
                 + " AND l.status='ACTIVE' AND l.location_type='BIN' AND w.status='ACTIVE' FOR UPDATE",
-                locationId, locationVersion);
+                Long.class, locationId, locationVersion);
         if (warehouses.isEmpty()) {
             throw new AssetHandoverPort.Failure("SCRAP_CORRECTION_TARGET_CHANGED", 409);
         }
-        var asset = db.queryForMap("SELECT asset_code,serial_number,lifecycle_status,exception_status"
-                + " FROM fams_asset WHERE id=? FOR UPDATE", assetId);
-        if (!Objects.equals(asset.get("asset_code"), observedCode.strip())
-                || asset.get("serial_number") != null
-                        && !Objects.equals(asset.get("serial_number"),
+        var asset = lockedIdentity(assetId);
+        if (!Objects.equals(asset.assetCode(), observedCode.strip())
+                || asset.serialNumber() != null
+                        && !Objects.equals(asset.serialNumber(),
                                 observedSerial == null ? null : observedSerial.strip())
-                || !"PENDING_SCRAP".equals(asset.get("lifecycle_status"))
-                || !"NORMAL".equals(asset.get("exception_status"))) {
+                || !"PENDING_SCRAP".equals(asset.lifecycleStatus())
+                || !"NORMAL".equals(asset.exceptionStatus())) {
             throw new AssetHandoverPort.Failure("SCRAP_PHYSICAL_IDENTITY_CHANGED", 409);
         }
         if (db.update("UPDATE fams_asset SET lifecycle_status='IN_STOCK',custody_type='STORAGE',"
@@ -553,13 +547,13 @@ public class AssetScrapPort {
                 + "responsible_employee_id=NULL,department_responsible_employee_id=NULL,"
                 + "version=version+1,updated_at=?,updated_by=? WHERE id=? AND version=?"
                 + " AND lifecycle_status='PENDING_SCRAP'",
-                warehouses.getFirst().get("warehouse_id"), locationId, time, actorId, assetId, version) != 1) {
+                warehouses.getFirst(), locationId, time, actorId, assetId, version) != 1) {
             throw new AssetHandoverPort.Failure("SCRAP_ASSET_CHANGED", 409);
         }
         mapper.event(assetId, "SCRAP_CORRECTED_RESTORED", time,
                 json.writeValueAsString(Map.of("scrapRequestId", Long.toString(requestId),
                         "correctedWarehouseId", Long.toString(
-                                ((Number) warehouses.getFirst().get("warehouse_id")).longValue()))),
+                                warehouses.getFirst()))),
                 actorId);
         return version + 1;
     }
@@ -586,18 +580,17 @@ public class AssetScrapPort {
         var warehouses = db.queryForList("SELECT l.warehouse_id FROM fams_location l"
                 + " JOIN fams_warehouse w ON w.id=l.warehouse_id WHERE l.id=? AND l.version=?"
                 + " AND l.status='ACTIVE' AND l.location_type='BIN' AND w.status='ACTIVE' FOR UPDATE",
-                locationId, locationVersion);
+                Long.class, locationId, locationVersion);
         if (warehouses.isEmpty()) {
             throw new AssetHandoverPort.Failure("SCRAP_REVERSAL_TARGET_CHANGED", 409);
         }
-        var asset = db.queryForMap("SELECT asset_code,serial_number,lifecycle_status,exception_status"
-                + " FROM fams_asset WHERE id=? FOR UPDATE", assetId);
-        if (!Objects.equals(asset.get("asset_code"), observedCode.strip())
-                || asset.get("serial_number") != null
-                        && !Objects.equals(asset.get("serial_number"),
+        var asset = lockedIdentity(assetId);
+        if (!Objects.equals(asset.assetCode(), observedCode.strip())
+                || asset.serialNumber() != null
+                        && !Objects.equals(asset.serialNumber(),
                                 observedSerial == null ? null : observedSerial.strip())
-                || !"SCRAPPED".equals(asset.get("lifecycle_status"))
-                || !"NORMAL".equals(asset.get("exception_status"))) {
+                || !"SCRAPPED".equals(asset.lifecycleStatus())
+                || !"NORMAL".equals(asset.exceptionStatus())) {
             throw new AssetHandoverPort.Failure("SCRAP_PHYSICAL_IDENTITY_CHANGED", 409);
         }
         if (db.update("UPDATE fams_asset SET lifecycle_status='IN_STOCK',custody_type='STORAGE',"
@@ -605,13 +598,13 @@ public class AssetScrapPort {
                 + "responsible_employee_id=NULL,department_responsible_employee_id=NULL,"
                 + "version=version+1,updated_at=?,updated_by=? WHERE id=? AND version=?"
                 + " AND lifecycle_status='SCRAPPED'",
-                warehouses.getFirst().get("warehouse_id"), locationId, time, actorId, assetId, version) != 1) {
+                warehouses.getFirst(), locationId, time, actorId, assetId, version) != 1) {
             throw new AssetHandoverPort.Failure("SCRAP_ASSET_CHANGED", 409);
         }
         mapper.event(assetId, "SCRAP_REVERSED_RESTORED", time,
                 json.writeValueAsString(Map.of("scrapRequestId", Long.toString(requestId),
                         "reversedWarehouseId", Long.toString(
-                                ((Number) warehouses.getFirst().get("warehouse_id")).longValue()))),
+                                warehouses.getFirst()))),
                 actorId);
         return version + 1;
     }
@@ -619,28 +612,28 @@ public class AssetScrapPort {
     /** Invalid custody stays frozen for a separately authorized restoration. */
     public boolean restoreStandalone(long assetId, long version, long requestId, String lifecycle,
             long actorId, Instant time) {
-        var asset = db.queryForMap("SELECT custody_type,storage_warehouse_id,current_location_id,"
+        var asset = db.queryForObject("SELECT custody_type,storage_warehouse_id,current_location_id,"
                 + "using_organization_id,responsible_employee_id,department_responsible_employee_id"
-                + " FROM fams_asset WHERE id=? FOR UPDATE", assetId);
-        var locations = db.queryForList("SELECT warehouse_id,location_type FROM fams_location"
-                + " WHERE id=? AND status='ACTIVE' FOR UPDATE", asset.get("current_location_id"));
+                + " FROM fams_asset WHERE id=? FOR UPDATE", ASSET_CUSTODY, assetId);
+        var locations = db.query("SELECT warehouse_id,location_type FROM fams_location"
+                + " WHERE id=? AND status='ACTIVE' FOR UPDATE", CUSTODY_LOCATION, asset.currentLocationId());
         if (locations.isEmpty()) {
             return false;
         }
         var location = locations.getFirst();
         boolean valid = false;
         if (("IN_STOCK".equals(lifecycle) || "FACTORY_REPAIR".equals(lifecycle))
-                && "STORAGE".equals(asset.get("custody_type"))) {
-            Object warehouse = asset.get("storage_warehouse_id");
-            valid = "BIN".equals(location.get("location_type"))
-                    && Objects.equals(warehouse, location.get("warehouse_id"))
+                && "STORAGE".equals(asset.custodyType())) {
+            Long warehouse = asset.storageWarehouseId();
+            valid = "BIN".equals(location.locationType())
+                    && Objects.equals(warehouse, location.warehouseId())
                     && !db.queryForList("SELECT id FROM fams_warehouse WHERE id=? AND status='ACTIVE' FOR UPDATE",
                             warehouse).isEmpty();
         } else if (List.of("IN_USE", "BORROWED", "FACTORY_REPAIR").contains(lifecycle)) {
-            Object organization = asset.get("using_organization_id");
-            Object employee = switch (String.valueOf(asset.get("custody_type"))) {
-                case "PERSONAL" -> asset.get("responsible_employee_id");
-                case "SHARED" -> asset.get("department_responsible_employee_id");
+            Long organization = asset.usingOrganizationId();
+            Long employee = switch (String.valueOf(asset.custodyType())) {
+                case "PERSONAL" -> asset.responsibleEmployeeId();
+                case "SHARED" -> asset.departmentResponsibleEmployeeId();
                 default -> null;
             };
             valid = !db.queryForList("SELECT id FROM fams_organization WHERE id=? AND status='ACTIVE' FOR UPDATE",
@@ -692,13 +685,12 @@ public class AssetScrapPort {
             String observedCode, String observedSerial, long locationId, long locationVersion,
             long actorId, Instant time) {
         requirePending(assetId, version, requestId, lockVersion);
-        var asset = db.queryForMap("SELECT asset_code,serial_number,exception_status"
-                + " FROM fams_asset WHERE id=? FOR UPDATE", assetId);
-        if (!Objects.equals(asset.get("asset_code"), observedCode.strip())
-                || asset.get("serial_number") != null
-                        && !Objects.equals(asset.get("serial_number"),
+        var asset = lockedIdentity(assetId);
+        if (!Objects.equals(asset.assetCode(), observedCode.strip())
+                || asset.serialNumber() != null
+                        && !Objects.equals(asset.serialNumber(),
                                 observedSerial == null ? null : observedSerial.strip())
-                || !"NORMAL".equals(asset.get("exception_status"))) {
+                || !"NORMAL".equals(asset.exceptionStatus())) {
             throw new AssetHandoverPort.Failure("SCRAP_PHYSICAL_IDENTITY_CHANGED", 409);
         }
         if (db.queryForList("SELECT l.id FROM fams_location l LEFT JOIN fams_warehouse w ON w.id=l.warehouse_id"
@@ -753,18 +745,24 @@ public class AssetScrapPort {
         return version + 1;
     }
 
+    private AssetIdentity lockedIdentity(long assetId) {
+        return db.queryForObject("SELECT asset_code,serial_number,lifecycle_status,exception_status"
+                + " FROM fams_asset WHERE id=? FOR UPDATE", ASSET_IDENTITY, assetId);
+    }
+
     /** Serialize disposition with any later workflow that needs this asset. */
     public void requireDispositionAsset(long id, long version, String observedCode, String observedSerial) {
-        var rows = db.queryForList("SELECT asset_code,serial_number FROM fams_asset WHERE id=? AND version=?"
+        var rows = db.query("SELECT asset_code,serial_number,lifecycle_status,exception_status"
+                + " FROM fams_asset WHERE id=? AND version=?"
                 + " AND card_stage='ACTIVE' AND lifecycle_status='SCRAPPED' AND exception_status='NORMAL' FOR UPDATE",
-                id, version);
+                ASSET_IDENTITY, id, version);
         if (rows.isEmpty() || !db.queryForList("SELECT id FROM fams_asset_business_lock WHERE asset_id=?"
                 + " AND released_at IS NULL FOR UPDATE", id).isEmpty()) {
             throw new AssetHandoverPort.Failure("SCRAP_ASSET_OR_LOCK_CHANGED", 409);
         }
         var asset = rows.getFirst();
-        if (!Objects.equals(asset.get("asset_code"), observedCode.strip())
-                || asset.get("serial_number") != null && !Objects.equals(asset.get("serial_number"),
+        if (!Objects.equals(asset.assetCode(), observedCode.strip())
+                || asset.serialNumber() != null && !Objects.equals(asset.serialNumber(),
                         observedSerial == null ? null : observedSerial.strip())) {
             throw new AssetHandoverPort.Failure("SCRAP_PHYSICAL_IDENTITY_CHANGED", 409);
         }
@@ -835,21 +833,20 @@ public class AssetScrapPort {
         var warehouses = db.queryForList("SELECT l.warehouse_id FROM fams_location l"
                 + " JOIN fams_warehouse w ON w.id=l.warehouse_id WHERE l.id=? AND l.version=?"
                 + " AND l.status='ACTIVE' AND l.location_type='BIN' AND w.status='ACTIVE' FOR UPDATE",
-                targetLocationId, targetLocationVersion);
+                Long.class, targetLocationId, targetLocationVersion);
         if (warehouses.isEmpty()) {
             throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_TARGET_CHANGED", 409);
         }
         if (!temporaryLocationActive(temporaryLocationId)) {
             throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_TEMPORARY_CHANGED", 409);
         }
-        var asset = db.queryForMap("SELECT asset_code,serial_number,lifecycle_status,exception_status"
-                + " FROM fams_asset WHERE id=? FOR UPDATE", assetId);
-        if (!Objects.equals(asset.get("asset_code"), observedCode.strip())
-                || asset.get("serial_number") != null
-                        && !Objects.equals(asset.get("serial_number"),
+        var asset = lockedIdentity(assetId);
+        if (!Objects.equals(asset.assetCode(), observedCode.strip())
+                || asset.serialNumber() != null
+                        && !Objects.equals(asset.serialNumber(),
                                 observedSerial == null ? null : observedSerial.strip())
-                || !"SCRAPPED".equals(asset.get("lifecycle_status"))
-                || !List.of("NORMAL", "LOST").contains(asset.get("exception_status"))) {
+                || !"SCRAPPED".equals(asset.lifecycleStatus())
+                || !List.of("NORMAL", "LOST").contains(asset.exceptionStatus())) {
             throw new AssetHandoverPort.Failure("SCRAP_PHYSICAL_IDENTITY_CHANGED", 409);
         }
         if (db.update("UPDATE fams_asset SET lifecycle_status='IN_STOCK',custody_type='STORAGE',"
@@ -857,13 +854,13 @@ public class AssetScrapPort {
                 + "using_organization_id=NULL,responsible_employee_id=NULL,"
                 + "department_responsible_employee_id=NULL,version=version+1,updated_at=?,updated_by=?"
                 + " WHERE id=? AND version=? AND lifecycle_status='SCRAPPED'",
-                warehouses.getFirst().get("warehouse_id"), targetLocationId, time, actorId, assetId, version) != 1) {
+                warehouses.getFirst(), targetLocationId, time, actorId, assetId, version) != 1) {
             throw new AssetHandoverPort.Failure("SCRAP_ASSET_CHANGED", 409);
         }
         mapper.event(assetId, "SCRAP_RECOVERED_REREGISTERED", time,
                 json.writeValueAsString(Map.of("scrapRequestId", Long.toString(requestId),
                         "recoveredWarehouseId", Long.toString(
-                                ((Number) warehouses.getFirst().get("warehouse_id")).longValue()),
+                                warehouses.getFirst()),
                         "temporaryLocationId", Long.toString(temporaryLocationId))),
                 actorId);
         return version + 1;
@@ -894,10 +891,9 @@ public class AssetScrapPort {
         var args = new java.util.ArrayList<Object>(java.util.Arrays.asList(scope));
         args.add(size);
         args.add(((long) page - 1) * size);
-        var items = db.queryForList("SELECT a.id,a.asset_code,a.name,a.version" + where
-                + " ORDER BY a.id DESC LIMIT ? OFFSET ?", args.toArray()).stream()
-                .map(row -> new EligibleAsset(row.get("id").toString(), (String) row.get("asset_code"),
-                        (String) row.get("name"), ((Number) row.get("version")).longValue())).toList();
+        var items = db.query("SELECT a.id,a.asset_code,a.name,a.version" + where + " ORDER BY a.id DESC LIMIT ? OFFSET ?",
+                (row, rowNum) -> new EligibleAsset(row.getString("id"), row.getString("asset_code"),
+                        row.getString("name"), row.getLong("version")), args.toArray());
         return new EligiblePage(items, Objects.requireNonNull(
                 db.queryForObject("SELECT COUNT(*)" + where, Long.class, scope)), page, size);
     }

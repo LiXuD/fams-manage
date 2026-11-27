@@ -186,6 +186,12 @@ class ScrapSubmitHttpRuntimeCase {
     void employeeSubmissionIsAtomicAndOriginalReceiptSurvivesAssetFreeze() throws Exception {
         String key = UUID.randomUUID().toString();
         var before = db.queryForMap("SELECT * FROM fams_asset WHERE id=951020");
+        var originalSnapshot = db.queryForMap("""
+                SELECT id,asset_code,name,serial_number,lifecycle_status,exception_status,card_stage,
+                       custody_type,storage_warehouse_id,current_location_id,using_organization_id,
+                       responsible_employee_id,department_responsible_employee_id,version
+                FROM fams_asset WHERE id=951020
+                """);
         assertEquals(403, submit(fixture.other, key, INPUT).statusCode());
         assertEquals(400, submit(fixture.employee, key, INPUT.replace("\"assetVersion\":0,", "")).statusCode());
         db.execute("CREATE TRIGGER owned_scrap_audit_failure BEFORE INSERT ON fams_audit_event"
@@ -203,6 +209,9 @@ class ScrapSubmitHttpRuntimeCase {
         }
         var first = submit(fixture.employee, key, INPUT);
         assertEquals(200, first.statusCode(), first.body());
+        assertEquals(new tools.jackson.databind.ObjectMapper().writeValueAsString(originalSnapshot),
+                db.queryForObject("SELECT source_snapshot_json FROM fams_scrap_request WHERE asset_id=951020",
+                        String.class));
         assertEquals(first.body(), submit(fixture.employee, key, INPUT).body());
         assertEquals(409, submit(fixture.employee, key, INPUT.replace("原机损坏", "情况有变化")).statusCode());
         assertEquals("PENDING_SCRAP", db.queryForObject(

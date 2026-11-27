@@ -32,11 +32,11 @@ class AssetScrapPortWireShapeTest {
     @Test
     void sourceRowKeepsPersistedRawSnakeShapeWithNumericIds() {
         var row = scrapRow(9L, "SN-1", 3L, "LOST", 4L, 5L, 6L, 7L, 8L);
-        assertWireEquals(row, SourceRow.fromRow(row));
+        assertWireEquals(row, storedSourceRow(row));
 
         // Stored column proof: exactly the fourteen frozen snake_case keys; ids are numeric
         // (the legacy assembly never stringified them) and null custody columns stay explicit.
-        var stored = JSON.readTree(JSON.writeValueAsString(SourceRow.fromRow(row)));
+        var stored = JSON.readTree(JSON.writeValueAsString(storedSourceRow(row)));
         var keys = new java.util.TreeSet<String>();
         keys.addAll(stored.propertyNames());
         assertEquals(java.util.Set.of(
@@ -49,8 +49,8 @@ class AssetScrapPortWireShapeTest {
         assertEquals(3L, stored.get("version").asLong());
 
         var storage = scrapRow(10L, null, 0L, "NORMAL", null, 5L, null, null, 8L);
-        assertWireEquals(storage, SourceRow.fromRow(storage));
-        var storageTree = JSON.readTree(JSON.writeValueAsString(SourceRow.fromRow(storage)));
+        assertWireEquals(storage, storedSourceRow(storage));
+        var storageTree = JSON.readTree(JSON.writeValueAsString(storedSourceRow(storage)));
         assertTrue(storageTree.get("serial_number").isNull());
         assertTrue(storageTree.get("responsible_employee_id").isNull());
         assertTrue(storageTree.has("using_organization_id"));
@@ -58,13 +58,13 @@ class AssetScrapPortWireShapeTest {
         // JDBC integral-width variant: Integer vs Long serialize to the same JSON bytes.
         var wide = scrapRow(11L, "SN-2", 2L, "UNDER_REPAIR", 4L, 5L, 6L, 7L, 8L);
         wide.put("storage_warehouse_id", Integer.valueOf(8));
-        assertWireEquals(wide, SourceRow.fromRow(wide));
+        assertWireEquals(wide, storedSourceRow(wide));
     }
 
     @Test
     void storedSourceKeepsConditionalEvidenceKeysFlat() {
         var row = scrapRow(9L, "SN-1", 3L, "LOST", 4L, 5L, 6L, 7L, 8L);
-        var source = SourceRow.fromRow(row);
+        var source = storedSourceRow(row);
         var proof = Map.of("reportId", "12", "reportVersion", 0L);
         var initial = Map.of("batchId", "b-1", "sheetRow", "2");
 
@@ -104,7 +104,7 @@ class AssetScrapPortWireShapeTest {
         var row = scrapRow(9L, "SN-1", 3L, "PENDING_SCRAP", 4L, 5L, 6L, 7L, 8L);
         assertEquals(
                 JSON.valueToTree(row),
-                JSON.valueToTree(SourceRow.fromRow(row)));
+                JSON.valueToTree(storedSourceRow(row)));
         var frozen = JSON.readTree(JSON.writeValueAsString(row));
         for (String field : java.util.List.of("custody_type", "storage_warehouse_id",
                 "current_location_id", "using_organization_id", "responsible_employee_id",
@@ -123,7 +123,7 @@ class AssetScrapPortWireShapeTest {
         var row = scrapRow(10L, null, 0L, "NORMAL", null, 5L, null, 7L, 8L);
         String stored = JSON.writeValueAsString(row);
         var frozen = JSON.readTree(stored);
-        var typed = SourceRow.fromRow(row);
+        var typed = storedSourceRow(row);
         assertEquals(frozen.path("lifecycle_status").asText(), typed.lifecycleStatus());
         assertEquals(frozen.path("card_stage").asText(), typed.cardStage());
         // The legacy comparison semantics: asLong()/asText(null) on the stored tree equal the
@@ -135,6 +135,10 @@ class AssetScrapPortWireShapeTest {
         assertEquals(frozen.path("storage_warehouse_id").asText(null),
                 java.util.Objects.toString(typed.storageWarehouseId(), null));
         assertEquals(frozen, JSON.readTree(JSON.writeValueAsString(typed)));
+    }
+
+    private static SourceRow storedSourceRow(Map<String, Object> row) {
+        return JSON.readValue(JSON.writeValueAsString(row), SourceRow.class);
     }
 
     /** Simulates the fourteen-column locked fams_asset row exactly as JDBC returned it. */
