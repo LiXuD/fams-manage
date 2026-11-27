@@ -45,6 +45,8 @@ class AssetReturnRepository {
     private static final DataClassRowMapper<FollowupLink> LINK = new DataClassRowMapper<>(FollowupLink.class);
     private static final DataClassRowMapper<Receipt> RECEIPT = new DataClassRowMapper<>(Receipt.class);
 
+    private static final DataClassRowMapper<ProcessorAccount> PROCESSOR = new DataClassRowMapper<>(ProcessorAccount.class);
+
     private final JdbcTemplate db;
     private final NamedParameterJdbcTemplate named;
 
@@ -113,7 +115,7 @@ class AssetReturnRepository {
     AssetState lockAsset(long id) {
         return required(db.query("""
                 SELECT using_organization_id,custody_type,responsible_employee_id,department_responsible_employee_id,
-                       lifecycle_status,exception_status,card_stage,parameter_version_id,version
+                       lifecycle_status,exception_status,card_stage,parameter_version_id,version,asset_code
                 FROM fams_asset WHERE id=? FOR UPDATE
                 """, ASSET, id));
     }
@@ -171,6 +173,45 @@ class AssetReturnRepository {
                 RECEIPT, accountId, operation, key, now).stream().findFirst().orElse(null);
     }
 
+    List<LoanViews.Operator> reassignmentProcessors(long currentOwner) {
+        return db.query("""
+                SELECT a.id,e.name FROM fams_system_account a
+                JOIN fams_employee e ON e.id=a.employee_id JOIN fams_organization o ON o.id=e.organization_id
+                JOIN fams_account_role r ON r.account_id=a.id
+                WHERE a.status='ENABLED' AND a.initial_password_required=FALSE AND e.status='ACTIVE'
+                  AND o.status='ACTIVE' AND r.role_code='WAREHOUSE_OPERATOR' AND a.id<>? ORDER BY a.id
+                """, (row, index) -> new LoanViews.Operator(row.getString("id"), row.getString("name")), currentOwner);
+    }
+
+    ProcessorAccount lockProcessor(long accountId) {
+        return db.query("SELECT employee_id,status,initial_password_required FROM fams_system_account WHERE id=? FOR UPDATE",
+                PROCESSOR, accountId).stream().findFirst().orElse(null);
+    }
+
+    boolean lockEligibleProcessor(long accountId, long employeeId) {
+        return !db.queryForList("""
+                SELECT e.id FROM fams_employee e JOIN fams_organization o ON o.id=e.organization_id
+                JOIN fams_account_role r ON r.account_id=?
+                WHERE e.id=? AND e.status='ACTIVE' AND o.status='ACTIVE'
+                  AND r.role_code='WAREHOUSE_OPERATOR' FOR UPDATE
+                """, Long.class, accountId, employeeId).isEmpty();
+    }
+
+    List<Long> lockReassignmentVersions(long returnId, long assetId) {
+        return db.queryForList("""
+                SELECT lock_version FROM fams_asset_business_lock
+                WHERE business_type='ASSET_RETURN' AND business_id=? AND business_item_id=?
+                  AND asset_id=? AND released_at IS NULL FOR UPDATE
+                """, Long.class, returnId, returnId, assetId);
+    }
+
+    Receipt lockReassignmentReceipt(long accountId, String operation, String key, boolean checkExpiry) {
+        return db.query("SELECT payload_sha256,response_body_json FROM fams_idempotency_record"
+                + " WHERE actor_account_id=? AND operation_id=? AND idempotency_key=?"
+                + (checkExpiry ? " AND expires_at>CURRENT_TIMESTAMP(3)" : "") + " FOR UPDATE",
+                RECEIPT, accountId, operation, key).stream().findFirst().orElse(null);
+    }
+
     private static <T> T required(List<T> rows) {
         if (rows.isEmpty()) {
             throw new LoanFailure("RETURN_NOT_FOUND", 404);
@@ -192,11 +233,13 @@ class AssetReturnRepository {
 
     record AssetState(Long usingOrganizationId, String custodyType, Long responsibleEmployeeId,
             Long departmentResponsibleEmployeeId, String lifecycleStatus, String exceptionStatus,
-            String cardStage, Long parameterVersionId, long version) {
+            String cardStage, Long parameterVersionId, long version, String assetCode) {
         Long owner() {
             return "PERSONAL".equals(custodyType) ? responsibleEmployeeId : departmentResponsibleEmployeeId;
         }
     }
+
+    record ProcessorAccount(long employeeId, String status, Boolean initialPasswordRequired) {}
 
     record WarehouseTarget(String status, long version) {}
 

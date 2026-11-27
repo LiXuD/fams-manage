@@ -449,33 +449,6 @@ public final class LoanViews {
     }
 
     /** checks() rows already use camel keys; values stay the raw JDBC numbers. */
-    static ReassignmentItem reassignmentItem(Map<String, Object> check) {
-        return new ReassignmentItem(
-                (String) check.get("id"),
-                ((Number) check.get("version")).longValue(),
-                (String) check.get("status"),
-                ((Number) check.get("assetVersion")).longValue(),
-                ((Number) check.get("lockVersion")).longValue(),
-                (String) check.get("assetCode"));
-    }
-
-    static Operator operator(Map<String, Object> row) {
-        return new Operator(id(row, "id"), (String) row.get("name"));
-    }
-
-    static ReassignmentSnapshot reassignmentSnapshot(
-            long id, Map<String, Object> row, List<ReassignmentItem> items, List<Operator> operators,
-            String unavailableReason) {
-        return new ReassignmentSnapshot(
-                Long.toString(id),
-                num(row, "version"),
-                num(row, "ownership_version"),
-                id(row, "processor_account_id"),
-                items,
-                operators,
-                unavailableReason);
-    }
-
     static LocalDate today(ObjectMapper json, Clock clock, String parameterSnapshotJson) {
         var zone = ZoneId.of(json.readTree(parameterSnapshotJson).get("timezone").asText());
         return clock.instant().atZone(zone).toLocalDate();

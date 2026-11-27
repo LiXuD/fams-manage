@@ -243,16 +243,8 @@ class LoanWireShapeTest {
 
     @Test
     void reassignmentSnapshotMatchesLegacyAssembly() {
-        var row = returnRow();
-        row.put("return_status", "WAREHOUSE_PROCESSING");
-        row.put("processor_account_id", 13L);
-        row.put("version", 6L);
-        row.put("ownership_version", 1L);
         Map<String, Object> check = Map.of("id", "9", "version", 6L, "status", "WAREHOUSE_PROCESSING",
                 "assetVersion", 3L, "lockVersion", 4L, "assetCode", "FA-1");
-        var operator = new LinkedHashMap<String, Object>();
-        operator.put("id", 12L);
-        operator.put("name", "ops");
         var legacy = new LinkedHashMap<String, Object>();
         legacy.put("id", "9");
         legacy.put("version", 6L);
@@ -260,11 +252,11 @@ class LoanWireShapeTest {
         legacy.put("processorAccountId", "13");
         legacy.put("items", List.of(check));
         legacy.put("operators", List.of(Map.of("id", "12", "name", "ops")));
-        var items = List.of(LoanViews.reassignmentItem(check));
-        var operators = List.of(LoanViews.operator(operator));
-        assertWireEquals(legacy, LoanViews.reassignmentSnapshot(9, row, items, operators, null));
+        var items = List.of(new LoanViews.ReassignmentItem("9", 6L, "WAREHOUSE_PROCESSING", 3L, 4L, "FA-1"));
+        var operators = List.of(new LoanViews.Operator("12", "ops"));
+        assertWireEquals(legacy, new LoanViews.ReassignmentSnapshot("9", 6L, 1L, "13", items, operators, null));
         legacy.put("unavailableReason", "sick leave");
-        assertWireEquals(legacy, LoanViews.reassignmentSnapshot(9, row, items, operators, "sick leave"));
+        assertWireEquals(legacy, new LoanViews.ReassignmentSnapshot("9", 6L, 1L, "13", items, operators, "sick leave"));
     }
 
     @Test

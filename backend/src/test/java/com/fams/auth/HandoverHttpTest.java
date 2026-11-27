@@ -1135,6 +1135,10 @@ class HandoverHttpTest {
         assertEquals("无法继续验收设备", snapshot.path("unavailableReason").asText());
         var reassigned = returnCall(admin, suffix, returnReassignmentBody(snapshot, base + 12), key(), version);
         assertEquals(200, reassigned.statusCode(), reassigned.body());
+        String persistedAudit = jdbc.queryForObject(
+                "SELECT detail_json FROM fams_audit_event WHERE action='RETURN_CONTROLLED_REASSIGNMENT'"
+                        + " AND resource_type='ASSET_RETURN' AND resource_id=?", String.class, id);
+        assertEquals(snapshot.path("items"), JSON.readTree(persistedAudit).path("items"));
         assertEquals(403, returnCall(warehouse, path, body, requestKey, version).statusCode());
         assertFalse(returnReassignmentSnapshot(admin, id).has("unavailableReason"));
         org.springframework.test.util.ReflectionTestUtils.invokeMethod(scanner, "scan");
