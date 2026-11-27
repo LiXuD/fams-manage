@@ -17,7 +17,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -149,6 +148,25 @@ public class AssetRepairPort {
             String sourceText) {
     }
 
+    private static final DataClassRowMapper<ReturnRecipientRow> RETURN_RECIPIENT_ROW =
+            new DataClassRowMapper<>(ReturnRecipientRow.class);
+    private static final DataClassRowMapper<WarehouseState> WAREHOUSE_STATE_ROW =
+            new DataClassRowMapper<>(WarehouseState.class);
+
+    private record ReturnRecipientRow(
+            String name, long version, long organizationId, String status,
+            String organizationName, long organizationVersion, String organizationStatus) {
+    }
+
+    private record WarehouseState(long version, String status) {
+    }
+
+    public record ReturnTargetReferences(long organizationId, long employeeId, long locationId) {
+    }
+
+    public record ReturnTargetLabels(String organizationName, String employeeName, String locationName) {
+    }
+
     private final JdbcTemplate db;
     private final ObjectMapper json;
     private final AssetMapper mapper;
@@ -266,7 +284,7 @@ public class AssetRepairPort {
         if (!db.queryForList(
                         "SELECT id FROM fams_asset_business_lock WHERE asset_id=? AND released_at"
                                 + " IS NULL FOR UPDATE",
-                        assetId)
+                        Long.class, assetId)
                 .isEmpty()) {
             throw new AssetHandoverPort.Failure("REPAIR_ASSET_LOCKED", 409);
         }
@@ -311,7 +329,7 @@ public class AssetRepairPort {
                                             + " AND business_type='LOST_REPORT' AND business_id=?"
                                             + " AND business_item_id=? AND lock_version=? AND"
                                             + " released_at IS NULL FOR UPDATE",
-                                        assetId,
+                                        Long.class, assetId,
                                         report,
                                         recoveryItem,
                                         lockVersion)
@@ -525,48 +543,30 @@ public class AssetRepairPort {
      *     neither {@code warehouse} nor {@code location}
      */
     public PhysicalPage physicalCatalog(String kind, int page, int size) {
-        String from =
-                switch (kind) {
-                    case "warehouse" -> " FROM fams_warehouse WHERE status='ACTIVE'";
-                    case "location" -> " FROM fams_location WHERE status='ACTIVE'";
-                    default -> throw new AssetHandoverPort.Failure("REPAIR_CATALOG_NOT_FOUND", 404);
-                };
-        String fields =
-                "location".equals(kind)
-                        ? "id,name,version,warehouse_id,location_type"
-                        : "id,name,version";
-        var rows =
-                db.queryForList(
-                        "SELECT " + fields + from + " ORDER BY id LIMIT ? OFFSET ?",
-                        size,
-                        ((long) page - 1) * size);
-        boolean location = "location".equals(kind);
+        long offset = ((long) page - 1) * size;
+        String from;
+        List<?> items;
+        switch (kind) {
+            case "warehouse" -> {
+                from = " FROM fams_warehouse WHERE status='ACTIVE'";
+                items = db.query("SELECT id,name,version" + from + " ORDER BY id LIMIT ? OFFSET ?",
+                        (rs, rowNum) -> new WarehouseTarget(rs.getString("id"), rs.getString("name"),
+                                rs.getLong("version")),
+                        size, offset);
+            }
+            case "location" -> {
+                from = " FROM fams_location WHERE status='ACTIVE'";
+                items = db.query("SELECT id,name,version,warehouse_id,location_type"
+                                + from + " ORDER BY id LIMIT ? OFFSET ?",
+                        (rs, rowNum) -> new LocationTarget(rs.getString("id"), rs.getString("name"),
+                                rs.getLong("version"), rs.getString("warehouse_id"), rs.getString("location_type")),
+                        size, offset);
+            }
+            default -> throw new AssetHandoverPort.Failure("REPAIR_CATALOG_NOT_FOUND", 404);
+        }
         return new PhysicalPage(
-                rows.stream()
-                        .map(
-                                row ->
-                                        location
-                                                ? new LocationTarget(
-                                                        row.get("id") == null
-                                                                ? null
-                                                                : row.get("id").toString(),
-                                                        (String) row.get("name"),
-                                                        ((Number) row.get("version")).longValue(),
-                                                        row.get("warehouse_id") == null
-                                                                ? null
-                                                                : row.get("warehouse_id")
-                                                                        .toString(),
-                                                        (String) row.get("location_type"))
-                                                : new WarehouseTarget(
-                                                        row.get("id") == null
-                                                                ? null
-                                                                : row.get("id").toString(),
-                                                        (String) row.get("name"),
-                                                        ((Number) row.get("version")).longValue()))
-                        .toList(),
-                Objects.requireNonNull(db.queryForObject("SELECT COUNT(*)" + from, Long.class)),
-                page,
-                size);
+                items, Objects.requireNonNull(db.queryForObject("SELECT COUNT(*)" + from, Long.class)),
+                page, size);
     }
 
     /**
@@ -676,14 +676,12 @@ public class AssetRepairPort {
                 || !"ACTIVE".equals(row.cardStage())) {
             throw new AssetHandoverPort.Failure("REPAIR_ASSET_CHANGED", 409);
         }
-        var warehouses =
-                db.queryForList(
-                        "SELECT id,version,status FROM fams_warehouse WHERE id=? FOR SHARE",
-                        warehouse);
+        var warehouses = db.query(
+                "SELECT version,status FROM fams_warehouse WHERE id=? FOR SHARE",
+                WAREHOUSE_STATE_ROW, warehouse);
         if (warehouses.size() != 1
-                || !"ACTIVE".equals(warehouses.getFirst().get("status"))
-                || ((Number) warehouses.getFirst().get("version")).longValue()
-                        != warehouseVersion) {
+                || !"ACTIVE".equals(warehouses.getFirst().status())
+                || warehouses.getFirst().version() != warehouseVersion) {
             throw new AssetHandoverPort.Failure("REPAIR_INBOUND_TARGET_CHANGED", 409);
         }
         var place = activeLocation(location, locationVersion);
@@ -745,18 +743,12 @@ public class AssetRepairPort {
         if (person == null || organization == null || location == null) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_INACTIVE", 409);
         }
-        var people =
-                db.queryForList(
-                        "SELECT e.name,e.version,e.organization_id,e.status,o.name AS"
-                            + " organization_name,o.version AS organization_version,o.status AS"
-                            + " organization_status FROM fams_employee e JOIN fams_organization o"
-                            + " ON o.id=e.organization_id WHERE e.id=? FOR SHARE",
-                        person);
+        var people = lockReturnRecipient(person);
         if (people.size() != 1
-                || !"ACTIVE".equals(people.getFirst().get("status"))
-                || !"ACTIVE".equals(people.getFirst().get("organization_status"))
+                || !"ACTIVE".equals(people.getFirst().status())
+                || !"ACTIVE".equals(people.getFirst().organizationStatus())
                 || !Objects.equals(
-                        organization, nullable(people.getFirst().get("organization_id")))) {
+                        organization, people.getFirst().organizationId())) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_INACTIVE", 409);
         }
         var accounts =
@@ -766,30 +758,29 @@ public class AssetRepairPort {
                             + " (?=FALSE OR EXISTS(SELECT 1 FROM fams_account_role r WHERE"
                             + " r.account_id=a.id AND r.role_code='DEPARTMENT_ASSET_MANAGER')) FOR"
                             + " SHARE",
-                        person,
-                        shared);
+                        Long.class, person, shared);
         if (accounts.size() != 1) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_INACTIVE", 409);
         }
         var places =
-                db.queryForList("SELECT version FROM fams_location WHERE id=? FOR SHARE", location);
+                db.queryForList("SELECT version FROM fams_location WHERE id=? FOR SHARE", Long.class, location);
         if (places.size() != 1) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_INACTIVE", 409);
         }
-        long placeVersion = ((Number) places.getFirst().get("version")).longValue();
+        long placeVersion = places.getFirst();
         var place = activeLocation(location, placeVersion);
         return new ReturnTarget(
                 custody,
                 person.toString(),
-                (String) people.getFirst().get("name"),
-                ((Number) people.getFirst().get("version")).longValue(),
+                people.getFirst().name(),
+                people.getFirst().version(),
                 organization.toString(),
-                (String) people.getFirst().get("organization_name"),
-                ((Number) people.getFirst().get("organization_version")).longValue(),
+                people.getFirst().organizationName(),
+                people.getFirst().organizationVersion(),
                 location.toString(),
                 place.name(),
                 placeVersion,
-                accounts.getFirst().get("id").toString());
+                accounts.getFirst().toString());
     }
 
     /** Validate a separately approved target without rewriting frozen original responsibility. */
@@ -936,20 +927,14 @@ public class AssetRepairPort {
                                 || org != source.path("usingOrganizationId").asLong())) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
         }
-        var people =
-                db.queryForList(
-                        "SELECT e.name,e.version,e.organization_id,e.status,o.name AS"
-                            + " organization_name,o.version AS organization_version,o.status AS"
-                            + " organization_status FROM fams_employee e JOIN fams_organization o"
-                            + " ON o.id=e.organization_id WHERE e.id=? FOR SHARE",
-                        person);
+        var people = lockReturnRecipient(person);
         if (people.size() != 1
-                || !"ACTIVE".equals(people.getFirst().get("status"))
-                || !"ACTIVE".equals(people.getFirst().get("organization_status"))
-                || !Objects.equals(org, nullable(people.getFirst().get("organization_id")))
-                || ((Number) people.getFirst().get("version")).longValue()
+                || !"ACTIVE".equals(people.getFirst().status())
+                || !"ACTIVE".equals(people.getFirst().organizationStatus())
+                || !Objects.equals(org, people.getFirst().organizationId())
+                || people.getFirst().version()
                         != frozen.path("employeeVersion").asLong()
-                || ((Number) people.getFirst().get("organization_version")).longValue()
+                || people.getFirst().organizationVersion()
                         != frozen.path("organizationVersion").asLong()) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_INACTIVE", 409);
         }
@@ -960,9 +945,7 @@ public class AssetRepairPort {
                             + " AND (?=FALSE OR EXISTS(SELECT 1 FROM fams_account_role r WHERE"
                             + " r.account_id=a.id AND r.role_code='DEPARTMENT_ASSET_MANAGER')) FOR"
                             + " SHARE",
-                        account,
-                        person,
-                        "SHARED".equals(custody));
+                        Long.class, account, person, "SHARED".equals(custody));
         if (accounts.size() != 1) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_INACTIVE", 409);
         }
@@ -973,11 +956,11 @@ public class AssetRepairPort {
         return new ReturnTarget(
                 custody,
                 Long.toString(person),
-                (String) people.getFirst().get("name"),
-                ((Number) people.getFirst().get("version")).longValue(),
+                people.getFirst().name(),
+                people.getFirst().version(),
                 Long.toString(org),
-                (String) people.getFirst().get("organization_name"),
-                ((Number) people.getFirst().get("organization_version")).longValue(),
+                people.getFirst().organizationName(),
+                people.getFirst().organizationVersion(),
                 Long.toString(location),
                 place.name(),
                 frozen.path("locationVersion").asLong(),
@@ -1051,31 +1034,26 @@ public class AssetRepairPort {
         return version + 1;
     }
 
-    /**
-     * Resolves the human-readable labels of a return target for message and notice text. The three
-     * reference kinds are read from tables whose names are derived from a fixed literal list, never
-     * from the caller, and the ids are bound parameters. A reference that has since disappeared is
-     * not an error here: it degrades to the fixed Chinese placeholder so the notice still renders
-     * instead of failing the whole delivery. The returned map keeps the insertion order
-     * organization, employee, location and always contains all three keys.
-     *
-     * @param target return target JSON read for its {@code organizationId}, {@code employeeId} and
-     *     {@code locationId} fields; a missing field resolves as id 0 and yields the placeholder
-     * @return ordered map with keys {@code organizationName}, {@code employeeName} and
-     *     {@code locationName}, each either the live name or the fixed invalid-reference placeholder
-     */
-    public Map<String, String> describeReturnTarget(tools.jackson.databind.JsonNode target) {
-        var labels = new LinkedHashMap<String, String>();
-        for (String kind : List.of("organization", "employee", "location")) {
-            var rows =
-                    db.queryForList(
-                            "SELECT name FROM fams_" + kind + " WHERE id=?",
-                            target.path(kind + "Id").asLong());
-            labels.put(
-                    kind + "Name",
-                    rows.isEmpty() ? "引用已失效" : rows.getFirst().get("name").toString());
-        }
-        return labels;
+    /** Resolve the current display labels of the three references stored in a return target. */
+    public ReturnTargetLabels describeReturnTarget(ReturnTargetReferences target) {
+        return new ReturnTargetLabels(
+                referenceLabel("SELECT name FROM fams_organization WHERE id=?", target.organizationId()),
+                referenceLabel("SELECT name FROM fams_employee WHERE id=?", target.employeeId()),
+                referenceLabel("SELECT name FROM fams_location WHERE id=?", target.locationId()));
+    }
+
+    private String referenceLabel(String sql, long id) {
+        var names = db.queryForList(sql, String.class, id);
+        return names.isEmpty() ? "引用已失效" : names.getFirst();
+    }
+
+    private List<ReturnRecipientRow> lockReturnRecipient(long employeeId) {
+        return db.query("""
+                SELECT e.name,e.version,e.organization_id,e.status,o.name AS organization_name,
+                       o.version AS organization_version,o.status AS organization_status
+                FROM fams_employee e JOIN fams_organization o ON o.id=e.organization_id
+                WHERE e.id=? FOR SHARE
+                """, RETURN_RECIPIENT_ROW, employeeId);
     }
 
     /**
@@ -1370,9 +1348,5 @@ public class AssetRepairPort {
 
     private boolean exists(String sql, Object... args) {
         return Objects.requireNonNull(db.queryForObject(sql, Long.class, args)) > 0;
-    }
-
-    private Long nullable(Object value) {
-        return value == null ? null : ((Number) value).longValue();
     }
 }

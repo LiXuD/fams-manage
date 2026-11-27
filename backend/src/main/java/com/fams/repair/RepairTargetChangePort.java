@@ -92,7 +92,14 @@ class RepairTargetChangePort implements TargetChangePort {
 
     @Override
     public Map<String, String> targetDisplay(JsonNode target) {
-        return assets.describeReturnTarget(target);
+        var labels = assets.describeReturnTarget(new AssetRepairPort.ReturnTargetReferences(
+                target.path("organizationId").asLong(), target.path("employeeId").asLong(),
+                target.path("locationId").asLong()));
+        var display = new LinkedHashMap<String, String>();
+        display.put("organizationName", labels.organizationName());
+        display.put("employeeName", labels.employeeName());
+        display.put("locationName", labels.locationName());
+        return display;
     }
 
     @Override
