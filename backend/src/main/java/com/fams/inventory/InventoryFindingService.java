@@ -6,6 +6,8 @@ import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
+import com.fams.inventory.InventoryNormalReviewRepository.Observation;
+import com.fams.inventory.InventoryTaskRepository.Task;
 import com.fams.inbound.InventoryInboundPort;
 
 import org.slf4j.Logger;
@@ -22,7 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
-import java.time.Instant;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -39,6 +41,9 @@ import java.util.UUID;
 public class InventoryFindingService {
     private static final Logger LOG = LoggerFactory.getLogger(InventoryFindingService.class);
     private final JdbcTemplate db;
+    private final InventoryTaskRepository tasks;
+    private final InventoryNormalReviewRepository reads;
+    private final InventorySelectionRepository selections;
     private final ObjectMapper json;
     private final RequisitionActorContext actors;
     private final AssetInventoryReviewPort assets;
@@ -50,6 +55,9 @@ public class InventoryFindingService {
      * Injects the collaborators the finding review flow needs.
      *
      * @param db reads and writes the observation, review subject, decision, link and receipt tables
+     * @param tasks locks inventory tasks
+     * @param reads reads finding observations and recollection candidates
+     * @param selections reads locked review receipts
      * @param json projects the flat finding wire and serializes stored receipt texts
      * @param actors revalidates the caller session and proves the ASSET_ADMIN role
      * @param assets proves the owner version of a duplicate asset card still matches
@@ -59,6 +67,9 @@ public class InventoryFindingService {
      */
     public InventoryFindingService(
             JdbcTemplate db,
+            InventoryTaskRepository tasks,
+            InventoryNormalReviewRepository reads,
+            InventorySelectionRepository selections,
             ObjectMapper json,
             RequisitionActorContext actors,
             AssetInventoryReviewPort assets,
@@ -66,6 +77,9 @@ public class InventoryFindingService {
             InventoryInboundPort inbounds,
             Clock clock) {
         this.db = db;
+        this.tasks = tasks;
+        this.reads = reads;
+        this.selections = selections;
         this.json = json;
         this.actors = actors;
         this.assets = assets;
@@ -195,7 +209,7 @@ public class InventoryFindingService {
                 recollections.stream()
                         .map(row -> FindingViews.decisionRecollection(json, row))
                         .toList(),
-                number(task, "version"),
+                task.version(),
                 FindingViews.observation(json, observation),
                 subject.isEmpty()
                         ? FindingViews.noSubject()
@@ -259,20 +273,12 @@ public class InventoryFindingService {
         observation(taskId, observationId);
         String operation = "FINDING:" + observationId;
         String hash = hash(version, input);
-        var prior =
-                db.queryForList(
-                        "SELECT payload_sha256,CAST(response_json AS CHAR) AS response FROM"
-                                + " fams_inventory_review_receipt WHERE task_id=? AND"
-                                + " actor_account_id=? AND operation=? AND request_id=? FOR UPDATE",
-                        taskId,
-                        current.id(),
-                        operation,
-                        key.toString());
-        if (!prior.isEmpty()) {
-            if (!hash.equals(prior.getFirst().get("payload_sha256"))) {
+        var prior = selections.receipt(taskId, current.id(), operation, key);
+        if (prior != null) {
+            if (!hash.equals(prior.payloadSha256())) {
                 reject(actor, current, task, "INVENTORY_REVIEW_IDEMPOTENCY_CONFLICT", Map.of());
             }
-            return replay(prior.getFirst(), FindingViews.DecisionReceipt.class);
+            return json.readValue(prior.responseJson(), FindingViews.DecisionReceipt.class);
         }
         var subjects =
                 db.queryForList(
@@ -283,8 +289,8 @@ public class InventoryFindingService {
             throw new InventoryFailure(409, "INVENTORY_FINDING_PREPARATION_REQUIRED");
         }
         var subject = subjects.getFirst();
-        if (number(task, "version") != version
-                || !List.of("IN_PROGRESS", "WAITING_REVIEW").contains(task.get("task_status"))) {
+        if (task.version() != version
+                || !List.of("IN_PROGRESS", "WAITING_REVIEW").contains(task.taskStatus())) {
             reject(actor, current, task, "INVENTORY_REVIEW_TASK_CHANGED", subject);
         }
         if (number(subject, "version") != input.subjectVersion()
@@ -461,35 +467,14 @@ public class InventoryFindingService {
         admin(actor);
         task(taskId);
         var original = observation(taskId, observationId);
-        if (!"TIME_REVIEW".equals(original.get("outcome"))) {
+        if (!"TIME_REVIEW".equals(original.outcome())) {
             throw new InventoryFailure(409, "INVENTORY_FINDING_TIME_REQUIRED");
         }
-        String where =
-                " FROM fams_inventory_observation WHERE task_id=? AND item_id IS NULL AND id>? AND"
-                    + " outcome='FINDING_REVIEW' AND calibrated_observed_at IS NOT NULL AND"
-                    + " calibrated_persisted_at IS NOT NULL AND calibrated_observed_at>=?";
+        var rows = reads.recollectionTargets(taskId, observationId, original.receivedAt(), size, (page - 1L) * size);
         LOG.debug("Recollection targets requested for observation {} page {} size {}.", observationId, page, size);
         return new FindingViews.ObservationPage(
-                db
-                        .queryForList(
-                                "SELECT *" + where + " ORDER BY id LIMIT ? OFFSET ? FOR SHARE",
-                                taskId,
-                                observationId,
-                                original.get("received_at"),
-                                size,
-                                ((long) page - 1) * size)
-                        .stream()
-                        .map(row -> FindingViews.observation(json, row))
-                        .toList(),
-                java.util.Objects.requireNonNull(
-                        db.queryForObject(
-                                "SELECT COUNT(*)" + where,
-                                Long.class,
-                                taskId,
-                                observationId,
-                                original.get("received_at"))),
-                page,
-                size);
+                rows.items().stream().map(row -> FindingViews.observation(json, row)).toList(),
+                rows.total(), page, size);
     }
 
     /** Recollection resolves uncertainty without assigning a new timestamp to the original fact. */
@@ -509,22 +494,14 @@ public class InventoryFindingService {
         var observation = observation(taskId, observationId);
         String operation = "FINDING_TIME:" + observationId;
         String fingerprint = hash(version, input);
-        var prior =
-                db.queryForList(
-                        "SELECT payload_sha256,CAST(response_json AS CHAR) AS response FROM"
-                                + " fams_inventory_review_receipt WHERE task_id=? AND"
-                                + " actor_account_id=? AND operation=? AND request_id=? FOR UPDATE",
-                        taskId,
-                        current.id(),
-                        operation,
-                        key.toString());
-        if (!prior.isEmpty()) {
-            if (!fingerprint.equals(prior.getFirst().get("payload_sha256"))) {
+        var prior = selections.receipt(taskId, current.id(), operation, key);
+        if (prior != null) {
+            if (!fingerprint.equals(prior.payloadSha256())) {
                 reject(actor, current, task, "INVENTORY_REVIEW_IDEMPOTENCY_CONFLICT", Map.of());
             }
-            return replay(prior.getFirst(), FindingViews.RecollectionReceipt.class);
+            return json.readValue(prior.responseJson(), FindingViews.RecollectionReceipt.class);
         }
-        if (!"TIME_REVIEW".equals(observation.get("outcome"))) {
+        if (!"TIME_REVIEW".equals(observation.outcome())) {
             throw new InventoryFailure(409, "INVENTORY_FINDING_TIME_REQUIRED");
         }
         var rows =
@@ -536,8 +513,8 @@ public class InventoryFindingService {
             throw new InventoryFailure(409, "INVENTORY_FINDING_PREPARATION_REQUIRED");
         }
         var subject = rows.getFirst();
-        if (number(task, "version") != version
-                || !List.of("IN_PROGRESS", "WAITING_REVIEW").contains(task.get("task_status"))) {
+        if (task.version() != version
+                || !List.of("IN_PROGRESS", "WAITING_REVIEW").contains(task.taskStatus())) {
             reject(actor, current, task, "INVENTORY_REVIEW_TASK_CHANGED", subject);
         }
         if (number(subject, "version") != input.subjectVersion()
@@ -547,27 +524,21 @@ public class InventoryFindingService {
         if (input.counterObservationId() == observationId) {
             throw new InventoryFailure(400, "INVENTORY_FINDING_RECOLLECTION_INVALID");
         }
-        var counters =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_observation WHERE task_id=? AND id=? AND"
-                                + " item_id IS NULL AND outcome='FINDING_REVIEW' FOR SHARE",
-                        taskId,
-                        input.counterObservationId());
-        if (counters.isEmpty()) {
+        var counter = reads.findingObservation(taskId, input.counterObservationId(), true);
+        if (counter == null) {
             throw new InventoryFailure(409, "INVENTORY_FINDING_RECOLLECTION_INVALID");
         }
-        var counter = counters.getFirst();
-        if (counter.get("calibrated_observed_at") == null
-                || counter.get("calibrated_persisted_at") == null) {
+        if (counter.calibratedObservedAt() == null
+                || counter.calibratedPersistedAt() == null) {
             throw new InventoryFailure(409, "INVENTORY_REVIEW_RECOLLECTION_REQUIRED");
         }
-        var observed = instant(counter.get("calibrated_observed_at"));
-        var persisted = instant(counter.get("calibrated_persisted_at"));
-        var received = instant(counter.get("received_at"));
-        if (observed.isBefore(instant(observation.get("received_at")))) {
+        var observed = counter.calibratedObservedAt().toInstant(ZoneOffset.UTC);
+        var persisted = counter.calibratedPersistedAt().toInstant(ZoneOffset.UTC);
+        var received = counter.receivedAt().toInstant(ZoneOffset.UTC);
+        if (observed.isBefore(observation.receivedAt().toInstant(ZoneOffset.UTC))) {
             throw new InventoryFailure(409, "INVENTORY_FINDING_RECOLLECTION_INVALID");
         }
-        if (observed.isBefore(instant(task.get("published_at")))
+        if (observed.isBefore(task.publishedAt().toInstant(ZoneOffset.UTC))
                 || observed.isAfter(persisted.plusSeconds(2))
                 || persisted.isAfter(received.plusSeconds(2))
                 || !received.isBefore(persisted.plus(java.time.Duration.ofHours(72)))) {
@@ -644,12 +615,6 @@ public class InventoryFindingService {
         return result;
     }
 
-    private Instant instant(Object value) {
-        return value instanceof java.sql.Timestamp time
-                ? time.toInstant()
-                : ((java.time.LocalDateTime) value).toInstant(java.time.ZoneOffset.UTC);
-    }
-
     private Current admin(Actor actor) {
         var current = actors.revalidateLocked(actor);
         if (!current.has(Role.ASSET_ADMIN)) {
@@ -658,40 +623,33 @@ public class InventoryFindingService {
         return current;
     }
 
-    private Map<String, Object> task(long id) {
-        var rows = db.queryForList("SELECT * FROM fams_inventory_task WHERE id=? FOR UPDATE", id);
-        if (rows.isEmpty()
-                || List.of("DRAFT", "DELETED").contains(rows.getFirst().get("task_status"))) {
+    private Task task(long id) {
+        var task = tasks.findTask(id, true);
+        if (task == null || List.of("DRAFT", "DELETED").contains(task.taskStatus())) {
             throw new InventoryFailure(404, "INVENTORY_REVIEW_TASK_NOT_FOUND");
         }
-        return rows.getFirst();
+        return task;
     }
 
-    private Map<String, Object> observation(long task, long id) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_observation WHERE task_id=? AND id=? AND"
-                            + " item_id IS NULL AND outcome IN ('FINDING_REVIEW','TIME_REVIEW') FOR"
-                            + " SHARE",
-                        task,
-                        id);
-        if (rows.isEmpty()) {
+    private Observation observation(long task, long id) {
+        var observation = reads.findingObservation(task, id, false);
+        if (observation == null) {
             throw new InventoryFailure(404, "INVENTORY_FINDING_NOT_FOUND");
         }
-        return rows.getFirst();
+        return observation;
     }
 
     private void reject(
             Actor actor,
             Current current,
-            Map<String, Object> task,
+            Task task,
             String code,
             Map<String, Object> subject) {
         var fields = new LinkedHashMap<String, String>();
-        fields.put("taskVersion", task.get("version").toString());
+        fields.put("taskVersion", Long.toString(task.version()));
         fields.put(
                 "result",
-                subject.getOrDefault("subject_status", task.get("task_status")).toString());
+                subject.getOrDefault("subject_status", task.taskStatus()).toString());
         if (subject.get("reviewer_username") != null) {
             fields.put("processedBy", subject.get("reviewer_username").toString());
             // The legacy assembly stringified the wired value, so a reviewed_at without a
@@ -701,7 +659,7 @@ public class InventoryFindingService {
                     FindingViews.subject(json, subject).reviewedAt().toString());
         }
         fields.put(
-                "readOnlyUrl", InventoryReviewLinks.task(actor, number(task, "id")) + "/findings");
+                "readOnlyUrl", InventoryReviewLinks.task(actor, task.id()) + "/findings");
         audit(
                 actor,
                 current,
@@ -712,13 +670,13 @@ public class InventoryFindingService {
     }
 
     private void audit(
-            Actor actor, Current current, Map<String, Object> task, String action, Object detail) {
+            Actor actor, Current current, Task task, String action, Object detail) {
         var now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
         String body = json.writeValueAsString(detail);
         db.update(
                 "INSERT INTO fams_inventory_task_event(task_id,actor_account_id,action,detail_json,"
                         + " occurred_at) VALUES (?,?,?,?,?)",
-                task.get("id"),
+                task.id(),
                 current.id(),
                 action,
                 body,
@@ -730,12 +688,12 @@ public class InventoryFindingService {
                 actor.requestId().toString(),
                 current.id(),
                 action,
-                task.get("id"),
-                task.get("version"),
+                task.id(),
+                task.version(),
                 db.queryForObject(
                         "SELECT version FROM fams_inventory_task WHERE id=?",
                         Long.class,
-                        task.get("id")),
+                        task.id()),
                 now,
                 body);
     }
@@ -755,15 +713,5 @@ public class InventoryFindingService {
 
     private long number(Map<String, Object> row, String key) {
         return ((Number) row.get(key)).longValue();
-    }
-
-    /**
-     * Replay of one stored fams_inventory_review_receipt.response_json through the typed exit shape
-     * (JAVA-17c blueprint: the pre-batch read used an untyped {@code Map} TypeReference, so old
-     * stored rows are re-read through the record that now produces the response). The row lookup,
-     * FOR UPDATE lock and payload comparison stay in the calling flow untouched.
-     */
-    private <T> T replay(Map<String, Object> prior, Class<T> type) {
-        return json.readValue(prior.get("response").toString(), type);
     }
 }

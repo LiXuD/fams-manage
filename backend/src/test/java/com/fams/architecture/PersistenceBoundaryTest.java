@@ -25,6 +25,7 @@ class PersistenceBoundaryTest {
             "loss.LossReadRepository", "transfer.TransferReadRepository",
             "inventory.InventoryTaskRepository", "inventory.InventoryObservationRepository", "inventory.InventoryNormalReviewRepository",
             "inventory.InventorySelectionRepository", "inventory.InventoryReadinessRepository",
+            "inventory.InventorySynchronizationRepository",
             "inventory.InventorySealRepository", "inventory.InventorySealSourceRepository",
             "inventory.InventoryLateRepository", "inventory.InventoryLateRegistrationRepository");
 

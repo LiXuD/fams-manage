@@ -58,6 +58,28 @@ class InventoryNormalReviewRepository {
         return new InventoryTaskRepository.Rows<>(rows, total);
     }
 
+    Observation findingObservation(long taskId, long observationId, boolean recollectionTarget) {
+        String outcomes = recollectionTarget ? "o.outcome='FINDING_REVIEW'"
+                : "o.outcome IN ('FINDING_REVIEW','TIME_REVIEW')";
+        return db.query(OBSERVATION_COLUMNS + OBSERVATION_FROM
+                        + " WHERE o.task_id=? AND o.id=? AND o.item_id IS NULL AND " + outcomes + " FOR SHARE",
+                OBSERVATION, taskId, observationId).stream().findFirst().orElse(null);
+    }
+
+    InventoryTaskRepository.Rows<Observation> recollectionTargets(
+            long taskId, long observationId, LocalDateTime receivedAt, int size, long offset) {
+        String scope = OBSERVATION_FROM + " " + """
+                WHERE o.task_id=? AND o.item_id IS NULL AND o.id>? AND o.outcome='FINDING_REVIEW'
+                    AND o.calibrated_observed_at IS NOT NULL AND o.calibrated_persisted_at IS NOT NULL
+                    AND o.calibrated_observed_at>=?
+                """;
+        var rows = db.query(OBSERVATION_COLUMNS + scope + " ORDER BY o.id LIMIT ? OFFSET ? FOR SHARE",
+                OBSERVATION, taskId, observationId, receivedAt, size, offset);
+        long total = Objects.requireNonNull(db.queryForObject("SELECT COUNT(*)" + scope,
+                Long.class, taskId, observationId, receivedAt));
+        return new InventoryTaskRepository.Rows<>(rows, total);
+    }
+
     ReviewWinner reviewWinner(long taskId, long itemId, long generation) {
         return db.query("""
                 SELECT reviewer_account_id,reviewer_username,reviewed_at,review_status,version

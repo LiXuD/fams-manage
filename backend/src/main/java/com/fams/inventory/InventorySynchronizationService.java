@@ -5,6 +5,9 @@ import com.fams.auth.InventorySynchronizationIdentityPort;
 import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.Role;
+import com.fams.inventory.InventorySynchronizationRepository.Declaration;
+import com.fams.inventory.InventorySynchronizationRepository.Participant;
+import com.fams.inventory.InventorySynchronizationRepository.Task;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,11 +24,11 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -35,6 +38,8 @@ import java.util.UUID;
 public class InventorySynchronizationService {
     private static final Logger LOG = LoggerFactory.getLogger(InventorySynchronizationService.class);
     private final JdbcTemplate db;
+    private final InventorySynchronizationRepository reads;
+    private final InventoryTaskRepository tasks;
     private final ObjectMapper json;
     private final RequisitionActorContext actors;
     private final InventoryIdentityPort identities;
@@ -45,6 +50,8 @@ public class InventorySynchronizationService {
      * Injects the collaborators the device synchronization flow needs.
      *
      * @param db reads and writes the participant, observation, declaration and receipt tables
+     * @param reads maps synchronization rows and locks the task
+     * @param tasks reuses the live participant lookup
      * @param json serializes declaration payloads into the digest and the stored receipt text
      * @param actors revalidates the caller session and proves the ASSET_ADMIN role for the roster
      * @param identities resolves the device binding id behind the caller session
@@ -53,12 +60,16 @@ public class InventorySynchronizationService {
      */
     public InventorySynchronizationService(
             JdbcTemplate db,
+            InventorySynchronizationRepository reads,
+            InventoryTaskRepository tasks,
             ObjectMapper json,
             RequisitionActorContext actors,
             InventoryIdentityPort identities,
             InventorySynchronizationIdentityPort states,
             Clock clock) {
         this.db = db;
+        this.reads = reads;
+        this.tasks = tasks;
         this.json = json;
         this.actors = actors;
         this.identities = identities;
@@ -90,17 +101,17 @@ public class InventorySynchronizationService {
         if (binding == null) {
             throw new InventoryFailure(403, "INVENTORY_MINI_BINDING_REQUIRED");
         }
-        var task = task(taskId);
+        var task = reads.lockedTask(taskId);
         participant(taskId, current.id());
         var state = states.states(List.of(current.id())).get(current.id());
         LOG.debug("Own device synchronization state requested for task {}.", taskId);
         return new SealViews.OwnDeviceState(
                 Long.toString(taskId),
-                number(task, "version"),
-                (String) task.get("task_status"),
-                number(task, "assignment_version"),
+                task.version(),
+                task.taskStatus(),
+                task.assignmentVersion(),
                 device.toString(),
-                Long.toString(watermark(taskId, current.id(), binding, device.toString())),
+                Long.toString(reads.watermark(taskId, current.id(), binding, device.toString())),
                 device(taskId, current.id(), binding, device.toString(), task, state),
                 true);
     }
@@ -145,7 +156,7 @@ public class InventorySynchronizationService {
         if (binding == null) {
             throw new InventoryFailure(403, "INVENTORY_MINI_BINDING_REQUIRED");
         }
-        var task = task(taskId);
+        var task = reads.lockedTask(taskId);
         participant(taskId, current.id());
         String payload = sha(version + ":" + json.writeValueAsString(input));
         var replay = replay(taskId, key, payload, current, binding,
@@ -153,10 +164,10 @@ public class InventorySynchronizationService {
         if (replay != null) {
             return replay;
         }
-        if (!List.of("IN_PROGRESS", "WAITING_REVIEW").contains(task.get("task_status"))
-                || number(task, "version") != version
-                || number(task, "assignment_version") != input.assignmentVersion()
-                || watermark(taskId, current.id(), binding, input.deviceId().toString())
+        if (!List.of("IN_PROGRESS", "WAITING_REVIEW").contains(task.taskStatus())
+                || task.version() != version
+                || task.assignmentVersion() != input.assignmentVersion()
+                || reads.watermark(taskId, current.id(), binding, input.deviceId().toString())
                         != Long.parseLong(input.observationWatermark())) {
             throw new InventoryFailure(409, "INVENTORY_SYNC_CONTEXT_CHANGED");
         }
@@ -253,43 +264,27 @@ public class InventorySynchronizationService {
         if (!actors.revalidateLocked(actor).has(Role.ASSET_ADMIN)) {
             throw new InventoryFailure(403, "INVENTORY_ADMIN_REQUIRED");
         }
-        var task = task(taskId);
-        var participants =
-                db.queryForList(
-                        "SELECT account_id,revoked_at FROM fams_inventory_participant WHERE"
-                                + " task_id=? ORDER BY account_id LIMIT ? OFFSET ?",
-                        taskId,
-                        size,
-                        (page - 1) * size);
-        var identityStates =
-                states.states(participants.stream().map(row -> number(row, "account_id")).toList());
+        var task = reads.lockedTask(taskId);
+        var participants = reads.participants(taskId, size, (page - 1L) * size);
+        var identityStates = states.states(participants.stream().map(Participant::accountId).toList());
         var rows = new ArrayList<SealViews.SyncParticipant>();
         for (var participant : participants) {
-            long account = number(participant, "account_id");
+            long account = participant.accountId();
             var state = identityStates.get(account);
-            var devices =
-                    db.queryForList(
-                            "SELECT binding_id,device_id FROM fams_inventory_observation WHERE"
-                                + " task_id=? AND actor_account_id=? UNION SELECT"
-                                + " binding_id,device_id FROM fams_inventory_sync_declaration WHERE"
-                                + " task_id=? AND actor_account_id=? ORDER BY binding_id,device_id",
-                            taskId,
-                            account,
-                            taskId,
-                            account);
+            var devices = reads.devices(taskId, account);
             var declaredDevices = new ArrayList<SealViews.DeviceRow>();
             for (var row : devices) {
                 declaredDevices.add(
                         device(
                                 taskId,
                                 account,
-                                row.get("binding_id") == null ? null : number(row, "binding_id"),
-                                row.get("device_id").toString(),
+                                row.bindingId(),
+                                row.deviceId(),
                                 task,
                                 state));
             }
             String reason =
-                    participant.get("revoked_at") != null
+                    participant.revokedAt() != null
                             ? "PARTICIPATION_REVOKED"
                             : state == null || !state.enabled()
                                     ? "IDENTITY_DISABLED"
@@ -311,146 +306,67 @@ public class InventorySynchronizationService {
                             reason,
                             declaredDevices));
         }
-        long total =
-                Objects.requireNonNull(
-                        db.queryForObject(
-                                "SELECT COUNT(*) FROM fams_inventory_participant WHERE task_id=?",
-                                Long.class,
-                                taskId));
+        long total = reads.participantCount(taskId);
         LOG.debug("Synchronization status requested for task {} page {} size {}.", taskId, page, size);
         return new SealViews.SynchronizationStatus(
-                rows, total, page, size, number(task, "version"), true);
+                rows, total, page, size, task.version(), true);
     }
 
     private SealViews.DeviceRow device(
-            long task,
-            long actor,
-            Long binding,
-            String device,
-            Map<String, Object> taskRow,
+            long task, long actor, Long binding, String device, Task taskRow,
             InventorySynchronizationIdentityPort.State identity) {
-        var rows =
-                db.queryForList(
-                        "SELECT"
-                            + " id,binding_version,assignment_version,observation_watermark,unresolved_count,"
-                            + "declared_at"
-                            + " FROM fams_inventory_sync_declaration WHERE task_id=? AND"
-                            + " actor_account_id=? AND binding_id<=>? AND device_id=? ORDER BY id"
-                            + " DESC LIMIT 1",
-                        task,
-                        actor,
-                        binding,
-                        device);
-        String reason =
-                identity == null || !identity.enabled()
-                        ? "IDENTITY_DISABLED"
-                        : binding == null
-                                ? "UNBOUND_OBSERVATION"
-                                : !Objects.equals(identity.bindingId(), binding)
-                                        ? "BINDING_CHANGED"
-                                        : rows.isEmpty()
-                                                ? "NO_DECLARATION"
-                                                : !Objects.equals(
-                                                                identity.bindingVersion(),
-                                                                number(
-                                                                        rows.getFirst(),
-                                                                        "binding_version"))
-                                                        ? "BINDING_CHANGED"
-                                                        : number(
-                                                                                rows.getFirst(),
-                                                                                "assignment_version")
-                                                                        != number(
-                                                                                taskRow,
-                                                                                "assignment_version")
-                                                                ? "ASSIGNMENT_CHANGED"
-                                                                : number(
-                                                                                        rows
-                                                                                                .getFirst(),
-                                                                                        "observation_watermark")
-                                                                                != watermark(
-                                                                                        task, actor,
-                                                                                        binding,
-                                                                                        device)
-                                                                        ? "NEW_OBSERVATION"
-                                                                        : number(
-                                                                                                rows
-                                                                                                        .getFirst(),
-                                                                                                "unresolved_count")
-                                                                                        > 0
-                                                                                ? "LOCAL_EVIDENCE_MISSING"
-                                                                                : "DECLARED";
-        return SealViews.device(
-                device, binding, reason, rows.isEmpty() ? null : rows.getFirst());
+        var declaration = reads.declaration(task, actor, binding, device);
+        String reason = deviceReason(task, actor, binding, device, taskRow, identity, declaration);
+        return new SealViews.DeviceRow(device, Objects.toString(binding, null), "DECLARED".equals(reason), reason,
+                declaration == null ? null : Long.toString(declaration.id()),
+                declaration == null ? null : declaration.declaredAt().toInstant(ZoneOffset.UTC).toString(),
+                declaration == null ? null : declaration.unresolvedCount());
     }
 
-    private long watermark(long task, long actor, Long binding, String device) {
-        return Objects.requireNonNull(
-                db.queryForObject(
-                        "SELECT COALESCE(MAX(id),0) FROM fams_inventory_observation WHERE task_id=?"
-                                + " AND actor_account_id=? AND binding_id<=>? AND device_id=?",
-                        Long.class,
-                        task,
-                        actor,
-                        binding,
-                        device));
+    private String deviceReason(long taskId, long actorId, Long binding, String device, Task task,
+            InventorySynchronizationIdentityPort.State identity, Declaration declaration) {
+        if (identity == null || !identity.enabled()) {
+            return "IDENTITY_DISABLED";
+        }
+        if (binding == null) {
+            return "UNBOUND_OBSERVATION";
+        }
+        if (!Objects.equals(identity.bindingId(), binding)) {
+            return "BINDING_CHANGED";
+        }
+        if (declaration == null) {
+            return "NO_DECLARATION";
+        }
+        if (!Objects.equals(identity.bindingVersion(), declaration.bindingVersion())) {
+            return "BINDING_CHANGED";
+        }
+        if (declaration.assignmentVersion() != task.assignmentVersion()) {
+            return "ASSIGNMENT_CHANGED";
+        }
+        if (declaration.observationWatermark() != reads.watermark(taskId, actorId, binding, device)) {
+            return "NEW_OBSERVATION";
+        }
+        return declaration.unresolvedCount() > 0 ? "LOCAL_EVIDENCE_MISSING" : "DECLARED";
     }
 
     private void participant(long task, long actor) {
-        if (db.queryForList(
-                        "SELECT account_id FROM fams_inventory_participant"
-                                + " WHERE task_id=? AND account_id=? AND revoked_at IS NULL",
-                        task,
-                        actor)
-                .isEmpty()) {
+        if (!tasks.activeParticipant(task, actor)) {
             throw new InventoryFailure(403, "INVENTORY_PARTICIPATION_REQUIRED");
         }
     }
 
-    /**
-     * Replays the stored fams_inventory_sync_receipt reply of an already accepted declaration.
-     * The query text, the three identity/payload checks and their evaluation order are the
-     * pre-refactor inline block verbatim; only the reply projection became typed.
-     */
-    private <T> T replay(
-            long taskId,
-            UUID key,
-            String payload,
-            RequisitionActorContext.Current current,
-            Long binding,
-            Class<T> type) {
-        var prior =
-                db.queryForList(
-                        "SELECT actor_account_id,binding_id,payload_sha256,CAST(response_json AS"
-                            + " CHAR) AS response FROM fams_inventory_sync_receipt WHERE task_id=?"
-                            + " AND request_id=?",
-                        taskId,
-                        key.toString());
-        if (prior.isEmpty()) {
+    private <T> T replay(long taskId, UUID key, String payload, RequisitionActorContext.Current current,
+            Long binding, Class<T> type) {
+        var receipt = reads.receipt(taskId, key);
+        if (receipt == null) {
             return null;
         }
-        var row = prior.getFirst();
-        if (number(row, "actor_account_id") != current.id()
-                || number(row, "binding_id") != binding
-                || !payload.equals(row.get("payload_sha256"))) {
+        if (receipt.actorAccountId() != current.id()
+                || receipt.bindingId() != binding
+                || !payload.equals(receipt.payloadSha256())) {
             throw new InventoryFailure(409, "INVENTORY_SYNC_REQUEST_CONFLICT");
         }
-        return json.readValue(row.get("response").toString(), type);
-    }
-
-    private Map<String, Object> task(long id) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_task WHERE id=? AND task_status<>'DELETED'"
-                                + " FOR UPDATE",
-                        id);
-        if (rows.isEmpty()) {
-            throw new InventoryFailure(404, "INVENTORY_TASK_NOT_FOUND");
-        }
-        return rows.getFirst();
-    }
-
-    private static long number(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
+        return json.readValue(receipt.responseJson(), type);
     }
 
     private static String sha(String value) {

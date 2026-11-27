@@ -719,15 +719,23 @@ public final class FindingViews {
                 row.reviewerUsername(), reviewTime(row.reviewedAt()), row.version());
     }
 
+    static ObservationRow observation(ObjectMapper json, InventoryNormalReviewRepository.Observation row) {
+        return observation(row, json.readTree(row.factsJson()), json.readTree(row.receiptJson()));
+    }
+
     static ObservationRow reviewObservation(ObjectMapper json, InventoryNormalReviewRepository.Observation row) {
+        return observation(row, wiredColumn(json, row.factsJson()), wiredColumn(json, row.receiptJson()));
+    }
+
+    private static ObservationRow observation(InventoryNormalReviewRepository.Observation row,
+            JsonNode facts, JsonNode receipt) {
         return new ObservationRow(Long.toString(row.id()), Long.toString(row.taskId()), row.clientEventId(),
                 Long.toString(row.actorAccountId()), Objects.toString(row.bindingId(), null), row.deviceId(),
                 Objects.toString(row.itemId(), null), row.assignmentVersion(), row.recheckGeneration(),
                 row.snapshotAssetVersion(), row.source(), row.assetCode(), reviewTime(row.rawObservedAt()),
                 reviewTime(row.firstPersistedAt()), reviewTime(row.clientExpiresAt()),
                 reviewTime(row.calibratedObservedAt()), reviewTime(row.calibratedPersistedAt()), row.calibrationId(),
-                reviewTime(row.receivedAt()), wiredColumn(json, row.factsJson()), row.payloadSha256(), row.factSha256(),
-                row.outcome(), wiredColumn(json, row.receiptJson()));
+                reviewTime(row.receivedAt()), facts, row.payloadSha256(), row.factSha256(), row.outcome(), receipt);
     }
 
     private static String reviewTime(LocalDateTime time) {
