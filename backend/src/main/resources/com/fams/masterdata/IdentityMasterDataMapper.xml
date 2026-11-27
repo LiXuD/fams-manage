@@ -75,4 +75,25 @@
         <include refid="employeeProjection"/>
         WHERE e.employee_no_normalized = #{employeeNo}
     </select>
+
+    <select id="countActiveAuthorizationScopes" resultType="_int">
+        SELECT COUNT(*)
+          FROM fams_account_scope_organization aso
+          JOIN fams_account_data_scope ads ON ads.id = aso.data_scope_id
+          JOIN fams_account_authorization aa ON aa.id = ads.authorization_id
+         WHERE aso.organization_id = #{id}
+           AND aa.superseded_at IS NULL
+           AND aa.authorization_status = 'ACTIVE'
+    </select>
+
+    <select id="countOrganizationCycle" resultType="_int">
+        WITH RECURSIVE ancestors AS (
+            SELECT id, parent_id FROM fams_organization WHERE id = #{parentId}
+            UNION ALL
+            SELECT o.id, o.parent_id
+              FROM fams_organization o
+              JOIN ancestors a ON o.id = a.parent_id
+        )
+        SELECT COUNT(*) FROM ancestors WHERE id = #{organizationId}
+    </select>
 </mapper>

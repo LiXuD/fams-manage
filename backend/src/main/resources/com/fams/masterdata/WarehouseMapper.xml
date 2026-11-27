@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.fams.masterdata.WarehouseMapper">
+    <select id="findOpenInboundReferenceIdForUpdate" resultType="java.lang.Long">
+        SELECT i.id FROM fams_inbound_receipt_item i
+          JOIN fams_inbound_receipt r ON r.id = i.receipt_id
+         WHERE i.target_warehouse_id = #{id}
+           AND r.receipt_status IN ('DRAFT', 'PENDING_ADMIN_DECISION',
+               'WAITING_WAREHOUSE_CLAIM', 'WAREHOUSE_PROCESSING')
+           AND i.execution_status = 'PENDING'
+         LIMIT 1 FOR UPDATE
+    </select>
+</mapper>

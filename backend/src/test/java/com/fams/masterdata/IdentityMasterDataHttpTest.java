@@ -132,6 +132,19 @@ class IdentityMasterDataHttpTest {
         assertEquals(201, organization.statusCode());
         JsonNode createdOrganization = JSON.readTree(organization.body());
 
+        HttpResponse<String> cycle = request(
+                "PATCH",
+                "/api/v1/organizations/1",
+                "{\"parentOrganization\":{\"id\":\"" + createdOrganization.path("id").asText()
+                        + "\",\"version\":0}}",
+                admin,
+                versionedHeaders("11111111-1111-4111-8111-111111111112", admin, 0));
+        assertEquals(409, cycle.statusCode(), cycle.body());
+        assertEquals("MASTER_DATA_DEPENDENCY_CONFLICT", JSON.readTree(cycle.body()).path("code").asText());
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM fams_organization WHERE id = 1 AND parent_id IS NULL AND version = 0",
+                Integer.class));
+
         HttpResponse<String> employee = request(
                 "POST",
                 "/api/v1/employees",

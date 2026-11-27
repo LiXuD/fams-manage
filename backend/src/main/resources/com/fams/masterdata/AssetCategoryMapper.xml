@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.fams.masterdata.AssetCategoryMapper">
+    <resultMap id="assetCategoryRow" type="com.fams.masterdata.AssetCategoryRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="code" javaType="java.lang.String"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="parent_id" javaType="java.lang.Long"/>
+            <arg column="parent_version" javaType="java.lang.Long"/>
+            <arg column="parent_status" javaType="java.lang.String"/>
+            <arg column="description" javaType="java.lang.String"/>
+            <arg column="suggested_unit" javaType="java.lang.String"/>
+            <arg column="numbering_prefix" javaType="java.lang.String"/>
+            <arg column="extension_template_json" javaType="java.lang.String"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="version" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="assetCategoryProjection">
+        SELECT c.id, c.code, c.name, c.parent_id, p.version AS parent_version,
+               p.status AS parent_status, c.description, c.suggested_unit,
+               c.numbering_prefix, c.extension_template_json, c.status, c.version
+          FROM fams_asset_category c
+          LEFT JOIN fams_asset_category p ON p.id = c.parent_id
+    </sql>
+
+    <select id="find" resultMap="assetCategoryRow">
+        <include refid="assetCategoryProjection"/>
+        WHERE c.id = #{id}
+    </select>
+
+    <select id="findForUpdate" resultMap="assetCategoryRow">
+        <include refid="assetCategoryProjection"/>
+        WHERE c.id = #{id} FOR UPDATE
+    </select>
+
+    <select id="findByCode" resultMap="assetCategoryRow">
+        <include refid="assetCategoryProjection"/>
+        WHERE c.code_normalized = #{code}
+    </select>
+
+    <select id="list" resultMap="assetCategoryRow">
+        <include refid="assetCategoryProjection"/>
+        ORDER BY c.id LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="listActive" resultMap="assetCategoryRow">
+        <include refid="assetCategoryProjection"/>
+        WHERE c.status = 'ACTIVE'
+        ORDER BY c.id LIMIT #{limit} OFFSET #{offset}
+    </select>
+</mapper>
