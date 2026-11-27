@@ -32,9 +32,9 @@ class TargetChangeWireShapeTest {
     @Test
     void changeMatchesLegacyCleanProjection() {
         var row = changeRow();
-        assertWireEquals(legacyClean(row, Map.of()), TargetChangeViews.change(JSON, row, Map.of()));
+        assertWireEquals(legacyClean(row, Map.of()), typedChange(row, Map.of()));
         var display = Map.of("employeeName", "ann", "organizationName", "hq", "locationName", "shelf");
-        assertWireEquals(legacyClean(row, display), TargetChangeViews.change(JSON, row, display));
+        assertWireEquals(legacyClean(row, display), typedChange(row, display));
     }
 
     @Test
@@ -46,16 +46,16 @@ class TargetChangeWireShapeTest {
         decided.put("decided_at", Timestamp.from(Instant.parse("2026-11-02T03:04:05Z")));
         decided.put("version", 1L);
         var display = Map.of("locationName", "shelf");
-        assertWireEquals(legacyClean(decided, display), TargetChangeViews.change(JSON, decided, display));
+        assertWireEquals(legacyClean(decided, display), typedChange(decided, display));
         var localDateTime = new LinkedHashMap<>(decided);
         localDateTime.put("created_at", LocalDateTime.of(2026, 11, 1, 2, 0, 0));
         localDateTime.put("decided_at", LocalDateTime.of(2026, 11, 2, 3, 4, 5));
-        assertWireEquals(legacyClean(localDateTime, display), TargetChangeViews.change(JSON, localDateTime, display));
+        assertWireEquals(legacyClean(localDateTime, display), typedChange(localDateTime, display));
     }
 
     @Test
     void pageMatchesLegacyAssembly() {
-        var change = TargetChangeViews.change(JSON, changeRow(), Map.of());
+        var change = typedChange(changeRow(), Map.of());
         var legacy = Map.<String, Object>of(
                 "items", List.of(legacyClean(changeRow(), Map.of())),
                 "total", 1L, "page", 1, "pageSize", 20, "canApprove", true, "canExecute", false);
@@ -169,7 +169,7 @@ class TargetChangeWireShapeTest {
     @Test
     void idempotencyReplayRoundTripsStoredChange() {
         var display = Map.of("employeeName", "ann");
-        var change = TargetChangeViews.change(JSON, changeRow(), display);
+        var change = typedChange(changeRow(), display);
         var stored = JSON.writeValueAsString(change);
         assertEquals(
                 JSON.readTree(stored),
@@ -184,6 +184,21 @@ class TargetChangeWireShapeTest {
         var withoutDisplay = JSON.writeValueAsString(legacyClean(changeRow(), Map.of()));
         var replayedPlain = JSON.readValue(withoutDisplay, TargetChangeViews.Change.class);
         assertEquals(JSON.readTree(withoutDisplay), JSON.readTree(JSON.writeValueAsString(replayedPlain)));
+    }
+
+    private static TargetChangeViews.Change typedChange(Map<String, Object> row, Map<String, String> display) {
+        var typed = new TargetChangeRepository.ChangeRow(
+                (Long) row.get("id"), (String) row.get("business_type"), (Long) row.get("business_id"),
+                (Long) row.get("item_id"), (String) row.get("source_snapshot_json"),
+                (String) row.get("proposed_target_json"), (String) row.get("reason"),
+                (String) row.get("observed_asset_code"), (String) row.get("physical_verification"),
+                (String) row.get("change_status"), (Long) row.get("creator_account_id"),
+                (Long) row.get("approver_account_id"), (String) row.get("decision_reason"), (Long) row.get("version"),
+                TargetChangeRepository.readInstant(row.get("created_at")),
+                TargetChangeRepository.readInstant(row.get("decided_at")));
+        var displayFields = display.isEmpty() ? null : new TargetChangeViews.TargetDisplay(
+                display.get("organizationName"), display.get("employeeName"), display.get("locationName"));
+        return TargetChangeViews.change(JSON, typed, JSON.readTree(typed.proposedTargetJson()), displayFields);
     }
 
     private static void assertWireEquals(Object legacy, Object typed) {

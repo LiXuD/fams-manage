@@ -27,6 +27,7 @@ class PersistenceBoundaryTest {
             "repair.RepairFactoryScopeRepository", "repair.RepairFactoryRoundRepository", "repair.RepairFactoryFactsRepository",
             "repair.RepairFactoryReplacementRepository", "repair.RepairFactoryHeaderRepository",
             "loss.LossReadRepository", "transfer.TransferReadRepository",
+            "targetchange.TargetChangeRepository", "targetchange.TargetChangePort",
             "business.BorrowRequestDatePort", "loan.LoanReceiptPort", "loan.LoanRepository",
             "loan.AssetReturnRepository", "loan.AssetReturnReassignmentService",
             "loan.LoanReminderService", "loan.LoanReturnRepairPort",

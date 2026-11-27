@@ -2,17 +2,18 @@ package com.fams.targetchange;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fams.targetchange.TargetChangeRepository.ChangeRow;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Typed wire shapes of the cross-domain target change envelope (JAVA-04). Contexts are only
@@ -146,41 +147,29 @@ public final class TargetChangeViews {
         }
     }
 
-    /** Frozen pre-JAVA-04 TargetChangeWorkflow.clean projection (display appended by caller). */
-    public static Change change(ObjectMapper json, Map<String, Object> row, Map<String, String> display) {
-        var projected = new LinkedHashMap<String, Object>();
-        for (var entry : row.entrySet()) {
-            String key = entry.getKey();
-            Object value = entry.getValue();
-            if (value != null && key.endsWith("_json")) {
-                value = json.readTree(value.toString());
-            } else if (value instanceof Timestamp timestamp) {
-                value = timestamp.toInstant().toString();
-            } else if (value instanceof LocalDateTime time) {
-                value = time.toInstant(ZoneOffset.UTC).toString();
-            } else if (value != null && (key.equals("id") || key.endsWith("_id"))) {
-                value = value.toString();
+    public record TargetDisplay(String organizationName, String employeeName, String locationName) {
+        private Map<String, String> toWire() {
+            var result = new LinkedHashMap<String, String>();
+            if (organizationName != null) {
+                result.put("organizationName", organizationName);
             }
-            projected.put(key, value);
+            if (employeeName != null) {
+                result.put("employeeName", employeeName);
+            }
+            if (locationName != null) {
+                result.put("locationName", locationName);
+            }
+            return result.isEmpty() ? null : result;
         }
-        return new Change(
-                (String) projected.get("id"),
-                (String) projected.get("business_type"),
-                (String) projected.get("business_id"),
-                (String) projected.get("item_id"),
-                (JsonNode) projected.get("source_snapshot_json"),
-                (JsonNode) projected.get("proposed_target_json"),
-                (String) projected.get("reason"),
-                (String) projected.get("observed_asset_code"),
-                (String) projected.get("physical_verification"),
-                (String) projected.get("change_status"),
-                (String) projected.get("creator_account_id"),
-                (String) projected.get("approver_account_id"),
-                (String) projected.get("decision_reason"),
-                ((Number) projected.get("version")).longValue(),
-                (String) projected.get("created_at"),
-                (String) projected.get("decided_at"),
-                display == null || display.isEmpty() ? null : display);
+    }
+
+    static Change change(ObjectMapper json, ChangeRow row, JsonNode proposedTarget, TargetDisplay display) {
+        return new Change(Long.toString(row.id()), row.businessType(), Long.toString(row.businessId()),
+                Long.toString(row.itemId()), json.readTree(row.sourceSnapshotJson()), proposedTarget,
+                row.reason(), row.observedAssetCode(), row.physicalVerification(), row.status(),
+                Long.toString(row.creatorAccountId()), Objects.toString(row.approverAccountId(), null),
+                row.decisionReason(), row.version(), row.createdAt().toString(),
+                Objects.toString(row.decidedAt(), null), display == null ? null : display.toWire());
     }
 
     /** Frozen pre-JAVA-04 RequisitionHandoverService.clean projection for handover rows. */
