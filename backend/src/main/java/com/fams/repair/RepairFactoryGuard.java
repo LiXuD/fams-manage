@@ -8,12 +8,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.util.LinkedHashMap;
-import java.util.Map;
 
 /** Repair-owned facts only; no dependency back to either repair application service. */
 @Component
@@ -21,13 +18,15 @@ import java.util.Map;
 @Transactional(propagation = Propagation.MANDATORY)
 public class RepairFactoryGuard {
     private final JdbcTemplate db;
+    private final RepairFactoryFactsRepository facts;
     private final RepairFactoryScopeRepository scopes;
     private final RepairFactoryRoundRepository rounds;
     private final AssetFactoryRepairPort assets;
 
-    public RepairFactoryGuard(JdbcTemplate db, RepairFactoryScopeRepository scopes,
+    public RepairFactoryGuard(JdbcTemplate db, RepairFactoryFactsRepository facts, RepairFactoryScopeRepository scopes,
             RepairFactoryRoundRepository rounds, AssetFactoryRepairPort assets) {
         this.db = db;
+        this.facts = facts;
         this.scopes = scopes;
         this.rounds = rounds;
         this.assets = assets;
@@ -43,7 +42,7 @@ public class RepairFactoryGuard {
                 || !db.queryForList(
                                 "SELECT id FROM fams_repair_factory_scope WHERE repair_id=? AND"
                                         + " scope_status='PENDING' FOR UPDATE",
-                                repair)
+                                Long.class, repair)
                         .isEmpty();
     }
 
@@ -54,53 +53,22 @@ public class RepairFactoryGuard {
     }
 
     /** The common repair timeline is visible more widely than the private factory detail. */
-    public Map<String, Object> summary(long repair) {
-        var rounds =
-                db.queryForList(
-                        "SELECT"
-                            + " id,round_number,round_status,expected_return_date,dispatched_at,received_at,version"
-                            + " FROM fams_repair_factory_round WHERE repair_id=? ORDER BY id DESC"
-                            + " LIMIT 1",
-                        repair);
-        var scopes =
-                db.queryForList(
-                        "SELECT id,scope_status,version FROM fams_repair_factory_scope WHERE"
-                                + " repair_id=? ORDER BY id DESC LIMIT 1",
-                        repair);
-        if (rounds.isEmpty() && scopes.isEmpty()) {
+    public RepairViews.FactorySummary summary(long repair) {
+        var round = facts.latestRoundSummary(repair);
+        var scope = facts.latestScopeSummary(repair);
+        if (round == null && scope == null) {
             return null;
         }
-        var result = new LinkedHashMap<String, Object>();
-        result.put(
-                "scope",
-                scopes.isEmpty()
-                        ? null
-                        : Map.of(
-                                "id", scopes.getFirst().get("id").toString(),
-                                "scopeStatus", scopes.getFirst().get("scope_status"),
-                                "version", scopes.getFirst().get("version")));
-        Map<String, Object> round = null;
-        if (!rounds.isEmpty()) {
-            var row = rounds.getFirst();
-            round = new LinkedHashMap<>();
-            round.put("id", row.get("id").toString());
-            round.put("roundNumber", row.get("round_number"));
-            round.put("roundStatus", row.get("round_status"));
-            round.put("expectedReturnDate", row.get("expected_return_date").toString());
-            round.put("dispatchedAt", row.get("dispatched_at"));
-            round.put("receivedAt", row.get("received_at"));
-            round.put("version", row.get("version"));
-        }
-        result.put("round", round);
-        result.put(
-                "actualDispatchCount",
-                db.queryForObject(
-                        "SELECT COUNT(*) FROM fams_repair_factory_round WHERE repair_id=?"
-                                + " AND dispatched_at IS NOT NULL",
-                        Long.class,
-                        repair));
-        result.put("followupOpen", blocked(repair));
-        return result;
+        var scopeSummary = scope == null ? null
+                : new RepairViews.FactoryScope(Long.toString(scope.id()), scope.scopeStatus(), scope.version());
+        var roundSummary = round == null ? null
+                : new RepairViews.FactoryRound(Long.toString(round.id()), round.roundNumber(), round.roundStatus(),
+                        round.expectedReturnDate().toString(), RepairViews.timeValue(round.dispatchedAt()),
+                        RepairViews.timeValue(round.receivedAt()), round.version());
+        long dispatches = db.queryForObject(
+                "SELECT COUNT(*) FROM fams_repair_factory_round WHERE repair_id=? AND dispatched_at IS NOT NULL",
+                Long.class, repair);
+        return new RepairViews.FactorySummary(scopeSummary, roundSummary, dispatches, blocked(repair));
     }
 
     public boolean dispatchedIdentity(long repairId, long assetId, long assetVersion) {
@@ -118,50 +86,24 @@ public class RepairFactoryGuard {
     }
 
     public Instant latestPhysicalTime(long id, LocalDateTime acceptedAt) {
-        var recollections =
-                db.queryForList(
-                        "SELECT r.occurred_at AS actual_time FROM fams_repair_return_recollection r"
-                                + " JOIN fams_repair_return_handover h ON h.id=r.handover_id"
-                                + " WHERE h.repair_id=? ORDER BY h.id DESC LIMIT 1",
-                        id);
-        var handling =
-                db.queryForList(
-                        "SELECT occurred_at AS actual_time FROM fams_repair_physical_handling"
-                                + " WHERE repair_id=?",
-                        id);
+        var recollections = db.queryForList("""
+                SELECT r.occurred_at FROM fams_repair_return_recollection r
+                JOIN fams_repair_return_handover h ON h.id=r.handover_id
+                WHERE h.repair_id=? ORDER BY h.id DESC LIMIT 1
+                """, LocalDateTime.class, id);
+        var handling = db.queryForList(
+                "SELECT occurred_at FROM fams_repair_physical_handling WHERE repair_id=?", LocalDateTime.class, id);
         // Actual handling facts precede the server's recording timestamp in the existing model.
-        Instant latest =
-                instant(
-                        !recollections.isEmpty()
-                                ? recollections.getFirst().get("actual_time")
-                                : !handling.isEmpty()
-                                        ? handling.getFirst().get("actual_time")
-                                        : acceptedAt);
-        var receipts =
-                db.queryForList(
-                        "SELECT received_at AS actual_time FROM fams_repair_factory_round"
-                                + " WHERE repair_id=? AND round_status='RECEIVED'"
-                                + " ORDER BY received_at DESC,id DESC LIMIT 1",
-                        id);
-        if (!receipts.isEmpty()) {
-            var candidate = instant(receipts.getFirst().get("actual_time"));
-            if (latest == null || candidate.isAfter(latest)) {
-                latest = candidate;
-            }
+        var latest = !recollections.isEmpty()
+                ? recollections.getFirst()
+                : handling.isEmpty() ? acceptedAt : handling.getFirst();
+        var receipts = db.queryForList("""
+                SELECT received_at FROM fams_repair_factory_round WHERE repair_id=? AND round_status='RECEIVED'
+                ORDER BY received_at DESC,id DESC LIMIT 1
+                """, LocalDateTime.class, id);
+        if (!receipts.isEmpty() && (latest == null || receipts.getFirst().isAfter(latest))) {
+            latest = receipts.getFirst();
         }
-        return latest;
-    }
-
-    private Instant instant(Object value) {
-        if (value == null) {
-            return null;
-        }
-        if (value instanceof Timestamp timestamp) {
-            return timestamp.toInstant();
-        }
-        if (value instanceof LocalDateTime local) {
-            return local.toInstant(ZoneOffset.UTC);
-        }
-        return value instanceof Instant time ? time : Instant.parse(value.toString());
+        return latest == null ? null : latest.toInstant(ZoneOffset.UTC);
     }
 }

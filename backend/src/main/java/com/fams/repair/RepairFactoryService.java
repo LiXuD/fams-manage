@@ -187,8 +187,7 @@ public class RepairFactoryService {
         var pendingScope = pending == null ? null : RepairViews.factoryScope(json, pending);
         var approvedScope = approved == null ? null : RepairViews.factoryScope(json, approved);
         var activeRound = active == null ? null : roundView(active);
-        var guardSummary = factory.summary(id);
-        var summary = guardSummary == null ? null : RepairViews.factorySummary(guardSummary);
+        var summary = factory.summary(id);
         var costSummary = costs().summary(id);
         return RepairViews.factoryDetail(
                 row,
@@ -1372,7 +1371,7 @@ public class RepairFactoryService {
         if (db.queryForList(
                         "SELECT object_id FROM fams_repair_factory_evidence WHERE repair_id=?"
                                 + " AND round_id=? AND object_id=?",
-                        id,
+                        String.class, id,
                         roundId,
                         object.toString())
                 .isEmpty()) {
@@ -1620,7 +1619,7 @@ public class RepairFactoryService {
 
     private boolean handled(long id) {
         return !db.queryForList(
-                        "SELECT repair_id FROM fams_repair_physical_handling WHERE repair_id=?", id)
+                        "SELECT repair_id FROM fams_repair_physical_handling WHERE repair_id=?", Long.class, id)
                 .isEmpty();
     }
 
@@ -1628,7 +1627,7 @@ public class RepairFactoryService {
         return !db.queryForList(
                         "SELECT id FROM fams_repair_return_handover WHERE repair_id=?"
                                 + " AND handover_status IN ('WAITING_RECEIPT','REFUSED')",
-                        id)
+                        Long.class, id)
                 .isEmpty();
     }
 

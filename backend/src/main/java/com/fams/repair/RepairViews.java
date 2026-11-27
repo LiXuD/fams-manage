@@ -200,10 +200,7 @@ public final class RepairViews {
             String receivedAt,
             long version) {}
 
-    /**
-     * Conditional detail/reassignment envelope produced by RepairFactoryGuard.summary. The
-     * guard still returns its Map (16b surface); this record freezes only the consumed shape.
-     */
+    /** Conditional detail and reassignment envelope for the common factory summary. */
     public record FactorySummary(
             FactoryScope scope,
             FactoryRound round,

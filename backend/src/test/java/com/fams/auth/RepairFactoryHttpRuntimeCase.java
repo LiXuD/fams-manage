@@ -1652,6 +1652,13 @@ class RepairFactoryHttpRuntimeCase {
         String id = approved(), round = create(id, fixture.warehouse);
         String creationScope = privateRound(fixture.warehouse, id, round).path("scopeId").asText();
         expenseScope(id, "LIMITED", "100.00");
+        String frozen = db.queryForObject("""
+                SELECT request_snapshot_json FROM fams_repair_factory_scope
+                WHERE repair_id=? AND scope_status='PENDING'
+                """, String.class, id);
+        assertEquals(
+                "{\"confirmedTotal\":\"0.00\",\"unassessedCount\":0,\"confirmedRoundCount\":0,\"latestQuoteId\":\"0\"}",
+                JSON.writeValueAsString(JSON.readTree(frozen).path("costBasis")));
         money(id, round, "quotes", "10.00", "QUOTE");
         var detail = privateDetail(fixture.admin, id);
         assertEquals(

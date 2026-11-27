@@ -364,23 +364,19 @@ public class RepairService {
                                                 row.processorAccountId())
                         ? true
                         : null;
-        var factorySummaryRow = factory.summary(id);
-        RepairViews.FactorySummary factorySummary = null;
-        if (factorySummaryRow != null) {
-            factorySummary = RepairViews.factorySummary(factorySummaryRow);
-            if (factorySummary.followupOpen()) {
-                requestScrapAction = false;
-                acceptInPlaceAction = false;
-                completeInPlaceAction = false;
-                acceptAwayAction = false;
-                closeInboundAction = false;
-                deliverReturnAction = false;
-                receiveReturnAction = false;
-                refuseReturnAction = false;
-                recollectReturnAction = false;
-                changeReturnTargetAction = false;
-                proxyReturnAction = false;
-            }
+        var factorySummary = factory.summary(id);
+        if (factorySummary != null && factorySummary.followupOpen()) {
+            requestScrapAction = false;
+            acceptInPlaceAction = false;
+            completeInPlaceAction = false;
+            acceptAwayAction = false;
+            closeInboundAction = false;
+            deliverReturnAction = false;
+            receiveReturnAction = false;
+            refuseReturnAction = false;
+            recollectReturnAction = false;
+            changeReturnTargetAction = false;
+            proxyReturnAction = false;
         }
         boolean requestLossAction = requestScrapAction;
         String latestLossReportId = readRepository.latestLossReportId(id);
@@ -2081,7 +2077,7 @@ public class RepairService {
                 lastPhysicalTime,
                 approved == null ? null : approved.id().toString(),
                 loan == null ? null : RepairViews.loanRef(loan),
-                factorySummary == null ? null : RepairViews.factorySummary(factorySummary));
+                factorySummary);
     }
 
     private Map<String, Object> loanWire(LoanRepairPort.Context loan) {

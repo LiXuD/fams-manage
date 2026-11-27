@@ -146,6 +146,12 @@ GitNexus 将返厂主单加锁读取判为关键影响，识别出 26 个直接�
 
 GitNexus 将轮次视图、附件选择、重放与冲突列为 HIGH。隔离 MySQL 的 134 项 HTTP 和原生检查，以及 16 项响应结构和 2 项架构检查全部通过。覆盖并发实际费用、报价变化使范围依据失效、原卡配件记录、晚审计回滚、附件权限及跨域报失和报废。Checkstyle 0，隔离数据库资源已清理，日志为 `.worktrees/backend-persistence-repair-factory-facts.log`。接续返厂处理摘要、费用审批依据和报表等剩余固定查询。
 
+### 维修返厂摘要与费用审批依据
+
+返厂守卫使用范围与轮次的具名摘要，只读取可公开的字段。维修详情、改派和返厂详情共用摘要响应。收回、现场处理和返厂实收时间继续按原顺序和 UTC 口径比较。费用累计及报价读取使用标量映射，费用依据返回具名对象并保留 `confirmedTotal`、`unassessedCount`、`confirmedRoundCount`、`latestQuoteId` 的顺序和类型。计算中的加锁读、空费用和报价缺失语义沿用原流程。
+
+GitNexus 将守卫摘要和后续处理判为 CRITICAL，暂存改动检测识别 17 条关联执行流程。隔离 MySQL 的 110 项 HTTP 与原生检查、34 项响应结构、2 项架构检查及 1 项独立 V52→V53 有数据升级通过。新断言逐字节核对初始费用依据，并验证报价变化后旧审批依据失效。首轮编译检测到报价标量缺少目标类型，补齐后整组复验通过，Checkstyle 0。两组隔离数据库资源均已清理，日志为 `.worktrees/backend-persistence-repair-factory-summary-r2.log`。接续剩余报表和根工作树差异语义核对。
+
 ### 通用维修主单与事务读取
 
 `RepairService` 复用 `RepairReadRepository.lockedHeader` 的具名主单投影，补齐借用快照、业务时区和创建时间，并使用显式列代替事务主单的 `SELECT *`。可见性、处理人、状态、版本、实物守卫、退回和改派直接读取具名字段。审计调用仅传主单 ID，移除三个为传递 ID 创建的临时 Map。原锁定顺序、404 错误、快照 JSON、HTTP 响应及回执序列化由原业务入口继续处理。
