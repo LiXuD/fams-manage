@@ -7,6 +7,7 @@ import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
 import com.fams.inventory.InventoryNormalReviewRepository.Observation;
+import com.fams.inventory.InventorySelectionRepository.Subject;
 import com.fams.inventory.InventoryTaskRepository.Task;
 import com.fams.inbound.InventoryInboundPort;
 
@@ -44,6 +45,7 @@ public class InventoryFindingService {
     private final InventoryTaskRepository tasks;
     private final InventoryNormalReviewRepository reads;
     private final InventorySelectionRepository selections;
+    private final InventoryFindingRepository findings;
     private final ObjectMapper json;
     private final RequisitionActorContext actors;
     private final AssetInventoryReviewPort assets;
@@ -57,7 +59,8 @@ public class InventoryFindingService {
      * @param db reads and writes the observation, review subject, decision, link and receipt tables
      * @param tasks locks inventory tasks
      * @param reads reads finding observations and recollection candidates
-     * @param selections reads locked review receipts
+     * @param selections reads review subjects and locked receipts
+     * @param findings reads decisions, links and recollections
      * @param json projects the flat finding wire and serializes stored receipt texts
      * @param actors revalidates the caller session and proves the ASSET_ADMIN role
      * @param assets proves the owner version of a duplicate asset card still matches
@@ -70,6 +73,7 @@ public class InventoryFindingService {
             InventoryTaskRepository tasks,
             InventoryNormalReviewRepository reads,
             InventorySelectionRepository selections,
+            InventoryFindingRepository findings,
             ObjectMapper json,
             RequisitionActorContext actors,
             AssetInventoryReviewPort assets,
@@ -80,6 +84,7 @@ public class InventoryFindingService {
         this.tasks = tasks;
         this.reads = reads;
         this.selections = selections;
+        this.findings = findings;
         this.json = json;
         this.actors = actors;
         this.assets = assets;
@@ -164,57 +169,19 @@ public class InventoryFindingService {
         admin(actor);
         var task = task(taskId);
         var observation = observation(taskId, observationId);
-        var subject =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_review_subject WHERE"
-                                + " observation_id=? AND dimension='FINDING'",
-                        observationId);
-        var history =
-                db.queryForList(
-                        "SELECT d.*,CAST(l.asset_id AS CHAR) AS assetId, CAST(l.inbound_receipt_id"
-                            + " AS CHAR) AS inboundReceiptId,l.link_kind,l.owner_version FROM"
-                            + " fams_inventory_review_decision d LEFT JOIN"
-                            + " fams_inventory_finding_link l ON l.observation_id=d.observation_id"
-                            + " AND l.dimension=d.dimension AND l.decision_version=d.after_version"
-                            + " WHERE d.observation_id=? AND d.dimension='FINDING' ORDER BY"
-                            + " d.after_version DESC LIMIT 100",
-                        observationId);
-        // Read order stays frozen: subject, history, TIME subjects, recollections, history count.
-        var timeSubject =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_review_subject WHERE observation_id=?"
-                                + " AND dimension='TIME'",
-                        observationId);
-        var recollections =
-                db.queryForList(
-                        "SELECT d.*,CAST(l.counter_observation_id AS CHAR) AS"
-                            + " counterObservationId,l.counter_observed_at FROM"
-                            + " fams_inventory_finding_recollection l JOIN"
-                            + " fams_inventory_review_decision d ON"
-                            + " d.observation_id=l.observation_id AND"
-                            + " d.dimension=l.dimension AND"
-                            + " d.after_version=l.decision_version WHERE l.observation_id=?"
-                            + " ORDER BY l.decision_version DESC LIMIT 100",
-                        observationId);
-        var historyTotal =
-                java.util.Objects.requireNonNull(
-                        db.queryForObject(
-                                "SELECT COUNT(*) FROM fams_inventory_review_decision WHERE"
-                                        + " observation_id=? AND dimension='FINDING'",
-                                Long.class,
-                                observationId));
+        var subject = selections.findingSubject(observationId, "FINDING", false);
+        var history = findings.history(observationId);
+        var timeSubject = selections.findingSubject(observationId, "TIME", false);
+        var recollections = findings.recollections(observationId);
+        long historyTotal = findings.historyCount(observationId);
         LOG.debug("Finding detail requested for task {} observation {}.", taskId, observationId);
         return new FindingViews.FindingDetail(
-                timeSubject.stream().map(row -> FindingViews.subject(json, row)).toList(),
-                recollections.stream()
-                        .map(row -> FindingViews.decisionRecollection(json, row))
-                        .toList(),
+                timeSubject == null ? List.of() : List.of(FindingViews.subject(timeSubject)),
+                recollections.stream().map(FindingViews::decisionRecollection).toList(),
                 task.version(),
                 FindingViews.observation(json, observation),
-                subject.isEmpty()
-                        ? FindingViews.noSubject()
-                        : FindingViews.subject(json, subject.getFirst()),
-                history.stream().map(row -> FindingViews.decisionHistory(json, row)).toList(),
+                subject == null ? FindingViews.noSubject() : FindingViews.subject(subject),
+                history.stream().map(FindingViews::decisionHistory).toList(),
                 historyTotal);
     }
 
@@ -276,34 +243,25 @@ public class InventoryFindingService {
         var prior = selections.receipt(taskId, current.id(), operation, key);
         if (prior != null) {
             if (!hash.equals(prior.payloadSha256())) {
-                reject(actor, current, task, "INVENTORY_REVIEW_IDEMPOTENCY_CONFLICT", Map.of());
+                reject(actor, current, task, "INVENTORY_REVIEW_IDEMPOTENCY_CONFLICT", null);
             }
             return json.readValue(prior.responseJson(), FindingViews.DecisionReceipt.class);
         }
-        var subjects =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_review_subject WHERE"
-                                + " observation_id=? AND dimension='FINDING' FOR UPDATE",
-                        observationId);
-        if (subjects.isEmpty()) {
+        var subject = selections.findingSubject(observationId, "FINDING", true);
+        if (subject == null) {
             throw new InventoryFailure(409, "INVENTORY_FINDING_PREPARATION_REQUIRED");
         }
-        var subject = subjects.getFirst();
         if (task.version() != version
                 || !List.of("IN_PROGRESS", "WAITING_REVIEW").contains(task.taskStatus())) {
             reject(actor, current, task, "INVENTORY_REVIEW_TASK_CHANGED", subject);
         }
-        if (number(subject, "version") != input.subjectVersion()
-                || List.of("CLOSED", "TRANSFERRED").contains(subject.get("subject_status"))) {
+        if (subject.version() != input.subjectVersion()
+                || List.of("CLOSED", "TRANSFERRED").contains(subject.subjectStatus())) {
             reject(actor, current, task, "INVENTORY_REVIEW_VERSION_CONFLICT", subject);
         }
-        var previous =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_finding_link WHERE observation_id=? ORDER BY"
-                                + " decision_version DESC LIMIT 1 FOR UPDATE",
-                        observationId);
-        if ("PROCESSING".equals(subject.get("subject_status"))
-                && !previous.isEmpty()
+        var previous = findings.lockedLatestLink(observationId);
+        if ("PROCESSING".equals(subject.subjectStatus())
+                && previous != null
                 && !"REFRESH_INBOUND".equals(input.method())) {
             throw new InventoryFailure(409, "INVENTORY_FINDING_PROGRESS_REQUIRED");
         }
@@ -336,22 +294,17 @@ public class InventoryFindingService {
                     throw new InventoryFailure(400, "INVENTORY_FINDING_TARGET_INVALID");
                 }
                 if ("REFRESH_INBOUND".equals(input.method())
-                        && (previous.isEmpty()
-                                || !"FORMAL_INBOUND".equals(previous.getFirst().get("link_kind"))
-                                || number(previous.getFirst(), "asset_id") != asset
-                                || number(previous.getFirst(), "inbound_receipt_id") != receipt)) {
+                        && (previous == null
+                                || !"FORMAL_INBOUND".equals(previous.linkKind())
+                                || previous.assetId() != asset
+                                || !receipt.equals(previous.inboundReceiptId()))) {
                     throw new InventoryFailure(409, "INVENTORY_FINDING_LINK_REQUIRED");
                 }
                 var context = inbounds.context(actor, receipt, asset);
                 if (context == null || context.version() != ownerVersion) {
                     throw new InventoryFailure(409, "INVENTORY_FINDING_OWNER_CHANGED");
                 }
-                if (!db.queryForList(
-                                "SELECT observation_id FROM fams_inventory_finding_link WHERE"
-                                        + " asset_id=? AND observation_id<>? LIMIT 1 FOR UPDATE",
-                                asset,
-                                observationId)
-                        .isEmpty()) {
+                if (findings.hasLockedLinkForAnotherObservation(asset, observationId)) {
                     throw new InventoryFailure(409, "INVENTORY_FINDING_ALREADY_LINKED");
                 }
                 if (List.of("CANCELLED", "REJECTED").contains(context.status())) {
@@ -497,28 +450,23 @@ public class InventoryFindingService {
         var prior = selections.receipt(taskId, current.id(), operation, key);
         if (prior != null) {
             if (!fingerprint.equals(prior.payloadSha256())) {
-                reject(actor, current, task, "INVENTORY_REVIEW_IDEMPOTENCY_CONFLICT", Map.of());
+                reject(actor, current, task, "INVENTORY_REVIEW_IDEMPOTENCY_CONFLICT", null);
             }
             return json.readValue(prior.responseJson(), FindingViews.RecollectionReceipt.class);
         }
         if (!"TIME_REVIEW".equals(observation.outcome())) {
             throw new InventoryFailure(409, "INVENTORY_FINDING_TIME_REQUIRED");
         }
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_review_subject WHERE"
-                                + " observation_id=? AND dimension='TIME' FOR UPDATE",
-                        observationId);
-        if (rows.isEmpty()) {
+        var subject = selections.findingSubject(observationId, "TIME", true);
+        if (subject == null) {
             throw new InventoryFailure(409, "INVENTORY_FINDING_PREPARATION_REQUIRED");
         }
-        var subject = rows.getFirst();
         if (task.version() != version
                 || !List.of("IN_PROGRESS", "WAITING_REVIEW").contains(task.taskStatus())) {
             reject(actor, current, task, "INVENTORY_REVIEW_TASK_CHANGED", subject);
         }
-        if (number(subject, "version") != input.subjectVersion()
-                || !List.of("OPEN", "PROCESSING").contains(subject.get("subject_status"))) {
+        if (subject.version() != input.subjectVersion()
+                || !List.of("OPEN", "PROCESSING").contains(subject.subjectStatus())) {
             reject(actor, current, task, "INVENTORY_REVIEW_VERSION_CONFLICT", subject);
         }
         if (input.counterObservationId() == observationId) {
@@ -644,19 +592,13 @@ public class InventoryFindingService {
             Current current,
             Task task,
             String code,
-            Map<String, Object> subject) {
+            Subject subject) {
         var fields = new LinkedHashMap<String, String>();
         fields.put("taskVersion", Long.toString(task.version()));
-        fields.put(
-                "result",
-                subject.getOrDefault("subject_status", task.taskStatus()).toString());
-        if (subject.get("reviewer_username") != null) {
-            fields.put("processedBy", subject.get("reviewer_username").toString());
-            // The legacy assembly stringified the wired value, so a reviewed_at without a
-            // reviewer would fail the same way here.
-            fields.put(
-                    "processedAt",
-                    FindingViews.subject(json, subject).reviewedAt().toString());
+        fields.put("result", subject == null ? task.taskStatus() : subject.subjectStatus());
+        if (subject != null && subject.reviewerUsername() != null) {
+            fields.put("processedBy", subject.reviewerUsername());
+            fields.put("processedAt", subject.reviewedAt().toInstant(ZoneOffset.UTC).toString());
         }
         fields.put(
                 "readOnlyUrl", InventoryReviewLinks.task(actor, task.id()) + "/findings");
@@ -709,9 +651,5 @@ public class InventoryFindingService {
         } catch (NoSuchAlgorithmException error) {
             throw new IllegalStateException(error);
         }
-    }
-
-    private long number(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
     }
 }

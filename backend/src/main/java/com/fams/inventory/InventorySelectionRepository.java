@@ -154,6 +154,11 @@ class InventorySelectionRepository {
                 """, Long.class, observationId, dimension).isEmpty();
     }
 
+    Subject findingSubject(long observationId, String dimension, boolean lock) {
+        return db.query(SUBJECT_COLUMNS + " WHERE observation_id=? AND dimension=?" + (lock ? " FOR UPDATE" : ""),
+                SUBJECT, observationId, dimension).stream().findFirst().orElse(null);
+    }
+
     Subject lockedSubject(long taskId, long observationId, String dimension) {
         return db.query(SUBJECT_COLUMNS + " WHERE task_id=? AND observation_id=? AND dimension=? FOR UPDATE",
                 SUBJECT, taskId, observationId, dimension).stream().findFirst().orElse(null);

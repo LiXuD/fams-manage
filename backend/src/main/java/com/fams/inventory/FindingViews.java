@@ -635,6 +635,33 @@ public final class FindingViews {
                 time(row, "counter_observed_at"));
     }
 
+    static SubjectRow subject(InventorySelectionRepository.Subject row) {
+        return new SubjectRow(Long.toString(row.observationId()), row.dimension(), Long.toString(row.taskId()),
+                Objects.toString(row.itemId(), null), row.recheckGeneration(), row.subjectStatus(), row.method(),
+                row.reason(), row.evidence(), Objects.toString(row.reviewerAccountId(), null),
+                row.reviewerUsername(), reviewTime(row.reviewedAt()), row.version());
+    }
+
+    static DecisionHistoryRow decisionHistory(InventoryFindingRepository.DecisionLink row) {
+        var decision = row.decision();
+        return new DecisionHistoryRow(Long.toString(decision.id()), Long.toString(decision.taskId()),
+                Long.toString(decision.observationId()), decision.dimension(), decision.beforeVersion(),
+                decision.afterVersion(), decision.method(), decision.subjectStatus(), decision.reason(),
+                decision.evidence(), decision.reviewedAssetVersion(), Long.toString(decision.actorAccountId()),
+                decision.actorUsername(), reviewTime(decision.occurredAt()), Objects.toString(row.assetId(), null),
+                Objects.toString(row.inboundReceiptId(), null), row.linkKind(), row.ownerVersion());
+    }
+
+    static DecisionRecollectionRow decisionRecollection(InventoryFindingRepository.Recollection row) {
+        var decision = row.decision();
+        return new DecisionRecollectionRow(Long.toString(decision.id()), Long.toString(decision.taskId()),
+                Long.toString(decision.observationId()), decision.dimension(), decision.beforeVersion(),
+                decision.afterVersion(), decision.method(), decision.subjectStatus(), decision.reason(),
+                decision.evidence(), decision.reviewedAssetVersion(), Long.toString(decision.actorAccountId()),
+                decision.actorUsername(), reviewTime(decision.occurredAt()),
+                Long.toString(row.counterObservationId()), reviewTime(row.counterObservedAt()));
+    }
+
     /** Recursive review wire of one fams_inventory_task row. */
     public static TaskRow task(ObjectMapper json, Map<String, Object> row) {
         return new TaskRow(
