@@ -12,7 +12,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,6 +28,7 @@ class AssetReturnService {
     private static final Logger LOG = LoggerFactory.getLogger(AssetReturnService.class);
 
     private final JdbcTemplate db;
+    private final AssetReturnRepository repository;
     private final ObjectMapper json;
     private final Clock clock;
     private final RequisitionActorContext actors;
@@ -37,10 +37,12 @@ class AssetReturnService {
     private final LoanReminderService reminders;
     private final ObjectProvider<ReturnLossOpeningPort> lossReports;
 
-    AssetReturnService(JdbcTemplate db, ObjectMapper json, Clock clock, RequisitionActorContext actors,
+    AssetReturnService(JdbcTemplate db, AssetReturnRepository repository, ObjectMapper json, Clock clock,
+            RequisitionActorContext actors,
             AssetReturnPort assets, AssetHandoverPort handover, LoanReminderService reminders,
             ObjectProvider<ReturnLossOpeningPort> lossReports) {
         this.db = db;
+        this.repository = repository;
         this.json = json;
         this.clock = clock;
         this.actors = actors;
@@ -54,29 +56,24 @@ class AssetReturnService {
     public LoanViews.Page<LoanViews.AssetReturn> list(Actor actor, int page, int size) {
         LOG.debug("Listing asset returns actor={} page={} size={}", actor.id(), page, size);
         var current = actors.revalidateLocked(actor);
-        String scope = current.globalApplicant() ? "1=1" : "responsible_employee_id=" + current.employeeId()
-                + (current.has(Role.DEPARTMENT_ASSET_MANAGER)
-                        ? " OR using_organization_id=" + current.organizationId() : "");
-        var items = db.queryForList("SELECT * FROM fams_asset_return WHERE " + scope
-                + " ORDER BY id DESC LIMIT ? OFFSET ?", size, (page - 1) * size);
-        long total = java.util.Objects.requireNonNull(
-                db.queryForObject("SELECT COUNT(*) FROM fams_asset_return WHERE " + scope, Long.class),
-                "RETURN_COUNT_MISSING");
-        var returnIds = items.stream().filter(item -> "TRANSFERRED".equals(item.get("return_status")))
-                .map(item -> number(item, "id")).toList();
+        boolean departmentManager = current.has(Role.DEPARTMENT_ASSET_MANAGER);
+        var items = repository.list(current.globalApplicant(), current.employeeId(), departmentManager,
+                current.organizationId(), size, (page - 1) * size);
+        long total = repository.count(current.globalApplicant(), current.employeeId(), departmentManager,
+                current.organizationId());
+        var returnIds = items.stream().filter(item -> "TRANSFERRED".equals(item.returnStatus()))
+                .map(AssetReturnRepository.ReturnRow::id).toList();
         var summaries = new java.util.HashMap<Long, ReturnLossOpeningPort.Summary>();
         if (!returnIds.isEmpty()) {
-            var followups = new NamedParameterJdbcTemplate(db).queryForList(
-                    "SELECT id,return_id FROM fams_return_followup WHERE business_type='LOST_REPORT'"
-                    + " AND return_id IN (:ids)",
-                    Map.of("ids", returnIds));
-            var progress = lossReports.getObject().latest(followups.stream().map(row -> number(row, "id")).toList());
+            var followups = repository.lossLinks(returnIds);
+            var progress = lossReports.getObject().latest(followups.stream()
+                    .map(AssetReturnRepository.FollowupLink::id).toList());
             for (var followup : followups) {
-                summaries.put(number(followup, "return_id"), progress.get(number(followup, "id")));
+                summaries.put(followup.returnId(), progress.get(followup.id()));
             }
         }
         var results = items.stream()
-                .map(item -> LoanViews.assetReturn(json, item, summaries.get(number(item, "id")))).toList();
+                .map(item -> LoanViews.assetReturn(json, item, summaries.get(item.id()))).toList();
         return new LoanViews.Page<>(results, total, page, size);
     }
 
@@ -85,64 +82,43 @@ class AssetReturnService {
         LOG.debug("Reading asset return catalog actor={} kind={} page={} size={}", actor.id(), kind, page, size);
         var current = actors.revalidateLocked(actor);
         role(current, Role.WAREHOUSE_OPERATOR);
-        String sql;
-        if ("warehouse".equals(kind)) {
-            sql = "SELECT id,name,version FROM fams_warehouse WHERE status='ACTIVE'";
-        } else if ("location".equals(kind)) {
-            sql = "SELECT l.id,l.name,l.version,l.warehouse_id FROM fams_location l JOIN fams_warehouse w"
-                    + " ON w.id=l.warehouse_id WHERE l.status='ACTIVE' AND w.status='ACTIVE' AND l.location_type='BIN'";
-        } else { throw new LoanFailure("RETURN_CATALOG_NOT_FOUND", 404); }
-        var rows = db.queryForList(sql + " ORDER BY id LIMIT ? OFFSET ?", size, (page - 1) * size);
-        return new LoanViews.ReturnCatalogPage(
-                rows.stream().map(row -> LoanViews.returnCatalogChoice(kind, row)).toList(), page, size);
+        return new LoanViews.ReturnCatalogPage(repository.catalog(kind, size, (page - 1) * size), page, size);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public LoanViews.Page<LoanViews.ReturnAssetChoice> eligible(Actor actor, int page, int size) {
         LOG.debug("Listing eligible return assets actor={} page={} size={}", actor.id(), page, size);
         var current = actors.revalidateLocked(actor);
-        String scope = current.has(Role.ASSET_ADMIN) ? "1=1" :
-                "COALESCE(a.responsible_employee_id,a.department_responsible_employee_id)=" + current.employeeId()
-                + (current.has(Role.DEPARTMENT_ASSET_MANAGER)
-                        ? " OR a.using_organization_id=" + current.organizationId() : "");
-        String from = " FROM fams_asset a WHERE a.card_stage='ACTIVE' AND a.exception_status='NORMAL'"
-                + " AND a.lifecycle_status IN ('IN_USE','BORROWED') AND (" + scope + ")"
-                + " AND NOT EXISTS (SELECT 1 FROM fams_asset_business_lock b WHERE"
-                + " b.asset_id=a.id AND b.released_at IS NULL)";
-        var rows = db.queryForList("SELECT a.id,a.asset_code,a.name,a.version,a.lifecycle_status" + from
-                + " ORDER BY a.id DESC LIMIT ? OFFSET ?", size, (page - 1) * size);
-        long total = java.util.Objects.requireNonNull(
-                db.queryForObject("SELECT COUNT(*)" + from, Long.class), "RETURN_COUNT_MISSING");
-        return new LoanViews.Page<>(rows.stream().map(LoanViews::returnAssetChoice).toList(), total, page, size);
+        boolean administrator = current.has(Role.ASSET_ADMIN);
+        boolean departmentManager = current.has(Role.DEPARTMENT_ASSET_MANAGER);
+        var rows = repository.eligible(administrator, current.employeeId(), departmentManager,
+                current.organizationId(), size, (page - 1) * size);
+        long total = repository.countEligible(administrator, current.employeeId(), departmentManager,
+                current.organizationId());
+        return new LoanViews.Page<>(rows, total, page, size);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public LoanViews.AssetReturnDetail get(Actor actor, long id) {
         LOG.debug("Reading asset return detail actor={} returnId={}", actor.id(), id);
         var current = actors.revalidateLocked(actor);
-        var row = request(id);
+        var row = repository.lockReturn(id);
         visible(current, row);
-        var asset = LoanViews.returnAsset(one(
-                "SELECT id,asset_code,name,version,lifecycle_status,exception_status FROM fams_asset WHERE id=?",
-                number(row, "asset_id")));
-        var locks = db.queryForList("SELECT lock_version FROM fams_asset_business_lock WHERE asset_id=?"
-                + " AND business_type='ASSET_RETURN' AND business_id=? AND released_at IS NULL",
-                row.get("asset_id"), id);
-        boolean canReportMissing = !locks.isEmpty() && "WAREHOUSE_PROCESSING".equals(row.get("return_status"))
+        var asset = repository.asset(row.assetId());
+        Long lockVersion = repository.returnLockVersion(row.assetId(), id);
+        boolean canReportMissing = lockVersion != null && "WAREHOUSE_PROCESSING".equals(row.returnStatus())
                 && current.has(Role.WAREHOUSE_OPERATOR)
-                && java.util.Objects.equals(current.id(), row.get("processor_account_id"));
-        var followups = db.queryForList("SELECT * FROM fams_return_followup WHERE return_id=?", id)
-                .stream().map(followup -> followupView(current, followup)).toList();
-        return LoanViews.assetReturnDetail(json, row, asset,
-                locks.isEmpty() ? null : ((Number) locks.getFirst().get("lock_version")).longValue(),
-                canReportMissing, followups);
+                && java.util.Objects.equals(current.id(), row.processorAccountId());
+        var followups = repository.followups(id).stream().map(followup -> followupView(current, followup)).toList();
+        return LoanViews.assetReturnDetail(LoanViews.assetReturn(json, row, null), asset,
+                lockVersion, canReportMissing, followups);
     }
 
-    private LoanViews.Followup followupView(Current current, Map<String, Object> row) {
-        if (!"LOST_REPORT".equals(row.get("business_type"))) {
+    private LoanViews.Followup followupView(Current current, AssetReturnRepository.FollowupRow row) {
+        if (!"LOST_REPORT".equals(row.businessType())) {
             return LoanViews.repairFollowup(row);
         }
-        long id = number(row, "id");
+        long id = row.id();
         var report = lossReports.getObject().latest(id);
         String recoveryReturnStatus = null;
         if (report != null && report.recoveryReturnId() != null) {
@@ -154,8 +130,8 @@ class AssetReturnService {
         }
         Long missingLossLockVersion = null;
         Boolean canRetryMissingLoss = null;
-        if ("PENDING".equals(row.get("followup_status")) && current.has(Role.WAREHOUSE_OPERATOR)
-                && current.id() == number(row, "processor_account_id")) {
+        if ("PENDING".equals(row.followupStatus()) && current.has(Role.WAREHOUSE_OPERATOR)
+                && current.id() == row.processorAccountId()) {
             var lockVersions = db.queryForList("SELECT lock_version FROM fams_asset_business_lock"
                     + " WHERE business_type='RETURN_LOST_REPORT' AND business_id=? AND released_at IS NULL",
                     Long.class, id);
@@ -174,33 +150,30 @@ class AssetReturnService {
         String hash = digest("propose", input);
         var replay = replay(current, "propose", key, hash, LoanViews.AssetReturn.class);
         if (replay != null) { return replay; }
-        var asset = one("SELECT * FROM fams_asset WHERE id=? FOR UPDATE", input.assetId());
-        if (asset.get("using_organization_id") == null) { throw new LoanFailure("RETURN_NOT_AVAILABLE", 409); }
-        long owner = number(asset, "PERSONAL".equals(asset.get("custody_type"))
-                ? "responsible_employee_id" : "department_responsible_employee_id");
+        var asset = repository.lockAsset(input.assetId());
+        if (asset.usingOrganizationId() == null) { throw new LoanFailure("RETURN_NOT_AVAILABLE", 409); }
+        long owner = asset.owner();
         if (current.employeeId() != owner && !current.has(Role.ASSET_ADMIN)
                 && !(current.has(Role.DEPARTMENT_ASSET_MANAGER)
-                    && current.organizationId() == number(asset, "using_organization_id"))) {
+                    && current.organizationId() == asset.usingOrganizationId())) {
             throw new LoanFailure("RETURN_FORBIDDEN", 403);
         }
-        checkVersion(asset, input.assetVersion());
-        if (!List.of("BORROWED", "IN_USE").contains(asset.get("lifecycle_status"))
-                || !"NORMAL".equals(asset.get("exception_status")) || !"ACTIVE".equals(asset.get("card_stage"))) {
+        checkVersion(asset.version(), input.assetVersion());
+        if (!List.of("BORROWED", "IN_USE").contains(asset.lifecycleStatus())
+                || !"NORMAL".equals(asset.exceptionStatus()) || !"ACTIVE".equals(asset.cardStage())) {
             throw new LoanFailure("RETURN_NOT_AVAILABLE", 409);
         }
-        var loans = db.queryForList("SELECT * FROM fams_loan WHERE asset_id=? AND relation_status='OPEN' FOR UPDATE",
-                input.assetId());
-        if ("BORROWED".equals(asset.get("lifecycle_status")) && loans.size() != 1) {
+        var loans = repository.lockOpenLoanIds(input.assetId());
+        if ("BORROWED".equals(asset.lifecycleStatus()) && loans.size() != 1) {
             throw new LoanFailure("RETURN_LOAN_CHANGED", 409);
         }
-        Long loan = loans.isEmpty() ? null : number(loans.getFirst(), "id");
-        Object snapshot = one("SELECT snapshot_json FROM fams_business_parameter_version WHERE id=?",
-                asset.get("parameter_version_id")).get("snapshot_json");
+        Long loan = loans.isEmpty() ? null : loans.getFirst();
+        String snapshot = repository.parameters(asset.parameterVersionId());
         db.update("INSERT INTO fams_asset_return (asset_id,loan_id,asset_version,responsible_employee_id,"
                 + "using_organization_id,proposed_by,reason,parameter_snapshot_json,created_at)"
                 + " VALUES (?,?,?,?,?,?,?,?,?)",
-                input.assetId(), loan, input.assetVersion(), owner, asset.get("using_organization_id"), current.id(),
-                input.reason(), snapshot.toString(), now());
+                input.assetId(), loan, input.assetVersion(), owner, asset.usingOrganizationId(), current.id(),
+                input.reason(), snapshot, now());
         long id = lastId();
         db.update(
                 "INSERT INTO fams_asset_business_lock (asset_id,business_type,business_id,business_item_id,acquired_at)"
@@ -216,17 +189,14 @@ class AssetReturnService {
             String reason, LossReturnPort.Source source) {
         var current = actors.revalidateLocked(actor);
         role(current, Role.WAREHOUSE_OPERATOR);
-        var asset = one("SELECT * FROM fams_asset WHERE id=? FOR UPDATE", assetId);
-        var loans = db.queryForList("SELECT * FROM fams_loan WHERE asset_id=? AND relation_status='OPEN' FOR UPDATE",
-                assetId);
-        Long owner = (Long) asset.get("PERSONAL".equals(asset.get("custody_type"))
-                ? "responsible_employee_id" : "department_responsible_employee_id");
-        if (owner == null || asset.get("using_organization_id") == null
-                || ("BORROWED".equals(asset.get("lifecycle_status")) ? loans.size() != 1 : !loans.isEmpty())) {
+        var asset = repository.lockAsset(assetId);
+        var loans = repository.lockOpenLoanIds(assetId);
+        Long owner = asset.owner();
+        if (owner == null || asset.usingOrganizationId() == null
+                || ("BORROWED".equals(asset.lifecycleStatus()) ? loans.size() != 1 : !loans.isEmpty())) {
             throw new LoanFailure("RETURN_LOAN_CHANGED", 409);
         }
-        var parameters = json.readTree(one("SELECT snapshot_json FROM fams_business_parameter_version WHERE id=?",
-                asset.get("parameter_version_id")).get("snapshot_json").toString());
+        var parameters = json.readTree(repository.parameters(asset.parameterVersionId()));
         if (!(parameters instanceof tools.jackson.databind.node.ObjectNode snapshot)) {
             throw new LoanFailure("RETURN_PARAMETER_INVALID", 409);
         }
@@ -234,15 +204,15 @@ class AssetReturnService {
         db.update("INSERT INTO fams_asset_return (asset_id,loan_id,asset_version,responsible_employee_id,"
                 + "using_organization_id,proposed_by,reason,parameter_snapshot_json,created_at)"
                 + " VALUES (?,?,?,?,?,?,?,?,?)",
-                assetId, loans.isEmpty() ? null : loans.getFirst().get("id"), version, owner,
-                asset.get("using_organization_id"), current.id(), reason, json.writeValueAsString(snapshot), now());
+                assetId, loans.isEmpty() ? null : loans.getFirst(), version, owner,
+                asset.usingOrganizationId(), current.id(), reason, json.writeValueAsString(snapshot), now());
         long id = lastId();
         assets.adoptLossRecovery(assetId, version, Long.parseLong(source.reportId()),
                 Long.parseLong(source.lossItemId()), source.lockVersion(), id);
         todo(id, "APPROVAL", "ASSET_ADMIN", null);
         audit(actor, current, id, "RETURN_FROM_LOSS_RECOVERY", null, 0L, source);
         LOG.info("Proposed loss-recovery asset return actor={} returnId={} assetId={}", current.id(), id, assetId);
-        return LoanViews.assetReturn(json, request(id));
+        return LoanViews.assetReturn(json, repository.lockReturn(id), null);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
@@ -253,7 +223,7 @@ class AssetReturnService {
         String hash = digest("resubmit-loss:" + id + ":" + version, reason);
         var prior = replay(current, "resubmit-loss", key, hash, LoanViews.AssetReturn.class);
         if (prior != null) { return prior; }
-        var row = request(id);
+        var row = repository.lockReturn(id);
         state(row, version, "REJECTED");
         if (!linkedLoss(row)) { throw new LoanFailure("RETURN_LOSS_SOURCE_REQUIRED", 409); }
         currentAsset(row);
@@ -265,14 +235,14 @@ class AssetReturnService {
         return finish(current, "resubmit-loss", key, hash, id);
     }
 
-    private boolean linkedLoss(Map<String, Object> row) {
-        return json.readTree(row.get("parameter_snapshot_json").toString()).has("lossRecovery");
+    private boolean linkedLoss(AssetReturnRepository.ReturnRow row) {
+        return json.readTree(row.parameterSnapshotJson()).has("lossRecovery");
     }
 
-    private void requireRetainedLock(Map<String, Object> row) {
+    private void requireRetainedLock(AssetReturnRepository.ReturnRow row) {
         if (db.queryForList("SELECT id FROM fams_asset_business_lock WHERE asset_id=? AND business_type='ASSET_RETURN'"
                 + " AND business_id=? AND business_item_id=? AND released_at IS NULL FOR UPDATE",
-                row.get("asset_id"), row.get("id"), row.get("id")).size() != 1) {
+                Long.class, row.assetId(), row.id(), row.id()).size() != 1) {
             throw new LoanFailure("RETURN_LOCK_CHANGED", 409);
         }
     }
@@ -285,7 +255,7 @@ class AssetReturnService {
         String hash = digest("decision:" + id + ":" + version, input);
         var replay = replay(current, "decision", key, hash, LoanViews.AssetReturn.class);
         if (replay != null) { return replay; }
-        var row = request(id);
+        var row = repository.lockReturn(id);
         state(row, version, "PENDING_APPROVAL");
         if (linkedLoss(row)) { requireRetainedLock(row); }
         if (input.approved()) { currentAsset(row); }
@@ -310,7 +280,7 @@ class AssetReturnService {
         String hash = digest("claim:" + id + ":" + version, Map.of());
         var replay = replay(current, "claim", key, hash, LoanViews.AssetReturn.class);
         if (replay != null) { return replay; }
-        var row = request(id);
+        var row = repository.lockReturn(id);
         state(row, version, "WAITING_WAREHOUSE_CLAIM");
         currentAsset(row);
         db.update("UPDATE fams_asset_return SET return_status='WAREHOUSE_PROCESSING',processor_account_id=?,"
@@ -327,8 +297,8 @@ class AssetReturnService {
             AssetReturnController.Inspection input) {
         var current = actors.revalidateLocked(actor);
         role(current, Role.WAREHOUSE_OPERATOR);
-        var row = request(id);
-        if (row.get("processor_account_id") == null || number(row, "processor_account_id") != current.id()) {
+        var row = repository.lockReturn(id);
+        if (row.processorAccountId() == null || row.processorAccountId() != current.id()) {
             throw new LoanFailure("RETURN_NOT_PROCESSOR", 403);
         }
         String hash = digest("inspect:" + id + ":" + version, input);
@@ -336,18 +306,17 @@ class AssetReturnService {
         if (replay != null) { return replay; }
         state(row, version, "WAREHOUSE_PROCESSING");
         currentAsset(row);
-        if (input.assetVersion() != number(row, "asset_version")
+        if (input.assetVersion() != row.assetVersion()
                 || !List.of("NORMAL", "DAMAGED", "MISSING").contains(input.result())) {
             throw new LoanFailure("RETURN_INSPECTION_INVALID", 409);
         }
-        var lock = one("SELECT * FROM fams_asset_business_lock WHERE asset_id=? AND business_type='ASSET_RETURN'"
-                + " AND business_id=? AND released_at IS NULL FOR UPDATE", row.get("asset_id"), id);
-        if (number(lock, "lock_version") != input.lockVersion()) { throw new LoanFailure("RETURN_LOCK_CHANGED", 409); }
+        long lockVersion = repository.lockVersion(row.assetId(), "ASSET_RETURN", id);
+        if (lockVersion != input.lockVersion()) { throw new LoanFailure("RETURN_LOCK_CHANGED", 409); }
         boolean missing = "MISSING".equals(input.result());
         if (!missing) {
             if (input.observedCode() == null || input.observedCode().isBlank()) {
                 throw new LoanFailure("RETURN_PHYSICAL_REQUIRED", 400); }
-            handover.observedCode(number(row, "asset_id"), input.observedCode());
+            handover.observedCode(row.assetId(), input.observedCode());
             target(input);
         } else {
             if (input.warehouseId() != null || input.locationId() != null) {
@@ -357,11 +326,11 @@ class AssetReturnService {
                 throw new LoanFailure("RETURN_MISSING_LOSS_FACTS_REQUIRED", 400);
             }
         }
-        assets.inspect(number(row, "asset_id"), input.assetVersion(), input.result(), input.warehouseId(),
+        assets.inspect(row.assetId(), input.assetVersion(), input.result(), input.warehouseId(),
                 input.locationId(), current.id(), id, clock.instant());
-        if (!missing && row.get("loan_id") != null) {
+        if (!missing && row.loanId() != null) {
             if (db.update("UPDATE fams_loan SET relation_status='RETURNED',closed_at=?,updated_at=?,version=version+1"
-                    + " WHERE id=? AND relation_status='OPEN'", now(), now(), row.get("loan_id")) != 1) {
+                    + " WHERE id=? AND relation_status='OPEN'", now(), now(), row.loanId()) != 1) {
                 throw new LoanFailure("RETURN_LOAN_CHANGED", 409);
             }
         }
@@ -373,16 +342,16 @@ class AssetReturnService {
             String type = missing ? "LOST_REPORT" : "REPAIR";
             db.update("INSERT INTO fams_return_followup"
                     + " (return_id,asset_id,loan_id,business_type,processor_account_id,reason,created_at)"
-                    + " VALUES (?,?,?,?,?,?,?)", id, row.get("asset_id"), row.get("loan_id"), type, current.id(),
+                    + " VALUES (?,?,?,?,?,?,?)", id, row.assetId(), row.loanId(), type, current.id(),
                     input.reason(), now());
             long next = lastId();
             if (missing) {
-                openMissing(actor, current, id, next, number(row, "asset_id"), input.assetVersion() + 1,
+                openMissing(actor, current, id, next, row.assetId(), input.assetVersion() + 1,
                         "ASSET_RETURN", id, input.lockVersion(), input.missingLoss());
             } else {
                 db.update("INSERT INTO fams_asset_business_lock"
                         + " (asset_id,business_type,business_id,business_item_id,acquired_at)"
-                        + " VALUES (?,'RETURN_REPAIR',?,?,?)", row.get("asset_id"), next, next, now());
+                        + " VALUES (?,'RETURN_REPAIR',?,?,?)", row.assetId(), next, next, now());
                 db.update("INSERT INTO fams_todo (pool_type,business_type,business_id,todo_type,todo_status,opened_at)"
                         + " VALUES ('ASSET_ADMIN','RETURN_REPAIR',?,'FOLLOWUP','OPEN',?)", next, now());
             }
@@ -391,8 +360,8 @@ class AssetReturnService {
                 + "location_id=?,completed_at=?,version=version+1 WHERE id=?", missing ? "TRANSFERRED" : "COMPLETED",
                 input.result(), input.reason(), input.warehouseId(), input.locationId(), now(), id);
         closeTodos(id);
-        if (!missing && row.get("loan_id") != null && linkedLoss(row)) {
-            reminders.refresh(number(row, "loan_id"));
+        if (!missing && row.loanId() != null && linkedLoss(row)) {
+            reminders.refresh(row.loanId());
         }
         audit(actor, current, id, "RETURN_INSPECTED", version, version + 1, input);
         LOG.info("Completed asset return inspection actor={} returnId={} result={}", current.id(), id, input.result());
@@ -409,36 +378,33 @@ class AssetReturnService {
         if (prior != null) {
             return prior;
         }
-        var row = request(id);
-        if (!"TRANSFERRED".equals(row.get("return_status")) || !"MISSING".equals(row.get("inspection_result"))) {
+        var row = repository.lockReturn(id);
+        if (!"TRANSFERRED".equals(row.returnStatus()) || !"MISSING".equals(row.inspectionResult())) {
             throw new LoanFailure("RETURN_MISSING_STATE_CHANGED", 409);
         }
-        var followup = one(
-                "SELECT * FROM fams_return_followup WHERE return_id=? AND business_type='LOST_REPORT' FOR UPDATE", id);
-        if (current.id() != number(followup, "processor_account_id")) {
+        var followup = repository.lockMissingFollowup(id);
+        if (current.id() != followup.processorAccountId()) {
             throw new LoanFailure("RETURN_NOT_PROCESSOR", 403);
         }
-        checkVersion(followup, version);
-        if (!"PENDING".equals(followup.get("followup_status"))) {
+        checkVersion(followup.version(), version);
+        if (!"PENDING".equals(followup.followupStatus())) {
             throw new LoanFailure("RETURN_MISSING_STATE_CHANGED", 409);
         }
-        long assetId = number(row, "asset_id");
-        long followupId = number(followup, "id");
-        var asset = one("SELECT * FROM fams_asset WHERE id=? FOR UPDATE", assetId);
-        checkVersion(asset, input.assetVersion());
-        var lock = one("SELECT lock_version FROM fams_asset_business_lock WHERE"
-                + " asset_id=? AND business_type='RETURN_LOST_REPORT'"
-                + " AND business_id=? AND released_at IS NULL FOR UPDATE", assetId, followupId);
-        if (number(lock, "lock_version") != input.lockVersion()) {
+        long assetId = row.assetId();
+        long followupId = followup.id();
+        var asset = repository.lockAsset(assetId);
+        checkVersion(asset.version(), input.assetVersion());
+        long lockVersion = repository.lockVersion(assetId, "RETURN_LOST_REPORT", followupId);
+        if (lockVersion != input.lockVersion()) {
             throw new LoanFailure("RETURN_LOCK_CHANGED", 409);
         }
         long assetVersion = input.assetVersion();
-        if ("SEARCHING".equals(asset.get("exception_status")) && lossReports.getObject().latest(followupId) == null) {
+        if ("SEARCHING".equals(asset.exceptionStatus()) && lossReports.getObject().latest(followupId) == null) {
             assetVersion = assets.prepareLegacyMissingReturn(assetId, assetVersion, id, current.id(), clock.instant());
         }
         long report = openMissing(actor, current, id, followupId, assetId, assetVersion,
                 "RETURN_LOST_REPORT", followupId, input.lockVersion(), input.facts());
-        audit(actor, current, id, "RETURN_MISSING_REPORTED", number(row, "version"), number(row, "version"),
+        audit(actor, current, id, "RETURN_MISSING_REPORTED", row.version(), row.version(),
                 Map.of("followupId", Long.toString(followupId), "reportId", Long.toString(report)));
         LOG.info("Retried missing-loss report actor={} returnId={} followupId={} reportId={}",
                 current.id(), id, followupId, report);
@@ -476,8 +442,7 @@ class AssetReturnService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public void restoreMissing(long followupId, long assetId, long reportId) {
-        var followup = one("SELECT * FROM fams_return_followup WHERE id=? AND business_type='LOST_REPORT'"
-                + " AND followup_status='ACCEPTED' AND asset_id=? FOR UPDATE", followupId, assetId);
+        long processor = repository.lockAcceptedMissingProcessor(followupId, assetId);
         if (db.update("UPDATE fams_asset_business_lock SET"
                 + " business_type='RETURN_LOST_REPORT',business_id=?,business_item_id=?,"
                 + "lock_version=lock_version+1 WHERE asset_id=? AND business_type='LOST_REPORT' AND business_id=?"
@@ -489,7 +454,7 @@ class AssetReturnService {
         db.update("INSERT INTO fams_todo"
                 + " (pool_type,assignee_account_id,business_type,business_id,todo_type,todo_status,opened_at)"
                 + " VALUES ('WAREHOUSE_OPERATOR',?,'RETURN_LOST_REPORT',?,'FOLLOWUP','OPEN',?)",
-                number(followup, "processor_account_id"), followupId, now());
+                processor, followupId, now());
         LOG.info("Restored missing return followup to RETURN_LOST_REPORT lock followupId={} assetId={} reportId={}",
                 followupId, assetId, reportId);
     }
@@ -499,29 +464,29 @@ class AssetReturnService {
                 || input.warehouseVersion() == null || input.locationVersion() == null) {
             throw new LoanFailure("RETURN_TARGET_REQUIRED", 400);
         }
-        var warehouse = one("SELECT * FROM fams_warehouse WHERE id=? FOR UPDATE", input.warehouseId());
-        var location = one("SELECT * FROM fams_location WHERE id=? FOR UPDATE", input.locationId());
-        if (!"ACTIVE".equals(warehouse.get("status")) || !"ACTIVE".equals(location.get("status"))
-                || location.get("warehouse_id") == null || number(location, "warehouse_id") != input.warehouseId()
-                || !"BIN".equals(location.get("location_type"))) {
+        var warehouse = repository.lockWarehouse(input.warehouseId());
+        var location = repository.lockLocation(input.locationId());
+        if (!"ACTIVE".equals(warehouse.status()) || !"ACTIVE".equals(location.status())
+                || location.warehouseId() == null || !location.warehouseId().equals(input.warehouseId())
+                || !"BIN".equals(location.locationType())) {
             throw new LoanFailure("RETURN_TARGET_INVALID", 409); }
-        checkVersion(warehouse, input.warehouseVersion());
-        checkVersion(location, input.locationVersion());
+        checkVersion(warehouse.version(), input.warehouseVersion());
+        checkVersion(location.version(), input.locationVersion());
     }
 
-    private void currentAsset(Map<String, Object> row) {
-        var asset = one("SELECT * FROM fams_asset WHERE id=? FOR UPDATE", row.get("asset_id"));
-        checkVersion(asset, number(row, "asset_version"));
-        if (!"NORMAL".equals(asset.get("exception_status"))
-                || !List.of("BORROWED", "IN_USE").contains(asset.get("lifecycle_status"))) {
+    private void currentAsset(AssetReturnRepository.ReturnRow row) {
+        var asset = repository.lockAsset(row.assetId());
+        checkVersion(asset.version(), row.assetVersion());
+        if (!"NORMAL".equals(asset.exceptionStatus())
+                || !List.of("BORROWED", "IN_USE").contains(asset.lifecycleStatus())) {
             throw new LoanFailure("RETURN_ASSET_CHANGED", 409);
         }
     }
 
-    private void visible(Current current, Map<String, Object> row) {
-        if (!current.globalApplicant() && current.employeeId() != number(row, "responsible_employee_id")
+    private void visible(Current current, AssetReturnRepository.ReturnRow row) {
+        if (!current.globalApplicant() && current.employeeId() != row.responsibleEmployeeId()
                 && !(current.has(Role.DEPARTMENT_ASSET_MANAGER)
-                        && current.organizationId() == number(row, "using_organization_id"))) {
+                        && current.organizationId() == row.usingOrganizationId())) {
             throw new LoanFailure("RETURN_NOT_FOUND", 404);
         }
     }
@@ -530,13 +495,13 @@ class AssetReturnService {
         if (!current.has(role)) { throw new LoanFailure("RETURN_FORBIDDEN", 403); }
     }
 
-    private void state(Map<String, Object> row, long version, String state) {
-        checkVersion(row, version);
-        if (!state.equals(row.get("return_status"))) { throw new LoanFailure("RETURN_STATE_CHANGED", 409); }
+    private void state(AssetReturnRepository.ReturnRow row, long version, String state) {
+        checkVersion(row.version(), version);
+        if (!state.equals(row.returnStatus())) { throw new LoanFailure("RETURN_STATE_CHANGED", 409); }
     }
 
-    private void checkVersion(Map<String, Object> row, long version) {
-        if (number(row, "version") != version) { throw new LoanFailure("RETURN_VERSION_CONFLICT", 409); }
+    private void checkVersion(long actual, long version) {
+        if (actual != version) { throw new LoanFailure("RETURN_VERSION_CONFLICT", 409); }
     }
 
     private void release(long id, String reason) {
@@ -569,20 +534,18 @@ class AssetReturnService {
 
     private <T extends LoanViews.Reply> T replay(
             Current current, String action, String key, String hash, Class<T> type) {
-        var rows = db.queryForList("SELECT * FROM fams_idempotency_record WHERE actor_account_id=? AND operation_id=?"
-                + " AND idempotency_key=? AND expires_at>? FOR UPDATE", current.id(), "return:" + action, key, now());
-        if (rows.isEmpty()) {
+        var row = repository.lockReceipt(current.id(), "return:" + action, key, now());
+        if (row == null) {
             db.update("DELETE FROM fams_idempotency_record WHERE actor_account_id=? AND operation_id=?"
                     + " AND idempotency_key=? AND expires_at<=?", current.id(), "return:" + action, key, now());
             return null;
         }
-        var row = rows.getFirst();
-        if (!hash.equals(row.get("payload_sha256"))) { throw new LoanFailure("RETURN_IDEMPOTENCY_CONFLICT", 409); }
-        return json.readValue(row.get("response_body_json").toString(), type);
+        if (!hash.equals(row.payloadSha256())) { throw new LoanFailure("RETURN_IDEMPOTENCY_CONFLICT", 409); }
+        return json.readValue(row.responseBodyJson(), type);
     }
 
     private LoanViews.AssetReturn finish(Current current, String action, String key, String hash, long id) {
-        var result = LoanViews.assetReturn(json, request(id));
+        var result = LoanViews.assetReturn(json, repository.lockReturn(id), null);
         db.update("INSERT INTO fams_idempotency_record (actor_account_id,operation_id,idempotency_key,payload_sha256,"
                 + "result_status,http_status,response_body_json,resource_type,resource_id,resource_version,"
                 + "created_at,completed_at,expires_at)"
@@ -592,14 +555,6 @@ class AssetReturnService {
         return result;
     }
 
-    private Map<String, Object> request(long id) { return one(
-            "SELECT * FROM fams_asset_return WHERE id=? FOR UPDATE", id); }
-    private Map<String, Object> one(String sql, Object... args) {
-        var rows = db.queryForList(sql, args);
-        if (rows.isEmpty()) { throw new LoanFailure("RETURN_NOT_FOUND", 404); }
-        return rows.getFirst();
-    }
-    private long number(Map<String, Object> row, String key) { return ((Number) row.get(key)).longValue(); }
     private long lastId() { return java.util.Objects.requireNonNull(
             db.queryForObject("SELECT LAST_INSERT_ID()", Long.class), "RETURN_ID_MISSING"); }
     private Timestamp now() { return Timestamp.from(clock.instant()); }

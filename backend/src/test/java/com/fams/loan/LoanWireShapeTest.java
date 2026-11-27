@@ -127,13 +127,13 @@ class LoanWireShapeTest {
     @Test
     void assetReturnMatchesLegacyProjectionWithConditionalLossKeys() {
         var row = returnRow();
-        assertWireEquals(legacyReturnView(row), LoanViews.assetReturn(JSON, row));
+        assertWireEquals(legacyReturnView(row), LoanViews.assetReturn(JSON, typedReturn(row), null));
 
         var lossRecovery = new LinkedHashMap<>(row);
         lossRecovery.put("parameter_snapshot_json",
                 "{\"timezone\":\"Asia/Shanghai\",\"lossRecovery\":{\"reportId\":\"5\",\"lossItemId\":\"5\","
                         + "\"lockVersion\":2,\"evidenceJson\":\"{}\"}}");
-        assertWireEquals(legacyReturnView(lossRecovery), LoanViews.assetReturn(JSON, lossRecovery));
+        assertWireEquals(legacyReturnView(lossRecovery), LoanViews.assetReturn(JSON, typedReturn(lossRecovery), null));
 
         var completed = new LinkedHashMap<>(row);
         completed.put("return_status", "COMPLETED");
@@ -149,16 +149,16 @@ class LoanWireShapeTest {
         completed.put("version", 5L);
         completed.put("ownership_version", 1L);
         completed.put("active_asset_id", null);
-        assertWireEquals(legacyReturnView(completed), LoanViews.assetReturn(JSON, completed));
+        assertWireEquals(legacyReturnView(completed), LoanViews.assetReturn(JSON, typedReturn(completed), null));
 
         // returnLossReport is only present when a followup summary exists.
-        assertWireEquals(legacyReturnView(row), LoanViews.assetReturn(JSON, row, null));
+        assertWireEquals(legacyReturnView(row), LoanViews.assetReturn(JSON, typedReturn(row), null));
         var withSummary = new LinkedHashMap<>(legacyReturnView(row));
         withSummary.put("returnLossReport", SUMMARY);
-        assertWireEquals(withSummary, LoanViews.assetReturn(JSON, row, SUMMARY));
+        assertWireEquals(withSummary, LoanViews.assetReturn(JSON, typedReturn(row), SUMMARY));
 
         var legacyPage = Map.of("items", List.of(legacyReturnView(row)), "total", 1L, "page", 1, "pageSize", 20);
-        assertWireEquals(legacyPage, new LoanViews.Page<>(List.of(LoanViews.assetReturn(JSON, row)), 1, 1, 20));
+        assertWireEquals(legacyPage, new LoanViews.Page<>(List.of(LoanViews.assetReturn(JSON, typedReturn(row), null)), 1, 1, 20));
     }
 
     @Test
@@ -172,8 +172,8 @@ class LoanWireShapeTest {
         legacy.put("lockVersion", null);
         legacy.put("canReportMissing", false);
         legacy.put("followups", List.of(legacyReturnView(repair), legacyLostFollowup(lost, null, null, null, null)));
-        var typed = LoanViews.assetReturnDetail(JSON, row, LoanViews.returnAsset(asset), null, false,
-                List.of(LoanViews.repairFollowup(repair), LoanViews.lostReportFollowup(lost, null, null, null, null)));
+        var typed = LoanViews.assetReturnDetail(LoanViews.assetReturn(JSON, typedReturn(row), null), typedReturnAsset(asset), null, false,
+                List.of(LoanViews.repairFollowup(typedFollowup(repair)), LoanViews.lostReportFollowup(typedFollowup(lost), null, null, null, null)));
         assertWireEquals(legacy, typed);
 
         var locked = new LinkedHashMap<>(legacyReturnView(row));
@@ -181,28 +181,28 @@ class LoanWireShapeTest {
         locked.put("lockVersion", 4L);
         locked.put("canReportMissing", true);
         locked.put("followups", List.of(legacyLostFollowup(lost, SUMMARY, "COMPLETED", 7L, true)));
-        assertWireEquals(locked, LoanViews.assetReturnDetail(JSON, row, LoanViews.returnAsset(asset), 4L, true,
-                List.of(LoanViews.lostReportFollowup(lost, SUMMARY, "COMPLETED", 7L, true))));
+        assertWireEquals(locked, LoanViews.assetReturnDetail(LoanViews.assetReturn(JSON, typedReturn(row), null), typedReturnAsset(asset), 4L, true,
+                List.of(LoanViews.lostReportFollowup(typedFollowup(lost), SUMMARY, "COMPLETED", 7L, true))));
     }
 
     @Test
     void followupsMatchLegacyProjectionPerBusinessType() {
         var repair = followupRow("REPAIR");
-        assertWireEquals(legacyReturnView(repair), LoanViews.repairFollowup(repair));
+        assertWireEquals(legacyReturnView(repair), LoanViews.repairFollowup(typedFollowup(repair)));
         var linkedRepair = new LinkedHashMap<>(repair);
         linkedRepair.put("linked_repair_id", 77L);
         linkedRepair.put("last_repair_id", 76L);
         linkedRepair.put("repair_status", "PROCESSING");
-        assertWireEquals(legacyReturnView(linkedRepair), LoanViews.repairFollowup(linkedRepair));
+        assertWireEquals(legacyReturnView(linkedRepair), LoanViews.repairFollowup(typedFollowup(linkedRepair)));
 
         var lost = followupRow("LOST_REPORT");
         // lossReport is always present for LOST_REPORT, even as explicit null.
         assertWireEquals(legacyLostFollowup(lost, null, null, null, null),
-                LoanViews.lostReportFollowup(lost, null, null, null, null));
+                LoanViews.lostReportFollowup(typedFollowup(lost), null, null, null, null));
         assertWireEquals(legacyLostFollowup(lost, SUMMARY, null, null, null),
-                LoanViews.lostReportFollowup(lost, SUMMARY, null, null, null));
+                LoanViews.lostReportFollowup(typedFollowup(lost), SUMMARY, null, null, null));
         assertWireEquals(legacyLostFollowup(lost, SUMMARY, "COMPLETED", 7L, true),
-                LoanViews.lostReportFollowup(lost, SUMMARY, "COMPLETED", 7L, true));
+                LoanViews.lostReportFollowup(typedFollowup(lost), SUMMARY, "COMPLETED", 7L, true));
     }
 
     @Test
@@ -211,21 +211,21 @@ class LoanWireShapeTest {
         warehouse.put("id", 2L);
         warehouse.put("name", "main");
         warehouse.put("version", 1L);
-        assertWireEquals(legacyReturnView(warehouse), LoanViews.returnCatalogChoice("warehouse", warehouse));
+        assertWireEquals(legacyReturnView(warehouse), typedWarehouse(warehouse));
 
         var location = new LinkedHashMap<String, Object>();
         location.put("id", 9L);
         location.put("name", "bin-a");
         location.put("version", 1L);
         location.put("warehouse_id", 2L);
-        assertWireEquals(legacyReturnView(location), LoanViews.returnCatalogChoice("location", location));
+        assertWireEquals(legacyReturnView(location), typedLocation(location));
         var orphan = new LinkedHashMap<>(location);
         orphan.put("warehouse_id", null);
-        assertWireEquals(legacyReturnView(orphan), LoanViews.returnCatalogChoice("location", orphan));
+        assertWireEquals(legacyReturnView(orphan), typedLocation(orphan));
 
         var legacyCatalog = Map.of("items", List.of(legacyReturnView(warehouse)), "page", 1, "pageSize", 200);
         assertWireEquals(legacyCatalog, new LoanViews.ReturnCatalogPage(
-                List.of(LoanViews.returnCatalogChoice("warehouse", warehouse)), 1, 200));
+                List.of(typedWarehouse(warehouse)), 1, 200));
 
         var choice = new LinkedHashMap<String, Object>();
         choice.put("id", 40L);
@@ -233,12 +233,12 @@ class LoanWireShapeTest {
         choice.put("name", "laptop");
         choice.put("version", 3L);
         choice.put("lifecycle_status", "BORROWED");
-        assertWireEquals(legacyReturnView(choice), LoanViews.returnAssetChoice(choice));
+        assertWireEquals(legacyReturnView(choice), typedReturnAssetChoice(choice));
         var legacyEligible = Map.of("items", List.of(legacyReturnView(choice)), "total", 1L, "page", 1, "pageSize", 20);
         assertWireEquals(legacyEligible,
-                new LoanViews.Page<>(List.of(LoanViews.returnAssetChoice(choice)), 1, 1, 20));
+                new LoanViews.Page<>(List.of(typedReturnAssetChoice(choice)), 1, 1, 20));
 
-        assertWireEquals(legacyReturnView(assetRow()), LoanViews.returnAsset(assetRow()));
+        assertWireEquals(legacyReturnView(assetRow()), typedReturnAsset(assetRow()));
     }
 
     @Test
@@ -276,13 +276,13 @@ class LoanWireShapeTest {
         lossRecovery.put("parameter_snapshot_json",
                 "{\"timezone\":\"Asia/Shanghai\",\"lossRecovery\":{\"reportId\":\"5\",\"lossItemId\":\"5\","
                         + "\"lockVersion\":2,\"evidenceJson\":\"{}\"}}");
-        assertRoundTrip(LoanViews.assetReturn(JSON, lossRecovery, SUMMARY), LoanViews.AssetReturn.class);
+        assertRoundTrip(LoanViews.assetReturn(JSON, typedReturn(lossRecovery), SUMMARY), LoanViews.AssetReturn.class);
 
         var lost = followupRow("LOST_REPORT");
-        var detail = LoanViews.assetReturnDetail(JSON, returnRow(), LoanViews.returnAsset(assetRow()), 4L, true,
-                List.of(LoanViews.repairFollowup(followupRow("REPAIR")),
-                        LoanViews.lostReportFollowup(lost, SUMMARY, "COMPLETED", 7L, true),
-                        LoanViews.lostReportFollowup(lost, null, null, null, null)));
+        var detail = LoanViews.assetReturnDetail(LoanViews.assetReturn(JSON, typedReturn(returnRow()), null), typedReturnAsset(assetRow()), 4L, true,
+                List.of(LoanViews.repairFollowup(typedFollowup(followupRow("REPAIR"))),
+                        LoanViews.lostReportFollowup(typedFollowup(lost), SUMMARY, "COMPLETED", 7L, true),
+                        LoanViews.lostReportFollowup(typedFollowup(lost), null, null, null, null)));
         assertRoundTrip(detail, LoanViews.AssetReturnDetail.class);
     }
 
@@ -435,6 +435,44 @@ class LoanWireShapeTest {
         row.put("overdue_from", LocalDate.of(2026, 11, 11));
         row.put("created_at", Timestamp.from(Instant.parse("2026-11-20T00:00:00Z")));
         return row;
+    }
+
+    private static AssetReturnRepository.ReturnRow typedReturn(Map<String, Object> row) {
+        return new AssetReturnRepository.ReturnRow(number(row, "id"), number(row, "asset_id"), number(row, "loan_id"),
+                number(row, "asset_version"), number(row, "responsible_employee_id"), number(row, "using_organization_id"),
+                number(row, "proposed_by"), (String) row.get("reason"), (String) row.get("return_status"),
+                number(row, "decided_by"), (String) row.get("decision_reason"), number(row, "processor_account_id"),
+                (String) row.get("inspection_result"), (String) row.get("inspection_reason"), number(row, "warehouse_id"),
+                number(row, "location_id"), (String) row.get("parameter_snapshot_json"), time(row, "created_at"),
+                time(row, "decided_at"), time(row, "completed_at"), number(row, "version"), number(row, "ownership_version"));
+    }
+
+    private static AssetReturnRepository.FollowupRow typedFollowup(Map<String, Object> row) {
+        return new AssetReturnRepository.FollowupRow(number(row, "id"), number(row, "return_id"), number(row, "asset_id"),
+                number(row, "loan_id"), (String) row.get("business_type"), (String) row.get("followup_status"),
+                number(row, "processor_account_id"), (String) row.get("reason"), time(row, "created_at"),
+                number(row, "version"), number(row, "linked_repair_id"), number(row, "last_repair_id"),
+                (String) row.get("repair_status"));
+    }
+
+    private static LoanViews.ReturnAsset typedReturnAsset(Map<String, Object> row) {
+        return new LoanViews.ReturnAsset(row.get("id").toString(), (String) row.get("asset_code"),
+                (String) row.get("name"), number(row, "version"), (String) row.get("lifecycle_status"),
+                (String) row.get("exception_status"));
+    }
+
+    private static LoanViews.ReturnAssetChoice typedReturnAssetChoice(Map<String, Object> row) {
+        return new LoanViews.ReturnAssetChoice(row.get("id").toString(), (String) row.get("asset_code"),
+                (String) row.get("name"), number(row, "version"), (String) row.get("lifecycle_status"));
+    }
+
+    private static LoanViews.WarehouseChoice typedWarehouse(Map<String, Object> row) {
+        return new LoanViews.WarehouseChoice(row.get("id").toString(), (String) row.get("name"), number(row, "version"));
+    }
+
+    private static LoanViews.LocationChoice typedLocation(Map<String, Object> row) {
+        return new LoanViews.LocationChoice(row.get("id").toString(), (String) row.get("name"), number(row, "version"),
+                java.util.Objects.toString(row.get("warehouse_id"), null));
     }
 
     private static Map<String, Object> returnRow() {

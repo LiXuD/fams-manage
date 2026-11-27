@@ -1039,6 +1039,22 @@ class HandoverHttpTest {
         var value = approvedReturn(employee);
         String suffix = "/" + value.path("id").asText() + "/inspect";
         String body = returnInspection("NORMAL", "RQ-ASSET-" + base);
+        for (String kind : List.of("warehouse", "location")) {
+            String url = "http://127.0.0.1:" + port + "/api/v1/asset-returns/catalog/" + kind;
+            var catalog = http.send(HttpRequest.newBuilder(URI.create(url)).header("Cookie", warehouse.cookie())
+                    .GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, catalog.statusCode(), catalog.body());
+            var item = java.util.stream.StreamSupport.stream(JSON.readTree(catalog.body()).path("items").spliterator(), false)
+                    .filter(row -> Long.toString(base).equals(row.path("id").asText())).findFirst()
+                    .orElseThrow(() -> new AssertionError("Missing " + kind + " in " + catalog.body()));
+            assertEquals(0, item.path("version").asLong());
+            if ("location".equals(kind)) {
+                assertEquals(Long.toString(base), item.path("warehouseId").asText());
+            }
+            var denied = http.send(HttpRequest.newBuilder(URI.create(url)).header("Cookie", employee.cookie())
+                    .GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(403, denied.statusCode(), denied.body());
+        }
         for (String field : List.of("warehouseId", "locationId", "warehouseVersion", "locationVersion", "observedCode")) {
             var invalid = JSON.readTree(body).deepCopy();
             ((tools.jackson.databind.node.ObjectNode) invalid).remove(field);

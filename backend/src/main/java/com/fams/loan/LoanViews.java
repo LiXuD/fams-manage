@@ -373,42 +373,36 @@ public final class LoanViews {
                 reminders);
     }
 
-    static AssetReturn assetReturn(ObjectMapper json, Map<String, Object> row) {
-        return assetReturn(json, row, null);
+    static AssetReturn assetReturn(ObjectMapper json, AssetReturnRepository.ReturnRow row,
+            ReturnLossOpeningPort.Summary returnLossReport) {
+        return new AssetReturn(Long.toString(row.id()), Long.toString(row.assetId()), Objects.toString(row.loanId(), null),
+                row.assetVersion(), Long.toString(row.responsibleEmployeeId()), Long.toString(row.usingOrganizationId()),
+                Long.toString(row.proposedBy()), row.reason(), row.returnStatus(), Objects.toString(row.decidedBy(), null),
+                row.decisionReason(), Objects.toString(row.processorAccountId(), null), row.inspectionResult(),
+                row.inspectionReason(), Objects.toString(row.warehouseId(), null), Objects.toString(row.locationId(), null),
+                time(row.createdAt()), time(row.decidedAt()), time(row.completedAt()), row.version(), row.ownershipVersion(),
+                json.readTree(row.parameterSnapshotJson()).get("lossRecovery"), returnLossReport);
     }
 
-    static AssetReturn assetReturn(
-            ObjectMapper json, Map<String, Object> row, ReturnLossOpeningPort.Summary returnLossReport) {
-        return new AssetReturn(
-                id(row, "id"),
-                id(row, "asset_id"),
-                id(row, "loan_id"),
-                num(row, "asset_version"),
-                id(row, "responsible_employee_id"),
-                id(row, "using_organization_id"),
-                id(row, "proposed_by"),
-                (String) row.get("reason"),
-                (String) row.get("return_status"),
-                id(row, "decided_by"),
-                (String) row.get("decision_reason"),
-                id(row, "processor_account_id"),
-                (String) row.get("inspection_result"),
-                (String) row.get("inspection_reason"),
-                id(row, "warehouse_id"),
-                id(row, "location_id"),
-                time(row, "created_at"),
-                time(row, "decided_at"),
-                time(row, "completed_at"),
-                num(row, "version"),
-                num(row, "ownership_version"),
-                lossRecovery(json, row),
-                returnLossReport);
+    static RepairFollowup repairFollowup(AssetReturnRepository.FollowupRow row) {
+        return new RepairFollowup(Long.toString(row.id()), Long.toString(row.returnId()), Long.toString(row.assetId()),
+                Objects.toString(row.loanId(), null), row.businessType(), row.followupStatus(),
+                Long.toString(row.processorAccountId()), row.reason(), time(row.createdAt()), row.version(),
+                Objects.toString(row.linkedRepairId(), null), Objects.toString(row.lastRepairId(), null), row.repairStatus());
     }
 
-    static AssetReturnDetail assetReturnDetail(
-            ObjectMapper json, Map<String, Object> row, ReturnAsset asset, Long lockVersion,
+    static LostReportFollowup lostReportFollowup(AssetReturnRepository.FollowupRow row,
+            ReturnLossOpeningPort.Summary lossReport, String recoveryReturnStatus, Long missingLossLockVersion,
+            Boolean canRetryMissingLoss) {
+        return new LostReportFollowup(Long.toString(row.id()), Long.toString(row.returnId()), Long.toString(row.assetId()),
+                Objects.toString(row.loanId(), null), row.businessType(), row.followupStatus(),
+                Long.toString(row.processorAccountId()), row.reason(), time(row.createdAt()), row.version(),
+                Objects.toString(row.linkedRepairId(), null), Objects.toString(row.lastRepairId(), null), row.repairStatus(),
+                lossReport, recoveryReturnStatus, missingLossLockVersion, canRetryMissingLoss);
+    }
+
+    static AssetReturnDetail assetReturnDetail(AssetReturn base, ReturnAsset asset, Long lockVersion,
             boolean canReportMissing, List<Followup> followups) {
-        var base = assetReturn(json, row);
         return new AssetReturnDetail(
                 base.id(),
                 base.assetId(),
@@ -436,67 +430,6 @@ public final class LoanViews {
                 lockVersion,
                 canReportMissing,
                 followups);
-    }
-
-    static ReturnAsset returnAsset(Map<String, Object> row) {
-        return new ReturnAsset(
-                id(row, "id"), (String) row.get("asset_code"), (String) row.get("name"),
-                num(row, "version"), (String) row.get("lifecycle_status"), (String) row.get("exception_status"));
-    }
-
-    static ReturnAssetChoice returnAssetChoice(Map<String, Object> row) {
-        return new ReturnAssetChoice(
-                id(row, "id"), (String) row.get("asset_code"), (String) row.get("name"),
-                num(row, "version"), (String) row.get("lifecycle_status"));
-    }
-
-    static ReturnCatalogChoice returnCatalogChoice(String kind, Map<String, Object> row) {
-        return switch (kind) {
-            case "warehouse" -> new WarehouseChoice(id(row, "id"), (String) row.get("name"), num(row, "version"));
-            case "location" -> new LocationChoice(
-                    id(row, "id"), (String) row.get("name"), num(row, "version"), id(row, "warehouse_id"));
-            default -> throw new LoanFailure("RETURN_CATALOG_NOT_FOUND", 404);
-        };
-    }
-
-    static RepairFollowup repairFollowup(Map<String, Object> row) {
-        return new RepairFollowup(
-                id(row, "id"),
-                id(row, "return_id"),
-                id(row, "asset_id"),
-                id(row, "loan_id"),
-                (String) row.get("business_type"),
-                (String) row.get("followup_status"),
-                id(row, "processor_account_id"),
-                (String) row.get("reason"),
-                time(row, "created_at"),
-                num(row, "version"),
-                id(row, "linked_repair_id"),
-                id(row, "last_repair_id"),
-                (String) row.get("repair_status"));
-    }
-
-    static LostReportFollowup lostReportFollowup(
-            Map<String, Object> row, ReturnLossOpeningPort.Summary lossReport, String recoveryReturnStatus,
-            Long missingLossLockVersion, Boolean canRetryMissingLoss) {
-        return new LostReportFollowup(
-                id(row, "id"),
-                id(row, "return_id"),
-                id(row, "asset_id"),
-                id(row, "loan_id"),
-                (String) row.get("business_type"),
-                (String) row.get("followup_status"),
-                id(row, "processor_account_id"),
-                (String) row.get("reason"),
-                time(row, "created_at"),
-                num(row, "version"),
-                id(row, "linked_repair_id"),
-                id(row, "last_repair_id"),
-                (String) row.get("repair_status"),
-                lossReport,
-                recoveryReturnStatus,
-                missingLossLockVersion,
-                canRetryMissingLoss);
     }
 
     /** Verbatim port-side wire() row mapping; {@code *_id} columns stringify when non-null. */
@@ -543,14 +476,6 @@ public final class LoanViews {
                 unavailableReason);
     }
 
-    private static JsonNode lossRecovery(ObjectMapper json, Map<String, Object> row) {
-        if (!row.containsKey("parameter_snapshot_json")) {
-            return null;
-        }
-        var snapshot = json.readTree(row.get("parameter_snapshot_json").toString());
-        return snapshot.has("lossRecovery") ? snapshot.get("lossRecovery") : null;
-    }
-
     static LocalDate today(ObjectMapper json, Clock clock, String parameterSnapshotJson) {
         var zone = ZoneId.of(json.readTree(parameterSnapshotJson).get("timezone").asText());
         return clock.instant().atZone(zone).toLocalDate();
@@ -563,11 +488,6 @@ public final class LoanViews {
 
     private static long num(Map<String, Object> row, String key) {
         return ((Number) row.get(key)).longValue();
-    }
-
-    private static Long numOrNull(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        return value == null ? null : ((Number) value).longValue();
     }
 
     private static String time(Map<String, Object> row, String key) {
