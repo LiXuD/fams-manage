@@ -67,7 +67,7 @@ class AssetImportCapacityRuntimeCase {
                 + "VALUES (1,'WH-1','WH-1','Main','ACTIVE',NOW(),NOW())");
         db.update("INSERT INTO fams_location (id,code,code_normalized,name,location_type,warehouse_id,status,"
                 + "created_at,updated_at) VALUES (1,'LOC-1','LOC-1','Shelf','BIN',1,'ACTIVE',NOW(),NOW())");
-        var service = new AssetImportBatchService(db, new AssetImportCatalogRepository(db),
+        var service = new AssetImportBatchService(db, new AssetImportIntakeRepository(db), new AssetImportCatalogRepository(db),
                 new ObjectMapper(), Clock.systemUTC());
         var tx = new TransactionTemplate(new DataSourceTransactionManager(datasource));
         long started = System.nanoTime();

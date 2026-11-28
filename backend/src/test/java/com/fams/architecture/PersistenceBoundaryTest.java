@@ -19,7 +19,7 @@ class PersistenceBoundaryTest {
             "asset.AssetHandoverPort", "asset.AssetInventoryReadPort", "asset.AssetInventorySealPort",
             "asset.AssetReturnPort", "asset.AssetTransferPort",
             "asset.AssetFactoryRepairPort", "asset.AssetFactoryReplacementPort",
-            "assetimport.AssetImportExecutionRepository",
+            "assetimport.AssetImportExecutionRepository", "assetimport.AssetImportIntakeRepository",
             "auth.AccountAdminMapper", "auth.AccountAdminRepository", "auth.AuthAccountMapper", "auth.MyBatisAuthAccountStore",
             "masterdata.AssetCategoryMapper", "masterdata.AssetCategoryRepository",
             "masterdata.BrandMapper", "masterdata.BrandRepository",

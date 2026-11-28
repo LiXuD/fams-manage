@@ -558,6 +558,12 @@ Java 21 与独立 MySQL 的定向验证覆盖标签更换、贴标确认、打�
 
 3 项真实 MySQL 检查和 19 项响应与架构检查通过。HTTP 覆盖角色撤销后阻止发布、期初承接、驳回恢复及整批撤回。Checkstyle 0，Compose 已清理，日志为 `.worktrees/backend-persistence-import-execution.log`。另以独立 MySQL 执行 `--restart-linked-import`，原 JVM 强制退出后，5 条发布记录、任务代次和关联快照均保持一致，日志为 `.worktrees/backend-persistence-import-execution-restart.log`。接续预览、初始化窗口和导入审核读取。
 
+### 期初导入预览、初始化窗口和审核
+
+上传重放、批次票据、工作簿预览及报告来源使用具名结果或单列读取。审核申请和决定使用具名批次、窗口与审核状态，保留批次归属、预览版本、抽样确认及计数校验。继续按原顺序锁定账号、批次、窗口与审核记录。CSV 保留原工作簿列顺序和现有结果集处理方式。工作簿列映射及原始行 JSON 继续支持动态列，具名仓储已加入持久层架构检查。
+
+3 项真实 MySQL 检查和 19 项响应与架构检查通过。HTTP 覆盖上传版本、错误报告、其他角色拒绝访问、开关窗口、审核及发布结果。容量复验完成 10,000 行预览与落库，验证 20,000 行上限和 100,000 条资产的索引读取。Checkstyle 0。运行时和容量日志为 `.worktrees/backend-persistence-import-intake.log` 与 `.worktrees/backend-persistence-import-intake-capacity.log`。首轮并行 Maven 执行时架构扫描未能读全构建产物，等容量测试结束后串行复跑，19 项响应与架构检查全部通过，日志为 `.worktrees/backend-persistence-import-intake-architecture.log`。接续提醒、值班和消息服务的固定字段。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。

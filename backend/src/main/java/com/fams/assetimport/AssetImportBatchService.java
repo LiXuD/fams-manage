@@ -52,6 +52,7 @@ public class AssetImportBatchService {
 
     private static final int ROW_BATCH = 500;
     private final JdbcTemplate db;
+    private final AssetImportIntakeRepository intake;
     private final AssetImportCatalogRepository catalog;
     private final ObjectMapper json;
     private final Clock clock;
@@ -60,13 +61,15 @@ public class AssetImportBatchService {
      * Wires the service to its persistence, catalog, JSON and clock collaborators.
      *
      * @param db JDBC template for the batch, row and event tables
+     * @param intake fixed upload, preview and workflow reads
      * @param catalog duplicate-check snapshot source for asset codes and serial numbers
      * @param json mapper used to persist and project mapping/source/resolved JSON
      * @param clock timestamp source for audit events
      */
-    public AssetImportBatchService(JdbcTemplate db, AssetImportCatalogRepository catalog,
+    public AssetImportBatchService(JdbcTemplate db, AssetImportIntakeRepository intake, AssetImportCatalogRepository catalog,
             ObjectMapper json, Clock clock) {
         this.db = db;
+        this.intake = intake;
         this.catalog = catalog;
         this.json = json;
         this.clock = clock;
@@ -95,19 +98,16 @@ public class AssetImportBatchService {
         }
         AssetImportWorkbook.parse(xlsx);
         String digest = sha256(xlsx);
-        if (db.queryForList("SELECT id FROM fams_system_account WHERE id=? FOR UPDATE", actorId).isEmpty()) {
+        if (!intake.lockUploadActor(actorId)) {
             throw new IllegalArgumentException("ASSET_IMPORT_REQUEST_INVALID");
         }
-        var existing = db.queryForList("SELECT id,batch_status,preview_version,source_sha256,mapping_json "
-                + "FROM fams_asset_import_batch WHERE actor_account_id=? AND upload_key=? FOR UPDATE",
-                actorId, uploadKey);
-        if (!existing.isEmpty()) {
-            var row = existing.getFirst();
-            if (!digest.equals(row.get("source_sha256"))) {
+        var row = intake.lockUpload(actorId, uploadKey);
+        if (row != null) {
+            if (!digest.equals(row.sourceSha256())) {
                 throw new IllegalStateException("ASSET_IMPORT_UPLOAD_CONFLICT");
             }
-            return new Ticket(UUID.fromString((String) row.get("id")), (String) row.get("batch_status"),
-                    ((Number) row.get("preview_version")).longValue(), jsonOrNull((String) row.get("mapping_json")));
+            return new Ticket(UUID.fromString(row.id()), row.batchStatus(), row.previewVersion(),
+                    jsonOrNull(row.mappingJson()));
         }
         UUID id = UUID.randomUUID();
         var now = Timestamp.from(clock.instant());
@@ -137,12 +137,9 @@ public class AssetImportBatchService {
         if (actorId < 1 || batchId == null) {
             throw new IllegalArgumentException("ASSET_IMPORT_REQUEST_INVALID");
         }
-        var rows = db.queryForList("SELECT batch_status,preview_version,mapping_json FROM fams_asset_import_batch "
-                + "WHERE id=? AND actor_account_id=?", batchId.toString(), actorId);
-        if (rows.isEmpty()) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
-        var row = rows.getFirst();
-        return new Ticket(batchId, (String) row.get("batch_status"),
-                ((Number) row.get("preview_version")).longValue(), jsonOrNull((String) row.get("mapping_json")));
+        var row = intake.findTicket(actorId, batchId);
+        if (row == null) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
+        return new Ticket(batchId, row.batchStatus(), row.previewVersion(), jsonOrNull(row.mappingJson()));
     }
 
     /**
@@ -161,10 +158,9 @@ public class AssetImportBatchService {
         if (actorId < 1 || batchId == null) {
             throw new IllegalArgumentException("ASSET_IMPORT_REQUEST_INVALID");
         }
-        var rows = db.queryForList("SELECT source_xlsx FROM fams_asset_import_batch "
-                + "WHERE id=? AND actor_account_id=?", batchId.toString(), actorId);
-        if (rows.isEmpty()) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
-        return new ColumnList(AssetImportWorkbook.parse((byte[]) rows.getFirst().get("source_xlsx")).columns());
+        byte[] workbook = intake.findWorkbook(actorId, batchId);
+        if (workbook == null) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
+        return new ColumnList(AssetImportWorkbook.parse(workbook).columns());
     }
 
     /**
@@ -191,30 +187,26 @@ public class AssetImportBatchService {
         if (actorId < 1 || batchId == null || expectedVersion < 0) {
             throw new IllegalArgumentException("ASSET_IMPORT_REQUEST_INVALID");
         }
-        var rows = db.queryForList("SELECT source_xlsx,batch_status,preview_version "
-                + "FROM fams_asset_import_batch WHERE id=? AND actor_account_id=? FOR UPDATE",
-                batchId.toString(), actorId);
-        if (rows.isEmpty()) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
-        var batch = rows.getFirst();
-        if (!Set.of("UPLOADED", "PREVIEWED").contains(batch.get("batch_status"))) {
+        var batch = intake.lockPreview(actorId, batchId);
+        if (batch == null) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
+        if (!Set.of("UPLOADED", "PREVIEWED").contains(batch.batchStatus())) {
             throw new IllegalStateException("ASSET_IMPORT_LOCKED");
         }
-        var reviews = db.queryForList("SELECT review_status FROM fams_asset_import_review "
-                + "WHERE batch_id=?", batchId.toString());
-        if (!reviews.isEmpty() && !"REJECTED".equals(reviews.getFirst().get("review_status"))) {
+        String reviewStatus = intake.findReviewStatus(batchId);
+        if (reviewStatus != null && !"REJECTED".equals(reviewStatus)) {
             throw new IllegalStateException("ASSET_IMPORT_REVIEW_LOCKED");
         }
-        if (((Number) batch.get("preview_version")).longValue() != expectedVersion) {
+        if (batch.previewVersion() != expectedVersion) {
             throw new IllegalStateException("ASSET_IMPORT_VERSION_CONFLICT");
         }
-        var parsed = AssetImportWorkbook.parse((byte[]) batch.get("source_xlsx"));
+        var parsed = AssetImportWorkbook.parse(batch.sourceXlsx());
         Map<String, String> mapping = AssetImportPreflight.columns(parsed, selectedColumns);
         Set<String> assetCodes = identifiers(parsed, mapping.get("assetCode"));
         Set<String> serials = identifiers(parsed, mapping.get("serialNumber"));
         var result = AssetImportPreflight.check(parsed, selectedColumns, catalog.snapshot(assetCodes, serials),
                 clock.instant());
         persistRows(batchId, parsed, result);
-        long version = ((Number) batch.get("preview_version")).longValue() + 1;
+        long version = batch.previewVersion() + 1;
         int total = parsed.rows().size();
         int ready = result.ready().size();
         int error = total - ready;
@@ -309,16 +301,15 @@ public class AssetImportBatchService {
         if (actorId < 1 || batchId == null) {
             throw new IllegalArgumentException("ASSET_IMPORT_REQUEST_INVALID");
         }
-        var batches = db.queryForList("SELECT batch_status,source_xlsx FROM fams_asset_import_batch "
-                + "WHERE id=? AND actor_account_id=?", batchId.toString(), actorId);
-        if (batches.isEmpty()) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
-        String status = (String) batches.getFirst().get("batch_status");
+        var batch = intake.findReportSource(actorId, batchId);
+        if (batch == null) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
+        String status = batch.batchStatus();
         if (publishedOnly ? !Set.of("PUBLISHED", "ROLLED_BACK").contains(status)
                 : !Set.of("PREVIEWED", "QUEUED", "PUBLISHING", "PUBLISHED", "FAILED", "ROLLED_BACK")
                         .contains(status)) {
             throw new IllegalStateException("ASSET_IMPORT_LOCKED");
         }
-        List<String> headers = AssetImportWorkbook.parse((byte[]) batches.getFirst().get("source_xlsx")).columns();
+        List<String> headers = AssetImportWorkbook.parse(batch.sourceXlsx()).columns();
         StringBuilder csv = new StringBuilder("\uFEFF");
         csv.append("工作表,Excel 行,预检状态");
         for (String header : headers) { csv.append(',').append(csvCell(header)); }

@@ -3,7 +3,6 @@ package com.fams.assetimport;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -22,16 +21,19 @@ public class AssetInitializationWindowService {
     public record EligibleOperator(String id, String username) { }
 
     private final JdbcTemplate db;
+    private final AssetImportIntakeRepository intake;
     private final Clock clock;
 
     /**
      * Wires the service to the window tables and its expiry clock.
      *
      * @param db JDBC template for the window and account tables
+     * @param intake fixed upload, preview and workflow reads
      * @param clock timestamp source for expiry validation
      */
-    public AssetInitializationWindowService(JdbcTemplate db, Clock clock) {
+    public AssetInitializationWindowService(JdbcTemplate db, AssetImportIntakeRepository intake, Clock clock) {
         this.db = db;
+        this.intake = intake;
         this.clock = clock;
     }
 
@@ -60,16 +62,14 @@ public class AssetInitializationWindowService {
      */
     @Transactional(readOnly = true)
     public Window current() {
-        var rows = db.queryForList("SELECT id,assigned_operator_id,expires_at FROM "
-                + "fams_initialization_window WHERE window_status='OPEN'");
-        if (rows.isEmpty()) { throw new IllegalStateException("ASSET_IMPORT_WINDOW_NOT_FOUND"); }
-        var row = rows.getFirst();
-        Instant expiry = ((LocalDateTime) row.get("expires_at")).toInstant(ZoneOffset.UTC);
+        var row = intake.findOpenWindow();
+        if (row == null) { throw new IllegalStateException("ASSET_IMPORT_WINDOW_NOT_FOUND"); }
+        Instant expiry = row.expiresAt().toInstant(ZoneOffset.UTC);
         if (!expiry.isAfter(clock.instant())) {
             throw new IllegalStateException("ASSET_IMPORT_WINDOW_NOT_FOUND");
         }
-        return new Window(row.get("id").toString(), "OPEN",
-                row.get("assigned_operator_id").toString(), expiry);
+        return new Window(Long.toString(row.id()), "OPEN",
+                Long.toString(row.assignedOperatorId()), expiry);
     }
 
     /**
@@ -103,16 +103,13 @@ public class AssetInitializationWindowService {
         if (eligible == null || eligible != 1) {
             throw new IllegalArgumentException("ASSET_IMPORT_OPERATOR_INVALID");
         }
-        var current = db.queryForList("SELECT id,expires_at FROM fams_initialization_window "
-                + "WHERE window_status='OPEN' FOR UPDATE");
-        if (!current.isEmpty()) {
-            long id = ((Number) current.getFirst().get("id")).longValue();
-            LocalDateTime expiry = (LocalDateTime) current.getFirst().get("expires_at");
-            if (expiry.toInstant(ZoneOffset.UTC).isAfter(now)) {
+        var current = intake.lockOpenWindow();
+        if (current != null) {
+            if (current.expiresAt().toInstant(ZoneOffset.UTC).isAfter(now)) {
                 throw new IllegalStateException("ASSET_IMPORT_WINDOW_OPEN");
             }
             db.update("UPDATE fams_initialization_window SET window_status='CLOSED',"
-                    + "closed_by=?,closed_at=? WHERE id=?", administratorId, Timestamp.from(now), id);
+                    + "closed_by=?,closed_at=? WHERE id=?", administratorId, Timestamp.from(now), current.id());
         }
         db.update("INSERT INTO fams_initialization_window (window_status,assigned_operator_id,"
                 + "reason,opened_by,opened_at,expires_at) VALUES ('OPEN',?,?,?,?,?)",
@@ -138,18 +135,16 @@ public class AssetInitializationWindowService {
         if (administratorId < 1 || windowId < 1) {
             throw new IllegalArgumentException("ASSET_IMPORT_WINDOW_INVALID");
         }
-        var rows = db.queryForList("SELECT assigned_operator_id,expires_at,window_status "
-                + "FROM fams_initialization_window WHERE id=? FOR UPDATE", windowId);
-        if (rows.isEmpty()) { throw new IllegalStateException("ASSET_IMPORT_WINDOW_NOT_FOUND"); }
-        var row = rows.getFirst();
-        if (!"OPEN".equals(row.get("window_status"))) {
+        var row = intake.lockWindow(windowId);
+        if (row == null) { throw new IllegalStateException("ASSET_IMPORT_WINDOW_NOT_FOUND"); }
+        if (!"OPEN".equals(row.windowStatus())) {
             throw new IllegalStateException("ASSET_IMPORT_WINDOW_CLOSED");
         }
         db.update("UPDATE fams_initialization_window SET window_status='CLOSED',"
                 + "closed_by=?,closed_at=? WHERE id=?", administratorId,
                 Timestamp.from(clock.instant()), windowId);
         return new Window(Long.toString(windowId), "CLOSED",
-                row.get("assigned_operator_id").toString(),
-                ((LocalDateTime) row.get("expires_at")).toInstant(ZoneOffset.UTC));
+                Long.toString(row.assignedOperatorId()),
+                row.expiresAt().toInstant(ZoneOffset.UTC));
     }
 }
