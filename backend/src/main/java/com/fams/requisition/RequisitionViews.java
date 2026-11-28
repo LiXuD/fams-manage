@@ -6,11 +6,9 @@ import com.fams.masterdata.RequisitionMasterDataPort;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Typed wire shapes of the requisition domain core and handover exits, mirroring the frozen
@@ -303,40 +301,40 @@ public final class RequisitionViews {
             ReceiptHandover handover) {
     }
 
-    static Summary summary(ObjectMapper json, Map<String, Object> row) {
+    static Summary summary(ObjectMapper json, RequisitionReadRepository.SummaryRow row) {
         return new Summary(
-                id(row, "id"),
-                (String) row.get("request_no"),
-                id(row, "creator_account_id"),
-                (String) row.get("creator_username_snapshot"),
-                (String) row.get("request_status"),
-                num(row, "request_version"),
-                id(row, "parameter_version_id"),
-                node(json, row, "parameter_snapshot_json"),
-                id(row, "source_request_id"),
-                id(row, "source_demand_id"),
-                node(json, row, "source_reason_snapshot_json"),
-                time(row, "submitted_at"),
-                time(row, "completed_at"),
-                num(row, "version"),
-                time(row, "created_at"),
-                time(row, "updated_at"),
-                (String) row.get("request_type"),
-                date(row, "expected_return_date"));
+                nullableText(row.id()),
+                row.requestNo(),
+                nullableText(row.creatorAccountId()),
+                row.creatorUsernameSnapshot(),
+                row.requestStatus(),
+                row.requestVersion(),
+                nullableText(row.parameterVersionId()),
+                node(json, row.parameterSnapshotJson()),
+                nullableText(row.sourceRequestId()),
+                nullableText(row.sourceDemandId()),
+                node(json, row.sourceReasonSnapshotJson()),
+                time(row.submittedAt()),
+                time(row.completedAt()),
+                row.version(),
+                time(row.createdAt()),
+                time(row.updatedAt()),
+                row.requestType(),
+                nullableText(row.expectedReturnDate()));
     }
 
     static Detail detail(
             ObjectMapper json,
-            Map<String, Object> header,
+            RequisitionReadRepository.SummaryRow header,
             List<RequisitionWorkflowRepository.DemandRow> demandRows,
-            List<Map<String, Object>> handoverRows,
-            List<Map<String, Object>> handoverEventRows,
-            List<Map<String, Object>> decisionRows,
-            List<Map<String, Object>> allocationRows,
-            List<Map<String, Object>> unfulfillableRows,
-            List<Map<String, Object>> ownershipRows,
-            List<Map<String, Object>> changeRows,
-            List<Map<String, Object>> followupRows) {
+            List<RequisitionReadRepository.HandoverRow> handoverRows,
+            List<RequisitionReadRepository.EventRow> handoverEventRows,
+            List<RequisitionReadRepository.DecisionRow> decisionRows,
+            List<RequisitionReadRepository.AllocationRow> allocationRows,
+            List<RequisitionReadRepository.UnfulfillableRow> unfulfillableRows,
+            List<RequisitionReadRepository.OwnershipRow> ownershipRows,
+            List<RequisitionReadRepository.ChangeRow> changeRows,
+            List<RequisitionReadRepository.FollowupRow> followupRows) {
         var s = summary(json, header);
         return new Detail(
                 s.id(),
@@ -399,130 +397,130 @@ public final class RequisitionViews {
                 row.version());
     }
 
-    static Handover handover(ObjectMapper json, Map<String, Object> row) {
+    static Handover handover(ObjectMapper json, RequisitionReadRepository.HandoverRow row) {
         return new Handover(
-                id(row, "allocation_id"),
-                id(row, "delivered_by_account_id"),
-                time(row, "delivered_at"),
-                time(row, "receipt_deadline_at"),
-                (String) row.get("destination_text"),
-                id(row, "temporary_employee_id"),
-                (String) row.get("delivery_evidence"),
-                node(json, row, "target_snapshot_json"),
-                node(json, row, "formal_custody_snapshot_json"));
+                nullableText(row.allocationId()),
+                nullableText(row.deliveredByAccountId()),
+                time(row.deliveredAt()),
+                time(row.receiptDeadlineAt()),
+                row.destinationText(),
+                nullableText(row.temporaryEmployeeId()),
+                row.deliveryEvidence(),
+                node(json, row.targetSnapshotJson()),
+                node(json, row.formalCustodySnapshotJson()));
     }
 
-    static HandoverEvent handoverEvent(Map<String, Object> row) {
+    static HandoverEvent handoverEvent(RequisitionReadRepository.EventRow row) {
         return new HandoverEvent(
-                id(row, "id"),
-                id(row, "allocation_id"),
-                (String) row.get("event_type"),
-                id(row, "actor_account_id"),
-                time(row, "occurred_at"),
-                (String) row.get("observed_asset_code"),
-                (String) row.get("evidence_text"),
-                num(row, "allocation_version_before"),
-                num(row, "allocation_version_after"),
-                id(row, "audit_event_id"));
+                nullableText(row.id()),
+                nullableText(row.allocationId()),
+                row.eventType(),
+                nullableText(row.actorAccountId()),
+                time(row.occurredAt()),
+                row.observedAssetCode(),
+                row.evidenceText(),
+                row.allocationVersionBefore(),
+                row.allocationVersionAfter(),
+                nullableText(row.auditEventId()));
     }
 
-    static Decision decision(ObjectMapper json, Map<String, Object> row) {
+    static Decision decision(ObjectMapper json, RequisitionReadRepository.DecisionRow row) {
         return new Decision(
-                id(row, "id"),
-                id(row, "request_id"),
-                num(row, "request_version"),
-                (String) row.get("decision_result"),
-                node(json, row, "approved_scope_json"),
-                (String) row.get("comment_text"),
-                id(row, "decided_by_account_id"),
-                time(row, "decided_at"),
-                id(row, "audit_event_id"));
+                nullableText(row.id()),
+                nullableText(row.requestId()),
+                row.requestVersion(),
+                row.decisionResult(),
+                node(json, row.approvedScopeJson()),
+                row.commentText(),
+                nullableText(row.decidedByAccountId()),
+                time(row.decidedAt()),
+                nullableText(row.auditEventId()));
     }
 
-    static Allocation allocation(ObjectMapper json, Map<String, Object> row) {
+    static Allocation allocation(ObjectMapper json, RequisitionReadRepository.AllocationRow row) {
         return new Allocation(
-                id(row, "id"),
-                id(row, "request_id"),
-                id(row, "demand_id"),
-                id(row, "ownership_id"),
-                id(row, "asset_id"),
-                num(row, "asset_version_snapshot"),
-                node(json, row, "asset_snapshot_json"),
-                id(row, "business_lock_id"),
-                (String) row.get("allocation_status"),
-                id(row, "predecessor_allocation_id"),
-                num(row, "version"),
-                time(row, "allocated_at"),
-                time(row, "delivered_at"),
-                time(row, "received_at"),
-                time(row, "cancelled_at"),
-                (String) row.get("cancellation_reason"),
-                id(row, "audit_event_id"),
-                node(json, row, "approved_target_json"),
-                id(row, "receipt_target_employee_id"),
-                num(row, "lock_version"));
+                nullableText(row.id()),
+                nullableText(row.requestId()),
+                nullableText(row.demandId()),
+                nullableText(row.ownershipId()),
+                nullableText(row.assetId()),
+                row.assetVersionSnapshot(),
+                node(json, row.assetSnapshotJson()),
+                nullableText(row.businessLockId()),
+                row.allocationStatus(),
+                nullableText(row.predecessorAllocationId()),
+                row.version(),
+                time(row.allocatedAt()),
+                time(row.deliveredAt()),
+                time(row.receivedAt()),
+                time(row.cancelledAt()),
+                row.cancellationReason(),
+                nullableText(row.auditEventId()),
+                node(json, row.approvedTargetJson()),
+                nullableText(row.receiptTargetEmployeeId()),
+                row.lockVersion());
     }
 
-    static Unfulfillable unfulfillable(ObjectMapper json, Map<String, Object> row) {
+    static Unfulfillable unfulfillable(ObjectMapper json, RequisitionReadRepository.UnfulfillableRow row) {
         return new Unfulfillable(
-                id(row, "id"),
-                id(row, "request_id"),
-                id(row, "demand_id"),
-                num(row, "quantity"),
-                (String) row.get("reason_code"),
-                (String) row.get("reason_description"),
-                node(json, row, "requirement_snapshot_json"),
-                node(json, row, "inventory_query_summary_json"),
-                id(row, "recorded_by_account_id"),
-                time(row, "recorded_at"),
-                id(row, "audit_event_id"));
+                nullableText(row.id()),
+                nullableText(row.requestId()),
+                nullableText(row.demandId()),
+                row.quantity(),
+                row.reasonCode(),
+                row.reasonDescription(),
+                node(json, row.requirementSnapshotJson()),
+                node(json, row.inventoryQuerySummaryJson()),
+                nullableText(row.recordedByAccountId()),
+                time(row.recordedAt()),
+                nullableText(row.auditEventId()));
     }
 
-    static Ownership ownership(Map<String, Object> row) {
+    static Ownership ownership(RequisitionReadRepository.OwnershipRow row) {
         return new Ownership(
-                id(row, "id"),
-                id(row, "request_id"),
-                id(row, "processor_account_id"),
-                num(row, "ownership_version"),
-                time(row, "acquired_at"),
-                time(row, "archived_at"),
-                (String) row.get("archive_reason"),
-                row.get("active_guard"));
+                nullableText(row.id()),
+                nullableText(row.requestId()),
+                nullableText(row.processorAccountId()),
+                row.ownershipVersion(),
+                time(row.acquiredAt()),
+                time(row.archivedAt()),
+                row.archiveReason(),
+                row.activeGuard());
     }
 
-    static ChangeProposal changeProposal(ObjectMapper json, Map<String, Object> row) {
+    static ChangeProposal changeProposal(ObjectMapper json, RequisitionReadRepository.ChangeRow row) {
         return new ChangeProposal(
-                id(row, "id"),
-                id(row, "request_id"),
-                num(row, "request_version"),
-                num(row, "previous_request_version"),
-                (String) row.get("previous_request_status"),
-                node(json, row, "proposal_json"),
-                (String) row.get("proposal_status"),
-                id(row, "proposed_by_account_id"),
-                time(row, "proposed_at"),
-                time(row, "decided_at"),
-                id(row, "audit_event_id"));
+                nullableText(row.id()),
+                nullableText(row.requestId()),
+                row.requestVersion(),
+                row.previousRequestVersion(),
+                row.previousRequestStatus(),
+                node(json, row.proposalJson()),
+                row.proposalStatus(),
+                nullableText(row.proposedByAccountId()),
+                time(row.proposedAt()),
+                time(row.decidedAt()),
+                nullableText(row.auditEventId()));
     }
 
-    static Followup followup(Map<String, Object> row) {
+    static Followup followup(RequisitionReadRepository.FollowupRow row) {
         return new Followup(
-                id(row, "source_request_id"),
-                id(row, "source_demand_id"),
-                id(row, "latest_request_id"),
-                num(row, "version"),
-                time(row, "updated_at"));
+                nullableText(row.sourceRequestId()),
+                nullableText(row.sourceDemandId()),
+                nullableText(row.latestRequestId()),
+                row.version(),
+                time(row.updatedAt()));
     }
 
-    static InventoryAsset inventoryAsset(Map<String, Object> row) {
+    static InventoryAsset inventoryAsset(RequisitionReadRepository.InventoryRow row) {
         return new InventoryAsset(
-                id(row, "id"),
-                (String) row.get("asset_code"),
-                (String) row.get("name"),
-                id(row, "brand_id"),
-                (String) row.get("model"),
-                num(row, "version"),
-                id(row, "category_id"));
+                nullableText(row.id()),
+                row.assetCode(),
+                row.name(),
+                nullableText(row.brandId()),
+                row.model(),
+                row.version(),
+                nullableText(row.categoryId()));
     }
 
     static PendingReceiptItem pendingReceiptItem(ObjectMapper json, RequisitionHandoverRepository.PendingReceipt row) {
@@ -572,33 +570,12 @@ public final class RequisitionViews {
         }
     }
 
-    private static String id(Map<String, Object> row, String key) {
-        Object value = row.get(key);
+    private static String nullableText(Object value) {
         return value == null ? null : value.toString();
     }
 
-    private static long num(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
-    }
-
-    private static String time(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        if (value == null) {
-            return null;
-        }
-        return value instanceof Timestamp timestamp
-                ? timestamp.toInstant().toString()
-                : ((LocalDateTime) value).toInstant(ZoneOffset.UTC).toString();
-    }
-
-    private static String date(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        if (value == null) {
-            return null;
-        }
-        return value instanceof java.sql.Date day
-                ? day.toLocalDate().toString()
-                : value.toString();
+    private static String time(LocalDateTime value) {
+        return value == null ? null : value.toInstant(ZoneOffset.UTC).toString();
     }
 
     /** Handover clean(): only LocalDateTime converts, every other driver shape passes through. */
@@ -608,8 +585,7 @@ public final class RequisitionViews {
                 : value;
     }
 
-    private static JsonNode node(ObjectMapper json, Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        return value == null ? null : json.readTree(value.toString());
+    private static JsonNode node(ObjectMapper json, String value) {
+        return value == null ? null : json.readTree(value);
     }
 }

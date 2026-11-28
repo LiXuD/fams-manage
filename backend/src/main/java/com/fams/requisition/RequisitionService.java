@@ -51,6 +51,7 @@ class RequisitionService {
                     "UNFULFILLABLE",
                     "CANCELLED");
     private final JdbcTemplate db;
+    private final RequisitionReadRepository read;
     private final RequisitionWorkflowRepository workflow;
     private final ObjectMapper json;
     private final Clock clock;
@@ -59,12 +60,14 @@ class RequisitionService {
 
     RequisitionService(
             JdbcTemplate db,
+            RequisitionReadRepository read,
             RequisitionWorkflowRepository workflow,
             ObjectMapper json,
             Clock clock,
             RequisitionActorContext actors,
             RequisitionMasterDataPort references) {
         this.db = db;
+        this.read = read;
         this.workflow = workflow;
         this.json = json;
         this.clock = clock;
@@ -109,17 +112,10 @@ class RequisitionService {
                 " FROM fams_requisition r WHERE ("
                         + scope
                         + ") AND (? IS NULL OR request_status=?)";
-        long total =
-                Objects.requireNonNull(
-                        db.queryForObject("SELECT COUNT(*)" + from, Long.class, args.toArray()));
+        long total = read.countSummaries(from, args);
         args.add(size);
         args.add((page - 1) * size);
-        var items =
-                db.queryForList(
-                        "SELECT r.*"
-                                + from
-                                + " ORDER BY updated_at DESC,r.id DESC LIMIT ? OFFSET ?",
-                        args.toArray());
+        var items = read.summaries(from, args);
         return new RequisitionViews.Page<>(
                 items.stream().map(row -> RequisitionViews.summary(json, row)).toList(),
                 total,
@@ -562,18 +558,10 @@ class RequisitionService {
         if (!approved(header)) {
             throw RequisitionFailure.conflict("REQUISITION_NOT_APPROVED");
         }
-        var values =
-                db.queryForList(
-                        "SELECT a.id,a.asset_code,a.name,a.brand_id,a.model,a.version,a.category_id"
-                                + " FROM fams_asset a WHERE "
-                                + inventoryPredicate()
-                                + " ORDER BY a.id LIMIT ? OFFSET ?",
-                        demand.categoryId(),
-                        size,
-                        (page - 1) * size);
+        var values = read.inventory(demand.categoryId(), size, (page - 1) * size);
         return new RequisitionViews.Page<>(
                 values.stream().map(RequisitionViews::inventoryAsset).toList(),
-                available(demand.categoryId()),
+                read.available(demand.categoryId()),
                 page,
                 size);
     }
@@ -752,7 +740,7 @@ class RequisitionService {
                         "categoryId",
                         Long.toString(demand.categoryId()),
                         "availableCount",
-                        available(demand.categoryId()),
+                        read.available(demand.categoryId()),
                         "queriedAt",
                         clock.instant().toString(),
                         "criteria",
@@ -1284,59 +1272,9 @@ class RequisitionService {
     }
 
     private RequisitionViews.Detail detailView(long id) {
-        return RequisitionViews.detail(
-                json,
-                Objects.requireNonNull(
-                        one("SELECT * FROM fams_requisition WHERE id=?", id)),
-                demands(id),
-                db.queryForList(
-                        "SELECT h.* FROM fams_requisition_handover h JOIN"
-                            + " fams_requisition_allocation a ON a.id=h.allocation_id WHERE"
-                            + " a.request_id=? ORDER BY a.id",
-                        id),
-                db.queryForList(
-                        "SELECT e.* FROM fams_requisition_handover_event e JOIN"
-                            + " fams_requisition_allocation a ON a.id=e.allocation_id WHERE"
-                            + " a.request_id=? ORDER BY e.id",
-                        id),
-                db.queryForList(
-                        "SELECT * FROM fams_requisition_decision WHERE request_id=? ORDER"
-                                + " BY id",
-                        id),
-                db.queryForList(
-                        "SELECT a.*,l.lock_version FROM fams_requisition_allocation a JOIN"
-                            + " fams_asset_business_lock l ON l.id=a.business_lock_id WHERE"
-                            + " a.request_id=? ORDER BY a.id",
-                        id),
-                db.queryForList(
-                        "SELECT * FROM fams_requisition_unfulfillable WHERE request_id=?"
-                                + " ORDER BY id",
-                        id),
-                db.queryForList(
-                        "SELECT * FROM fams_requisition_ownership WHERE request_id=? ORDER"
-                                + " BY id",
-                        id),
-                db.queryForList(
-                        "SELECT * FROM fams_requisition_change_proposal WHERE request_id=?"
-                                + " ORDER BY id",
-                        id),
-                db.queryForList(
-                        "SELECT * FROM fams_requisition_followup WHERE source_request_id=?",
-                        id));
-    }
-
-    private String inventoryPredicate() {
-        return "a.category_id=? AND a.card_stage='ACTIVE' AND a.lifecycle_status='IN_STOCK' AND"
-                + " a.exception_status='NORMAL' AND NOT EXISTS (SELECT 1 FROM"
-                + " fams_asset_business_lock l WHERE l.asset_id=a.id AND l.released_at IS NULL)";
-    }
-
-    private long available(long category) {
-        return Objects.requireNonNull(
-                db.queryForObject(
-                        "SELECT COUNT(*) FROM fams_asset a WHERE " + inventoryPredicate(),
-                        Long.class,
-                        category));
+        return RequisitionViews.detail(json, Objects.requireNonNull(read.summary(id)), demands(id),
+                read.handovers(id), read.events(id), read.decisions(id), read.allocations(id), read.unfulfillable(id),
+                read.ownership(id), read.changes(id), read.followups(id));
     }
 
     static Map<String, Object> demandSnapshot(ObjectMapper json, DemandRow row) {

@@ -34,16 +34,16 @@ class RequisitionWireShapeTest {
 
     @Test
     void summaryMatchesLegacyClean() {
-        assertWireEquals(legacyClean(headerRow()), RequisitionViews.summary(JSON, headerRow()));
+        assertWireEquals(legacyClean(headerRow()), RequisitionViews.summary(JSON, summaryProjection(headerRow())));
         var local = new LinkedHashMap<>(headerRow());
         local.put("created_at", LocalDateTime.of(2026, 11, 1, 2, 0, 0));
         local.put("submitted_at", null);
         local.put("expected_return_date", null);
-        assertWireEquals(legacyClean(local), RequisitionViews.summary(JSON, local));
+        assertWireEquals(legacyClean(local), RequisitionViews.summary(JSON, summaryProjection(local)));
         var localUpdated = new LinkedHashMap<>(local);
         localUpdated.put("updated_at", LocalDateTime.of(2026, 11, 2, 3, 4, 5, 600000000));
         localUpdated.put("expected_return_date", java.time.LocalDate.of(2026, 12, 1));
-        assertWireEquals(legacyClean(localUpdated), RequisitionViews.summary(JSON, localUpdated));
+        assertWireEquals(legacyClean(localUpdated), RequisitionViews.summary(JSON, summaryProjection(localUpdated)));
     }
 
     @Test
@@ -56,7 +56,7 @@ class RequisitionWireShapeTest {
                         "pageSize", 50);
         var typed =
                 new RequisitionViews.Page<>(
-                        List.of(RequisitionViews.summary(JSON, headerRow())), 7, 2, 50);
+                        List.of(RequisitionViews.summary(JSON, summaryProjection(headerRow()))), 7, 2, 50);
         assertWireEquals(legacy, typed);
     }
 
@@ -99,41 +99,41 @@ class RequisitionWireShapeTest {
 
     @Test
     void handoverAndEventRowsMatchLegacyClean() {
-        assertWireEquals(legacyClean(handoverRow()), RequisitionViews.handover(JSON, handoverRow()));
+        assertWireEquals(legacyClean(handoverRow()), RequisitionViews.handover(JSON, handoverProjection(handoverRow())));
         var event = handoverEventRow();
-        assertWireEquals(legacyClean(event), RequisitionViews.handoverEvent(event));
+        assertWireEquals(legacyClean(event), RequisitionViews.handoverEvent(handoverEventProjection(event)));
         var changed = new LinkedHashMap<>(event);
         changed.put("occurred_at", LocalDateTime.of(2026, 11, 3, 1, 2, 3));
         changed.put("observed_asset_code", null);
-        assertWireEquals(legacyClean(changed), RequisitionViews.handoverEvent(changed));
+        assertWireEquals(legacyClean(changed), RequisitionViews.handoverEvent(handoverEventProjection(changed)));
     }
 
     @Test
     void decisionAndAllocationRowsMatchLegacyClean() {
-        assertWireEquals(legacyClean(decisionRow()), RequisitionViews.decision(JSON, decisionRow()));
-        assertWireEquals(legacyClean(allocationRow()), RequisitionViews.allocation(JSON, allocationRow()));
+        assertWireEquals(legacyClean(decisionRow()), RequisitionViews.decision(JSON, decisionProjection(decisionRow())));
+        assertWireEquals(legacyClean(allocationRow()), RequisitionViews.allocation(JSON, allocationProjection(allocationRow())));
         var replaced = new LinkedHashMap<>(allocationRow());
         replaced.put("predecessor_allocation_id", 61L);
         replaced.put("approved_target_json", "{\"custodyType\":\"PERSONAL\",\"employeeId\":\"7\"}");
         replaced.put("receipt_target_employee_id", 7L);
         replaced.put("cancelled_at", Timestamp.from(Instant.parse("2026-11-05T00:00:00Z")));
         replaced.put("cancellation_reason", "错发");
-        assertWireEquals(legacyClean(replaced), RequisitionViews.allocation(JSON, replaced));
+        assertWireEquals(legacyClean(replaced), RequisitionViews.allocation(JSON, allocationProjection(replaced)));
     }
 
     @Test
     void unfulfillableOwnershipChangeFollowupRowsMatchLegacyClean() {
         assertWireEquals(
-                legacyClean(unfulfillableRow()), RequisitionViews.unfulfillable(JSON, unfulfillableRow()));
-        assertWireEquals(legacyClean(ownershipRow()), RequisitionViews.ownership(ownershipRow()));
+                legacyClean(unfulfillableRow()), RequisitionViews.unfulfillable(JSON, unfulfillableProjection(unfulfillableRow())));
+        assertWireEquals(legacyClean(ownershipRow()), RequisitionViews.ownership(ownershipProjection(ownershipRow())));
         var archived = new LinkedHashMap<>(ownershipRow());
         archived.put("archived_at", Timestamp.from(Instant.parse("2026-11-06T00:00:00Z")));
         archived.put("archive_reason", "EXECUTION_FINISHED");
         archived.put("active_guard", null);
-        assertWireEquals(legacyClean(archived), RequisitionViews.ownership(archived));
+        assertWireEquals(legacyClean(archived), RequisitionViews.ownership(ownershipProjection(archived)));
         assertWireEquals(
-                legacyClean(changeRow()), RequisitionViews.changeProposal(JSON, changeRow()));
-        assertWireEquals(legacyClean(followupRow()), RequisitionViews.followup(followupRow()));
+                legacyClean(changeRow()), RequisitionViews.changeProposal(JSON, changeProposalProjection(changeRow())));
+        assertWireEquals(legacyClean(followupRow()), RequisitionViews.followup(followupProjection(followupRow())));
     }
 
     @Test
@@ -147,12 +147,18 @@ class RequisitionWireShapeTest {
                         "pageSize", 50);
         var typed =
                 new RequisitionViews.Page<>(
-                        rows.stream().map(RequisitionViews::inventoryAsset).toList(), 3, 1, 50);
+                        rows.stream()
+                                .map(RequisitionWireShapeTest::inventoryAssetProjection)
+                                .map(RequisitionViews::inventoryAsset)
+                                .toList(),
+                        3,
+                        1,
+                        50);
         assertWireEquals(legacy, typed);
         var noBrand = new LinkedHashMap<>(inventoryRow());
         noBrand.put("brand_id", null);
         noBrand.put("model", null);
-        assertWireEquals(legacyClean(noBrand), RequisitionViews.inventoryAsset(noBrand));
+        assertWireEquals(legacyClean(noBrand), RequisitionViews.inventoryAsset(inventoryAssetProjection(noBrand)));
     }
 
     // ---- handover exits ----
@@ -592,16 +598,16 @@ class RequisitionWireShapeTest {
     private static RequisitionViews.Detail typedDetail() {
         return RequisitionViews.detail(
                 JSON,
-                headerRow(),
+                summaryProjection(headerRow()),
                 List.of(RequisitionWireShapeTest.demandProjection(demandRow())),
-                List.of(handoverRow()),
-                List.of(handoverEventRow()),
-                List.of(decisionRow()),
-                List.of(allocationRow()),
-                List.of(unfulfillableRow()),
-                List.of(ownershipRow()),
-                List.of(changeRow()),
-                List.of(followupRow()));
+                List.of(handoverProjection(handoverRow())),
+                List.of(handoverEventProjection(handoverEventRow())),
+                List.of(decisionProjection(decisionRow())),
+                List.of(allocationProjection(allocationRow())),
+                List.of(unfulfillableProjection(unfulfillableRow())),
+                List.of(ownershipProjection(ownershipRow())),
+                List.of(changeProposalProjection(changeRow())),
+                List.of(followupProjection(followupRow())));
     }
 
     /** Frozen pre-JAVA-14b1 RequisitionService.detail assembly; reference oracle. */
@@ -693,4 +699,163 @@ class RequisitionWireShapeTest {
                 });
         return result;
     }
+
+    static RequisitionReadRepository.SummaryRow summaryProjection(Map<String, Object> row) {
+        return new RequisitionReadRepository.SummaryRow(
+                nullableLong(row.get("id")),
+                (String) row.get("request_no"),
+                nullableLong(row.get("creator_account_id")),
+                (String) row.get("creator_username_snapshot"),
+                (String) row.get("request_status"),
+                ((Number) row.get("request_version")).longValue(),
+                nullableLong(row.get("parameter_version_id")),
+                (String) row.get("parameter_snapshot_json"),
+                nullableLong(row.get("source_request_id")),
+                nullableLong(row.get("source_demand_id")),
+                (String) row.get("source_reason_snapshot_json"),
+                localTime(row.get("submitted_at")),
+                localTime(row.get("completed_at")),
+                ((Number) row.get("version")).longValue(),
+                localTime(row.get("created_at")),
+                localTime(row.get("updated_at")),
+                (String) row.get("request_type"),
+                row.get("expected_return_date") == null ? null : java.time.LocalDate.parse(row.get("expected_return_date").toString()));
+    }
+
+    static RequisitionReadRepository.HandoverRow handoverProjection(Map<String, Object> row) {
+        return new RequisitionReadRepository.HandoverRow(
+                nullableLong(row.get("allocation_id")),
+                nullableLong(row.get("delivered_by_account_id")),
+                localTime(row.get("delivered_at")),
+                localTime(row.get("receipt_deadline_at")),
+                (String) row.get("destination_text"),
+                nullableLong(row.get("temporary_employee_id")),
+                (String) row.get("delivery_evidence"),
+                (String) row.get("target_snapshot_json"),
+                (String) row.get("formal_custody_snapshot_json"));
+    }
+
+    static RequisitionReadRepository.EventRow handoverEventProjection(Map<String, Object> row) {
+        return new RequisitionReadRepository.EventRow(
+                nullableLong(row.get("id")),
+                nullableLong(row.get("allocation_id")),
+                (String) row.get("event_type"),
+                nullableLong(row.get("actor_account_id")),
+                localTime(row.get("occurred_at")),
+                (String) row.get("observed_asset_code"),
+                (String) row.get("evidence_text"),
+                ((Number) row.get("allocation_version_before")).longValue(),
+                ((Number) row.get("allocation_version_after")).longValue(),
+                nullableLong(row.get("audit_event_id")));
+    }
+
+    static RequisitionReadRepository.DecisionRow decisionProjection(Map<String, Object> row) {
+        return new RequisitionReadRepository.DecisionRow(
+                nullableLong(row.get("id")),
+                nullableLong(row.get("request_id")),
+                ((Number) row.get("request_version")).longValue(),
+                (String) row.get("decision_result"),
+                (String) row.get("approved_scope_json"),
+                (String) row.get("comment_text"),
+                nullableLong(row.get("decided_by_account_id")),
+                localTime(row.get("decided_at")),
+                nullableLong(row.get("audit_event_id")));
+    }
+
+    static RequisitionReadRepository.AllocationRow allocationProjection(Map<String, Object> row) {
+        return new RequisitionReadRepository.AllocationRow(
+                nullableLong(row.get("id")),
+                nullableLong(row.get("request_id")),
+                nullableLong(row.get("demand_id")),
+                nullableLong(row.get("ownership_id")),
+                nullableLong(row.get("asset_id")),
+                ((Number) row.get("asset_version_snapshot")).longValue(),
+                (String) row.get("asset_snapshot_json"),
+                nullableLong(row.get("business_lock_id")),
+                (String) row.get("allocation_status"),
+                nullableLong(row.get("predecessor_allocation_id")),
+                ((Number) row.get("version")).longValue(),
+                localTime(row.get("allocated_at")),
+                localTime(row.get("delivered_at")),
+                localTime(row.get("received_at")),
+                localTime(row.get("cancelled_at")),
+                (String) row.get("cancellation_reason"),
+                nullableLong(row.get("audit_event_id")),
+                (String) row.get("approved_target_json"),
+                nullableLong(row.get("receipt_target_employee_id")),
+                ((Number) row.get("lock_version")).longValue());
+    }
+
+    static RequisitionReadRepository.UnfulfillableRow unfulfillableProjection(Map<String, Object> row) {
+        return new RequisitionReadRepository.UnfulfillableRow(
+                nullableLong(row.get("id")),
+                nullableLong(row.get("request_id")),
+                nullableLong(row.get("demand_id")),
+                ((Number) row.get("quantity")).longValue(),
+                (String) row.get("reason_code"),
+                (String) row.get("reason_description"),
+                (String) row.get("requirement_snapshot_json"),
+                (String) row.get("inventory_query_summary_json"),
+                nullableLong(row.get("recorded_by_account_id")),
+                localTime(row.get("recorded_at")),
+                nullableLong(row.get("audit_event_id")));
+    }
+
+    static RequisitionReadRepository.OwnershipRow ownershipProjection(Map<String, Object> row) {
+        return new RequisitionReadRepository.OwnershipRow(
+                nullableLong(row.get("id")),
+                nullableLong(row.get("request_id")),
+                nullableLong(row.get("processor_account_id")),
+                ((Number) row.get("ownership_version")).longValue(),
+                localTime(row.get("acquired_at")),
+                localTime(row.get("archived_at")),
+                (String) row.get("archive_reason"),
+                (Integer) row.get("active_guard"));
+    }
+
+    static RequisitionReadRepository.ChangeRow changeProposalProjection(Map<String, Object> row) {
+        return new RequisitionReadRepository.ChangeRow(
+                nullableLong(row.get("id")),
+                nullableLong(row.get("request_id")),
+                ((Number) row.get("request_version")).longValue(),
+                ((Number) row.get("previous_request_version")).longValue(),
+                (String) row.get("previous_request_status"),
+                (String) row.get("proposal_json"),
+                (String) row.get("proposal_status"),
+                nullableLong(row.get("proposed_by_account_id")),
+                localTime(row.get("proposed_at")),
+                localTime(row.get("decided_at")),
+                nullableLong(row.get("audit_event_id")));
+    }
+
+    static RequisitionReadRepository.FollowupRow followupProjection(Map<String, Object> row) {
+        return new RequisitionReadRepository.FollowupRow(
+                nullableLong(row.get("source_request_id")),
+                nullableLong(row.get("source_demand_id")),
+                nullableLong(row.get("latest_request_id")),
+                ((Number) row.get("version")).longValue(),
+                localTime(row.get("updated_at")));
+    }
+
+    static RequisitionReadRepository.InventoryRow inventoryAssetProjection(Map<String, Object> row) {
+        return new RequisitionReadRepository.InventoryRow(
+                nullableLong(row.get("id")),
+                (String) row.get("asset_code"),
+                (String) row.get("name"),
+                nullableLong(row.get("brand_id")),
+                (String) row.get("model"),
+                ((Number) row.get("version")).longValue(),
+                nullableLong(row.get("category_id")));
+    }
+
+    private static Long nullableLong(Object value) {
+        return value == null ? null : ((Number) value).longValue();
+    }
+
+    private static LocalDateTime localTime(Object value) {
+        return value instanceof Timestamp timestamp
+                ? LocalDateTime.ofInstant(timestamp.toInstant(), java.time.ZoneOffset.UTC)
+                : (LocalDateTime) value;
+    }
+
 }

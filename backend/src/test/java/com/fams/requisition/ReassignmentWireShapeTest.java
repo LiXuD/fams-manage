@@ -206,16 +206,16 @@ class ReassignmentWireShapeTest {
     private static RequisitionViews.Detail typedDetail() {
         return RequisitionViews.detail(
                 JSON,
-                headerRow(),
+                RequisitionWireShapeTest.summaryProjection(headerRow()),
                 List.of(RequisitionWireShapeTest.demandProjection(demandRow())),
-                List.of(handoverRow()),
-                List.of(handoverEventRow()),
-                List.of(decisionRow()),
-                List.of(allocationRow()),
-                List.of(unfulfillableRow()),
-                List.of(ownershipRow()),
-                List.of(changeRow()),
-                List.of(followupRow()));
+                List.of(RequisitionWireShapeTest.handoverProjection(handoverRow())),
+                List.of(RequisitionWireShapeTest.handoverEventProjection(handoverEventRow())),
+                List.of(RequisitionWireShapeTest.decisionProjection(decisionRow())),
+                List.of(RequisitionWireShapeTest.allocationProjection(allocationRow())),
+                List.of(RequisitionWireShapeTest.unfulfillableProjection(unfulfillableRow())),
+                List.of(RequisitionWireShapeTest.ownershipProjection(ownershipRow())),
+                List.of(RequisitionWireShapeTest.changeProposalProjection(changeRow())),
+                List.of(RequisitionWireShapeTest.followupProjection(followupRow())));
     }
 
     /** Frozen pre-JAVA-14b1 RequisitionService.detail assembly; reference oracle. */

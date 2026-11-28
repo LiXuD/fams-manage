@@ -44,6 +44,7 @@ class PersistenceBoundaryTest {
             "job.DurableJobRepository", "requisition.RequisitionReassignmentRepository",
             "requisition.ProxyConfirmationRepository", "requisition.ProxyConfirmationAttachmentPort",
             "requisition.RequisitionHandoverRepository", "requisition.RequisitionWorkflowRepository",
+            "requisition.RequisitionReadRepository",
             "requisition.RequisitionBorrowDatePort", "reminder.DutyRepository", "reminder.MessageReadRepository",
             "reminder.ReminderScanRepository",
             "inventory.InventoryTaskRepository", "inventory.InventoryObservationRepository", "inventory.InventoryNormalReviewRepository",
