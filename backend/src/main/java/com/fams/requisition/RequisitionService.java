@@ -49,6 +49,7 @@ class RequisitionService {
                     "UNFULFILLABLE",
                     "CANCELLED");
     private final JdbcTemplate db;
+    private final RequisitionWorkflowRepository workflow;
     private final ObjectMapper json;
     private final Clock clock;
     private final RequisitionActorContext actors;
@@ -56,11 +57,13 @@ class RequisitionService {
 
     RequisitionService(
             JdbcTemplate db,
+            RequisitionWorkflowRepository workflow,
             ObjectMapper json,
             Clock clock,
             RequisitionActorContext actors,
             RequisitionMasterDataPort references) {
         this.db = db;
+        this.workflow = workflow;
         this.json = json;
         this.clock = clock;
         this.actors = actors;
@@ -164,11 +167,11 @@ class RequisitionService {
         var header = header(id);
         checkVersion(header, version);
         creator(current, header);
-        if (!List.of("DRAFT", "REJECTED").contains(text(header, "request_status"))) {
+        if (!List.of("DRAFT", "REJECTED").contains(header.requestStatus())) {
             throw RequisitionFailure.conflict("REQUISITION_APPROVED_SCOPE_IMMUTABLE");
         }
         var resolved = resolve(current, input);
-        borrowDate(input, text(header, "parameter_snapshot_json"));
+        borrowDate(input, header.parameterSnapshotJson());
         checkSource(header, input);
         // Only pre-execution rows can be revised;
         // Previous decisions keep their immutable JSON snapshot.
@@ -200,11 +203,11 @@ class RequisitionService {
         var header = header(id);
         checkVersion(header, version);
         creator(current, header);
-        if (!"DRAFT".equals(text(header, "request_status"))) {
+        if (!"DRAFT".equals(header.requestStatus())) {
             throw RequisitionFailure.conflict("REQUISITION_STATE_CONFLICT");
         }
         Draft input = draftFromRows(header, demands(id));
-        borrowDate(input, text(header, "parameter_snapshot_json"));
+        borrowDate(input, header.parameterSnapshotJson());
         resolve(current, input);
         checkSource(header, input);
         changeStatus(id, "PENDING_ADMIN_DECISION");
@@ -228,25 +231,20 @@ class RequisitionService {
         }
         var header = header(id);
         checkVersion(header, version);
-        if (!"PENDING_ADMIN_DECISION".equals(text(header, "request_status"))) {
+        if (!"PENDING_ADMIN_DECISION".equals(header.requestStatus())) {
             throw RequisitionFailure.conflict("REQUISITION_ALREADY_DECIDED");
         }
         if (!List.of("APPROVED", "REJECTED").contains(input.result())
                 || "REJECTED".equals(input.result()) && blank(input.comment())) {
             throw RequisitionFailure.invalid("REQUISITION_DECISION_INVALID");
         }
-        var proposal =
-                one(
-                        "SELECT * FROM fams_requisition_change_proposal WHERE request_id=? "
-                                + "AND request_version=? AND proposal_status='PENDING' FOR UPDATE",
-                        id,
-                        number(header, "request_version"));
+        var proposal = workflow.lockPendingProposal(id, header.requestVersion());
         if (proposal != null) {
             return decideChange(actor, current, header, proposal, version, key, hash, input);
         }
         var demandRows = demands(id);
         if ("APPROVED".equals(input.result())) {
-            borrowDate(draftFromRows(header, demandRows), text(header, "parameter_snapshot_json"));
+            borrowDate(draftFromRows(header, demandRows), header.parameterSnapshotJson());
             revalidateTargets(demandRows);
         }
         long audit =
@@ -264,7 +262,7 @@ class RequisitionService {
                     + "decided_by_account_id,decided_at,audit_event_id)"
                     + " VALUES (?,?,?,?,?,?,?,?)",
                 id,
-                number(header, "request_version"),
+                header.requestVersion(),
                 input.result(),
                 encode(cleanRows(demandRows)),
                 input.comment(),
@@ -296,7 +294,7 @@ class RequisitionService {
         if (!approved(header)) {
             throw RequisitionFailure.conflict("REQUISITION_NOT_APPROVED");
         }
-        if (number(header, "creator_account_id") != current.id()) {
+        if (header.creatorAccountId() != current.id()) {
             role(current, Role.WAREHOUSE_OPERATOR);
             owner(current, header, false);
         }
@@ -326,8 +324,8 @@ class RequisitionService {
                     + " VALUES (?,?,?,?,?,'PENDING',?,?,?)",
                 id,
                 revision,
-                number(header, "request_version"),
-                text(header, "request_status"),
+                header.requestVersion(),
+                header.requestStatus(),
                 encode(input),
                 current.id(),
                 now(),
@@ -341,8 +339,8 @@ class RequisitionService {
 
     private void validateChange(long id, Draft input) {
         var header = header(id);
-        if (!input.requestType().equals(text(header, "request_type"))
-                || !Objects.equals(input.expectedReturnDate(), date(header, "expected_return_date"))) {
+        if (!input.requestType().equals(header.requestType())
+                || !Objects.equals(input.expectedReturnDate(), header.expectedReturnDate())) {
             throw RequisitionFailure.conflict("LOAN_DATE_REQUIRES_EXTENSION");
         }
         var rows = demands(id);
@@ -373,14 +371,14 @@ class RequisitionService {
     private RequisitionViews.Detail decideChange(
             Actor actor,
             Current current,
-            Map<String, Object> header,
-            Map<String, Object> proposal,
+            RequisitionWorkflowRepository.Header header,
+            RequisitionWorkflowRepository.Proposal proposal,
             long version,
             String key,
             String hash,
             RequisitionInput.Decision input) {
-        long id = number(header, "id");
-        Draft draft = json.readValue(text(proposal, "proposal_json"), Draft.class);
+        long id = header.id();
+        Draft draft = json.readValue(proposal.proposalJson(), Draft.class);
         if ("APPROVED".equals(input.result())) {
             var resolved = resolve(current, draft);
             validateChange(id, draft);
@@ -451,7 +449,7 @@ class RequisitionService {
                     + "decided_by_account_id,decided_at,audit_event_id)"
                     + " VALUES (?,?,?,?,?,?,?,?)",
                 id,
-                number(header, "request_version"),
+                header.requestVersion(),
                 input.result(),
                 encode(cleanRows(demands(id))),
                 input.comment(),
@@ -463,11 +461,11 @@ class RequisitionService {
                         + " id=?",
                 input.result(),
                 now(),
-                number(proposal, "id"));
+                proposal.id());
         if ("REJECTED".equals(input.result())) {
             db.update(
                     "UPDATE fams_requisition SET request_version=? WHERE id=?",
-                    number(proposal, "previous_request_version"),
+                    proposal.previousRequestVersion(),
                     id);
         }
         boolean claimed =
@@ -500,7 +498,7 @@ class RequisitionService {
         checkVersion(header, version);
         creator(current, header);
         if (!List.of("DRAFT", "REJECTED", "PENDING_ADMIN_DECISION")
-                .contains(text(header, "request_status"))) {
+                .contains(header.requestStatus())) {
             throw RequisitionFailure.conflict("REQUISITION_STATE_CONFLICT");
         }
         if (one(
@@ -595,17 +593,11 @@ class RequisitionService {
         var demand = demand(id, demandId);
         revalidateTargets(List.of(demand));
         requireApprovedScope(header, demand);
-        Map<String, Object> predecessor = null;
+        RequisitionWorkflowRepository.Predecessor predecessor = null;
         if (input.predecessorAllocationId() != null) {
-            predecessor =
-                    one(
-                            "SELECT * FROM fams_requisition_allocation WHERE id=? AND request_id=? "
-                                    + "AND demand_id=? FOR UPDATE",
-                            input.predecessorAllocationId(),
-                            id,
-                            demandId);
+            predecessor = workflow.lockPredecessor(input.predecessorAllocationId(), id, demandId);
             if (predecessor == null
-                    || !"WAITING_DELIVERY".equals(text(predecessor, "allocation_status"))
+                    || !"WAITING_DELIVERY".equals(predecessor.allocationStatus())
                     || blank(input.replacementReason())) {
                 throw RequisitionFailure.conflict("REQUISITION_REPLACEMENT_INVALID");
             }
@@ -615,28 +607,24 @@ class RequisitionService {
         var assetIds = new java.util.TreeSet<Long>();
         assetIds.add(input.asset().id());
         if (predecessor != null) {
-            assetIds.add(number(predecessor, "asset_id"));
+            assetIds.add(predecessor.assetId());
         }
-        Map<String, Object> asset = null;
+        RequisitionWorkflowRepository.Asset asset = null;
         for (long assetId : assetIds) {
-            var row = one("SELECT * FROM fams_asset WHERE id=? FOR UPDATE", assetId);
+            var row = workflow.lockAsset(assetId);
             if (assetId == input.asset().id()) {
                 asset = row;
             }
         }
         if (asset == null
-                || number(asset, "version") != input.asset().version()
-                || number(asset, "category_id") != number(demand, "category_id")
-                || !"ACTIVE".equals(text(asset, "card_stage"))
-                || !"IN_STOCK".equals(text(asset, "lifecycle_status"))
-                || !"NORMAL".equals(text(asset, "exception_status"))) {
+                || asset.version() != input.asset().version()
+                || asset.categoryId() != number(demand, "category_id")
+                || !"ACTIVE".equals(asset.cardStage())
+                || !"IN_STOCK".equals(asset.lifecycleStatus())
+                || !"NORMAL".equals(asset.exceptionStatus())) {
             throw RequisitionFailure.conflict("REQUISITION_ASSET_UNAVAILABLE");
         }
-        if (one(
-                        "SELECT id FROM fams_asset_business_lock WHERE asset_id=? AND released_at"
-                                + " IS NULL FOR UPDATE",
-                        input.asset().id())
-                != null) {
+        if (workflow.hasActiveAssetLink(input.asset().id())) {
             throw RequisitionFailure.conflict("REQUISITION_ASSET_LOCKED");
         }
         long audit =
@@ -653,13 +641,13 @@ class RequisitionService {
                                 "demandId",
                                 Long.toString(demandId)));
         if (predecessor != null) {
-            long oldLock = number(predecessor, "business_lock_id");
-            var lock = one("SELECT * FROM fams_asset_business_lock WHERE id=? FOR UPDATE", oldLock);
+            long oldLock = predecessor.businessLockId();
+            var lock = workflow.lockAssetLink(oldLock);
             if (lock == null
-                    || lock.get("released_at") != null
-                    || !"REQUISITION".equals(text(lock, "business_type"))
-                    || number(lock, "business_id") != id
-                    || number(lock, "business_item_id") != demandId) {
+                    || lock.releasedAt() != null
+                    || !"REQUISITION".equals(lock.businessType())
+                    || lock.businessId() != id
+                    || lock.businessItemId() != demandId) {
                 throw RequisitionFailure.conflict("REQUISITION_LOCK_CONFLICT");
             }
             db.update(
@@ -842,16 +830,11 @@ class RequisitionService {
         if (number(source, "unfulfillable_quantity") < 1) {
             throw RequisitionFailure.conflict("REQUISITION_NO_UNFULFILLED_DEMAND");
         }
-        var link =
-                one(
-                        "SELECT * FROM fams_requisition_followup WHERE source_demand_id=? FOR"
-                                + " UPDATE",
-                        demandId);
-        if (link != null) {
-            long latestId = number(link, "latest_request_id");
+        Long latestId = workflow.lockLatestFollowup(demandId);
+        if (latestId != null) {
             var latest = header(latestId);
             boolean failed =
-                    List.of("REJECTED", "CANCELLED").contains(text(latest, "request_status"))
+                    List.of("REJECTED", "CANCELLED").contains(latest.requestStatus())
                             && demands(latestId).stream()
                                     .allMatch(
                                             d ->
@@ -900,8 +883,8 @@ class RequisitionService {
                                 inputFromRow(
                                         refreshed,
                                         (int) number(source, "unfulfillable_quantity"))),
-                        text(header, "request_type"),
-                        date(header, "expected_return_date"));
+                        header.requestType(),
+                        header.expectedReturnDate());
         long next = createDraft(current, copied, id, demandId, encode(reasons));
         db.update(
                 "INSERT INTO fams_requisition_followup"
@@ -1078,17 +1061,13 @@ class RequisitionService {
         }
     }
 
-    private Draft draftFromRows(Map<String, Object> header, List<Map<String, Object>> rows) {
+    private Draft draftFromRows(RequisitionWorkflowRepository.Header header, List<Map<String, Object>> rows) {
         return new Draft(
                 rows.stream()
                         .map(d -> inputFromRow(d, (int) number(d, "requested_quantity")))
                         .toList(),
-                text(header, "request_type"),
-                date(header, "expected_return_date"));
-    }
-
-    private java.time.LocalDate date(Map<String, Object> row, String field) {
-        return row.get(field) == null ? null : java.time.LocalDate.parse(row.get(field).toString());
+                header.requestType(),
+                header.expectedReturnDate());
     }
 
     private void borrowDate(Draft input, String snapshot) {
@@ -1136,42 +1115,33 @@ class RequisitionService {
         }
     }
 
-    private void checkSource(Map<String, Object> header, Draft input) {
-        if (header.get("source_demand_id") == null) {
+    private void checkSource(RequisitionWorkflowRepository.Header header, Draft input) {
+        if (header.sourceDemandId() == null) {
             return;
         }
         var source =
-                demand(number(header, "source_request_id"), number(header, "source_demand_id"));
+                demand(header.sourceRequestId(), header.sourceDemandId());
         long quantity = input.demands().stream().mapToLong(Demand::quantity).sum();
         if (input.demands().size() != 1 || quantity > number(source, "unfulfillable_quantity")) {
             throw RequisitionFailure.conflict("REQUISITION_SOURCE_QUANTITY_EXCEEDED");
         }
-        var link =
-                one(
-                        "SELECT latest_request_id FROM fams_requisition_followup WHERE"
-                                + " source_demand_id=? FOR UPDATE",
-                        number(header, "source_demand_id"));
-        if (link == null || number(link, "latest_request_id") != number(header, "id")) {
+        Long link = workflow.lockLatestFollowup(header.sourceDemandId());
+        if (link == null || link != header.id()) {
             throw RequisitionFailure.conflict("REQUISITION_FOLLOWUP_SUPERSEDED");
         }
     }
 
-    private void requireApprovedScope(Map<String, Object> header, Map<String, Object> demand) {
+    private void requireApprovedScope(RequisitionWorkflowRepository.Header header, Map<String, Object> demand) {
         if (!approved(header)) {
             throw RequisitionFailure.conflict("REQUISITION_NOT_APPROVED");
         }
-        var decision =
-                one(
-                        "SELECT id FROM fams_requisition_decision WHERE request_id=? AND"
-                                + " request_version=? AND decision_result='APPROVED'",
-                        number(header, "id"),
-                        number(header, "request_version"));
-        if (decision == null || number(demand, "request_id") != number(header, "id")) {
+        if (!workflow.hasApprovedDecision(header.id(), header.requestVersion())
+                || number(demand, "request_id") != header.id()) {
             throw RequisitionFailure.conflict("REQUISITION_APPROVAL_MISSING");
         }
     }
 
-    private boolean approved(Map<String, Object> header) {
+    private boolean approved(RequisitionWorkflowRepository.Header header) {
         return List.of(
                         "WAITING_WAREHOUSE_CLAIM",
                         "WAREHOUSE_PROCESSING",
@@ -1179,22 +1149,18 @@ class RequisitionService {
                         "PARTIALLY_COMPLETED",
                         "COMPLETED",
                         "UNFULFILLABLE")
-                .contains(text(header, "request_status"));
+                .contains(header.requestStatus());
     }
 
-    private long owner(Current current, Map<String, Object> header, boolean acquire) {
+    private long owner(Current current, RequisitionWorkflowRepository.Header header, boolean acquire) {
         if (!approved(header)) {
             throw RequisitionFailure.conflict("REQUISITION_NOT_APPROVED");
         }
-        long id = number(header, "id");
-        var owner =
-                one(
-                        "SELECT * FROM fams_requisition_ownership WHERE request_id=? AND"
-                                + " archived_at IS NULL FOR UPDATE",
-                        id);
+        long id = header.id();
+        var owner = workflow.lockOwner(id);
         if (owner == null && acquire) {
             if (!List.of("WAITING_WAREHOUSE_CLAIM", "WAREHOUSE_PROCESSING", "WAITING_HANDOVER")
-                    .contains(text(header, "request_status"))) {
+                    .contains(header.requestStatus())) {
                 throw RequisitionFailure.conflict("REQUISITION_ALREADY_FINISHED");
             }
             db.update(
@@ -1205,10 +1171,10 @@ class RequisitionService {
                     now());
             return lastId();
         }
-        if (owner == null || number(owner, "processor_account_id") != current.id()) {
+        if (owner == null || owner.processorAccountId() != current.id()) {
             throw RequisitionFailure.conflict("REQUISITION_OWNED_BY_ANOTHER");
         }
-        return number(owner, "id");
+        return owner.id();
     }
 
     private String scope(Current current, List<Object> args) {
@@ -1255,8 +1221,8 @@ class RequisitionService {
         }
     }
 
-    private void creator(Current current, Map<String, Object> header) {
-        if (number(header, "creator_account_id") != current.id()) {
+    private void creator(Current current, RequisitionWorkflowRepository.Header header) {
+        if (header.creatorAccountId() != current.id()) {
             throw RequisitionFailure.forbidden();
         }
     }
@@ -1267,14 +1233,14 @@ class RequisitionService {
         }
     }
 
-    private void checkVersion(Map<String, Object> header, long version) {
-        if (number(header, "version") != version) {
+    private void checkVersion(RequisitionWorkflowRepository.Header header, long version) {
+        if (header.version() != version) {
             throw RequisitionFailure.conflict("REQUISITION_VERSION_CONFLICT");
         }
     }
 
-    private Map<String, Object> header(long id) {
-        var value = one("SELECT * FROM fams_requisition WHERE id=? FOR UPDATE", id);
+    private RequisitionWorkflowRepository.Header header(long id) {
+        var value = workflow.lockHeader(id);
         if (value == null) {
             throw RequisitionFailure.unavailable();
         }
@@ -1398,31 +1364,21 @@ class RequisitionService {
                         category));
     }
 
-    private Map<String, Object> assetSnapshot(Map<String, Object> row) {
+    private Map<String, Object> assetSnapshot(RequisitionWorkflowRepository.Asset row) {
         Map<String, Object> snapshot = new LinkedHashMap<>();
-        for (String field :
-                List.of(
-                        "id",
-                        "asset_code",
-                        "name",
-                        "category_id",
-                        "brand_id",
-                        "model",
-                        "version")) {
-            snapshot.put(field, row.get(field));
-        }
-        return clean(snapshot);
+        snapshot.put("id", Long.toString(row.id()));
+        snapshot.put("assetCode", row.assetCode());
+        snapshot.put("name", row.name());
+        snapshot.put("categoryId", Long.toString(row.categoryId()));
+        snapshot.put("brandId", Objects.toString(row.brandId(), null));
+        snapshot.put("model", row.model());
+        snapshot.put("version", row.version());
+        return snapshot;
     }
 
     private RequisitionViews.Detail replay(
             Current current, String operation, String key, String hash) {
-        var row =
-                one(
-                        "SELECT * FROM fams_idempotency_record WHERE actor_account_id=? AND"
-                                + " operation_id=? AND idempotency_key=? FOR UPDATE",
-                        current.id(),
-                        "requisition:" + operation,
-                        key);
+        var row = workflow.lockReplay(current.id(), "requisition:" + operation, key);
         if (row == null) {
             return null;
         }
@@ -1430,18 +1386,18 @@ class RequisitionService {
                         db.queryForObject(
                                 "SELECT expires_at FROM fams_idempotency_record WHERE id=?",
                                 Timestamp.class,
-                                number(row, "id")))
+                                row.id()))
                 .toInstant()
                 .isAfter(clock.instant())) {
-            db.update("DELETE FROM fams_idempotency_record WHERE id=?", number(row, "id"));
+            db.update("DELETE FROM fams_idempotency_record WHERE id=?", row.id());
             return null;
         }
-        if (!hash.equals(text(row, "payload_sha256"))) {
+        if (!hash.equals(row.payloadSha256())) {
             throw RequisitionFailure.conflict("REQUISITION_IDEMPOTENCY_CONFLICT");
         }
-        requireVisible(current, number(row, "resource_id"));
+        requireVisible(current, row.resourceId());
         return json.readValue(
-                text(row, "response_body_json"), RequisitionViews.Detail.class);
+                row.responseBodyJson(), RequisitionViews.Detail.class);
     }
 
     private RequisitionViews.Detail finish(
