@@ -3,6 +3,7 @@ package com.fams.attachment;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.JdbcUtils;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,30 +53,20 @@ public class AttachmentEvidencePort {
             Object createdAt) {
     }
 
-    public java.util.List<Metadata> list(String type, long scope) {
-        return db.queryForList(
-                        "SELECT object_id objectId,original_filename filename,content_type"
-                            + " contentType,size_bytes sizeBytes,scan_status scanStatus,business_version"
-                            + " businessVersion,created_at createdAt FROM fams_attachment WHERE"
-                            + " business_type=? AND business_id=? AND deleted_at IS NULL ORDER BY"
-                            + " created_at,object_id",
-                        type,
-                        scope)
-                .stream()
-                .map(AttachmentEvidencePort::fromRow)
-                .toList();
-    }
+    private record ReadMetadata(String filename, String contentType, long sizeBytes, String sha256, String scanStatus) {}
 
-    /** Single production JDBC-alias-row mapping, frozen by the wire shape oracles. */
-    public static Metadata fromRow(java.util.Map<String, Object> row) {
-        return new Metadata(
-                (String) row.get("objectId"),
-                (String) row.get("filename"),
-                (String) row.get("contentType"),
-                ((Number) row.get("sizeBytes")).longValue(),
-                (String) row.get("scanStatus"),
-                ((Number) row.get("businessVersion")).longValue(),
-                row.get("createdAt"));
+    private record DiscardCandidate(String objectId, long businessVersion) {}
+
+    public java.util.List<Metadata> list(String type, long scope) {
+        return db.query("""
+                SELECT object_id,original_filename,content_type,size_bytes,scan_status,business_version,created_at
+                FROM fams_attachment WHERE business_type=? AND business_id=? AND deleted_at IS NULL
+                ORDER BY created_at,object_id
+                """,
+                (rs, rowNum) -> new Metadata(rs.getString("object_id"), rs.getString("original_filename"),
+                        rs.getString("content_type"), rs.getLong("size_bytes"), rs.getString("scan_status"),
+                        rs.getLong("business_version"), JdbcUtils.getResultSetValue(rs, rs.findColumn("created_at"))),
+                type, scope);
     }
 
     public AttachmentGrantSigner.Grant grant(
@@ -101,29 +92,30 @@ public class AttachmentEvidencePort {
             } catch (java.security.NoSuchAlgorithmException error) {
                 throw new IllegalStateException(error);
             }
-            if (bytes.length != ((Number) row.get("size_bytes")).longValue()
-                    || !hash.equals(row.get("content_sha256"))) {
+            if (bytes.length != row.sizeBytes()
+                    || !hash.equals(row.sha256())) {
                 throw new AttachmentAccessFailure(409, "ATTACHMENT_CONTENT_CHANGED");
             }
             return new AttachmentReadService.Content(
-                    row.get("original_filename").toString(),
-                    row.get("content_type").toString(),
+                    row.filename(),
+                    row.contentType(),
                     bytes);
         }
     }
 
-    private java.util.Map<String, Object> metadata(String type, long scope, UUID object) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_attachment WHERE business_type=? AND business_id=? AND"
-                            + " object_id=? AND deleted_at IS NULL FOR UPDATE",
-                        type,
-                        scope,
-                        object.toString());
+    private ReadMetadata metadata(String type, long scope, UUID object) {
+        var rows = db.query("""
+                SELECT original_filename,content_type,size_bytes,content_sha256,scan_status
+                FROM fams_attachment WHERE business_type=? AND business_id=? AND object_id=?
+                  AND deleted_at IS NULL FOR UPDATE
+                """,
+                (rs, rowNum) -> new ReadMetadata(rs.getString("original_filename"), rs.getString("content_type"),
+                        rs.getLong("size_bytes"), rs.getString("content_sha256"), rs.getString("scan_status")),
+                type, scope, object.toString());
         if (rows.isEmpty()) {
             throw new AttachmentAccessFailure(404, "ATTACHMENT_NOT_FOUND");
         }
-        if (!"CLEAN".equals(rows.getFirst().get("scan_status"))) {
+        if (!"CLEAN".equals(rows.getFirst().scanStatus())) {
             throw new AttachmentAccessFailure(409, "ATTACHMENT_NOT_CLEAN");
         }
         return rows.getFirst();
@@ -151,20 +143,18 @@ public class AttachmentEvidencePort {
         db.queryForList(
                 "SELECT business_id FROM fams_attachment_scope WHERE business_type=? AND"
                         + " business_id=? FOR UPDATE",
-                type,
+                Long.class, type,
                 scope);
-        var rows =
-                db.queryForList(
-                        "SELECT object_id,business_version FROM fams_attachment WHERE"
-                                + " business_type=? AND business_id=? AND deleted_at IS NULL FOR"
-                                + " UPDATE",
-                        type,
-                        scope);
+        var rows = db.query("""
+                SELECT object_id,business_version FROM fams_attachment
+                WHERE business_type=? AND business_id=? AND deleted_at IS NULL FOR UPDATE
+                """, (rs, rowNum) -> new DiscardCandidate(rs.getString("object_id"), rs.getLong("business_version")),
+                type, scope);
         var now = clock.instant();
         String run = UUID.randomUUID().toString();
         for (var row : rows) {
-            String object = row.get("object_id").toString();
-            long version = ((Number) row.get("business_version")).longValue();
+            String object = row.objectId();
+            long version = row.businessVersion();
             db.update(
                     "UPDATE fams_attachment SET deleted_at=?,business_version=business_version+1"
                             + " WHERE object_id=?",

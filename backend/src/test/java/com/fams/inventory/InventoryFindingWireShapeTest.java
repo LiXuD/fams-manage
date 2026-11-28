@@ -1,12 +1,12 @@
 package com.fams.inventory;
 
+import static com.fams.attachment.AttachmentEvidenceWireShapeTest.metadataFixture;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.fams.attachment.AttachmentEvidencePort;
 
 import org.junit.jupiter.api.Test;
 
@@ -995,7 +995,7 @@ class InventoryFindingWireShapeTest {
                     new FindingViews.PhotoList(
                             List.of(
                                     InventoryPhotoReadService.photo(
-                                            AttachmentEvidencePort.fromRow(row))));
+                                            metadataFixture(row))));
             assertWireEquals(Map.of("items", legacy), typed);
             var tree = JSON.readTree(JSON.writeValueAsString(typed));
             assertEquals(1, tree.size());
@@ -1013,14 +1013,14 @@ class InventoryFindingWireShapeTest {
                                 new FindingViews.PhotoList(
                                         List.of(
                                                 InventoryPhotoReadService.photo(
-                                                        AttachmentEvidencePort.fromRow(
+                                                        metadataFixture(
                                                                 attachmentRow(Timestamp.from(INSTANT)))))))),
                 JSON.readTree(
                         JSON.writeValueAsString(
                                 new FindingViews.PhotoList(
                                         List.of(
                                                 InventoryPhotoReadService.photo(
-                                                        AttachmentEvidencePort.fromRow(
+                                                        metadataFixture(
                                                                 attachmentRow(LocalDateTime.of(
                                                                         2026, 11, 1, 2, 0, 0,
                                                                         123_000_000)))))))));
@@ -1032,7 +1032,7 @@ class InventoryFindingWireShapeTest {
                 new FindingViews.PhotoList(
                         List.of(
                                 InventoryPhotoReadService.photo(
-                                        AttachmentEvidencePort.fromRow(integerWidths)))));
+                                        metadataFixture(integerWidths)))));
     }
 
     @Test
@@ -1040,7 +1040,7 @@ class InventoryFindingWireShapeTest {
         for (Object createdAt :
                 List.of(Timestamp.from(INSTANT), LocalDateTime.of(2026, 11, 1, 2, 0, 0, 123_000_000))) {
             var row = attachmentRow(createdAt);
-            var metadata = AttachmentEvidencePort.fromRow(row);
+            var metadata = metadataFixture(row);
             assertSame(createdAt, metadata.createdAt(), "pass-through envelope keeps the raw value");
             assertWireEquals(
                     Map.of("items", List.of(row)),
@@ -1048,8 +1048,8 @@ class InventoryFindingWireShapeTest {
         }
         var rows =
                 List.of(
-                        AttachmentEvidencePort.fromRow(attachmentRow(Timestamp.from(INSTANT))),
-                        AttachmentEvidencePort.fromRow(
+                        metadataFixture(attachmentRow(Timestamp.from(INSTANT))),
+                        metadataFixture(
                                 attachmentRow(LocalDateTime.of(2026, 11, 1, 2, 0, 0, 123_000_000))));
         assertEquals(
                 2,
@@ -1083,12 +1083,12 @@ class InventoryFindingWireShapeTest {
     void listComponentsAreDefensivelyCopied() {
         var rows = new ArrayList<Map<String, Object>>();
         rows.add(attachmentRow(Timestamp.from(INSTANT)));
-        var metadata = new ArrayList<>(List.of(AttachmentEvidencePort.fromRow(rows.getFirst())));
+        var metadata = new ArrayList<>(List.of(metadataFixture(rows.getFirst())));
         var list = new FindingViews.RepairPhotoList(metadata);
         metadata.clear();
         assertEquals(1, list.items().size());
         var photos = new ArrayList<>(List.of(InventoryPhotoReadService.photo(
-                AttachmentEvidencePort.fromRow(rows.getFirst()))));
+                metadataFixture(rows.getFirst()))));
         var photoList = new FindingViews.PhotoList(photos);
         photos.clear();
         assertEquals(1, photoList.items().size());

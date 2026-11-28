@@ -15,6 +15,8 @@ import org.springframework.transaction.annotation.Propagation;
 @Service
 @Profile("fams-product")
 public class AttachmentRegistry {
+    private record Usage(long images, long pdfs, long bytes) {}
+
     private final JdbcTemplate db;
     private final Clock clock;
 
@@ -57,15 +59,15 @@ public class AttachmentRegistry {
                 + "ON DUPLICATE KEY UPDATE business_id=VALUES(business_id)", businessType, businessId);
         var original = db.queryForList("SELECT object_id FROM fams_attachment WHERE object_id=? "
                 + "AND business_type=? AND business_id=? AND deleted_at IS NULL FOR UPDATE",
-                previousObjectId.toString(), businessType, businessId);
+                String.class, previousObjectId.toString(), businessType, businessId);
         if (original.isEmpty()) { throw new IllegalArgumentException("Original attachment does not belong to this business"); }
         if (!db.queryForList("SELECT object_id FROM fams_attachment_revision WHERE previous_object_id=? FOR UPDATE",
-                previousObjectId.toString()).isEmpty()) {
+                String.class, previousObjectId.toString()).isEmpty()) {
             throw new IllegalArgumentException("Correct the latest attachment version");
         }
         var previous = db.queryForList("SELECT revision_number FROM fams_attachment_revision WHERE object_id=? FOR UPDATE",
-                previousObjectId.toString());
-        int revision = previous.isEmpty() ? 2 : ((Number) previous.getFirst().get("revision_number")).intValue() + 1;
+                Integer.class, previousObjectId.toString());
+        int revision = previous.isEmpty() ? 2 : previous.getFirst() + 1;
         register(businessType, businessId, businessVersion, uploaderId, filename, attachment);
         db.update("INSERT INTO fams_attachment_revision (object_id,previous_object_id,revision_number,correction_reason) "
                 + "VALUES (?,?,?,?)", attachment.file().id().toString(), previousObjectId.toString(), revision, reason.trim());
@@ -85,15 +87,15 @@ public class AttachmentRegistry {
         // The upsert locks even a previously absent scope until this transaction completes.
         db.update("INSERT INTO fams_attachment_scope (business_type,business_id) VALUES (?,?) "
                 + "ON DUPLICATE KEY UPDATE business_id=VALUES(business_id)", businessType, businessId);
-        var usage = db.queryForMap("SELECT COALESCE(SUM(file_format <> 'PDF'),0) images,"
-                + "COALESCE(SUM(file_format = 'PDF'),0) pdfs,COALESCE(SUM(size_bytes),0) bytes "
-                + "FROM fams_attachment WHERE business_type=? AND business_id=? AND deleted_at IS NULL FOR UPDATE",
-                businessType, businessId);
-        long images = ((Number) Objects.requireNonNull(usage.get("images"))).longValue();
-        long pdfs = ((Number) Objects.requireNonNull(usage.get("pdfs"))).longValue();
-        long bytes = ((Number) Objects.requireNonNull(usage.get("bytes"))).longValue();
-        if ((attachment.format().image() && images >= 9) || (!attachment.format().image() && pdfs >= 5)
-                || bytes > 50L * 1024 * 1024 - file.size()) {
+        var usage = Objects.requireNonNull(db.queryForObject("""
+                SELECT COALESCE(SUM(file_format <> 'PDF'),0) images,
+                       COALESCE(SUM(file_format = 'PDF'),0) pdfs,COALESCE(SUM(size_bytes),0) bytes
+                FROM fams_attachment WHERE business_type=? AND business_id=? AND deleted_at IS NULL FOR UPDATE
+                """, (rs, rowNum) -> new Usage(rs.getLong("images"), rs.getLong("pdfs"), rs.getLong("bytes")),
+                businessType, businessId));
+        if ((attachment.format().image() && usage.images() >= 9)
+                || (!attachment.format().image() && usage.pdfs() >= 5)
+                || usage.bytes() > 50L * 1024 * 1024 - file.size()) {
             throw new IllegalArgumentException("Attachment business quota exceeded"); }
         db.update("INSERT INTO fams_attachment (object_id,business_type,business_id,original_filename,"
                 + "content_type,file_format,size_bytes,content_sha256,scan_status,uploader_account_id,"

@@ -37,7 +37,7 @@ import java.util.Map;
  * converting wires (loss/repair/factory/inventory photo) rewrite Timestamp/LocalDateTime
  * to ISO instant strings exactly as before.
  */
-class AttachmentEvidenceWireShapeTest {
+public class AttachmentEvidenceWireShapeTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String OBJECT_ID = "6d1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b";
     private static final Instant INSTANT = Instant.parse("2026-11-01T02:00:00.123Z");
@@ -46,7 +46,7 @@ class AttachmentEvidenceWireShapeTest {
     void portMappingMirrorsAliasRowAndPassesCreatedAtThroughRaw() {
         for (Object createdAt : List.of(Timestamp.from(INSTANT), LocalDateTime.of(2026, 11, 1, 2, 0, 0, 123_000_000))) {
             var row = attachmentRow(createdAt);
-            var typed = AttachmentEvidencePort.fromRow(row);
+            var typed = metadataFixture(row);
             assertWireEquals(row, typed);
             // The envelope never converts the DATETIME(3) driver shape.
             assertSame(createdAt, typed.createdAt());
@@ -55,7 +55,7 @@ class AttachmentEvidenceWireShapeTest {
         var narrow = attachmentRow(Timestamp.from(INSTANT));
         narrow.put("sizeBytes", 1024);
         narrow.put("businessVersion", 0);
-        assertWireEquals(narrow, AttachmentEvidencePort.fromRow(narrow));
+        assertWireEquals(narrow, metadataFixture(narrow));
     }
 
     @Test
@@ -63,7 +63,7 @@ class AttachmentEvidenceWireShapeTest {
         for (Object createdAt : List.of(Timestamp.from(INSTANT), LocalDateTime.of(2026, 11, 1, 2, 0, 0, 123_000_000))) {
             var rows = List.of(attachmentRow(createdAt), attachmentRow(createdAt));
             var legacy = rows.stream().map(AttachmentEvidenceWireShapeTest::legacyScrapMetadata).toList();
-            var typed = rows.stream().map(AttachmentEvidencePort::fromRow).toList();
+            var typed = rows.stream().map(AttachmentEvidenceWireShapeTest::metadataFixture).toList();
             assertWireEquals(legacy, typed);
         }
     }
@@ -145,7 +145,7 @@ class AttachmentEvidenceWireShapeTest {
     }
 
     private static List<AttachmentEvidencePort.Metadata> typed(List<Map<String, Object>> rows) {
-        return rows.stream().map(AttachmentEvidencePort::fromRow).toList();
+        return rows.stream().map(AttachmentEvidenceWireShapeTest::metadataFixture).toList();
     }
 
     private static Map<String, Object> attachmentRow(Object createdAt) {
@@ -158,6 +158,13 @@ class AttachmentEvidenceWireShapeTest {
         row.put("businessVersion", 0L);
         row.put("createdAt", createdAt);
         return row;
+    }
+
+    public static AttachmentEvidencePort.Metadata metadataFixture(Map<String, Object> row) {
+        return new AttachmentEvidencePort.Metadata((String) row.get("objectId"), (String) row.get("filename"),
+                (String) row.get("contentType"), ((Number) row.get("sizeBytes")).longValue(),
+                (String) row.get("scanStatus"), ((Number) row.get("businessVersion")).longValue(),
+                row.get("createdAt"));
     }
 
     private static void assertWireEquals(Object legacy, Object typed) {

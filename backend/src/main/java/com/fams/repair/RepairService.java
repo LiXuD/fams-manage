@@ -253,16 +253,6 @@ public class RepairService {
                 readRepository.count(scope), page, size);
     }
 
-    /**
-     * Map mirror of {@link #getDetail} for the frozen InventoryRepairPort consumer (single
-     * assembly source, equivalent to the pre-JAVA-16a get() tree; frozen by
-     * RepairCoreWireShapeTest). HTTP exits and RepairCollaboration use getDetail directly.
-     */
-    @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
-    public Map<String, Object> get(Actor actor, long id) {
-        return json.convertValue(getDetail(actor, id), WIRE_MAP);
-    }
-
     @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
     public RepairViews.RepairDetail getDetail(Actor actor, long id) {
         var current = actors.revalidateLocked(actor);
@@ -460,14 +450,6 @@ public class RepairService {
      * Map mirror of {@link #submitSummary} for the frozen InventoryRepairPort consumer; HTTP
      * exits use submitSummary.
      */
-    @Transactional(
-            isolation = Isolation.REPEATABLE_READ,
-            rollbackFor = Exception.class,
-            noRollbackFor = RepairConflict.class)
-    public Map<String, Object> submit(Actor actor, UUID key, RepairInput.Submission input) {
-        return json.convertValue(submitSummary(actor, key, input), WIRE_MAP);
-    }
-
     @Transactional(
             isolation = Isolation.REPEATABLE_READ,
             rollbackFor = Exception.class,
