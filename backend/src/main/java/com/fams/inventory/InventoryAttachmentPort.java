@@ -17,6 +17,8 @@ import java.util.Set;
 @Profile("fams-product")
 @ConditionalOnProperty(name = "fams.attachments.quarantine-root")
 public final class InventoryAttachmentPort implements AttachmentBusinessPort {
+    private record UploadScope(long taskId, long actorAccountId) {}
+
     private final JdbcTemplate db;
 
     /**
@@ -39,39 +41,40 @@ public final class InventoryAttachmentPort implements AttachmentBusinessPort {
     @Override
     public void requireReaderLocked(long actorId, Set<Role> roles, long scopeId) {
         var scopes =
-                db.queryForList(
+                db.query(
                         "SELECT task_id,actor_account_id FROM fams_inventory_upload_scope WHERE"
                                 + " id=?",
+                        (rs, rowNum) -> new UploadScope(rs.getLong("task_id"), rs.getLong("actor_account_id")),
                         scopeId);
         if (scopes.isEmpty()) {
             throw new InventoryFailure(404, "INVENTORY_PHOTO_NOT_FOUND");
         }
         var scope = scopes.getFirst();
-        long task = ((Number) scope.get("task_id")).longValue();
+        long task = scope.taskId();
         if (db.queryForList(
                         "SELECT o.id FROM fams_inventory_observation o JOIN"
                             + " fams_inventory_upload_scope s ON s.task_id=o.task_id AND"
                             + " s.client_event_id=o.client_event_id WHERE s.id=? AND"
                             + " o.outcome<>'EXPIRED'",
-                        scopeId)
+                        Long.class, scopeId)
                 .isEmpty()) {
             throw new InventoryFailure(404, "INVENTORY_PHOTO_NOT_FOUND");
         }
         var participants =
                 db.queryForList(
-                        "SELECT revoked_at FROM fams_inventory_participant WHERE task_id=? AND"
+                        "SELECT revoked_at IS NOT NULL FROM fams_inventory_participant WHERE task_id=? AND"
                                 + " account_id=?",
-                        task,
+                        Boolean.class, task,
                         actorId);
-        if (!participants.isEmpty() && participants.getFirst().get("revoked_at") != null) {
+        if (!participants.isEmpty() && Boolean.TRUE.equals(participants.getFirst())) {
             throw new InventoryFailure(403, "INVENTORY_PARTICIPATION_REVOKED");
         }
         if (!roles.contains(Role.ASSET_ADMIN)
                 && (participants.isEmpty()
-                        || ((Number) scope.get("actor_account_id")).longValue() != actorId)) {
+                        || scope.actorAccountId() != actorId)) {
             throw new InventoryFailure(403, "INVENTORY_PHOTO_NOT_AUTHORIZED");
         }
-        db.queryForList("SELECT id FROM fams_inventory_task WHERE id=? FOR SHARE", task);
+        db.queryForList("SELECT id FROM fams_inventory_task WHERE id=? FOR SHARE", Long.class, task);
     }
 
     @Override

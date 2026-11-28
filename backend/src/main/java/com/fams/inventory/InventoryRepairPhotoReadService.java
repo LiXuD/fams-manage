@@ -49,6 +49,8 @@ public class InventoryRepairPhotoReadService {
         this.json = json;
     }
 
+    private record PhotoSource(long scopeId, String factsJson) {}
+
     private long authorize(Actor actor, long repair, long observation, UUID object) {
         InventoryRepairPort.Evidence evidence;
         try {
@@ -59,30 +61,30 @@ public class InventoryRepairPhotoReadService {
         if (!evidence.photoIds().contains(object)) {
             throw new InventoryFailure(404, "INVENTORY_REPAIR_PHOTO_NOT_FOUND");
         }
-        var rows =
-                db.queryForList(
-                        "SELECT o.facts_json,s.id FROM fams_inventory_observation o JOIN"
-                            + " fams_inventory_upload_scope s ON s.task_id=o.task_id AND"
-                            + " s.client_event_id=o.client_event_id WHERE o.id=? AND o.task_id=?"
-                            + " AND o.client_event_id=? AND s.discarded_at IS NULL AND"
-                            + " s.submitted_at IS NOT NULL FOR UPDATE",
-                        observation,
-                        evidence.taskId(),
-                        evidence.clientEventId());
-        if (rows.size() != 1
-                || !json.readTree(rows.getFirst().get("facts_json").toString())
-                        .equals(json.readTree(evidence.originalFactsJson()))) {
+        var rows = db.query("""
+                SELECT o.facts_json,s.id FROM fams_inventory_observation o JOIN fams_inventory_upload_scope s
+                  ON s.task_id=o.task_id AND s.client_event_id=o.client_event_id
+                WHERE o.id=? AND o.task_id=? AND o.client_event_id=? AND s.discarded_at IS NULL
+                  AND s.submitted_at IS NOT NULL FOR UPDATE
+                """,
+                (rs, rowNum) -> new PhotoSource(rs.getLong("id"), rs.getString("facts_json")),
+                observation, evidence.taskId(), evidence.clientEventId());
+        if (rows.size() != 1) {
+            throw new InventoryFailure(409, "INVENTORY_REPAIR_SOURCE_CHANGED");
+        }
+        var source = rows.getFirst();
+        var facts = json.readTree(source.factsJson());
+        if (!facts.equals(json.readTree(evidence.originalFactsJson()))) {
             throw new InventoryFailure(409, "INVENTORY_REPAIR_SOURCE_CHANGED");
         }
         boolean present = false;
-        for (var photo :
-                json.readTree(rows.getFirst().get("facts_json").toString()).path("photoIds")) {
+        for (var photo : facts.path("photoIds")) {
             present |= object.toString().equals(photo.asText());
         }
         if (!present) {
             throw new InventoryFailure(404, "INVENTORY_REPAIR_PHOTO_NOT_FOUND");
         }
-        return ((Number) rows.getFirst().get("id")).longValue();
+        return source.scopeId();
     }
 
     /**

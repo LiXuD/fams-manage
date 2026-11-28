@@ -55,12 +55,12 @@ public class InventoryPhotoReadService {
                 db.queryForList(
                         "SELECT id FROM fams_inventory_upload_scope WHERE task_id=? AND"
                             + " client_event_id=?",
-                        task,
+                        Long.class, task,
                         event.toString());
         if (rows.isEmpty()) {
             throw new InventoryFailure(404, "INVENTORY_PHOTO_NOT_FOUND");
         }
-        long scope = ((Number) rows.getFirst().get("id")).longValue();
+        long scope = rows.getFirst();
         business.requireReaderLocked(current.id(), current.roles(), scope);
         return scope;
     }

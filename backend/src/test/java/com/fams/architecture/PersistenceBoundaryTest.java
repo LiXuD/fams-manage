@@ -41,7 +41,9 @@ class PersistenceBoundaryTest {
             "inventory.InventorySelectionRepository", "inventory.InventoryReadinessRepository",
             "inventory.InventorySynchronizationRepository", "inventory.InventoryFindingRepository",
             "inventory.InventorySealRepository", "inventory.InventorySealSourceRepository",
-            "inventory.InventoryLateRepository", "inventory.InventoryLateRegistrationRepository");
+            "inventory.InventoryLateRepository", "inventory.InventoryLateRegistrationRepository",
+            "inventory.InventoryAssetUse", "inventory.InventoryAttachmentPort", "inventory.InventoryPhotoReadService",
+            "inventory.InventoryRepairPhotoReadService", "inventory.InventoryUploadRetention");
 
     private static final Map<String, List<String>> XML_STATEMENTS = Map.of(
             "asset.AssetMapper", List.of("find", "lock", "list", "count", "insert", "insertInitial", "update",

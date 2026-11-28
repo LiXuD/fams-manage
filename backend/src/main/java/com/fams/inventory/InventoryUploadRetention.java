@@ -20,6 +20,8 @@ import java.time.Duration;
 @Profile("fams-product")
 @ConditionalOnProperty(name = "fams.attachments.quarantine-root")
 public class InventoryUploadRetention {
+    private record ExpiryCandidate(long id, long taskId, String clientEventId) {}
+
     private final JdbcTemplate db;
     private final AttachmentEvidencePort evidence;
     private final Clock clock;
@@ -73,25 +75,27 @@ public class InventoryUploadRetention {
         }
         var cutoff = clock.instant().minus(Duration.ofHours(72));
         var rows =
-                db.queryForList(
+                db.query(
                         "SELECT id,task_id,client_event_id FROM fams_inventory_upload_scope s WHERE"
                             + " discarded_at IS NULL AND created_at<=? AND NOT EXISTS(SELECT 1 FROM"
                             + " fams_inventory_observation o WHERE o.task_id=s.task_id AND"
                             + " o.client_event_id=s.client_event_id) ORDER BY created_at,id LIMIT"
                             + " ?",
+                        (rs, rowNum) -> new ExpiryCandidate(rs.getLong("id"), rs.getLong("task_id"),
+                                rs.getString("client_event_id")),
                         cutoff,
                         limit);
         for (var row : rows) {
             transaction.executeWithoutResult(
                     status -> {
-                        long task = ((Number) row.get("task_id")).longValue();
+                        long task = row.taskId();
                         db.queryForList(
-                                "SELECT id FROM fams_inventory_task WHERE id=? FOR UPDATE", task);
+                                "SELECT id FROM fams_inventory_task WHERE id=? FOR UPDATE", Long.class, task);
                         var scope =
                                 db.queryForList(
                                         "SELECT id FROM fams_inventory_upload_scope WHERE id=? AND"
                                             + " discarded_at IS NULL AND created_at<=? FOR UPDATE",
-                                        row.get("id"),
+                                        Long.class, row.id(),
                                         cutoff);
                         if (scope.isEmpty()) {
                             return;
@@ -100,18 +104,18 @@ public class InventoryUploadRetention {
                                 db.queryForList(
                                         "SELECT id FROM fams_inventory_observation WHERE task_id=?"
                                                 + " AND client_event_id=? FOR SHARE",
-                                        task,
-                                        row.get("client_event_id"));
+                                        Long.class, task,
+                                        row.clientEventId());
                         if (observation.isEmpty()) {
                             evidence.discard(
                                     "INVENTORY_EVENT",
-                                    ((Number) row.get("id")).longValue(),
+                                    row.id(),
                                     "UPLOAD_ABANDONED");
                             db.update(
                                     "UPDATE fams_inventory_upload_scope SET discarded_at=? WHERE"
                                             + " id=?",
                                     clock.instant(),
-                                    row.get("id"));
+                                    row.id());
                         }
                     });
         }

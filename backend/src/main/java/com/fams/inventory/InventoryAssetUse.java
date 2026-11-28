@@ -20,7 +20,7 @@ final class InventoryAssetUse implements AssetDownstreamUsePort {
     public boolean hasPublishedUse(long assetId) {
         return !db.queryForList(
                         "SELECT id FROM fams_inventory_item WHERE asset_id=? LIMIT 1 FOR SHARE",
-                        assetId)
+                        Long.class, assetId)
                 .isEmpty();
     }
 }
