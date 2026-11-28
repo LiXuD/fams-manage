@@ -31,6 +31,7 @@ public class AssetImportRollbackService {
                           String reason, Instant requestedAt) { }
 
     private final JdbcTemplate db;
+    private final AssetImportExecutionRepository execution;
     private final AssetInitialPublicationPort assets;
     private final DurableJobService jobs;
     private final ObjectMapper json;
@@ -41,14 +42,17 @@ public class AssetImportRollbackService {
      * collaborators.
      *
      * @param db JDBC template for the batch, rollback, publication and event tables
+     * @param execution fixed rollback and authorization reads
      * @param assets port that reverses the published initial assets
      * @param jobs durable job service receiving the rollback task on queueing
      * @param json mapper used for audit event details
      * @param clock timestamp source for expiry and audit stamps
      */
-    public AssetImportRollbackService(JdbcTemplate db, AssetInitialPublicationPort assets,
+    public AssetImportRollbackService(JdbcTemplate db, AssetImportExecutionRepository execution,
+            AssetInitialPublicationPort assets,
             DurableJobService jobs, ObjectMapper json, Clock clock) {
         this.db = db;
+        this.execution = execution;
         this.assets = assets;
         this.jobs = jobs;
         this.json = json;
@@ -66,14 +70,10 @@ public class AssetImportRollbackService {
      */
     @Transactional(readOnly = true)
     public Rollback getOwned(long operatorId, UUID batchId) {
-        var rows = db.queryForList("SELECT r.rollback_status,r.version,r.job_id FROM "
-                + "fams_asset_import_rollback r JOIN fams_asset_import_batch b ON b.id=r.batch_id "
-                + "WHERE r.batch_id=? AND b.actor_account_id=?", batchId.toString(), operatorId);
-        if (rows.isEmpty()) { throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_NOT_FOUND"); }
-        var row = rows.getFirst();
-        return new Rollback(batchId, (String) row.get("rollback_status"),
-                ((Number) row.get("version")).longValue(), row.get("job_id") == null ? null
-                        : UUID.fromString((String) row.get("job_id")));
+        var row = execution.findOwnedRollback(operatorId, batchId);
+        if (row == null) { throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_NOT_FOUND"); }
+        return new Rollback(batchId, row.rollbackStatus(), row.version(),
+                row.jobId() == null ? null : UUID.fromString(row.jobId()));
     }
 
     /**
@@ -122,24 +122,21 @@ public class AssetImportRollbackService {
     @Transactional
     public Rollback request(long operatorId, UUID batchId, String reason) {
         requireReason(reason);
-        var batches = db.queryForList("SELECT batch_status FROM fams_asset_import_batch "
-                + "WHERE id=? AND actor_account_id=? FOR UPDATE", batchId.toString(), operatorId);
-        if (batches.isEmpty()) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
-        if (!"PUBLISHED".equals(batches.getFirst().get("batch_status"))) {
+        String status = execution.lockOwnedBatchStatus(operatorId, batchId);
+        if (status == null) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
+        if (!"PUBLISHED".equals(status)) {
             throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_NOT_PUBLISHED");
         }
         ensureNoDownstream(batchId);
-        var rows = db.queryForList("SELECT rollback_status,version,request_reason FROM "
-                + "fams_asset_import_rollback WHERE batch_id=? FOR UPDATE", batchId.toString());
+        var previous = execution.lockRollback(batchId);
         long version = 1;
-        if (!rows.isEmpty()) {
-            var previous = rows.getFirst();
-            version = ((Number) previous.get("version")).longValue();
-            if ("PENDING".equals(previous.get("rollback_status"))
-                    && reason.strip().equals(previous.get("request_reason"))) {
+        if (previous != null) {
+            version = previous.version();
+            if ("PENDING".equals(previous.rollbackStatus())
+                    && reason.strip().equals(previous.requestReason())) {
                 return new Rollback(batchId, "PENDING", version, null);
             }
-            if (!"REJECTED".equals(previous.get("rollback_status"))) {
+            if (!"REJECTED".equals(previous.rollbackStatus())) {
                 throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_LOCKED");
             }
             version++;
@@ -181,13 +178,8 @@ public class AssetImportRollbackService {
     public Rollback decide(long administratorId, UUID batchId, boolean approve, String reason) {
         requireReason(reason);
         lockPublished(batchId);
-        var rows = db.queryForList("SELECT rollback_status,processor_account_id,version "
-                + "FROM fams_asset_import_rollback WHERE batch_id=? FOR UPDATE", batchId.toString());
-        if (rows.isEmpty() || !"PENDING".equals(rows.getFirst().get("rollback_status"))) {
-            throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_LOCKED");
-        }
-        var row = rows.getFirst();
-        if (((Number) row.get("processor_account_id")).longValue() == administratorId) {
+        var row = execution.lockRollback(batchId);
+        if (row == null || !"PENDING".equals(row.rollbackStatus()) || row.processorAccountId() == administratorId) {
             throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_LOCKED");
         }
         if (approve) { ensureNoDownstream(batchId); }
@@ -197,7 +189,7 @@ public class AssetImportRollbackService {
         event(batchId, administratorId, "ASSET_IMPORT_ROLLBACK_DECIDED",
                 Map.of("approved", approve, "reason", reason.strip()));
         return new Rollback(batchId, approve ? "APPROVED" : "REJECTED",
-                ((Number) row.get("version")).longValue(), null);
+                row.version(), null);
     }
 
     /**
@@ -217,18 +209,16 @@ public class AssetImportRollbackService {
     @Transactional
     public Rollback queue(long operatorId, UUID batchId) {
         var batch = lockPublished(batchId);
-        var rows = db.queryForList("SELECT rollback_status,processor_account_id,version "
-                + "FROM fams_asset_import_rollback WHERE batch_id=? FOR UPDATE", batchId.toString());
-        if (rows.isEmpty() || !"APPROVED".equals(rows.getFirst().get("rollback_status"))
-                || ((Number) rows.getFirst().get("processor_account_id")).longValue() != operatorId) {
+        var row = execution.lockRollback(batchId);
+        if (row == null || !"APPROVED".equals(row.rollbackStatus()) || row.processorAccountId() != operatorId) {
             throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_LOCKED");
         }
         ensureNoDownstream(batchId);
         var job = jobs.submit("ASSET_IMPORT_ROLLBACK", batchId.toString(), operatorId,
-                batchId.toString(), (String) batch.get("source_sha256"));
+                batchId.toString(), batch.sourceSha256());
         db.update("UPDATE fams_asset_import_rollback SET rollback_status='QUEUED',job_id=? "
                 + "WHERE batch_id=?", job.id().toString(), batchId.toString());
-        return new Rollback(batchId, "QUEUED", ((Number) rows.getFirst().get("version")).longValue(), job.id());
+        return new Rollback(batchId, "QUEUED", row.version(), job.id());
     }
 
     /**
@@ -253,21 +243,17 @@ public class AssetImportRollbackService {
         }
         UUID batchId = UUID.fromString(claim.businessReference());
         lockPublished(batchId);
-        var rows = db.queryForList("SELECT rollback_status,processor_account_id,decided_by,"
-                + "request_reason,job_id FROM fams_asset_import_rollback WHERE batch_id=? FOR UPDATE",
-                batchId.toString());
-        if (rows.isEmpty() || !"QUEUED".equals(rows.getFirst().get("rollback_status"))
-                || !claim.id().toString().equals(rows.getFirst().get("job_id"))
-                || ((Number) rows.getFirst().get("processor_account_id")).longValue() != claim.actorId()) {
+        var row = execution.lockRollback(batchId);
+        if (row == null || !"QUEUED".equals(row.rollbackStatus())
+                || !claim.id().toString().equals(row.jobId()) || row.processorAccountId() != claim.actorId()) {
             throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_JOB_INVALID");
         }
-        var row = rows.getFirst();
         requireCurrentRole(claim.actorId(), "WAREHOUSE_OPERATOR");
-        requireCurrentRole(((Number) row.get("decided_by")).longValue(), "ASSET_ADMIN");
+        requireCurrentRole(row.decidedBy(), "ASSET_ADMIN");
         List<Long> assetIds = ensureNoDownstream(batchId);
         Instant now = clock.instant();
         for (long assetId : assetIds) {
-            assets.cancel(assetId, batchId, claim.actorId(), (String) row.get("request_reason"), now);
+            assets.cancel(assetId, batchId, claim.actorId(), row.requestReason(), now);
         }
         db.update("UPDATE fams_asset_import_publication SET retired_at=? WHERE batch_id=?",
                 Timestamp.from(now), batchId.toString());
@@ -301,28 +287,24 @@ public class AssetImportRollbackService {
         }
     }
 
-    private Map<String, Object> lockPublished(UUID batchId) {
-        var batches = db.queryForList("SELECT batch_status,source_sha256 FROM fams_asset_import_batch "
-                + "WHERE id=? FOR UPDATE", batchId.toString());
-        if (batches.isEmpty()) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
-        if (!"PUBLISHED".equals(batches.getFirst().get("batch_status"))) {
+    private AssetImportExecutionRepository.PublishedBatch lockPublished(UUID batchId) {
+        var batch = execution.lockPublishedBatch(batchId);
+        if (batch == null) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
+        if (!"PUBLISHED".equals(batch.batchStatus())) {
             throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_NOT_PUBLISHED");
         }
-        return batches.getFirst();
+        return batch;
     }
 
     private List<Long> ensureNoDownstream(UUID batchId) {
-        List<Map<String, Object>> rows = db.queryForList("SELECT a.id,a.version,a.card_stage "
-                + "FROM fams_asset_import_publication p JOIN fams_asset a ON a.id=p.asset_id "
-                + "WHERE p.batch_id=? ORDER BY a.id FOR UPDATE", batchId.toString());
+        var rows = execution.lockPublishedAssets(batchId);
         if (rows.isEmpty()) { throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_NOT_PUBLISHED"); }
         List<Long> ids = new ArrayList<>();
         for (var row : rows) {
-            if (((Number) row.get("version")).longValue() != 0
-                    || !"ACTIVE".equals(row.get("card_stage"))) {
+            if (row.version() != 0 || !"ACTIVE".equals(row.cardStage())) {
                 throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_DOWNSTREAM");
             }
-            long assetId = ((Number) row.get("id")).longValue();
+            long assetId = row.id();
             assets.assertReversible(assetId, batchId);
             ids.add(assetId);
         }
@@ -351,10 +333,9 @@ public class AssetImportRollbackService {
     }
 
     private void requireCurrentRole(long accountId, String role) {
-        var rows = db.queryForList("SELECT a.id FROM fams_system_account a "
-                + "JOIN fams_account_role r ON r.account_id=a.id WHERE a.id=? "
-                + "AND a.status='ENABLED' AND r.role_code=? FOR UPDATE", accountId, role);
-        if (rows.size() != 1) { throw new IllegalStateException("ASSET_IMPORT_AUTH_REVOKED"); }
+        if (!execution.lockEnabledRole(accountId, role)) {
+            throw new IllegalStateException("ASSET_IMPORT_AUTH_REVOKED");
+        }
     }
 
     private void requireReason(String reason) {

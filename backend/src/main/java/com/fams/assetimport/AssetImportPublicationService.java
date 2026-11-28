@@ -6,7 +6,6 @@ import com.fams.masterdata.AssetMasterDataPort;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.List;
@@ -27,6 +26,7 @@ import tools.jackson.databind.ObjectMapper;
 @Profile("fams-product")
 public class AssetImportPublicationService {
     private final JdbcTemplate db;
+    private final AssetImportExecutionRepository execution;
     private final AssetImportCatalogRepository catalog;
     private final AssetInitialPublicationPort assets;
     private final AssetMasterDataPort masterData;
@@ -39,6 +39,7 @@ public class AssetImportPublicationService {
      * clock collaborators.
      *
      * @param db JDBC template for the batch, review, window and publication tables
+     * @param execution fixed batch and authorization reads
      * @param catalog fresh catalog snapshot source for the publication-time preflight recheck
      * @param assets port creating the initial asset records
      * @param masterData source of the current timezone and parameter version for publication
@@ -46,10 +47,12 @@ public class AssetImportPublicationService {
      * @param json mapper for the stored column mapping and event details
      * @param clock timestamp source for expiry and audit checks
      */
-    public AssetImportPublicationService(JdbcTemplate db, AssetImportCatalogRepository catalog,
+    public AssetImportPublicationService(JdbcTemplate db, AssetImportExecutionRepository execution,
+            AssetImportCatalogRepository catalog,
             AssetInitialPublicationPort assets, AssetMasterDataPort masterData,
             DurableJobService jobs, ObjectMapper json, Clock clock) {
         this.db = db;
+        this.execution = execution;
         this.catalog = catalog;
         this.assets = assets;
         this.masterData = masterData;
@@ -81,33 +84,26 @@ public class AssetImportPublicationService {
             throw new IllegalArgumentException("ASSET_IMPORT_JOB_INVALID");
         }
         UUID batchId = UUID.fromString(claim.businessReference());
-        var batches = db.queryForList("SELECT * FROM fams_asset_import_batch WHERE id=? FOR UPDATE",
-                batchId.toString());
-        if (batches.isEmpty() || !claim.id().toString().equals(batches.getFirst().get("job_id"))) {
+        var batch = execution.lockPublicationBatch(batchId);
+        if (batch == null || !claim.id().toString().equals(batch.jobId())) {
             throw new IllegalStateException("ASSET_IMPORT_JOB_INVALID");
         }
-        var batch = batches.getFirst();
-        if ("PUBLISHED".equals(batch.get("batch_status"))) { return; }
-        if (!"QUEUED".equals(batch.get("batch_status"))) {
+        if ("PUBLISHED".equals(batch.batchStatus())) { return; }
+        if (!"QUEUED".equals(batch.batchStatus())) {
             throw new IllegalStateException("ASSET_IMPORT_JOB_INVALID");
         }
-        var reviews = db.queryForList("SELECT r.review_status,r.processor_account_id,r.decided_by,"
-                + "w.window_status,w.expires_at FROM fams_asset_import_review r "
-                + "JOIN fams_initialization_window w ON w.id=r.window_id "
-                + "WHERE r.batch_id=? FOR UPDATE", batchId.toString());
-        if (reviews.isEmpty() || !"APPROVED".equals(reviews.getFirst().get("review_status"))
-                || !"OPEN".equals(reviews.getFirst().get("window_status"))
-                || !((LocalDateTime) reviews.getFirst().get("expires_at"))
-                        .toInstant(ZoneOffset.UTC).isAfter(clock.instant())
-                || ((Number) reviews.getFirst().get("processor_account_id")).longValue() != claim.actorId()) {
+        var review = execution.lockPublicationReview(batchId);
+        if (review == null || !"APPROVED".equals(review.reviewStatus())
+                || !"OPEN".equals(review.windowStatus())
+                || !review.expiresAt().toInstant(ZoneOffset.UTC).isAfter(clock.instant())
+                || review.processorAccountId() != claim.actorId()) {
             throw new IllegalStateException("ASSET_IMPORT_AUTH_REVOKED");
         }
-        long administratorId = ((Number) reviews.getFirst().get("decided_by")).longValue();
+        long administratorId = review.decidedBy();
         requireCurrentRole(claim.actorId(), "WAREHOUSE_OPERATOR");
         requireCurrentRole(administratorId, "ASSET_ADMIN");
-        var source = AssetImportWorkbook.parse((byte[]) batch.get("source_xlsx"));
-        Map<String, String> mapping = json.readValue((String) batch.get("mapping_json"),
-                new TypeReference<Map<String, String>>() { });
+        var source = AssetImportWorkbook.parse(batch.sourceXlsx());
+        Map<String, String> mapping = json.readValue(batch.mappingJson(), new TypeReference<Map<String, String>>() { });
         Map<String, String> selected = AssetImportPreflight.columns(source, mapping);
         Set<String> codes = identifiers(source, selected.get("assetCode"));
         Set<String> serials = identifiers(source, selected.get("serialNumber"));
@@ -117,7 +113,7 @@ public class AssetImportPublicationService {
                 + "WHERE batch_id=? AND row_status='READY' ORDER BY sheet_row", Integer.class,
                 batchId.toString());
         if (!savedReady.equals(checked.ready().stream().map(AssetImportPreflight.ReadyRow::sheetRow).toList())
-                || checked.ready().size() != ((Number) batch.get("ready_rows")).intValue()) {
+                || checked.ready().size() != batch.readyRows()) {
             throw new IllegalStateException("ASSET_IMPORT_STALE_PREVIEW");
         }
         String username = db.queryForObject("SELECT username FROM fams_system_account WHERE id=?",
@@ -176,10 +172,7 @@ public class AssetImportPublicationService {
     }
 
     private void requireCurrentRole(long accountId, String role) {
-        var rows = db.queryForList("SELECT a.id FROM fams_system_account a "
-                + "JOIN fams_account_role r ON r.account_id=a.id WHERE a.id=? AND a.status='ENABLED' "
-                + "AND r.role_code=? FOR UPDATE", accountId, role);
-        if (rows.size() != 1) {
+        if (!execution.lockEnabledRole(accountId, role)) {
             throw new IllegalStateException("ASSET_IMPORT_AUTH_REVOKED");
         }
     }

@@ -552,6 +552,12 @@ Java 21 与独立 MySQL 的定向验证覆盖标签更换、贴标确认、打�
 
 50 项真实 MySQL HTTP 和 30 项回执、接口与架构检查通过。覆盖不可见草稿、原生盘点单据查找、真实验收后闭环、驳回或取消后保留历史，以及返厂换新。首轮测试编译发现一个旧 Map 工厂引用，更新测试后两组均通过，Checkstyle 0，Compose 已清理。日志为 `.worktrees/backend-persistence-inbound-ports-r2.log`。接续期初导入的固定字段读取。
 
+### 期初导入发布和撤回的锁定读取
+
+发布读取显式列出的批次、工作簿、审批和窗口字段，使用具名对象检查任务归属、审批、窗口有效期及预检行数。撤回申请、审批、排队和执行共用具名的批次及撤回记录，按资产主键锁定发布资产后复查版本、卡片状态和下游活动。角色校验复用带行锁的单列查询。沿用事务顺序、批次源摘要、历史回执和审计载荷，仓储方法签名已纳入持久层架构检查。
+
+3 项真实 MySQL 检查和 19 项响应与架构检查通过。HTTP 覆盖角色撤销后阻止发布、期初承接、驳回恢复及整批撤回。Checkstyle 0，Compose 已清理，日志为 `.worktrees/backend-persistence-import-execution.log`。另以独立 MySQL 执行 `--restart-linked-import`，原 JVM 强制退出后，5 条发布记录、任务代次和关联快照均保持一致，日志为 `.worktrees/backend-persistence-import-execution-restart.log`。接续预览、初始化窗口和导入审核读取。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。

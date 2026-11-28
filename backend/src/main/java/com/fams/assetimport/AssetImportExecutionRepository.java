@@ -1,0 +1,100 @@
+package com.fams.assetimport;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.UUID;
+
+import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.DataClassRowMapper;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+/** Fixed batch, authorization and asset projections for publication and rollback. */
+@Repository
+@Profile("fams-product")
+class AssetImportExecutionRepository {
+    record PublicationBatch(String batchStatus, String jobId, byte[] sourceXlsx, String mappingJson, int readyRows) {}
+    record PublicationReview(String reviewStatus, long processorAccountId, Long decidedBy,
+            String windowStatus, LocalDateTime expiresAt) {}
+    record PublishedBatch(String batchStatus, String sourceSha256) {}
+    record RollbackState(String rollbackStatus, long version, String jobId) {}
+    record LockedRollback(String rollbackStatus, long version, long processorAccountId, Long decidedBy,
+            String requestReason, String jobId) {}
+    record PublishedAsset(long id, long version, String cardStage) {}
+
+    private static final DataClassRowMapper<PublicationBatch> PUBLICATION_BATCH =
+            new DataClassRowMapper<>(PublicationBatch.class);
+    private static final DataClassRowMapper<PublicationReview> PUBLICATION_REVIEW =
+            new DataClassRowMapper<>(PublicationReview.class);
+    private static final DataClassRowMapper<PublishedBatch> PUBLISHED_BATCH =
+            new DataClassRowMapper<>(PublishedBatch.class);
+    private static final DataClassRowMapper<RollbackState> ROLLBACK_STATE =
+            new DataClassRowMapper<>(RollbackState.class);
+    private static final DataClassRowMapper<LockedRollback> LOCKED_ROLLBACK =
+            new DataClassRowMapper<>(LockedRollback.class);
+    private static final DataClassRowMapper<PublishedAsset> PUBLISHED_ASSET =
+            new DataClassRowMapper<>(PublishedAsset.class);
+
+    private final JdbcTemplate db;
+
+    AssetImportExecutionRepository(JdbcTemplate db) {
+        this.db = db;
+    }
+
+    PublicationBatch lockPublicationBatch(UUID batchId) {
+        return db.query("""
+                SELECT batch_status,job_id,source_xlsx,mapping_json,ready_rows
+                FROM fams_asset_import_batch WHERE id=? FOR UPDATE
+                """, PUBLICATION_BATCH, batchId.toString()).stream().findFirst().orElse(null);
+    }
+
+    PublicationReview lockPublicationReview(UUID batchId) {
+        return db.query("""
+                SELECT r.review_status,r.processor_account_id,r.decided_by,w.window_status,w.expires_at
+                FROM fams_asset_import_review r JOIN fams_initialization_window w ON w.id=r.window_id
+                WHERE r.batch_id=? FOR UPDATE
+                """, PUBLICATION_REVIEW, batchId.toString()).stream().findFirst().orElse(null);
+    }
+
+    boolean lockEnabledRole(long accountId, String role) {
+        return db.queryForList("""
+                SELECT a.id FROM fams_system_account a JOIN fams_account_role r ON r.account_id=a.id
+                WHERE a.id=? AND a.status='ENABLED' AND r.role_code=? FOR UPDATE
+                """, Long.class, accountId, role).size() == 1;
+    }
+
+    PublishedBatch lockPublishedBatch(UUID batchId) {
+        return db.query("""
+                SELECT batch_status,source_sha256 FROM fams_asset_import_batch WHERE id=? FOR UPDATE
+                """, PUBLISHED_BATCH, batchId.toString()).stream().findFirst().orElse(null);
+    }
+
+    String lockOwnedBatchStatus(long operatorId, UUID batchId) {
+        return db.queryForList("""
+                SELECT batch_status FROM fams_asset_import_batch WHERE id=? AND actor_account_id=? FOR UPDATE
+                """, String.class, batchId.toString(), operatorId).stream().findFirst().orElse(null);
+    }
+
+    RollbackState findOwnedRollback(long operatorId, UUID batchId) {
+        return db.query("""
+                SELECT r.rollback_status,r.version,r.job_id
+                FROM fams_asset_import_rollback r JOIN fams_asset_import_batch b ON b.id=r.batch_id
+                WHERE r.batch_id=? AND b.actor_account_id=?
+                """, ROLLBACK_STATE, batchId.toString(), operatorId).stream().findFirst().orElse(null);
+    }
+
+    LockedRollback lockRollback(UUID batchId) {
+        return db.query("""
+                SELECT rollback_status,version,processor_account_id,decided_by,request_reason,job_id
+                FROM fams_asset_import_rollback WHERE batch_id=? FOR UPDATE
+                """, LOCKED_ROLLBACK, batchId.toString()).stream().findFirst().orElse(null);
+    }
+
+    List<PublishedAsset> lockPublishedAssets(UUID batchId) {
+        return db.query("""
+                SELECT a.id,a.version,a.card_stage
+                FROM fams_asset_import_publication p JOIN fams_asset a ON a.id=p.asset_id
+                WHERE p.batch_id=? ORDER BY a.id FOR UPDATE
+                """, PUBLISHED_ASSET, batchId.toString());
+    }
+}
