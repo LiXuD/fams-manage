@@ -525,23 +525,16 @@ public final class RequisitionViews {
                 id(row, "category_id"));
     }
 
-    static PendingReceiptItem pendingReceiptItem(ObjectMapper json, Map<String, Object> row) {
-        return new PendingReceiptItem(
-                id(row, "id"),
-                id(row, "request_id"),
-                (String) row.get("request_no"),
-                node(json, row, "asset_snapshot_json"),
-                num(row, "version"),
-                rawTime(row, "delivered_at"),
-                rawTime(row, "receipt_deadline_at"),
-                (String) row.get("destination_text"));
+    static PendingReceiptItem pendingReceiptItem(ObjectMapper json, RequisitionHandoverRepository.PendingReceipt row) {
+        var facts = row.facts();
+        return new PendingReceiptItem(Long.toString(row.id()), Long.toString(row.requestId()), row.requestNo(),
+                row.assetSnapshotJson() == null ? null : json.readTree(row.assetSnapshotJson()), row.version(),
+                rawTime(facts.deliveredAt()), rawTime(facts.receiptDeadlineAt()), facts.destinationText());
     }
 
-    static ReceiptHandover receiptHandover(Map<String, Object> row) {
-        return new ReceiptHandover(
-                rawTime(row, "delivered_at"),
-                rawTime(row, "receipt_deadline_at"),
-                (String) row.get("destination_text"));
+    static ReceiptHandover receiptHandover(RequisitionHandoverRepository.ReceiptFacts facts) {
+        return new ReceiptHandover(rawTime(facts.deliveredAt()), rawTime(facts.receiptDeadlineAt()),
+                facts.destinationText());
     }
 
     /**
@@ -609,8 +602,7 @@ public final class RequisitionViews {
     }
 
     /** Handover clean(): only LocalDateTime converts, every other driver shape passes through. */
-    private static Object rawTime(Map<String, Object> row, String key) {
-        Object value = row.get(key);
+    private static Object rawTime(Object value) {
         return value instanceof LocalDateTime timestamp
                 ? timestamp.toInstant(ZoneOffset.UTC).toString()
                 : value;

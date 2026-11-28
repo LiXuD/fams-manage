@@ -7,6 +7,9 @@ import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
 import com.fams.masterdata.RequisitionMasterDataPort;
 import com.fams.proxy.ProxyViews;
+import com.fams.requisition.RequisitionHandoverRepository.Allocation;
+import com.fams.requisition.RequisitionHandoverRepository.Demand;
+import com.fams.requisition.RequisitionHandoverRepository.Header;
 import com.fams.targetchange.TargetChangeViews;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -42,6 +45,7 @@ class RequisitionHandoverService {
     private static final Logger LOG = LoggerFactory.getLogger(RequisitionHandoverService.class);
 
     private final JdbcTemplate db;
+    private final RequisitionHandoverRepository repository;
     private final ObjectMapper json;
     private final Clock clock;
     private final RequisitionActorContext actors;
@@ -53,6 +57,7 @@ class RequisitionHandoverService {
 
     RequisitionHandoverService(
             JdbcTemplate db,
+            RequisitionHandoverRepository repository,
             ObjectMapper json,
             Clock clock,
             RequisitionActorContext actors,
@@ -61,6 +66,7 @@ class RequisitionHandoverService {
             RequisitionService requisitions,
             com.fams.loan.LoanReceiptPort loans) {
         this.db = db;
+        this.repository = repository;
         this.json = json;
         this.clock = clock;
         this.actors = actors;
@@ -76,28 +82,8 @@ class RequisitionHandoverService {
         LOG.debug("Listing pending receipt items actor={} page={} size={} allocationId={}",
                 actor.id(), page, size, allocationId);
         Current current = actors.revalidateLocked(actor);
-        String from = " FROM fams_requisition_allocation a JOIN fams_requisition_demand d ON"
-                + " d.id=a.demand_id JOIN fams_requisition r ON r.id=a.request_id JOIN"
-                + " fams_requisition_handover h ON h.allocation_id=a.id WHERE"
-                + " COALESCE(a.receipt_target_employee_id,d.target_employee_id,d.target_department_employee_id)=? AND"
-                + " a.allocation_status='DELIVERED_WAITING_RECEIPT' AND"
-                + " r.request_status='WAITING_HANDOVER' AND (? IS NULL OR a.id=?)";
-        long total =
-                Objects.requireNonNull(
-                        db.queryForObject(
-                                "SELECT COUNT(*)" + from, Long.class, current.employeeId(), allocationId,
-                                allocationId));
-        var rows =
-                db.queryForList(
-                        "SELECT a.id,a.request_id,r.request_no,a.asset_snapshot_json,a.version,"
-                                + "h.delivered_at,h.receipt_deadline_at,h.destination_text"
-                                + from
-                                + " ORDER BY a.id LIMIT ? OFFSET ?",
-                        current.employeeId(),
-                        allocationId,
-                        allocationId,
-                        size,
-                        ((long) page - 1) * size);
+        long total = repository.countPendingReceipts(current.employeeId(), allocationId);
+        var rows = repository.pendingReceipts(current.employeeId(), allocationId, size, ((long) page - 1) * size);
         return new RequisitionViews.Page<>(
                 rows.stream().map(row -> RequisitionViews.pendingReceiptItem(json, row)).toList(),
                 total,
@@ -113,7 +99,7 @@ class RequisitionHandoverService {
         var demand = demand(item);
         receiver(current, demand);
         approved(header);
-        if (!"DELIVERED_WAITING_RECEIPT".equals(item.get("allocation_status"))) {
+        if (!"DELIVERED_WAITING_RECEIPT".equals(item.allocationStatus())) {
             throw RequisitionFailure.conflict("HANDOVER_NOT_DELIVERED");
         }
         targets(demand);
@@ -137,16 +123,16 @@ class RequisitionHandoverService {
                 current.employeeId(),
                 actor.authEpoch(),
                 actor.authorizationVersion(),
-                n(header, "request_version"),
-                n(item, "version"),
+                header.requestVersion(),
+                item.version(),
                 now(),
                 Timestamp.from(clock.instant().plusSeconds(300)));
         LOG.info("Issued receipt grant actor={} request={} allocation={}", current.id(), request, allocation);
         return new RequisitionViews.Grant(
                 token,
                 clock.instant().plusSeconds(300).toString(),
-                n(header, "request_version"),
-                n(item, "version"));
+                header.requestVersion(),
+                item.version());
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
@@ -182,18 +168,18 @@ class RequisitionHandoverService {
         approved(header);
         version(header, version);
         allocationVersion(item, input.allocationVersion());
-        if (!"WAITING_DELIVERY".equals(item.get("allocation_status"))) {
+        if (!"WAITING_DELIVERY".equals(item.allocationStatus())) {
             throw RequisitionFailure.conflict("HANDOVER_ALREADY_DELIVERED");
         }
         var demand = demand(item);
         targets(demand);
-        var stock = assets.stock(n(item, "asset_id"), input.assetVersion());
-        if (input.assetVersion() != n(item, "asset_version_snapshot")) {
+        var stock = assets.stock(item.assetId(), input.assetVersion());
+        if (input.assetVersion() != item.assetVersionSnapshot()) {
             throw RequisitionFailure.conflict("HANDOVER_ASSET_CHANGED");
         }
         locked(item, input.lockVersion());
-        String observed = assets.observedCode(n(item, "asset_id"), input.observedAssetCode());
-        var parameters = json.readTree(header.get("parameter_snapshot_json").toString());
+        String observed = assets.observedCode(item.assetId(), input.observedAssetCode());
+        var parameters = json.readTree(header.parameterSnapshotJson());
         var zone = ZoneId.of(parameters.get("timezone").asText());
         long days = parameters.get("handoverAcceptanceDeadlineNaturalDays").asLong();
         var deliveredAt = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
@@ -210,7 +196,7 @@ class RequisitionHandoverService {
                 input.destination(),
                 target(demand),
                 input.evidence(),
-                demand.get("target_snapshot_json"),
+                demand.targetSnapshotJson(),
                 json.writeValueAsString(stock));
         db.update(
                 "UPDATE fams_requisition_allocation SET"
@@ -275,12 +261,12 @@ class RequisitionHandoverService {
         approved(header);
         version(header, version);
         allocationVersion(item, input.allocationVersion());
-        assets.stock(n(item, "asset_id"), input.assetVersion());
+        assets.stock(item.assetId(), input.assetVersion());
         locked(item, input.lockVersion());
-        if (input.assetVersion() != n(item, "asset_version_snapshot")) {
+        if (input.assetVersion() != item.assetVersionSnapshot()) {
             throw RequisitionFailure.conflict("HANDOVER_ASSET_CHANGED");
         }
-        String state = item.get("allocation_status").toString();
+        String state = item.allocationStatus();
         String observed = null;
         boolean cancel = "cancel".equals(action), recover = "recover".equals(action);
         if (cancel && !"WAITING_DELIVERY".equals(state)
@@ -295,7 +281,7 @@ class RequisitionHandoverService {
                     || input.observedAssetCode() == null) {
                 throw RequisitionFailure.invalid("HANDOVER_RECOVERY_EVIDENCE_REQUIRED");
             }
-            observed = assets.observedCode(n(item, "asset_id"), input.observedAssetCode());
+            observed = assets.observedCode(item.assetId(), input.observedAssetCode());
         }
         db.update(
                 "UPDATE fams_requisition_allocation SET allocation_status=?,version=version+1,"
@@ -311,7 +297,7 @@ class RequisitionHandoverService {
                         + " pending_handover_quantity=pending_handover_quantity-1,"
                         + "cancelled_quantity=cancelled_quantity+1,version=version+1"
                         + " WHERE id=?",
-                    n(item, "demand_id"));
+                    item.demandId());
             release(item);
             close(allocation, "RECEIPT");
             close(allocation, "HANDOVER_EXCEPTION");
@@ -373,23 +359,19 @@ class RequisitionHandoverService {
         version(header, version);
         targets(demand);
         if (!input.physicalChecked()
-                || !"DELIVERED_WAITING_RECEIPT".equals(item.get("allocation_status"))) {
+                || !"DELIVERED_WAITING_RECEIPT".equals(item.allocationStatus())) {
             throw RequisitionFailure.conflict("HANDOVER_NOT_DELIVERED");
         }
-        var grant =
-                one(
-                        "SELECT * FROM fams_requisition_receipt_grant WHERE token_hash=? FOR"
-                                + " UPDATE",
-                        hash(input.grant()));
+        var grant = repository.lockGrant(hash(input.grant()));
         if (grant == null
-                || grant.get("consumed_at") != null
-                || n(grant, "allocation_id") != allocation
-                || n(grant, "receiver_account_id") != current.id()
-                || n(grant, "receiver_employee_id") != current.employeeId()
-                || n(grant, "auth_epoch") != actor.authEpoch()
-                || n(grant, "authorization_version") != actor.authorizationVersion()
-                || n(grant, "request_version") != n(header, "request_version")
-                || n(grant, "allocation_version") != n(item, "version")
+                || grant.consumedAt() != null
+                || grant.allocationId() != allocation
+                || grant.receiverAccountId() != current.id()
+                || grant.receiverEmployeeId() != current.employeeId()
+                || grant.authEpoch() != actor.authEpoch()
+                || grant.authorizationVersion() != actor.authorizationVersion()
+                || grant.requestVersion() != header.requestVersion()
+                || grant.allocationVersion() != item.version()
                 || !Objects.requireNonNull(
                                 db.queryForObject(
                                         "SELECT expires_at FROM fams_requisition_receipt_grant"
@@ -400,10 +382,10 @@ class RequisitionHandoverService {
                         .isAfter(clock.instant())) {
             throw RequisitionFailure.conflict("HANDOVER_GRANT_INVALID");
         }
-        assets.stock(n(item, "asset_id"), n(item, "asset_version_snapshot"));
+        assets.stock(item.assetId(), item.assetVersionSnapshot());
         locked(item, null);
         String observed =
-                refuse ? null : assets.observedCode(n(item, "asset_id"), input.observedAssetCode());
+                refuse ? null : assets.observedCode(item.assetId(), input.observedAssetCode());
         if (refuse && (input.reason() == null || input.reason().isBlank())) {
             throw RequisitionFailure.invalid("HANDOVER_REFUSAL_REASON_REQUIRED");
         }
@@ -439,32 +421,32 @@ class RequisitionHandoverService {
                         Long.toString(allocation),
                         Long.toString(request),
                         refuse ? "REFUSED" : "RECEIVED",
-                        n(header, "version") + 1));
+                        header.version() + 1));
     }
 
-    private void completeReceipt(Current current, Map<String, Object> header,
-            Map<String, Object> item, Map<String, Object> demand, long request, long allocation) {
-        if ("BORROW".equals(header.get("request_type"))) {
-            var parameters = header.get("parameter_snapshot_json").toString();
+    private void completeReceipt(Current current, Header header,
+            Allocation item, Demand demand, long request, long allocation) {
+        if ("BORROW".equals(header.requestType())) {
+            var parameters = header.parameterSnapshotJson();
             var zone = ZoneId.of(json.readTree(parameters).get("timezone").asText());
             var businessDate = clock.instant().atZone(zone).toLocalDate();
-            var dueDate = java.time.LocalDate.parse(header.get("expected_return_date").toString());
+            var dueDate = header.expectedReturnDate();
             if (!dueDate.isAfter(businessDate)) {
                 throw RequisitionFailure.conflict("LOAN_RETURN_DATE_EXPIRED");
             }
-            assets.borrow(n(item, "asset_id"), n(item, "asset_version_snapshot"),
-                    n(demand, "target_organization_id"), target(demand),
-                    n(demand, "target_location_id"), current.id(), request, clock.instant());
-            loans.open(n(item, "asset_id"), target(demand), n(demand, "target_organization_id"),
+            assets.borrow(item.assetId(), item.assetVersionSnapshot(),
+                    demand.targetOrganizationId(), target(demand),
+                    demand.targetLocationId(), current.id(), request, clock.instant());
+            loans.open(item.assetId(), target(demand), demand.targetOrganizationId(),
                     request, allocation, businessDate, dueDate, parameters, clock.instant());
         } else {
             assets.receive(
-                n(item, "asset_id"),
-                n(item, "asset_version_snapshot"),
-                demand.get("custody_type").toString(),
-                n(demand, "target_organization_id"),
+                item.assetId(),
+                item.assetVersionSnapshot(),
+                demand.custodyType(),
+                demand.targetOrganizationId(),
                 target(demand),
-                n(demand, "target_location_id"),
+                demand.targetLocationId(),
                 current.id(),
                 request,
                 clock.instant());
@@ -474,7 +456,7 @@ class RequisitionHandoverService {
                     + " pending_handover_quantity=pending_handover_quantity-1,"
                     + "completed_quantity=completed_quantity+1,version=version+1"
                     + " WHERE id=?",
-                n(item, "demand_id"));
+                item.demandId());
         db.update(
                 "UPDATE fams_requisition_allocation SET"
                         + " allocation_status='RECEIVED',received_at=?,version=version+1 WHERE"
@@ -496,38 +478,36 @@ class RequisitionHandoverService {
         else if (!current.has(Role.ASSET_ADMIN)) { throw RequisitionFailure.forbidden(); }
         approved(header);
         var item = item(request, allocation);
-        if (!"DELIVERED_WAITING_RECEIPT".equals(item.get("allocation_status"))) {
+        if (!"DELIVERED_WAITING_RECEIPT".equals(item.allocationStatus())) {
             throw RequisitionFailure.conflict("HANDOVER_NOT_DELIVERED");
         }
         if (!db.queryForList("SELECT id FROM fams_todo WHERE business_type='REQUISITION_ALLOCATION'"
                 + " AND business_id=? AND todo_type IN ('HANDOVER_EXCEPTION','RECOVERY')"
                 + " AND closed_at IS NULL FOR UPDATE",
-                allocation).isEmpty()) { throw RequisitionFailure.conflict("PROXY_RECEIPT_DISPUTED"); }
+                Long.class, allocation).isEmpty()) { throw RequisitionFailure.conflict("PROXY_RECEIPT_DISPUTED"); }
         var demand = demand(item);
         targets(demand);
-        var asset = assets.stock(n(item, "asset_id"), n(item, "asset_version_snapshot"));
+        var asset = assets.stock(item.assetId(), item.assetVersionSnapshot());
         locked(item, null);
-        var lock = one("SELECT lock_version FROM fams_asset_business_lock WHERE id=? FOR UPDATE",
-                n(item, "business_lock_id"));
-        var owner = one("SELECT processor_account_id,ownership_version FROM fams_requisition_ownership"
-                + " WHERE request_id=? AND archived_at IS NULL FOR UPDATE", request);
+        long lockVersion = Objects.requireNonNull(repository.lockAssetLinkVersion(item.businessLockId()));
+        var owner = repository.lockOwner(request);
         return new ProxyViews.RequisitionSnapshot(
                 "REQUISITION",
                 Long.toString(request),
                 Long.toString(allocation),
-                (String) header.get("request_no"),
-                n(header, "version"),
-                n(header, "request_version"),
-                n(item, "version"),
-                item.get("asset_id").toString(),
-                n(item, "asset_version_snapshot"),
+                header.requestNo(),
+                header.version(),
+                header.requestVersion(),
+                item.version(),
+                Long.toString(item.assetId()),
+                item.assetVersionSnapshot(),
                 asset.assetCode(),
                 Long.toString(target(demand)),
-                (String) demand.get("custody_type"),
-                n(lock, "lock_version"),
-                owner.get("processor_account_id").toString(),
-                n(owner, "ownership_version"),
-                n(demand, "version"));
+                demand.custodyType(),
+                lockVersion,
+                Long.toString(owner.processorAccountId()),
+                owner.ownershipVersion(),
+                demand.version());
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
@@ -544,7 +524,7 @@ class RequisitionHandoverService {
         var header = header(request);
         var item = item(request, allocation);
         var demand = demand(item);
-        String observed = assets.observedCode(n(item, "asset_id"), observedCode);
+        String observed = assets.observedCode(item.assetId(), observedCode);
         completeReceipt(current, header, item, demand, request, allocation);
         invalidate(allocation);
         event(actor, current, "PROXY_RECEIVED", item, observed,
@@ -565,27 +545,23 @@ class RequisitionHandoverService {
         var item = item(request, allocation);
         var demand = demand(item);
         receiver(current, demand);
-        var handover =
-                one(
-                        "SELECT delivered_at,receipt_deadline_at,destination_text"
-                                + " FROM fams_requisition_handover WHERE allocation_id=?",
-                        allocation);
+        var handover = repository.receiptFacts(allocation).stream().findFirst().orElse(null);
         if (handover == null
-                || !"DELIVERED_WAITING_RECEIPT".equals(item.get("allocation_status"))) {
+                || !"DELIVERED_WAITING_RECEIPT".equals(item.allocationStatus())) {
             throw RequisitionFailure.unavailable();
         }
         return new RequisitionViews.ReceiptDetail(
                 Long.toString(request),
-                (String) header.get("request_no"),
-                (String) header.get("request_type"),
-                header.get("expected_return_date") == null
+                header.requestNo(),
+                header.requestType(),
+                header.expectedReturnDate() == null
                         ? null
-                        : header.get("expected_return_date").toString(),
-                n(header, "version"),
+                        : header.expectedReturnDate().toString(),
+                header.version(),
                 Long.toString(allocation),
-                (String) item.get("allocation_status"),
-                n(item, "version"),
-                json.readTree(item.get("asset_snapshot_json").toString()),
+                item.allocationStatus(),
+                item.version(),
+                json.readTree(item.assetSnapshotJson()),
                 RequisitionViews.receiptHandover(handover));
     }
 
@@ -595,52 +571,49 @@ class RequisitionHandoverService {
         var current = actors.revalidateLocked(actor);
         var header = header(request);
         if (!current.has(Role.ASSET_ADMIN)) { warehouse(current, header); }
-        if (!List.of("WAITING_HANDOVER", "WAREHOUSE_PROCESSING").contains(header.get("request_status"))
-                || one("SELECT id FROM fams_requisition_decision WHERE request_id=? AND request_version=?"
-                        + " AND decision_result='APPROVED'", request, n(header, "request_version")) == null) {
+        if (!List.of("WAITING_HANDOVER", "WAREHOUSE_PROCESSING").contains(header.requestStatus())
+                || !repository.hasApprovedDecision(request, header.requestVersion())) {
             throw RequisitionFailure.conflict("REQUISITION_NOT_APPROVED");
         }
         var item = item(request, allocation);
-        if (!List.of("WAITING_DELIVERY", "DELIVERED_WAITING_RECEIPT").contains(item.get("allocation_status"))
+        if (!List.of("WAITING_DELIVERY", "DELIVERED_WAITING_RECEIPT").contains(item.allocationStatus())
                 || !db.queryForList("SELECT id FROM fams_todo WHERE business_type='REQUISITION_ALLOCATION'"
                         + " AND business_id=? AND todo_type='RECOVERY' AND closed_at IS NULL FOR UPDATE",
-                        allocation).isEmpty()) {
+                        Long.class, allocation).isEmpty()) {
             throw RequisitionFailure.conflict("TARGET_CHANGE_PHYSICAL_STAGE_INVALID");
         }
-        var asset = assets.stock(n(item, "asset_id"), n(item, "asset_version_snapshot"));
+        var asset = assets.stock(item.assetId(), item.assetVersionSnapshot());
         locked(item, null);
-        var owner = one("SELECT processor_account_id,ownership_version FROM fams_requisition_ownership"
-                + " WHERE request_id=? AND archived_at IS NULL FOR UPDATE", request);
+        var owner = repository.lockOwner(request);
         if (owner == null) { throw RequisitionFailure.conflict("REQUISITION_ALREADY_FINISHED"); }
         var demand = demand(item);
         var target = new TargetChangeViews.RequisitionTarget(
-                (String) demand.get("custody_type"),
-                demand.get("target_organization_id").toString(),
-                n(demand, "organization_version_snapshot"),
+                demand.custodyType(),
+                Long.toString(demand.targetOrganizationId()),
+                demand.organizationVersionSnapshot(),
                 Long.toString(target(demand)),
-                n(demand, "employee_version_snapshot"),
-                demand.get("target_location_id").toString(),
-                n(demand, "location_version_snapshot"));
+                demand.employeeVersionSnapshot(),
+                Long.toString(demand.targetLocationId()),
+                demand.locationVersionSnapshot());
         return new TargetChangeViews.RequisitionContext(
                 "REQUISITION",
                 Long.toString(request),
                 Long.toString(allocation),
-                n(header, "request_version"),
-                n(header, "version"),
-                n(item, "version"),
-                (String) item.get("allocation_status"),
-                n(demand, "version"),
-                item.get("asset_id").toString(),
-                n(item, "asset_version_snapshot"),
+                header.requestVersion(),
+                header.version(),
+                item.version(),
+                item.allocationStatus(),
+                demand.version(),
+                Long.toString(item.assetId()),
+                item.assetVersionSnapshot(),
                 asset.assetCode(),
                 target,
-                n(owner, "ownership_version"),
-                owner.get("processor_account_id").toString(),
-                n(Objects.requireNonNull(one("SELECT lock_version FROM fams_asset_business_lock WHERE id=? FOR UPDATE",
-                        n(item, "business_lock_id"))), "lock_version"),
-                db.queryForList("SELECT delivered_at,receipt_deadline_at,destination_text"
-                        + " FROM fams_requisition_handover WHERE allocation_id=?", allocation).stream()
-                        .map(row -> TargetChangeViews.handover(json, row)).toList());
+                owner.ownershipVersion(),
+                Long.toString(owner.processorAccountId()),
+                Objects.requireNonNull(repository.lockAssetLinkVersion(item.businessLockId())),
+                repository.receiptFacts(allocation).stream().map(RequisitionViews::receiptHandover)
+                        .map(row -> new TargetChangeViews.Handover(row.deliveredAt(),
+                                row.receiptDeadlineAt(), row.destinationText())).toList());
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -649,21 +622,15 @@ class RequisitionHandoverService {
                 request, allocation, target.custodyType());
         var header = header(request);
         if (!List.of("PERSONAL", "SHARED").contains(target.custodyType())
-                || "BORROW".equals(header.get("request_type")) && !"PERSONAL".equals(target.custodyType())) {
+                || "BORROW".equals(header.requestType()) && !"PERSONAL".equals(target.custodyType())) {
             throw RequisitionFailure.invalid("TARGET_CHANGE_CUSTODY_INVALID");
         }
-        var next = new LinkedHashMap<>(demand(item(request, allocation)));
-        next.put("custody_type", target.custodyType());
-        next.put("target_organization_id", Long.parseLong(target.organizationId()));
-        next.put("organization_version_snapshot", target.organizationVersion());
-        next.put("target_employee_id",
-                "PERSONAL".equals(target.custodyType()) ? Long.parseLong(target.employeeId()) : null);
-        next.put("target_department_employee_id",
-                "SHARED".equals(target.custodyType()) ? Long.parseLong(target.employeeId()) : null);
-        next.put("employee_version_snapshot", target.employeeVersion());
-        next.put("target_location_id", Long.parseLong(target.locationId()));
-        next.put("location_version_snapshot", target.locationVersion());
-        targets(next);
+        var demand = demand(item(request, allocation));
+        long employee = Long.parseLong(target.employeeId());
+        targets(demand.withTarget(target.custodyType(), Long.parseLong(target.organizationId()),
+                target.organizationVersion(), "PERSONAL".equals(target.custodyType()) ? employee : null,
+                "SHARED".equals(target.custodyType()) ? employee : null, target.employeeVersion(),
+                Long.parseLong(target.locationId()), target.locationVersion(), demand.targetSnapshotJson()));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
@@ -674,7 +641,7 @@ class RequisitionHandoverService {
         targetChangeContext(actor, request, allocation);
         validateChangedTarget(request, allocation, target);
         var item = item(request, allocation);
-        String observed = assets.observedCode(n(item, "asset_id"), observedCode);
+        String observed = assets.observedCode(item.assetId(), observedCode);
         var approved = json.readValue(json.writeValueAsString(target),
                 new tools.jackson.core.type.TypeReference<LinkedHashMap<String, Object>>() {});
         approved.put("referenceSnapshot", targetReferenceSnapshot(target));
@@ -682,7 +649,7 @@ class RequisitionHandoverService {
                 + "version=version+1 WHERE id=?", json.writeValueAsString(approved),
                 Long.parseLong(target.employeeId()), allocation);
         invalidate(allocation);
-        if ("DELIVERED_WAITING_RECEIPT".equals(item.get("allocation_status"))) {
+        if ("DELIVERED_WAITING_RECEIPT".equals(item.allocationStatus())) {
             close(allocation, "RECEIPT");
             close(allocation, "HANDOVER_EXCEPTION");
             todo(allocation, "RECEIPT", "RECEIVER", receiverAccount(Long.parseLong(target.employeeId())));
@@ -739,124 +706,98 @@ class RequisitionHandoverService {
                 "version", target.get("locationVersion").asLong()));
     }
 
-    private void targets(Map<String, Object> demand) {
+    private record TargetReference(String kind, long id, long version) {}
+
+    private void targets(Demand demand) {
         sharedReceiver(demand);
-        for (String[] spec :
-                new String[][] {
-                    {"category", "category_id", "category_version_snapshot"},
-                    {"organization", "target_organization_id", "organization_version_snapshot"},
-                    {
-                        "employee",
-                        demand.get("target_employee_id") != null
-                                ? "target_employee_id"
-                                : "target_department_employee_id",
-                        "employee_version_snapshot"
-                    },
-                    {"location", "target_location_id", "location_version_snapshot"}
-                }) {
-            var current = references.current(spec[0], n(demand, spec[1]), true);
-            if (current == null
-                    || !"ACTIVE".equals(current.status())
-                    || current.version() != n(demand, spec[2])
-                    || "employee".equals(spec[0])
-                            && current.organizationId()
-                                    != n(demand, "target_organization_id")) {
+        for (var reference : List.of(
+                new TargetReference("category", demand.categoryId(), demand.categoryVersionSnapshot()),
+                new TargetReference("organization", demand.targetOrganizationId(), demand.organizationVersionSnapshot()),
+                new TargetReference("employee", target(demand), demand.employeeVersionSnapshot()),
+                new TargetReference("location", demand.targetLocationId(), demand.locationVersionSnapshot()))) {
+            var current = references.current(reference.kind(), reference.id(), true);
+            if (current == null || !"ACTIVE".equals(current.status()) || current.version() != reference.version()
+                    || "employee".equals(reference.kind()) && current.organizationId() != demand.targetOrganizationId()) {
                 throw RequisitionFailure.conflict("HANDOVER_TARGET_CHANGED");
             }
         }
     }
 
-    private void sharedReceiver(Map<String, Object> demand) {
-        if ("SHARED".equals(demand.get("custody_type"))
+    private void sharedReceiver(Demand demand) {
+        if ("SHARED".equals(demand.custodyType())
             && db.queryForList("SELECT a.id FROM fams_system_account a JOIN fams_account_role r ON r.account_id=a.id"
                 + " WHERE a.employee_id=? AND a.status='ENABLED' AND r.role_code='DEPARTMENT_ASSET_MANAGER' FOR UPDATE",
-                target(demand)).isEmpty()) {
+                Long.class, target(demand)).isEmpty()) {
             throw RequisitionFailure.conflict("HANDOVER_SHARED_RECEIVER_INVALID");
         }
     }
 
-    private void warehouse(Current current, Map<String, Object> header) {
+    private void warehouse(Current current, Header header) {
         if (!current.has(Role.WAREHOUSE_OPERATOR)) {
             throw RequisitionFailure.forbidden();
         }
-        if (processor(n(header, "id")) != current.id()) {
+        if (processor(header.id()) != current.id()) {
             throw RequisitionFailure.conflict("REQUISITION_OWNED_BY_ANOTHER");
         }
     }
 
     private long processor(long request) {
-        var row =
-                one(
-                        "SELECT processor_account_id FROM fams_requisition_ownership WHERE"
-                                + " request_id=? AND archived_at IS NULL FOR UPDATE",
-                        request);
-        if (row == null) {
+        var owner = repository.lockOwner(request);
+        if (owner == null) {
             throw RequisitionFailure.conflict("REQUISITION_ALREADY_FINISHED");
         }
-        return n(row, "processor_account_id");
+        return owner.processorAccountId();
     }
 
-    private void receiver(Current current, Map<String, Object> demand) {
+    private void receiver(Current current, Demand demand) {
         if (current.employeeId() != target(demand)) {
             throw RequisitionFailure.unavailable();
         }
     }
 
-    private long target(Map<String, Object> demand) {
-        return n(
-                demand,
-                demand.get("target_employee_id") != null
-                        ? "target_employee_id"
-                        : "target_department_employee_id");
+    private long target(Demand demand) {
+        return demand.targetEmployeeId() == null ? demand.targetDepartmentEmployeeId() : demand.targetEmployeeId();
     }
 
-    private void approved(Map<String, Object> header) {
-        if (!"WAITING_HANDOVER".equals(header.get("request_status"))
-                || one(
-                                "SELECT id FROM fams_requisition_decision WHERE request_id=? AND"
-                                        + " request_version=? AND decision_result='APPROVED'",
-                                n(header, "id"),
-                                n(header, "request_version"))
-                        == null) {
+    private void approved(Header header) {
+        if (!"WAITING_HANDOVER".equals(header.requestStatus())
+                || !repository.hasApprovedDecision(header.id(), header.requestVersion())) {
             throw RequisitionFailure.conflict("REQUISITION_NOT_APPROVED");
         }
     }
 
-    private void version(Map<String, Object> header, long version) {
-        if (n(header, "version") != version) {
+    private void version(Header header, long version) {
+        if (header.version() != version) {
             throw RequisitionFailure.conflict("REQUISITION_VERSION_CONFLICT");
         }
     }
 
-    private void allocationVersion(Map<String, Object> item, long version) {
-        if (n(item, "version") != version) {
+    private void allocationVersion(Allocation item, long version) {
+        if (item.version() != version) {
             throw RequisitionFailure.conflict("HANDOVER_ALLOCATION_CHANGED");
         }
     }
 
-    private void locked(Map<String, Object> item, Long expected) {
-        var lock =
-                one(
-                        "SELECT * FROM fams_asset_business_lock WHERE id=? FOR UPDATE",
-                        n(item, "business_lock_id"));
+    private void locked(Allocation item, Long expected) {
+        var lock = repository.lockAssetLink(item.businessLockId());
         if (lock == null
-                || lock.get("released_at") != null
-                || n(lock, "asset_id") != n(item, "asset_id")
-                || n(lock, "business_id") != n(item, "request_id")
-                || n(lock, "business_item_id") != n(item, "demand_id")
-                || !"REQUISITION".equals(lock.get("business_type"))
-                || expected != null && n(lock, "lock_version") != expected) {
+                || lock.releasedAt() != null
+                || lock.assetId() != item.assetId()
+                || lock.businessId() != item.requestId()
+                || lock.businessItemId() != item.demandId()
+                || !"REQUISITION".equals(lock.businessType())
+                || expected != null && lock.lockVersion() != expected) {
             throw RequisitionFailure.conflict("HANDOVER_LOCK_CHANGED");
         }
     }
 
-    private void release(Map<String, Object> item) {
+    private void release(Allocation item) {
         db.update(
                 "UPDATE fams_asset_business_lock SET"
                     + " released_at=?,release_reason='HANDOVER_FINISHED',lock_version=lock_version+1"
                     + " WHERE id=? AND released_at IS NULL",
                 now(),
-                n(item, "business_lock_id"));
+                item.businessLockId());
     }
 
     private void invalidate(long allocation) {
@@ -868,26 +809,17 @@ class RequisitionHandoverService {
     }
 
     private void progress(long request) {
-        var totals =
-                Objects.requireNonNull(
-                        one(
-                                "SELECT SUM(requested_quantity)"
-                                        + " requested,SUM(pending_allocation_quantity)"
-                                        + " pending,SUM(pending_handover_quantity)"
-                                        + " handover,SUM(completed_quantity)"
-                                        + " completed,SUM(cancelled_quantity) cancelled FROM"
-                                        + " fams_requisition_demand WHERE request_id=?",
-                                request));
+        var totals = repository.totals(request);
         String status =
-                n(totals, "handover") > 0
+                totals.handover() > 0
                         ? "WAITING_HANDOVER"
-                        : n(totals, "pending") > 0
+                        : totals.pending() > 0
                                 ? "WAREHOUSE_PROCESSING"
-                                : n(totals, "completed") == n(totals, "requested")
+                                : totals.completed() == totals.requested()
                                         ? "COMPLETED"
-                                        : n(totals, "completed") > 0
+                                        : totals.completed() > 0
                                                 ? "PARTIALLY_COMPLETED"
-                                                : n(totals, "cancelled") == n(totals, "requested")
+                                                : totals.cancelled() == totals.requested()
                                                         ? "CANCELLED"
                                                         : "UNFULFILLABLE";
         boolean terminal = !List.of("WAITING_HANDOVER", "WAREHOUSE_PROCESSING").contains(status);
@@ -917,7 +849,7 @@ class RequisitionHandoverService {
             Actor actor,
             Current current,
             String type,
-            Map<String, Object> item,
+            Allocation item,
             String code,
             String evidence,
             Role role) {
@@ -933,14 +865,14 @@ class RequisitionHandoverService {
                 current.id(),
                 role.name(),
                 "HANDOVER_" + type,
-                n(item, "id"),
-                n(item, "version"),
-                n(item, "version") + 1,
+                item.id(),
+                item.version(),
+                item.version() + 1,
                 now(),
                 json.writeValueAsString(
                         Map.of(
                                 "requestId",
-                                Long.toString(n(item, "request_id")),
+                                Long.toString(item.requestId()),
                                 "evidence",
                                 evidence)));
         long audit =
@@ -950,14 +882,14 @@ class RequisitionHandoverService {
                 + " (allocation_id,event_type,actor_account_id,occurred_at,"
                 + "observed_asset_code,evidence_text,allocation_version_before,allocation_version_after,audit_event_id)"
                 + " VALUES (?,?,?,?,?,?,?,?,?)",
-                n(item, "id"),
+                item.id(),
                 type,
                 current.id(),
                 now(),
                 code,
                 evidence,
-                n(item, "version"),
-                n(item, "version") + 1,
+                item.version(),
+                item.version() + 1,
                 audit);
     }
 
@@ -985,55 +917,40 @@ class RequisitionHandoverService {
     }
 
     private Long receiverAccount(long employee) {
-        var row =
-                one(
-                        "SELECT id FROM fams_system_account WHERE employee_id=? AND"
-                                + " status='ENABLED'",
-                        employee);
-        return row == null ? null : n(row, "id");
+        return repository.receiverAccount(employee);
     }
 
-    private Map<String, Object> header(long request) {
-        var row = one("SELECT * FROM fams_requisition WHERE id=? FOR UPDATE", request);
+    private Header header(long request) {
+        var row = repository.lockHeader(request);
         if (row == null) {
             throw RequisitionFailure.unavailable();
         }
         return row;
     }
 
-    private Map<String, Object> item(long request, long allocation) {
-        var row =
-                one(
-                        "SELECT * FROM fams_requisition_allocation WHERE request_id=? AND id=? FOR"
-                                + " UPDATE",
-                        request,
-                        allocation);
+    private Allocation item(long request, long allocation) {
+        var row = repository.lockAllocation(request, allocation);
         if (row == null) {
             throw RequisitionFailure.unavailable();
         }
         return row;
     }
 
-    private Map<String, Object> demand(Map<String, Object> item) {
-        var result = new LinkedHashMap<>(Objects.requireNonNull(
-                one("SELECT * FROM fams_requisition_demand WHERE id=? FOR UPDATE", n(item, "demand_id"))));
-        if (item.get("approved_target_json") != null) {
-            var target = json.readTree(item.get("approved_target_json").toString());
-            result.put("custody_type", target.get("custodyType").asText());
-            result.put("target_organization_id", target.get("organizationId").asLong());
-            result.put("organization_version_snapshot", target.get("organizationVersion").asLong());
-            result.put("target_employee_id", "PERSONAL".equals(target.get("custodyType").asText())
-                    ? target.get("employeeId").asLong() : null);
-            result.put("target_department_employee_id", "SHARED".equals(target.get("custodyType").asText())
-                    ? target.get("employeeId").asLong() : null);
-            result.put("employee_version_snapshot", target.get("employeeVersion").asLong());
-            result.put("target_location_id", target.get("locationId").asLong());
-            result.put("location_version_snapshot", target.get("locationVersion").asLong());
-            var frozen = target.get("referenceSnapshot");
-            result.put("target_snapshot_json", json.writeValueAsString(frozen != null && frozen.isObject()
-                    ? frozen : legacyTargetSnapshot(target)));
+    private Demand demand(Allocation item) {
+        var demand = Objects.requireNonNull(repository.lockDemand(item.demandId()));
+        if (item.approvedTargetJson() == null) {
+            return demand;
         }
-        return result;
+        var override = json.readTree(item.approvedTargetJson());
+        var frozen = override.get("referenceSnapshot");
+        String custody = override.get("custodyType").asText();
+        return demand.withTarget(custody, override.get("organizationId").asLong(),
+                override.get("organizationVersion").asLong(),
+                "PERSONAL".equals(custody) ? override.get("employeeId").asLong() : null,
+                "SHARED".equals(custody) ? override.get("employeeId").asLong() : null,
+                override.get("employeeVersion").asLong(), override.get("locationId").asLong(),
+                override.get("locationVersion").asLong(),
+                json.writeValueAsString(frozen != null && frozen.isObject() ? frozen : legacyTargetSnapshot(override)));
     }
 
     private <T extends RequisitionViews.Reply> T replay(
@@ -1047,13 +964,7 @@ class RequisitionHandoverService {
             Object input,
             boolean receiver,
             Class<T> type) {
-        var row =
-                one(
-                        "SELECT * FROM fams_idempotency_record WHERE actor_account_id=? AND"
-                                + " operation_id=? AND idempotency_key=? FOR UPDATE",
-                        current.id(),
-                        "handover:" + action,
-                        key);
+        var row = repository.lockReplay(current.id(), "handover:" + action, key);
         if (row == null) {
             return null;
         }
@@ -1061,13 +972,13 @@ class RequisitionHandoverService {
                         db.queryForObject(
                                 "SELECT expires_at FROM fams_idempotency_record WHERE id=?",
                                 Timestamp.class,
-                                n(row, "id")))
+                                row.id()))
                 .toInstant()
                 .isAfter(clock.instant())) {
-            db.update("DELETE FROM fams_idempotency_record WHERE id=?", n(row, "id"));
+            db.update("DELETE FROM fams_idempotency_record WHERE id=?", row.id());
             return null;
         }
-        if (!row.get("payload_sha256")
+        if (!row.payloadSha256()
                 .equals(fingerprint(action, request, allocation, version, input))) {
             throw RequisitionFailure.conflict("REQUISITION_IDEMPOTENCY_CONFLICT");
         }
@@ -1076,7 +987,7 @@ class RequisitionHandoverService {
         if (!receiver) {
             requisitions.getDetail(actor, request);
         }
-        return json.readValue(row.get("response_body_json").toString(), type);
+        return json.readValue(row.responseBodyJson(), type);
     }
 
     private <T extends RequisitionViews.Reply> T finish(
@@ -1121,15 +1032,6 @@ class RequisitionHandoverService {
         } catch (java.security.NoSuchAlgorithmException error) {
             throw new IllegalStateException(error);
         }
-    }
-
-    private Map<String, Object> one(String sql, Object... args) {
-        var rows = db.queryForList(sql, args);
-        return rows.isEmpty() ? null : rows.getFirst();
-    }
-
-    private long n(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
     }
 
     private Timestamp now() {

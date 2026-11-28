@@ -159,7 +159,7 @@ class RequisitionWireShapeTest {
     void pendingItemsMatchLegacyHandoverCleanBothDateTimeShapes() {
         var localShape = pendingRow(LocalDateTime.of(2026, 11, 3, 9, 0, 0));
         assertWireEquals(
-                legacyHandoverClean(localShape), RequisitionViews.pendingReceiptItem(JSON, localShape));
+                legacyHandoverClean(localShape), RequisitionViews.pendingReceiptItem(JSON, pendingRow(localShape)));
         var legacyPage =
                 Map.of(
                         "items", List.of(legacyHandoverClean(localShape)),
@@ -168,14 +168,14 @@ class RequisitionWireShapeTest {
                         "pageSize", 20);
         var typedPage =
                 new RequisitionViews.Page<>(
-                        List.of(RequisitionViews.pendingReceiptItem(JSON, localShape)), 1, 1, 20);
+                        List.of(RequisitionViews.pendingReceiptItem(JSON, pendingRow(localShape))), 1, 1, 20);
         assertWireEquals(legacyPage, typedPage);
 
         // Timestamp driver shape: the legacy handover clean() did NOT convert it, so the raw
         // value must pass through untouched (Object component), not normalize to a String.
         var raw = new Timestamp(1762160400123L);
         var timestampShape = pendingRow(raw);
-        var typed = RequisitionViews.pendingReceiptItem(JSON, timestampShape);
+        var typed = RequisitionViews.pendingReceiptItem(JSON, pendingRow(timestampShape));
         assertEquals(raw, typed.deliveredAt());
         assertWireEquals(legacyHandoverClean(timestampShape), typed);
     }
@@ -230,7 +230,7 @@ class RequisitionWireShapeTest {
                         "DELIVERED_WAITING_RECEIPT",
                         1,
                         JSON.readTree(allocationRow().get("asset_snapshot_json").toString()),
-                        RequisitionViews.receiptHandover(receiptHandoverRow()));
+                        RequisitionViews.receiptHandover(receiptFacts(receiptHandoverRow())));
         assertWireEquals(legacyDetailMap, typed);
 
         var borrow = new LinkedHashMap<>(headerRow());
@@ -535,6 +535,17 @@ class RequisitionWireShapeTest {
                         : Timestamp.from(Instant.parse("2026-11-06T09:00:00Z")));
         row.put("destination_text", "front desk");
         return row;
+    }
+
+    private static RequisitionHandoverRepository.PendingReceipt pendingRow(Map<String, Object> row) {
+        return new RequisitionHandoverRepository.PendingReceipt(((Number) row.get("id")).longValue(),
+                ((Number) row.get("request_id")).longValue(), (String) row.get("request_no"),
+                (String) row.get("asset_snapshot_json"), ((Number) row.get("version")).longValue(), receiptFacts(row));
+    }
+
+    private static RequisitionHandoverRepository.ReceiptFacts receiptFacts(Map<String, Object> row) {
+        return new RequisitionHandoverRepository.ReceiptFacts(row.get("delivered_at"),
+                row.get("receipt_deadline_at"), (String) row.get("destination_text"));
     }
 
     private static Map<String, Object> receiptHandoverRow() {
