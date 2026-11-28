@@ -27,7 +27,7 @@ class RequisitionProxyReceiptPort implements ProxyReceiptPort {
 
     @Override public void lockHeader(long request) {
         LOG.debug("Locking fams_requisition header FOR UPDATE request={}", request);
-        if (db.queryForList("SELECT id FROM fams_requisition WHERE id=? FOR UPDATE", request).isEmpty()) {
+        if (db.queryForList("SELECT id FROM fams_requisition WHERE id=? FOR UPDATE", Long.class, request).isEmpty()) {
             throw RequisitionFailure.unavailable();
         }
     }
@@ -36,8 +36,8 @@ class RequisitionProxyReceiptPort implements ProxyReceiptPort {
         LOG.debug("Checking latest fams_requisition_ownership processor account={} request={}", account, request);
         lockHeader(request);
         var owners = db.queryForList("SELECT processor_account_id FROM fams_requisition_ownership"
-                + " WHERE request_id=? ORDER BY id DESC LIMIT 1 FOR UPDATE", request);
-        if (owners.isEmpty() || ((Number) owners.getFirst().get("processor_account_id")).longValue() != account) {
+                + " WHERE request_id=? ORDER BY id DESC LIMIT 1 FOR UPDATE", Long.class, request);
+        if (owners.isEmpty() || owners.getFirst() != account) {
             throw RequisitionFailure.conflict("PROXY_RECEIPT_NOT_PROCESSOR");
         }
     }
@@ -45,7 +45,7 @@ class RequisitionProxyReceiptPort implements ProxyReceiptPort {
     @Override public boolean currentProcessor(long account, long request, boolean lock) {
         return !db.queryForList("SELECT request_id FROM fams_requisition_ownership WHERE request_id=?"
                 + " AND processor_account_id=? AND archived_at IS NULL" + (lock ? " FOR UPDATE" : ""),
-                request, account).isEmpty();
+                Long.class, request, account).isEmpty();
     }
 
     @Override public ProxyViews.ProxySnapshot snapshot(Actor actor, long request, long item, boolean executing) {

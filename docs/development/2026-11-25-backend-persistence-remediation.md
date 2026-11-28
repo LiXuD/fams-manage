@@ -582,6 +582,12 @@ Java 21 与独立 MySQL 的定向验证覆盖标签更换、贴标确认、打�
 
 8 项真实 MySQL 与 17 项单测、响应及架构检查通过。覆盖租约过期、旧代次拒绝、通知重试、改派竞争、审计失败回滚及代确认原处理人权限失效。代确认用例首轮按开关跳过，启用开关后已通过。独立强制重启验证以代次 2 接管期初发布，发布 1 条且无重复。日志为 `.worktrees/backend-persistence-job-requisition.log`、`.worktrees/backend-persistence-job-requisition-ownership.log` 和 `.worktrees/backend-persistence-job-requisition-restart.log`。接续领用交接与代确认的固定字段。
 
+### 代确认单据、证据与交接授权
+
+代确认列表、详情、执行及回执使用显式列和具名记录。附件授权按原序读取确认单归属、锁定业务单据，再复读确认单。签名证据的有效修订、扫描状态、摘要及长度通过仓储投影参与核对，冻结证据仍按原字段顺序、字符串数值及数据库时间值序列化。领用交接授权改用单列查询，保留最新处理权和当前活动处理权的原有判断。两个边界已加入持久层架构检查。
+
+15 项真实 MySQL HTTP 和 27 项响应与架构检查通过。覆盖领用、调拨和维修代确认，验证证据漂移拒绝、历史回执、实际接收竞争、旧处理人权限失效以及事务回滚。Checkstyle 0，Compose 已清理，日志为 `.worktrees/backend-persistence-proxy-confirmation.log`。本批执行 PC HTTP 定向用例。接续普通领用交接主行、实物明细和回执。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。

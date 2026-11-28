@@ -195,62 +195,76 @@ public final class ProxyViews {
         }
     }
 
-    /** Frozen pre-JAVA-04 RequisitionProxyConfirmationService.wire projection. */
-    public static Confirmation confirmation(ObjectMapper json, Map<String, Object> row) {
-        var projected = new LinkedHashMap<String, Object>();
-        row.forEach(
-                (k, v) -> {
-                    StringBuilder key = new StringBuilder();
-                    boolean upper = false;
-                    for (char c : k.toCharArray()) {
-                        if (c == '_') {
-                            upper = true;
-                        } else {
-                            key.append(upper ? Character.toUpperCase(c) : c);
-                            upper = false;
-                        }
-                    }
-                    projected.put(
-                            key.toString(),
-                            v == null
-                                    ? null
-                                    : k.endsWith("_json")
-                                            ? json.readTree(v.toString())
-                                            : k.equals("id") || k.endsWith("_id")
-                                                    ? v.toString()
-                                                    : v);
-                });
+    /** Persisted confirmation. The time columns carry the original JDBC values for wire compatibility. */
+    public record ConfirmationRow(
+            long id,
+            String businessType,
+            long businessId,
+            long itemId,
+            String businessSnapshotJson,
+            String evidenceMetadataJson,
+            String confirmationStatus,
+            long version,
+            Long previousConfirmationId,
+            String observedAssetCode,
+            String actualSigner,
+            Object actualReceivedAt,
+            String cannotConfirmReason,
+            String contactRecord,
+            Boolean delegatedReceipt,
+            String delegationRelationship,
+            String delegationBasis,
+            String evidenceKind,
+            String collectionMethod,
+            String manualReason,
+            String evidenceSnapshotJson,
+            long creatorAccountId,
+            Object submittedAt,
+            Long approverAccountId,
+            String decisionReason,
+            Object decidedAt,
+            Long executorAccountId,
+            Object executedAt,
+            String executionResultJson,
+            Object createdAt,
+            Object updatedAt) {}
+
+    public static Confirmation confirmation(ObjectMapper json, ConfirmationRow row) {
         return new Confirmation(
-                (String) projected.get("id"),
-                (String) projected.get("businessType"),
-                (String) projected.get("businessId"),
-                (String) projected.get("itemId"),
-                (JsonNode) projected.get("businessSnapshotJson"),
-                (JsonNode) projected.get("evidenceMetadataJson"),
-                (String) projected.get("confirmationStatus"),
-                ((Number) projected.get("version")).longValue(),
-                (String) projected.get("previousConfirmationId"),
-                (String) projected.get("observedAssetCode"),
-                (String) projected.get("actualSigner"),
-                projected.get("actualReceivedAt"),
-                (String) projected.get("cannotConfirmReason"),
-                (String) projected.get("contactRecord"),
-                (Boolean) projected.get("delegatedReceipt"),
-                (String) projected.get("delegationRelationship"),
-                (String) projected.get("delegationBasis"),
-                (String) projected.get("evidenceKind"),
-                (String) projected.get("collectionMethod"),
-                (String) projected.get("manualReason"),
-                (JsonNode) projected.get("evidenceSnapshotJson"),
-                (String) projected.get("creatorAccountId"),
-                projected.get("submittedAt"),
-                (String) projected.get("approverAccountId"),
-                (String) projected.get("decisionReason"),
-                projected.get("decidedAt"),
-                (String) projected.get("executorAccountId"),
-                projected.get("executedAt"),
-                (JsonNode) projected.get("executionResultJson"),
-                projected.get("createdAt"),
-                projected.get("updatedAt"));
+                Long.toString(row.id()),
+                row.businessType(),
+                Long.toString(row.businessId()),
+                Long.toString(row.itemId()),
+                jsonOrNull(json, row.businessSnapshotJson()),
+                jsonOrNull(json, row.evidenceMetadataJson()),
+                row.confirmationStatus(),
+                row.version(),
+                java.util.Objects.toString(row.previousConfirmationId(), null),
+                row.observedAssetCode(),
+                row.actualSigner(),
+                row.actualReceivedAt(),
+                row.cannotConfirmReason(),
+                row.contactRecord(),
+                row.delegatedReceipt(),
+                row.delegationRelationship(),
+                row.delegationBasis(),
+                row.evidenceKind(),
+                row.collectionMethod(),
+                row.manualReason(),
+                jsonOrNull(json, row.evidenceSnapshotJson()),
+                Long.toString(row.creatorAccountId()),
+                row.submittedAt(),
+                java.util.Objects.toString(row.approverAccountId(), null),
+                row.decisionReason(),
+                row.decidedAt(),
+                java.util.Objects.toString(row.executorAccountId(), null),
+                row.executedAt(),
+                jsonOrNull(json, row.executionResultJson()),
+                row.createdAt(),
+                row.updatedAt());
+    }
+
+    private static JsonNode jsonOrNull(ObjectMapper json, String value) {
+        return value == null ? null : json.readTree(value);
     }
 }

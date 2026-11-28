@@ -46,18 +46,18 @@ class ProxyConfirmationWireShapeTest {
     @Test
     void confirmationDetailMatchesLegacyWireProjectionInBothConditionalStates() {
         var draft = confirmationRow("DRAFT");
-        assertWireEquals(legacyWire(draft), ProxyViews.confirmation(JSON, draft));
+        assertWireEquals(legacyWire(draft), ProxyViews.confirmation(JSON, typedRow(draft)));
         // previous_confirmation_id and the whole decision tail flip between explicit null and
         // valued; both states of every nullable key are emitted (global mapper ALWAYS).
-        assertTrue(JSON.readTree(JSON.writeValueAsString(ProxyViews.confirmation(JSON, draft)))
+        assertTrue(JSON.readTree(JSON.writeValueAsString(ProxyViews.confirmation(JSON, typedRow(draft))))
                 .hasNonNull("id"));
-        JsonNode draftNode = JSON.readTree(JSON.writeValueAsString(ProxyViews.confirmation(JSON, draft)));
+        JsonNode draftNode = JSON.readTree(JSON.writeValueAsString(ProxyViews.confirmation(JSON, typedRow(draft))));
         assertEquals(31, draftNode.size());
         assertTrue(draftNode.get("previousConfirmationId").isNull());
         var linked = new LinkedHashMap<>(draft);
         linked.put("previous_confirmation_id", 11L);
         JsonNode linkedNode =
-                JSON.readTree(JSON.writeValueAsString(ProxyViews.confirmation(JSON, linked)));
+                JSON.readTree(JSON.writeValueAsString(ProxyViews.confirmation(JSON, typedRow(linked))));
         assertWireEquals(legacyWire(linked), linkedNode);
         assertEquals("11", linkedNode.get("previousConfirmationId").asText());
     }
@@ -71,14 +71,14 @@ class ProxyConfirmationWireShapeTest {
         assertWireEquals(
                 legacy,
                 new ProxyViews.ConfirmationPage(
-                        List.of(ProxyViews.confirmation(JSON, row)), 2, 20, 41, true, false));
+                        List.of(ProxyViews.confirmation(JSON, typedRow(row))), 2, 20, 41, true, false));
     }
 
     @Test
     void decisionAndExecuteReceiptsMatchLegacyWireProjection() {
         for (String status : List.of("APPROVED", "REJECTED", "EXECUTED")) {
             var row = confirmationRow(status);
-            assertWireEquals(legacyWire(row), ProxyViews.confirmation(JSON, row));
+            assertWireEquals(legacyWire(row), ProxyViews.confirmation(JSON, typedRow(row)));
         }
     }
 
@@ -340,4 +340,43 @@ class ProxyConfirmationWireShapeTest {
                 });
         return result;
     }
+    private static ProxyViews.ConfirmationRow typedRow(Map<String, Object> row) {
+        return new ProxyViews.ConfirmationRow(
+                ((Number) row.get("id")).longValue(),
+                (String) row.get("business_type"),
+                ((Number) row.get("business_id")).longValue(),
+                ((Number) row.get("item_id")).longValue(),
+                (String) row.get("business_snapshot_json"),
+                (String) row.get("evidence_metadata_json"),
+                (String) row.get("confirmation_status"),
+                ((Number) row.get("version")).longValue(),
+                nullableLong(row.get("previous_confirmation_id")),
+                (String) row.get("observed_asset_code"),
+                (String) row.get("actual_signer"),
+                row.get("actual_received_at"),
+                (String) row.get("cannot_confirm_reason"),
+                (String) row.get("contact_record"),
+                (Boolean) row.get("delegated_receipt"),
+                (String) row.get("delegation_relationship"),
+                (String) row.get("delegation_basis"),
+                (String) row.get("evidence_kind"),
+                (String) row.get("collection_method"),
+                (String) row.get("manual_reason"),
+                (String) row.get("evidence_snapshot_json"),
+                ((Number) row.get("creator_account_id")).longValue(),
+                row.get("submitted_at"),
+                nullableLong(row.get("approver_account_id")),
+                (String) row.get("decision_reason"),
+                row.get("decided_at"),
+                nullableLong(row.get("executor_account_id")),
+                row.get("executed_at"),
+                (String) row.get("execution_result_json"),
+                row.get("created_at"),
+                row.get("updated_at"));
+    }
+
+    private static Long nullableLong(Object value) {
+        return value == null ? null : ((Number) value).longValue();
+    }
+
 }

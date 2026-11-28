@@ -156,7 +156,7 @@ class ProxyWireShapeTest {
     @Test
     void confirmationMatchesLegacyWireProjection() {
         var row = confirmationRow();
-        assertWireEquals(legacyWire(row), ProxyViews.confirmation(JSON, row));
+        assertWireEquals(legacyWire(row), ProxyViews.confirmation(JSON, typedRow(row)));
         var executed = new LinkedHashMap<>(row);
         executed.put("confirmation_status", "EXECUTED");
         executed.put("evidence_snapshot_json", "[{\"objectId\":\"o-1\",\"sizeBytes\":\"10\"}]");
@@ -168,12 +168,12 @@ class ProxyWireShapeTest {
         executed.put("executed_at", Timestamp.from(Instant.parse("2026-11-01T05:00:00Z")));
         executed.put("execution_result_json", "{\"result\":\"RECEIVED\",\"targetEmployeeId\":\"3\"}");
         executed.put("version", 4L);
-        assertWireEquals(legacyWire(executed), ProxyViews.confirmation(JSON, executed));
+        assertWireEquals(legacyWire(executed), ProxyViews.confirmation(JSON, typedRow(executed)));
     }
 
     @Test
     void confirmationPageMatchesLegacyAssembly() {
-        var item = ProxyViews.confirmation(JSON, confirmationRow());
+        var item = ProxyViews.confirmation(JSON, typedRow(confirmationRow()));
         var legacy = Map.<String, Object>of(
                 "items", List.of(legacyWire(confirmationRow())),
                 "page", 1, "pageSize", 20, "total", 1L, "canApprove", true, "canExecute", false);
@@ -182,7 +182,7 @@ class ProxyWireShapeTest {
 
     @Test
     void idempotencyReplayRoundTripsStoredConfirmation() {
-        var confirmation = ProxyViews.confirmation(JSON, confirmationRow());
+        var confirmation = ProxyViews.confirmation(JSON, typedRow(confirmationRow()));
         var stored = JSON.writeValueAsString(confirmation);
         assertEquals(
                 JSON.readTree(stored),
@@ -346,4 +346,43 @@ class ProxyWireShapeTest {
                 });
         return result;
     }
+    private static ProxyViews.ConfirmationRow typedRow(Map<String, Object> row) {
+        return new ProxyViews.ConfirmationRow(
+                ((Number) row.get("id")).longValue(),
+                (String) row.get("business_type"),
+                ((Number) row.get("business_id")).longValue(),
+                ((Number) row.get("item_id")).longValue(),
+                (String) row.get("business_snapshot_json"),
+                (String) row.get("evidence_metadata_json"),
+                (String) row.get("confirmation_status"),
+                ((Number) row.get("version")).longValue(),
+                nullableLong(row.get("previous_confirmation_id")),
+                (String) row.get("observed_asset_code"),
+                (String) row.get("actual_signer"),
+                row.get("actual_received_at"),
+                (String) row.get("cannot_confirm_reason"),
+                (String) row.get("contact_record"),
+                (Boolean) row.get("delegated_receipt"),
+                (String) row.get("delegation_relationship"),
+                (String) row.get("delegation_basis"),
+                (String) row.get("evidence_kind"),
+                (String) row.get("collection_method"),
+                (String) row.get("manual_reason"),
+                (String) row.get("evidence_snapshot_json"),
+                ((Number) row.get("creator_account_id")).longValue(),
+                row.get("submitted_at"),
+                nullableLong(row.get("approver_account_id")),
+                (String) row.get("decision_reason"),
+                row.get("decided_at"),
+                nullableLong(row.get("executor_account_id")),
+                row.get("executed_at"),
+                (String) row.get("execution_result_json"),
+                row.get("created_at"),
+                row.get("updated_at"));
+    }
+
+    private static Long nullableLong(Object value) {
+        return value == null ? null : ((Number) value).longValue();
+    }
+
 }
