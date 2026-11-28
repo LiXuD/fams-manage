@@ -153,7 +153,7 @@ public class AssetScrapPort {
         if (!db.queryForList(
                         "SELECT id FROM fams_asset_business_lock WHERE asset_id=?"
                                 + " AND released_at IS NULL FOR UPDATE",
-                        assetId)
+                        Long.class, assetId)
                 .isEmpty()) {
             throw new AssetHandoverPort.Failure("SCRAP_ASSET_LOCKED", 409);
         }
@@ -187,7 +187,7 @@ public class AssetScrapPort {
         var row = lockedSourceAsset(assetId, version, lifecycle, "LOST");
         if (row == null || !matchesOriginalLossCustody(json.valueToTree(row), original)
                 || !db.queryForList("SELECT id FROM fams_asset_business_lock WHERE asset_id=?"
-                        + " AND released_at IS NULL FOR UPDATE", assetId).isEmpty()) {
+                        + " AND released_at IS NULL FOR UPDATE", Long.class, assetId).isEmpty()) {
             throw new AssetHandoverPort.Failure("SCRAP_ASSET_OR_LOCK_CHANGED", 409);
         }
         return row;
@@ -386,7 +386,7 @@ public class AssetScrapPort {
                         + "a.department_responsible_employee_id)"
                         + " WHERE a.id=? AND l.status='ACTIVE' AND ((a.custody_type='STORAGE' AND w.status='ACTIVE')"
                         + " OR (a.custody_type IN ('PERSONAL','SHARED') AND o.status='ACTIVE' AND e.status='ACTIVE'"
-                        + " AND e.organization_id=a.using_organization_id)) FOR UPDATE", asset).isEmpty()) {
+                        + " AND e.organization_id=a.using_organization_id)) FOR UPDATE", Long.class, asset).isEmpty()) {
             return false;
         }
         if (db.update("UPDATE fams_asset SET lifecycle_status=?,version=version+1,updated_at=?,updated_by=?"
@@ -493,7 +493,7 @@ public class AssetScrapPort {
                         + " WHERE a.id=? AND a.version=? AND a.lifecycle_status='PENDING_SCRAP'"
                         + " AND b.business_type='SCRAP' AND b.business_id=? AND b.business_item_id=?"
                         + " AND b.lock_version=? AND b.released_at IS NULL FOR UPDATE",
-                assetId, version, requestId, requestId, lockVersion).isEmpty()) {
+                Long.class, assetId, version, requestId, requestId, lockVersion).isEmpty()) {
             throw new AssetHandoverPort.Failure("SCRAP_ASSET_OR_LOCK_CHANGED", 409);
         }
     }
@@ -571,7 +571,7 @@ public class AssetScrapPort {
     public boolean matchesActiveBin(long locationId, long locationVersion) {
         return !db.queryForList("SELECT l.id FROM fams_location l JOIN fams_warehouse w ON w.id=l.warehouse_id"
                 + " WHERE l.id=? AND l.version=? AND l.status='ACTIVE' AND l.location_type='BIN'"
-                + " AND w.status='ACTIVE' FOR UPDATE", locationId, locationVersion).isEmpty();
+                + " AND w.status='ACTIVE' FOR UPDATE", Long.class, locationId, locationVersion).isEmpty();
     }
 
     /** Reversal re-accepts an already scrapped asset into an approved bin; original scrap facts stay recorded. */
@@ -628,7 +628,7 @@ public class AssetScrapPort {
             valid = "BIN".equals(location.locationType())
                     && Objects.equals(warehouse, location.warehouseId())
                     && !db.queryForList("SELECT id FROM fams_warehouse WHERE id=? AND status='ACTIVE' FOR UPDATE",
-                            warehouse).isEmpty();
+                            Long.class, warehouse).isEmpty();
         } else if (List.of("IN_USE", "BORROWED", "FACTORY_REPAIR").contains(lifecycle)) {
             Long organization = asset.usingOrganizationId();
             Long employee = switch (String.valueOf(asset.custodyType())) {
@@ -637,9 +637,9 @@ public class AssetScrapPort {
                 default -> null;
             };
             valid = !db.queryForList("SELECT id FROM fams_organization WHERE id=? AND status='ACTIVE' FOR UPDATE",
-                            organization).isEmpty()
+                            Long.class, organization).isEmpty()
                     && !db.queryForList("SELECT id FROM fams_employee WHERE id=? AND organization_id=?"
-                                    + " AND status='ACTIVE' FOR UPDATE", employee, organization).isEmpty();
+                                    + " AND status='ACTIVE' FOR UPDATE", Long.class, employee, organization).isEmpty();
         }
         if (!valid) {
             return false;
@@ -696,7 +696,7 @@ public class AssetScrapPort {
         if (db.queryForList("SELECT l.id FROM fams_location l LEFT JOIN fams_warehouse w ON w.id=l.warehouse_id"
                 + " WHERE l.id=? AND l.version=? AND l.status='ACTIVE'"
                 + " AND (l.warehouse_id IS NULL OR w.status='ACTIVE') FOR UPDATE",
-                locationId, locationVersion).isEmpty()) {
+                Long.class, locationId, locationVersion).isEmpty()) {
             throw new AssetHandoverPort.Failure("SCRAP_LOCATION_CHANGED", 409);
         }
         if (db.update("UPDATE fams_asset SET lifecycle_status='SCRAPPED',version=version+1,"
@@ -757,7 +757,7 @@ public class AssetScrapPort {
                 + " AND card_stage='ACTIVE' AND lifecycle_status='SCRAPPED' AND exception_status='NORMAL' FOR UPDATE",
                 ASSET_IDENTITY, id, version);
         if (rows.isEmpty() || !db.queryForList("SELECT id FROM fams_asset_business_lock WHERE asset_id=?"
-                + " AND released_at IS NULL FOR UPDATE", id).isEmpty()) {
+                + " AND released_at IS NULL FOR UPDATE", Long.class, id).isEmpty()) {
             throw new AssetHandoverPort.Failure("SCRAP_ASSET_OR_LOCK_CHANGED", 409);
         }
         var asset = rows.getFirst();
@@ -773,9 +773,9 @@ public class AssetScrapPort {
         if (db.queryForList("SELECT id FROM fams_asset WHERE id=? AND version=?"
                         + " AND card_stage='ACTIVE' AND lifecycle_status='SCRAPPED' "
                         + "AND exception_status='NORMAL' FOR UPDATE",
-                        id, version).isEmpty()
+                        Long.class, id, version).isEmpty()
                 || !db.queryForList("SELECT id FROM fams_asset_business_lock WHERE asset_id=?"
-                        + " AND released_at IS NULL FOR UPDATE", id).isEmpty()) {
+                        + " AND released_at IS NULL FOR UPDATE", Long.class, id).isEmpty()) {
             throw new AssetHandoverPort.Failure("SCRAP_ASSET_OR_LOCK_CHANGED", 409);
         }
     }
@@ -785,9 +785,9 @@ public class AssetScrapPort {
         if (db.queryForList("SELECT id FROM fams_asset WHERE id=? AND version=?"
                         + " AND card_stage='ACTIVE' AND lifecycle_status='SCRAPPED'"
                         + " AND exception_status IN ('NORMAL','LOST') FOR UPDATE",
-                        id, version).isEmpty()
+                        Long.class, id, version).isEmpty()
                 || !db.queryForList("SELECT id FROM fams_asset_business_lock WHERE asset_id=?"
-                        + " AND released_at IS NULL FOR UPDATE", id).isEmpty()) {
+                        + " AND released_at IS NULL FOR UPDATE", Long.class, id).isEmpty()) {
             throw new AssetHandoverPort.Failure("SCRAP_ASSET_OR_LOCK_CHANGED", 409);
         }
     }
@@ -807,7 +807,7 @@ public class AssetScrapPort {
         return !db.queryForList("SELECT l.id FROM fams_location l LEFT JOIN fams_warehouse w ON w.id=l.warehouse_id"
                 + " WHERE l.id=? AND l.version=? AND l.status='ACTIVE'"
                 + " AND (l.warehouse_id IS NULL OR w.status='ACTIVE') FOR UPDATE",
-                locationId, locationVersion).isEmpty();
+                Long.class, locationId, locationVersion).isEmpty();
     }
 
     /**
@@ -823,7 +823,7 @@ public class AssetScrapPort {
     public boolean temporaryLocationActive(long locationId) {
         return !db.queryForList("SELECT l.id FROM fams_location l LEFT JOIN fams_warehouse w ON w.id=l.warehouse_id"
                 + " WHERE l.id=? AND l.status='ACTIVE'"
-                + " AND (l.warehouse_id IS NULL OR w.status='ACTIVE') FOR UPDATE", locationId).isEmpty();
+                + " AND (l.warehouse_id IS NULL OR w.status='ACTIVE') FOR UPDATE", Long.class, locationId).isEmpty();
     }
 
     /** Re-acceptance restores the original card; the loss write-off, closed loan and scrap facts stay recorded. */

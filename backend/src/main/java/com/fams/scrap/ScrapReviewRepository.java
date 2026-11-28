@@ -25,6 +25,8 @@ class ScrapReviewRepository {
 
     record Disposition(long processorAccountId, String status, long version) {}
 
+    record DispositionCompletion(String status, String snapshotJson) {}
+
     record InitialFactoryProof(long roundId, long version, String providerName, Instant dispatchedAt,
             String method, Instant occurredAt) {}
 
@@ -68,6 +70,59 @@ class ScrapReviewRepository {
                 """, (row, index) -> new Disposition(row.getLong("processor_account_id"),
                 row.getString("disposition_status"), row.getLong("version")), requestId)
                 .stream().findFirst().orElse(null);
+    }
+
+    boolean lockOpenCorrection(long requestId) {
+        return !db.queryForList("""
+                SELECT id FROM fams_scrap_correction WHERE request_id=? AND active_guard=1 FOR UPDATE
+                """, Long.class, requestId).isEmpty();
+    }
+
+    boolean lockOpenReversal(long requestId) {
+        return !db.queryForList("""
+                SELECT id FROM fams_scrap_reversal WHERE request_id=? AND active_guard=1 FOR UPDATE
+                """, Long.class, requestId).isEmpty();
+    }
+
+    boolean lockOpenRecovery(long requestId) {
+        return !db.queryForList("""
+                SELECT id FROM fams_scrap_recovery WHERE request_id=? AND active_guard=1 FOR UPDATE
+                """, Long.class, requestId).isEmpty();
+    }
+
+    String lockDispositionStatus(long requestId) {
+        return db.queryForList("""
+                SELECT disposition_status FROM fams_scrap_disposition WHERE request_id=? FOR UPDATE
+                """, String.class, requestId).stream().findFirst().orElse(null);
+    }
+
+    DispositionCompletion lockDispositionCompletion(long requestId) {
+        return db.query("""
+                SELECT disposition_status,completion_snapshot_json
+                FROM fams_scrap_disposition WHERE request_id=? FOR UPDATE
+                """, (row, index) -> new DispositionCompletion(row.getString("disposition_status"),
+                row.getString("completion_snapshot_json")), requestId).stream().findFirst().orElse(null);
+    }
+
+    boolean lockActiveCustodian(long employeeId) {
+        return !db.queryForList("""
+                SELECT e.id FROM fams_employee e JOIN fams_organization o ON o.id=e.organization_id
+                WHERE e.id=? AND e.status='ACTIVE' AND o.status='ACTIVE' FOR UPDATE
+                """, Long.class, employeeId).isEmpty();
+    }
+
+    boolean lockActiveCustodian(long employeeId, long version) {
+        return !db.queryForList("""
+                SELECT e.id FROM fams_employee e JOIN fams_organization o ON o.id=e.organization_id
+                WHERE e.id=? AND e.version=? AND e.status='ACTIVE' AND o.status='ACTIVE' FOR UPDATE
+                """, Long.class, employeeId, version).isEmpty();
+    }
+
+    String lockOperatorName(long employeeId, long version) {
+        return db.queryForList("""
+                SELECT e.name FROM fams_employee e JOIN fams_organization o ON o.id=e.organization_id
+                WHERE e.id=? AND e.version=? AND e.status='ACTIVE' AND o.status='ACTIVE' FOR UPDATE
+                """, String.class, employeeId, version).stream().findFirst().orElse(null);
     }
 
     InitialFactoryProof lockInitialFactoryProof(Request request) {

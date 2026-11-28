@@ -395,8 +395,7 @@ public class ScrapReviewService {
                 || request.version() != version || request.assetVersion() != input.assetVersion()) {
             throw new AssetHandoverPort.Failure("SCRAP_CORRECTION_NOT_ALLOWED", 409);
         }
-        if (!db.queryForList("SELECT id FROM fams_scrap_correction WHERE request_id=? AND active_guard=1"
-                + " FOR UPDATE", id).isEmpty()) {
+        if (reviews.lockOpenCorrection(id)) {
             throw new AssetHandoverPort.Failure("SCRAP_CORRECTION_OPEN", 409);
         }
         long asset = request.assetId();
@@ -753,13 +752,10 @@ public class ScrapReviewService {
                 || request.version() != version || request.assetVersion() != input.assetVersion()) {
             throw new AssetHandoverPort.Failure("SCRAP_REVERSAL_NOT_ALLOWED", 409);
         }
-        if (!db.queryForList("SELECT id FROM fams_scrap_reversal WHERE request_id=? AND active_guard=1"
-                + " FOR UPDATE", id).isEmpty()) {
+        if (reviews.lockOpenReversal(id)) {
             throw new AssetHandoverPort.Failure("SCRAP_REVERSAL_OPEN", 409);
         }
-        var disposition = db.queryForList("SELECT disposition_status FROM fams_scrap_disposition"
-                + " WHERE request_id=? FOR UPDATE", id);
-        if (disposition.isEmpty() || !"PENDING_DISPOSITION".equals(disposition.getFirst().get("disposition_status"))) {
+        if (!"PENDING_DISPOSITION".equals(reviews.lockDispositionStatus(id))) {
             throw new AssetHandoverPort.Failure("SCRAP_REVERSAL_NOT_ALLOWED", 409);
         }
         long asset = request.assetId();
@@ -1113,21 +1109,17 @@ public class ScrapReviewService {
                 || request.assetVersion() != input.assetVersion()) {
             throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_NOT_ALLOWED", 409);
         }
-        if (!db.queryForList("SELECT id FROM fams_scrap_recovery WHERE request_id=? AND active_guard=1"
-                + " FOR UPDATE", id).isEmpty()) {
+        if (reviews.lockOpenRecovery(id)) {
             throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_OPEN", 409);
         }
-        var dispositions = db.queryForList("SELECT disposition_status,completion_snapshot_json"
-                + " FROM fams_scrap_disposition WHERE request_id=? FOR UPDATE", id);
-        if (dispositions.isEmpty()
-                || !"LOSS_WRITTEN_OFF".equals(dispositions.getFirst().get("disposition_status"))) {
+        var disposition = reviews.lockDispositionCompletion(id);
+        if (disposition == null || !"LOSS_WRITTEN_OFF".equals(disposition.status())) {
             throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_NOT_ALLOWED", 409);
         }
         long asset = request.assetId();
         var time = now();
         assets.requireRecoverableAsset(asset, input.assetVersion());
-        Instant writtenOff = Instant.parse(json.readTree(dispositions.getFirst()
-                .get("completion_snapshot_json").toString()).path("writtenOffAt").asText(null));
+        Instant writtenOff = Instant.parse(json.readTree(disposition.snapshotJson()).path("writtenOffAt").asText(null));
         // Both clients submit recovered instants with second precision, so floor the write-off bound.
         if (input.foundAt().isBefore(writtenOff.truncatedTo(ChronoUnit.SECONDS))
                 || input.foundAt().isAfter(time.plusSeconds(2))
@@ -1137,9 +1129,7 @@ public class ScrapReviewService {
         if (!assets.matchesTemporaryLocation(input.temporaryLocationId(), input.temporaryLocationVersion())) {
             throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_TEMPORARY_CHANGED", 409);
         }
-        if (db.queryForList("SELECT e.id FROM fams_employee e JOIN fams_organization o ON o.id=e.organization_id"
-                + " WHERE e.id=? AND e.status='ACTIVE' AND o.status='ACTIVE' FOR UPDATE",
-                input.temporaryCustodianEmployeeId()).isEmpty()) {
+        if (!reviews.lockActiveCustodian(input.temporaryCustodianEmployeeId())) {
             throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_CUSTODIAN_CHANGED", 409);
         }
         if (!assets.matchesActiveBin(input.locationId(), input.locationVersion())) {
@@ -1751,9 +1741,7 @@ public class ScrapReviewService {
                 || !input.occurredAt().equals(input.occurredAt().truncatedTo(ChronoUnit.MILLIS))) {
             throw new AssetHandoverPort.Failure("SCRAP_PHYSICAL_EVIDENCE_INVALID", 400);
         }
-        if (db.queryForList("SELECT e.id FROM fams_employee e JOIN fams_organization o ON o.id=e.organization_id"
-                + " WHERE e.id=? AND e.version=? AND e.status='ACTIVE' AND o.status='ACTIVE' FOR UPDATE",
-                input.custodianEmployeeId(), input.custodianVersion()).isEmpty()) {
+        if (!reviews.lockActiveCustodian(input.custodianEmployeeId(), input.custodianVersion())) {
             throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_CUSTODIAN_CHANGED", 409);
         }
         String parameters = db.queryForObject("SELECT v.snapshot_json FROM fams_business_parameter_state s"
@@ -2209,8 +2197,7 @@ public class ScrapReviewService {
         var current = current(actor, Role.WAREHOUSE_OPERATOR);
         // Keep the request/disposition lock order shared with evidence registration and later reversal.
         var request = lockRequest(id);
-        if (!db.queryForList("SELECT id FROM fams_scrap_reversal WHERE request_id=? AND active_guard=1 FOR UPDATE",
-                id).isEmpty()) {
+        if (reviews.lockOpenReversal(id)) {
             throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_REVERSAL_OPEN", 409);
         }
         var disposition = reviews.lockDisposition(id);
@@ -2245,11 +2232,8 @@ public class ScrapReviewService {
         }
         assets.requireDispositionAsset(request.assetId(), request.assetVersion(),
                 input.observedCode(), input.observedSerial());
-        var operators = db.queryForList(
-                "SELECT e.name FROM fams_employee e JOIN fams_organization o ON o.id=e.organization_id"
-                + " WHERE e.id=? AND e.version=? AND e.status='ACTIVE' AND o.status='ACTIVE' FOR UPDATE",
-                input.operatorEmployeeId(), input.operatorVersion());
-        if (operators.isEmpty()) {
+        String operatorName = reviews.lockOperatorName(input.operatorEmployeeId(), input.operatorVersion());
+        if (operatorName == null) {
             throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_OPERATOR_CHANGED", 409);
         }
         sensitive.requireRead(actor);
@@ -2262,7 +2246,7 @@ public class ScrapReviewService {
                         .anyMatch(object -> !attachments.clean("SCRAP_DISPOSITION", id, current.id(), object))) {
             throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_EVIDENCE_INVALID", 409);
         }
-        String detail = json.writeValueAsString(Map.of("facts", input, "operatorName", operators.getFirst().get("name"),
+        String detail = json.writeValueAsString(Map.of("facts", input, "operatorName", operatorName,
                 "recordedBy", Long.toString(current.id()), "recordedAt", time));
         if (db.update("UPDATE fams_scrap_disposition SET disposition_status='DISPOSED',"
                 + "completion_snapshot_json=?,version=version+1,updated_at=? WHERE request_id=?"
