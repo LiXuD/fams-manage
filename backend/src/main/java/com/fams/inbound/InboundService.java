@@ -3,7 +3,6 @@ package com.fams.inbound;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.sql.Date;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -39,12 +38,15 @@ class InboundService {
     private static final TypeReference<Map<String, Object>> WIRE_MAP = new TypeReference<>() { };
 
     private final JdbcTemplate db;
+    private final InboundTransitionRepository transitions;
     private final InboundNumberPort numbers;
     private final ObjectMapper json;
     private final Clock clock;
 
-    InboundService(JdbcTemplate db, InboundNumberPort numbers, ObjectMapper json, Clock authClock) {
+    InboundService(JdbcTemplate db, InboundTransitionRepository transitions, InboundNumberPort numbers,
+            ObjectMapper json, Clock authClock) {
         this.db = db;
+        this.transitions = transitions;
         this.numbers = numbers;
         this.json = json;
         this.clock = authClock;
@@ -72,10 +74,10 @@ class InboundService {
         List<Object> paged = new ArrayList<>(args);
         paged.add(size);
         paged.add((page - 1) * size);
-        List<Map<String, Object>> rows = db.queryForList("SELECT id" + sql
-                + " ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?", paged.toArray());
+        List<Long> rows = db.queryForList("SELECT id" + sql
+                + " ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?", Long.class, paged.toArray());
         LOG.debug("Inbound receipts queried status {} page {} size {}.", status, page, size);
-        return new InboundViews.Page<>(rows.stream().map(row -> receipt(id(row))).toList(),
+        return new InboundViews.Page<>(rows.stream().map(this::receipt).toList(),
                 total, page, size);
     }
 
@@ -147,14 +149,14 @@ class InboundService {
         InboundViews.Receipt prior = replay(actor, "updateInboundReceipt", key, digest,
                 InboundViews.Receipt.class);
         if (prior != null) { return prior; }
-        Map<String, Object> header = lockedReceipt(receiptId);
+        var header = lockedReceipt(receiptId);
         creatorDraft(actor, header, version);
         if (body.isEmpty()) { throw InboundFailure.invalid("INBOUND_UPDATE_EMPTY"); }
         Instant now = now();
         LocalDate date = body.containsKey("businessDate") ? date(body.get("businessDate"))
-                : localDate(header.get("business_date"));
+                : header.businessDate();
         String notes = body.containsKey("notes") ? optional(body.get("notes"), 2000)
-                : text(header, "notes");
+                : header.notes();
         if (body.containsKey("items") || body.containsKey("defaultTargetWarehouse")
                 || body.containsKey("defaultTargetLocation")) {
             List<Map<String, Object>> inputs = items(body);
@@ -186,34 +188,34 @@ class InboundService {
         InboundViews.Receipt prior = replay(actor, "submitInboundReceipt", key, digest,
                 InboundViews.Receipt.class);
         if (prior != null) { return prior; }
-        Map<String, Object> header = lockedReceipt(receiptId);
+        var header = lockedReceipt(receiptId);
         creatorDraft(actor, header, version);
-        List<Map<String, Object>> lines = lines(receiptId);
+        var lines = transitions.lines(receiptId);
         if (lines.isEmpty()) { throw InboundFailure.invalid("INBOUND_ASSET_INCOMPLETE"); }
         Instant now = now();
-        for (Map<String, Object> line : lines.stream()
-                .sorted(Comparator.comparingLong(item -> number(item, "asset_id"))).toList()) {
-            Map<String, Object> asset = asset(number(line, "asset_id"), true);
-            eligible(actor, asset, number(line, "asset_version_snapshot"));
+        for (var line : lines.stream()
+                .sorted(Comparator.comparingLong(InboundTransitionRepository.Line::assetId)).toList()) {
+            Map<String, Object> asset = asset(line.assetId(), true);
+            eligible(actor, asset, line.assetVersionSnapshot());
             if (asset.get("category_id") == null || asset.get("model") == null
                     || asset.get("unit") == null || asset.get("owning_organization_id") == null) {
                 throw InboundFailure.conflict("INBOUND_ASSET_INCOMPLETE");
             }
             activeReference("fams_asset_category", number(asset, "category_id"));
             activeReference("fams_organization", number(asset, "owning_organization_id"));
-            target(number(line, "target_warehouse_id"), number(line, "warehouse_version_snapshot"),
-                    number(line, "target_location_id"), number(line, "location_version_snapshot"));
+            target(line.targetWarehouseId(), line.warehouseVersionSnapshot(),
+                    line.targetLocationId(), line.locationVersionSnapshot());
             db.update("INSERT INTO fams_asset_business_lock (asset_id,business_type,business_id,"
                     + "business_item_id,lock_version,acquired_at) VALUES (?,'INBOUND',?,?,0,?)",
-                    number(line, "asset_id"), receiptId, id(line), now);
+                    line.assetId(), receiptId, line.id(), now);
             if (db.update("UPDATE fams_asset SET card_stage='PENDING_INBOUND',version=version+1,"
                     + "updated_at=?,updated_by=? WHERE id=? AND version=? AND card_stage='DRAFT'",
-                    now, actor.id(), number(line, "asset_id"), number(asset, "version")) != 1) {
+                    now, actor.id(), line.assetId(), number(asset, "version")) != 1) {
                 throw InboundFailure.conflict("INBOUND_ASSET_VERSION_CONFLICT");
             }
         }
-        Instant due = due(now, number(header, "parameter_version_id"), text(header, "timezone_snapshot"),
-                number(header, "admin_decision_deadline_workdays"));
+        Instant due = due(now, header.parameterVersionId(), header.timezoneSnapshot(),
+                header.adminDecisionDeadlineWorkdays());
         transition(receiptId, version, "PENDING_ADMIN_DECISION", now, actor,
                 "submitted_at=?,admin_decision_due_at=?", now, due);
         todo(receiptId, "ASSET_ADMIN", "ADMIN_DECISION", now);
@@ -231,11 +233,11 @@ class InboundService {
         InboundViews.Receipt prior = replay(actor, "cancelInboundReceipt", key, digest,
                 InboundViews.Receipt.class);
         if (prior != null) { return prior; }
-        Map<String, Object> header = lockedReceipt(receiptId);
-        if (number(header, "creator_account_id") != actor.id()) {
+        var header = lockedReceipt(receiptId);
+        if (header.creatorAccountId() != actor.id()) {
             throw InboundFailure.conflict("INBOUND_NOT_CREATOR"); }
         checkVersion(header, version);
-        String status = text(header, "receipt_status");
+        String status = header.receiptStatus();
         if (!"DRAFT".equals(status) && !"PENDING_ADMIN_DECISION".equals(status)) {
             throw InboundFailure.conflict("INBOUND_CANCELLATION_NOT_ALLOWED"); }
         String reason = required(body.get("reason"), 500, "INBOUND_CANCEL_REASON_REQUIRED");
@@ -260,9 +262,9 @@ class InboundService {
         InboundViews.Receipt prior = replay(actor, "decideInboundReceipt", key, digest,
                 InboundViews.Receipt.class);
         if (prior != null) { return prior; }
-        Map<String, Object> header = lockedReceipt(receiptId);
+        var header = lockedReceipt(receiptId);
         checkVersion(header, version);
-        if (!"PENDING_ADMIN_DECISION".equals(text(header, "receipt_status"))) {
+        if (!"PENDING_ADMIN_DECISION".equals(header.receiptStatus())) {
             throw InboundFailure.conflict("INBOUND_NOT_PENDING_DECISION"); }
         String decision = required(body.get("decision"), 20, "INBOUND_DECISION_INVALID");
         if (!List.of("APPROVED", "REJECTED").contains(decision)) {
@@ -276,19 +278,19 @@ class InboundService {
                 + "receipt_version_before,decided_at) VALUES (?,?,?,?,?,'ASSET_ADMIN',?,?)",
                 receiptId, decision, comment, actor.id(), actor.username(), version, now);
         long decisionId = lastId();
-        for (Map<String, Object> line : lines(receiptId)) {
+        for (var line : transitions.lines(receiptId)) {
             db.update("INSERT INTO fams_inbound_approval_scope_item (decision_id,receipt_item_id,"
                     + "approved_asset_id,approved_asset_version,approved_warehouse_id,"
                     + "approved_warehouse_version,approved_location_id,approved_location_version) "
-                    + "VALUES (?,?,?,?,?,?,?,?)", decisionId, id(line), number(line, "asset_id"),
-                    number(line, "asset_version_snapshot"), number(line, "target_warehouse_id"),
-                    number(line, "warehouse_version_snapshot"), number(line, "target_location_id"),
-                    number(line, "location_version_snapshot"));
+                    + "VALUES (?,?,?,?,?,?,?,?)", decisionId, line.id(), line.assetId(),
+                    line.assetVersionSnapshot(), line.targetWarehouseId(),
+                    line.warehouseVersionSnapshot(), line.targetLocationId(),
+                    line.locationVersionSnapshot());
         }
         closeTodo(receiptId, "ADMIN_DECISION", now);
         if ("APPROVED".equals(decision)) {
-            Instant due = due(now, number(header, "parameter_version_id"), text(header, "timezone_snapshot"),
-                    number(header, "warehouse_claim_deadline_workdays"));
+            Instant due = due(now, header.parameterVersionId(), header.timezoneSnapshot(),
+                    header.warehouseClaimDeadlineWorkdays());
             transition(receiptId, version, "WAITING_WAREHOUSE_CLAIM", now, actor,
                     "warehouse_claim_due_at=?", due);
             todo(receiptId, "WAREHOUSE_OPERATOR", "WAREHOUSE_CLAIM", now);
@@ -309,9 +311,9 @@ class InboundService {
         InboundViews.Receipt prior = replay(actor, "claimInboundReceipt", key, digest,
                 InboundViews.Receipt.class);
         if (prior != null) { return prior; }
-        Map<String, Object> header = lockedReceipt(receiptId);
+        var header = lockedReceipt(receiptId);
         checkVersion(header, version);
-        if (!"WAITING_WAREHOUSE_CLAIM".equals(text(header, "receipt_status"))) {
+        if (!"WAITING_WAREHOUSE_CLAIM".equals(header.receiptStatus())) {
             throw InboundFailure.conflict("INBOUND_NOT_APPROVED"); }
         Instant now = now();
         db.update("INSERT INTO fams_inbound_processing_ownership (receipt_id,processor_account_id,"
@@ -319,9 +321,9 @@ class InboundService {
                 receiptId, actor.id(), actor.username(), now);
         closeTodo(receiptId, "WAREHOUSE_CLAIM", now);
         transition(receiptId, version, "WAREHOUSE_PROCESSING", now, actor,
-                "warehouse_first_execution_due_at=?", due(now, number(header, "parameter_version_id"),
-                        text(header, "timezone_snapshot"),
-                        number(header, "warehouse_first_execution_deadline_workdays")));
+                "warehouse_first_execution_due_at=?", due(now, header.parameterVersionId(),
+                        header.timezoneSnapshot(),
+                        header.warehouseFirstExecutionDeadlineWorkdays()));
         todo(receiptId, "WAREHOUSE_OPERATOR", "WAREHOUSE_EXECUTION", now);
         audit(actor, "INBOUND_WAREHOUSE_CLAIMED", receiptId, version, version + 1, now);
         InboundViews.Receipt result = receipt(receiptId);
@@ -337,28 +339,23 @@ class InboundService {
         InboundViews.AcceptResult prior = replay(actor, "acceptInboundReceiptItem", key, digest,
                 InboundViews.AcceptResult.class);
         if (prior != null) { return prior; }
-        Map<String, Object> header = lockedReceipt(receiptId);
+        var header = lockedReceipt(receiptId);
         checkVersion(header, version);
-        if (!"WAREHOUSE_PROCESSING".equals(text(header, "receipt_status"))) {
+        if (!"WAREHOUSE_PROCESSING".equals(header.receiptStatus())) {
             throw InboundFailure.conflict("INBOUND_NOT_PROCESSING"); }
-        Map<String, Object> owner = one("SELECT * FROM fams_inbound_processing_ownership "
-                + "WHERE receipt_id=? AND archived_at IS NULL FOR UPDATE", receiptId);
-        if (owner == null || number(owner, "processor_account_id") != actor.id()) {
+        var owner = transitions.lockOwner(receiptId);
+        if (owner == null || owner.processorAccountId() != actor.id()) {
             throw InboundFailure.conflict("INBOUND_NOT_CURRENT_PROCESSOR"); }
-        Map<String, Object> line = one("SELECT * FROM fams_inbound_receipt_item WHERE id=? "
-                + "AND receipt_id=? FOR UPDATE", itemId, receiptId);
+        var line = transitions.lockLine(receiptId, itemId);
         if (line == null) { throw InboundFailure.missing(); }
-        if (!"PENDING".equals(text(line, "execution_status"))) {
+        if (!"PENDING".equals(line.executionStatus())) {
             throw InboundFailure.conflict("INBOUND_ITEM_ALREADY_ACCEPTED"); }
-        Map<String, Object> scope = one("SELECT s.* FROM fams_inbound_approval_scope_item s "
-                + "JOIN fams_inbound_decision d ON d.id=s.decision_id "
-                + "WHERE d.receipt_id=? AND d.decision_result='APPROVED' AND s.receipt_item_id=?",
-                receiptId, itemId);
-        if (scope == null || number(scope, "approved_asset_id") != number(line, "asset_id")
-                || number(scope, "approved_warehouse_id") != number(line, "target_warehouse_id")
-                || number(scope, "approved_location_id") != number(line, "target_location_id")) {
+        var scope = transitions.approval(receiptId, itemId);
+        if (scope == null || scope.approvedAssetId() != line.assetId()
+                || scope.approvedWarehouseId() != line.targetWarehouseId()
+                || scope.approvedLocationId() != line.targetLocationId()) {
             throw InboundFailure.conflict("INBOUND_APPROVED_SCOPE_MISMATCH"); }
-        Map<String, Object> asset = asset(number(line, "asset_id"), true);
+        Map<String, Object> asset = asset(line.assetId(), true);
         long assetVersion = longValue(body.get("assetVersion"));
         if (number(asset, "version") != assetVersion
                 || !"PENDING_INBOUND".equals(text(asset, "card_stage"))
@@ -368,38 +365,36 @@ class InboundService {
                 "INBOUND_OBSERVED_ASSET_CODE_MISMATCH");
         if (!observed.equals(text(asset, "asset_code"))) {
             throw InboundFailure.conflict("INBOUND_OBSERVED_ASSET_CODE_MISMATCH"); }
-        Map<String, Object> lock = one("SELECT * FROM fams_asset_business_lock WHERE asset_id=? "
-                + "AND business_type='INBOUND' AND business_id=? AND business_item_id=? "
-                + "AND released_at IS NULL FOR UPDATE", number(line, "asset_id"), receiptId, itemId);
-        if (lock == null || number(lock, "lock_version") != longValue(body.get("lockVersion"))) {
+        var lock = transitions.lockAssetLink(line.assetId(), receiptId, itemId);
+        if (lock == null || lock.lockVersion() != longValue(body.get("lockVersion"))) {
             throw InboundFailure.conflict("INBOUND_ASSET_LOCK_CONFLICT"); }
-        Map<String, Object> targets = target(number(line, "target_warehouse_id"),
-                number(scope, "approved_warehouse_version"), number(line, "target_location_id"),
-                number(scope, "approved_location_version"));
+        Map<String, Object> targets = target(line.targetWarehouseId(),
+                scope.approvedWarehouseVersion(), line.targetLocationId(),
+                scope.approvedLocationVersion());
         Instant now = now();
         if (db.update("UPDATE fams_asset SET lifecycle_status='IN_STOCK',card_stage='ACTIVE',"
                 + "custody_type='STORAGE',storage_warehouse_id=?,current_location_id=?,"
                 + "inbound_business_date=?,version=version+1,updated_at=?,updated_by=? "
                 + "WHERE id=? AND version=? AND card_stage='PENDING_INBOUND'",
-                number(line, "target_warehouse_id"), number(line, "target_location_id"),
-                header.get("business_date"), now, actor.id(), number(line, "asset_id"), assetVersion) != 1) {
+                line.targetWarehouseId(), line.targetLocationId(),
+                header.businessDate(), now, actor.id(), line.assetId(), assetVersion) != 1) {
             throw InboundFailure.conflict("INBOUND_ASSET_STATE_CONFLICT"); }
         db.update("UPDATE fams_asset_business_lock SET released_at=?,release_reason='ACCEPTED' "
-                + "WHERE id=? AND released_at IS NULL", now, id(lock));
+                + "WHERE id=? AND released_at IS NULL", now, lock.id());
         db.update("UPDATE fams_inbound_receipt_item SET execution_status='ACCEPTED',"
                 + "version=version+1,updated_at=? WHERE id=?", now, itemId);
         db.update("UPDATE fams_inbound_processing_ownership SET ownership_version=ownership_version+1 "
-                + "WHERE id=?", id(owner));
+                + "WHERE id=?", owner.id());
         long auditId = audit(actor, "INBOUND_ITEM_ACCEPTED", receiptId, version, version + 1, now);
         db.update("INSERT INTO fams_inbound_acceptance (receipt_item_id,asset_id,ownership_id,"
                 + "accepted_by_account_id,accepted_by_username_snapshot,accepted_at,business_date,"
                 + "receipt_version_before,asset_version_before,asset_version_after,lock_version,"
                 + "observed_asset_code,storage_warehouse_id,storage_location_id,"
                 + "warehouse_version_at_acceptance,location_version_at_acceptance,notes,audit_event_id) "
-                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", itemId, number(line, "asset_id"),
-                id(owner), actor.id(), actor.username(), now, header.get("business_date"), version,
-                assetVersion, assetVersion + 1, number(lock, "lock_version"), observed,
-                number(line, "target_warehouse_id"), number(line, "target_location_id"),
+                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", itemId, line.assetId(),
+                owner.id(), actor.id(), actor.username(), now, header.businessDate(), version,
+                assetVersion, assetVersion + 1, lock.lockVersion(), observed,
+                line.targetWarehouseId(), line.targetLocationId(),
                 number(targets, "warehouse_version"), number(targets, "location_version"),
                 optional(body.get("notes"), 1000), auditId);
         long pending = Objects.requireNonNull(db.queryForObject(
@@ -409,13 +404,13 @@ class InboundService {
         if (complete) {
             transition(receiptId, version, "COMPLETED", now, actor, "completed_at=?", now);
             db.update("UPDATE fams_inbound_processing_ownership SET archived_at=?,"
-                    + "archive_reason='COMPLETED' WHERE id=?", now, id(owner));
+                    + "archive_reason='COMPLETED' WHERE id=?", now, owner.id());
             closeTodo(receiptId, "WAREHOUSE_EXECUTION", now);
         } else { transition(receiptId, version, "WAREHOUSE_PROCESSING", now, actor, null); }
         // Constructor argument order frozen: receipt document (with its sub-reads) is assembled
         // before the item and the accepted asset row, exactly as the pre-batch HashMap puts did.
         InboundViews.AcceptResult result = new InboundViews.AcceptResult(
-                receipt(receiptId), item(itemId), acceptedAsset(number(line, "asset_id")));
+                receipt(receiptId), item(itemId), acceptedAsset(line.assetId()));
         record(actor, "acceptInboundReceiptItem", key, digest, 200, result, receiptId);
         LOG.info("Inbound item {} accepted by actor {}.", itemId, actor.id());
         return result;
@@ -574,13 +569,13 @@ class InboundService {
     }
 
     private void releaseAll(long receiptId, Actor actor, Instant now, String reason) {
-        for (Map<String, Object> line : lines(receiptId).stream()
-                .sorted(Comparator.comparingLong(item -> number(item, "asset_id"))).toList()) {
-            long assetId = number(line, "asset_id");
+        for (var line : transitions.lines(receiptId).stream()
+                .sorted(Comparator.comparingLong(InboundTransitionRepository.Line::assetId)).toList()) {
+            long assetId = line.assetId();
             if (db.update("UPDATE fams_asset_business_lock SET released_at=?,release_reason=? "
                     + "WHERE asset_id=? AND business_type='INBOUND' AND business_id=? "
                     + "AND business_item_id=? AND released_at IS NULL",
-                    now, reason, assetId, receiptId, id(line)) != 1) {
+                    now, reason, assetId, receiptId, line.id()) != 1) {
                 throw InboundFailure.conflict("INBOUND_LOCK_RELEASE_CONFLICT"); }
             if (db.update("UPDATE fams_asset SET card_stage='DRAFT',version=version+1,"
                     + "updated_at=?,updated_by=? WHERE id=? AND card_stage='PENDING_INBOUND'",
@@ -627,15 +622,11 @@ class InboundService {
     private <T extends InboundViews.Reply> T replay(Actor actor, String operation, String key,
             String digest, Class<T> type) {
         // Serialize this actor's inbound mutations through commit, including absent replay keys.
-        db.queryForObject("SELECT id FROM fams_system_account WHERE id=? FOR UPDATE",
-                Long.class, actor.id());
-        Map<String, Object> prior = one("SELECT payload_sha256,response_body_json "
-                + "FROM fams_idempotency_record WHERE actor_account_id=? AND operation_id=? "
-                + "AND idempotency_key=? FOR UPDATE", actor.id(), operation, key);
+        var prior = transitions.lockReplay(actor.id(), operation, key);
         if (prior == null) { return null; }
-        if (!digest.equals(text(prior, "payload_sha256"))) {
+        if (!digest.equals(prior.payloadSha256())) {
             throw InboundFailure.conflict("INBOUND_IDEMPOTENCY_CONFLICT"); }
-        return json.readValue(text(prior, "response_body_json"), type);
+        return json.readValue(prior.responseBodyJson(), type);
     }
 
     private void record(Actor actor, String operation, String key, String digest,
@@ -646,7 +637,7 @@ class InboundService {
                 + "resource_type,resource_id,resource_version,created_at,completed_at,expires_at) "
                 + "VALUES (?,?,?,?,'SUCCEEDED',?,?,'INBOUND',?,?,?,?,?)", actor.id(),
                 operation, key, digest, status, json.writeValueAsString(response), receiptId,
-                number(one("SELECT version FROM fams_inbound_receipt WHERE id=?", receiptId), "version"),
+                transitions.receiptVersion(receiptId),
                 now, now, now.plus(24, ChronoUnit.HOURS));
     }
 
@@ -658,22 +649,22 @@ class InboundService {
         } catch (NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
     }
 
-    private Map<String, Object> lockedReceipt(long receiptId) {
-        Map<String, Object> row = one("SELECT * FROM fams_inbound_receipt WHERE id=? FOR UPDATE", receiptId);
+    private InboundTransitionRepository.Header lockedReceipt(long receiptId) {
+        var row = transitions.lockHeader(receiptId);
         if (row == null) { throw InboundFailure.missing(); }
         return row;
     }
 
-    private void creatorDraft(Actor actor, Map<String, Object> row, long version) {
-        if (number(row, "creator_account_id") != actor.id()) {
+    private void creatorDraft(Actor actor, InboundTransitionRepository.Header row, long version) {
+        if (row.creatorAccountId() != actor.id()) {
             throw InboundFailure.conflict("INBOUND_NOT_CREATOR"); }
         checkVersion(row, version);
-        if (!"DRAFT".equals(text(row, "receipt_status"))) {
+        if (!"DRAFT".equals(row.receiptStatus())) {
             throw InboundFailure.conflict("INBOUND_NOT_DRAFT"); }
     }
 
-    private void checkVersion(Map<String, Object> row, long version) {
-        if (number(row, "version") != version) {
+    private void checkVersion(InboundTransitionRepository.Header row, long version) {
+        if (row.version() != version) {
             throw InboundFailure.conflict("INBOUND_VERSION_CONFLICT"); }
     }
 
@@ -733,12 +724,6 @@ class InboundService {
     private LocalDate date(Object value) {
         try { return LocalDate.parse(value.toString()); }
         catch (RuntimeException error) { throw InboundFailure.invalid("INBOUND_DATE_INVALID"); }
-    }
-
-    private LocalDate localDate(Object value) {
-        if (value instanceof Date date) { return date.toLocalDate(); }
-        if (value instanceof LocalDate date) { return date; }
-        return LocalDate.parse(value.toString());
     }
 
     private long longValue(Object value) {
