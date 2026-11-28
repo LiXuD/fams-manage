@@ -4,11 +4,11 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
-import java.util.Map;
 
 /** Public, non-sensitive catalog for the owning requisition domain. */
 @Component
@@ -28,20 +28,7 @@ public final class RequisitionMasterDataPort {
             @JsonProperty("version") long version,
             @JsonProperty("organization_id")
                     @JsonInclude(JsonInclude.Include.NON_NULL)
-                    Long organizationId) {
-
-        /** Projection of one current() JDBC row (id,name,status,version[,organization_id]). */
-        public static MasterReference fromRow(Map<String, Object> row) {
-            return new MasterReference(
-                    ((Number) row.get("id")).longValue(),
-                    (String) row.get("name"),
-                    (String) row.get("status"),
-                    ((Number) row.get("version")).longValue(),
-                    row.get("organization_id") == null
-                            ? null
-                            : ((Number) row.get("organization_id")).longValue());
-        }
-    }
+                    Long organizationId) {}
 
     /**
      * Catalog option in the frozen requisition clean() wire form (JAVA-09): stringified id and
@@ -52,19 +39,10 @@ public final class RequisitionMasterDataPort {
             String id,
             String name,
             long version,
-            @JsonInclude(JsonInclude.Include.NON_NULL) String organizationId) {
+            @JsonInclude(JsonInclude.Include.NON_NULL) String organizationId) {}
 
-        /** Projection of one choices() JDBC row (id,name,version[,organization_id]). */
-        public static CatalogChoice fromRow(Map<String, Object> row) {
-            return new CatalogChoice(
-                    row.get("id").toString(),
-                    (String) row.get("name"),
-                    ((Number) row.get("version")).longValue(),
-                    row.get("organization_id") == null
-                            ? null
-                            : row.get("organization_id").toString());
-        }
-    }
+    private static final DataClassRowMapper<MasterReference> REFERENCE =
+            new DataClassRowMapper<>(MasterReference.class);
 
     private final JdbcTemplate db;
 
@@ -75,23 +53,15 @@ public final class RequisitionMasterDataPort {
     /** The locked reference row, or null when the reference does not exist. */
     public MasterReference current(String kind, long id, boolean lock) {
         String table = table(kind);
-        String columns =
-                "id,name,status,version" + ("employee".equals(kind) ? ",organization_id" : "");
-        var rows =
-                db.queryForList(
-                        "SELECT "
-                                + columns
-                                + " FROM "
-                                + table
-                                + " WHERE id=?"
-                                + (lock ? " FOR UPDATE" : ""),
-                        id);
-        return rows.isEmpty() ? null : MasterReference.fromRow(rows.getFirst());
+        String organizationColumn = "employee".equals(kind) ? "organization_id" : "NULL AS organization_id";
+        String sql = "SELECT id,name,status,version," + organizationColumn + " FROM " + table
+                + " WHERE id=?" + (lock ? " FOR UPDATE" : "");
+        return db.query(sql, REFERENCE, id).stream().findFirst().orElse(null);
     }
 
     public List<CatalogChoice> choices(
             String kind, Long employeeId, Long organizationId, int page, int size) {
-        String columns = "id,name,version" + ("employee".equals(kind) ? ",organization_id" : "");
+        String organizationColumn = "employee".equals(kind) ? "organization_id" : "NULL AS organization_id";
         String condition = "status='ACTIVE'";
         java.util.ArrayList<Object> args = new java.util.ArrayList<>();
         if ("employee".equals(kind)) {
@@ -106,18 +76,10 @@ public final class RequisitionMasterDataPort {
         }
         args.add(size);
         args.add((page - 1) * size);
-        return db.queryForList(
-                        "SELECT "
-                                + columns
-                                + " FROM "
-                                + table(kind)
-                                + " WHERE "
-                                + condition
-                                + " ORDER BY id LIMIT ? OFFSET ?",
-                        args.toArray())
-                .stream()
-                .map(CatalogChoice::fromRow)
-                .toList();
+        return db.query("SELECT id,name,version," + organizationColumn + " FROM " + table(kind)
+                        + " WHERE " + condition + " ORDER BY id LIMIT ? OFFSET ?",
+                (row, index) -> new CatalogChoice(row.getString("id"), row.getString("name"),
+                        row.getLong("version"), row.getString("organization_id")), args.toArray());
     }
 
     private static String table(String kind) {

@@ -126,7 +126,7 @@ class WechatSubscriptionService {
             default -> throw new ReminderFailure(400, "WECHAT_SUBSCRIPTION_REQUEST_INVALID");
         };
         boolean byAccount = List.of("REQUISITION", "REPAIR", "INVENTORY_TASK", "INBOUND").contains(businessType);
-        return !db.queryForList(sql, businessId, byAccount ? current.id() : current.employeeId()).isEmpty();
+        return !db.queryForList(sql, Long.class, businessId, byAccount ? current.id() : current.employeeId()).isEmpty();
     }
 
     private static WechatSubscriptionGrant view(long id, String templateId, String scene, String businessType,

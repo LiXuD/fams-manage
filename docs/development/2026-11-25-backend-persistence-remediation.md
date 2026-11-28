@@ -648,6 +648,16 @@ GitNexus 将共用身份重验入口标为 CRITICAL，识别 196 个直接调用
 
 暂存区影响分析纳入相关授权入口后标记 92 条执行流程。补跑 12 项真实 MySQL HTTP，覆盖当前审计授权、报废纠正与冲正、报失找回转维修/归还/调拨、调拨签收与改派回滚，全部通过。日志为 `.worktrees/backend-persistence-auth-executor-cross-domain.log`。
 
+### 领用主数据参考与提醒锁定读取
+
+领用的锁定参考与目录直接映射具名结果。员工组织 ID 和非员工组织字段的省略规则保持一致，目录及分页保持原筛选，持久化参考保留原字段名和数值类型。提醒业务对象锁、当前超期阶段校验及微信订阅归属查询使用单列 ID，保留原 SQL 条件、参数绑定和锁顺序。
+
+GitNexus 将旧主数据快照转换标为 HIGH，共 6 个直接调用。对生产 Java 源的复扫已区分包括 `byte[].class` 在内的单列重载，`queryForMap` 及无显式结果类型的 `queryForList` 为 0。同轮核对 8 个 Mapper XML 共 49 条语句。157 个 SQL 注解未匹配联表、分组、子查询、窗口函数或动态脚本，生产源码也未发现 SQL Provider 注解。后续接续报失转维修的固定字段回执、调拨参考版本及持久层防回退规则。
+
+定向 33 项通过，包括 17 项真实 MySQL HTTP 和 16 项响应与架构检查。覆盖主数据可见范围、参考停用、续单重绑、已批准目标、提醒对象和阶段变化、提醒跟进权限以及回滚。日志为 `.worktrees/backend-persistence-masterdata-reminder.log`。
+
+微信订阅 V87 在独立 MySQL 中通过 1 项 HTTP 复验，覆盖归属拒绝、幂等、一次性额度及站内信回退。复验仅临时移出编译后的手动联调启动类和其 Bean 配置，结束后恢复产物，源码维持原配置。直接调用 Surefire 的首轮未初始化 Mockito 代理，补齐 Maven `initialize` 后重跑成功。成功日志为 `.worktrees/backend-persistence-masterdata-reminder-v87-isolated.log`。原装配故障及完整产品门禁仍按 [V87 交接](V87-runtime-red-handoff.md)跟踪。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。

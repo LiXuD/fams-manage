@@ -152,12 +152,12 @@ class ReminderFollowupService {
             case "TRANSFER_ITEM" -> "fams_transfer_item";
             default -> throw new IllegalStateException("Invalid reminder subject type");
         };
-        db.queryForList("SELECT id FROM " + table + " WHERE id=? FOR UPDATE", subject.id());
+        db.queryForList("SELECT id FROM " + table + " WHERE id=? FOR UPDATE", Long.class, subject.id());
     }
 
     private void requireActive(long id, Instant now) {
         if (db.queryForList("SELECT r.id FROM fams_business_reminder r WHERE r.id=? AND r.deadline_at<=? AND "
-                + ACTIVE_STAGE, id, Timestamp.from(now)).isEmpty()) {
+                + ACTIVE_STAGE, Long.class, id, Timestamp.from(now)).isEmpty()) {
             throw new ReminderFailure(409, "REMINDER_FOLLOWUP_STAGE_CHANGED");
         }
     }

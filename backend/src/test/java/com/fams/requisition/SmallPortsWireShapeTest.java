@@ -34,17 +34,17 @@ class SmallPortsWireShapeTest {
     @Test
     void catalogChoiceMatchesLegacyRequisitionClean() {
         var category = choicesRow("category", 3L, "显示器", 2L, null);
-        assertWireEquals(legacyClean(category), RequisitionMasterDataPort.CatalogChoice.fromRow(category));
+        assertWireEquals(legacyClean(category), catalogChoice(category));
 
         var employee = choicesRow("employee", 9L, "张三", 4L, 8L);
-        assertWireEquals(legacyClean(employee), RequisitionMasterDataPort.CatalogChoice.fromRow(employee));
+        assertWireEquals(legacyClean(employee), catalogChoice(employee));
 
         // The catalog response embeds items in the untouched Map.of envelope.
         var legacyItems = List.of(legacyClean(category), legacyClean(employee));
         var typedItems =
                 List.of(
-                        RequisitionMasterDataPort.CatalogChoice.fromRow(category),
-                        RequisitionMasterDataPort.CatalogChoice.fromRow(employee));
+                        catalogChoice(category),
+                        catalogChoice(employee));
         assertWireEquals(
                 Map.of("items", legacyItems, "page", 1, "pageSize", 50),
                 Map.of("items", typedItems, "page", 1, "pageSize", 50));
@@ -55,19 +55,19 @@ class SmallPortsWireShapeTest {
         // Legacy employee rows always carry a non-null organization_id (DDL NOT NULL); non-employee
         // rows never carry the key. The typed projection must not add or drop the key.
         var employee = choicesRow("employee", 9L, "张三", 4L, 8L);
-        var json = JSON.writeValueAsString(RequisitionMasterDataPort.CatalogChoice.fromRow(employee));
+        var json = JSON.writeValueAsString(catalogChoice(employee));
         assertEquals(JSON.readTree(JSON.writeValueAsString(legacyClean(employee))), JSON.readTree(json));
 
         var organization = choicesRow("organization", 8L, "研发部", 1L, null);
         assertNull(JSON.readTree(
                         JSON.writeValueAsString(
-                                RequisitionMasterDataPort.CatalogChoice.fromRow(organization)))
+                                catalogChoice(organization)))
                 .get("organizationId"));
         assertEquals(
                 JSON.readTree(JSON.writeValueAsString(legacyClean(organization))),
                 JSON.readTree(
                         JSON.writeValueAsString(
-                                RequisitionMasterDataPort.CatalogChoice.fromRow(organization))));
+                                catalogChoice(organization))));
     }
 
     // ---- RequisitionMasterDataPort.current -> target_snapshot_json storage shape ----
@@ -75,10 +75,10 @@ class SmallPortsWireShapeTest {
     @Test
     void masterReferenceKeepsPersistedTargetSnapshotShape() {
         var organization = currentRow("organization", 8L, "研发部", 1L, null);
-        assertWireEquals(organization, RequisitionMasterDataPort.MasterReference.fromRow(organization));
+        assertWireEquals(organization, masterReference(organization));
 
         var employee = currentRow("employee", 9L, "张三", 4L, 8L);
-        assertWireEquals(employee, RequisitionMasterDataPort.MasterReference.fromRow(employee));
+        assertWireEquals(employee, masterReference(employee));
 
         // insertDemands/decideChange persist Map.of(organization, employee, location) verbatim.
         var location = currentRow("location", 6L, "A栋货架", 2L, null);
@@ -90,11 +90,11 @@ class SmallPortsWireShapeTest {
         var typed =
                 Map.of(
                         "organization",
-                        RequisitionMasterDataPort.MasterReference.fromRow(organization),
+                        masterReference(organization),
                         "employee",
-                        RequisitionMasterDataPort.MasterReference.fromRow(employee),
+                        masterReference(employee),
                         "location",
-                        RequisitionMasterDataPort.MasterReference.fromRow(location));
+                        masterReference(location));
         assertWireEquals(legacy, typed);
 
         // Storage stays the numeric-id snake_case form: no stringification, no camelCase.
@@ -112,13 +112,13 @@ class SmallPortsWireShapeTest {
         assertWireEquals(
                 legacyStringifiedSnapshot(organization),
                 RequisitionHandoverService.ReferenceSnapshot.of(
-                        RequisitionMasterDataPort.MasterReference.fromRow(organization)));
+                        masterReference(organization)));
 
         var employee = currentRow("employee", 9L, "张三", 4L, 8L);
         assertWireEquals(
                 legacyStringifiedSnapshot(employee),
                 RequisitionHandoverService.ReferenceSnapshot.of(
-                        RequisitionMasterDataPort.MasterReference.fromRow(employee)));
+                        masterReference(employee)));
 
         var location = currentRow("location", 6L, "A栋货架", 2L, null);
         var legacy =
@@ -130,13 +130,13 @@ class SmallPortsWireShapeTest {
                 Map.of(
                         "organization",
                         RequisitionHandoverService.ReferenceSnapshot.of(
-                                RequisitionMasterDataPort.MasterReference.fromRow(organization)),
+                                masterReference(organization)),
                         "employee",
                         RequisitionHandoverService.ReferenceSnapshot.of(
-                                RequisitionMasterDataPort.MasterReference.fromRow(employee)),
+                                masterReference(employee)),
                         "location",
                         RequisitionHandoverService.ReferenceSnapshot.of(
-                                RequisitionMasterDataPort.MasterReference.fromRow(location)));
+                                masterReference(location)));
         assertWireEquals(Map.of("referenceSnapshot", legacy), Map.of("referenceSnapshot", typed));
 
         // The stored snapshot stringifies id and *_id but keeps version numeric.
@@ -166,6 +166,17 @@ class SmallPortsWireShapeTest {
         var nullName = new LinkedHashMap<>(row);
         nullName.put("name", null);
         assertWireEquals(nullName, new InventoryExecutorPort.ExecutorChoice("12", null, "7"));
+    }
+
+    private static RequisitionMasterDataPort.CatalogChoice catalogChoice(Map<String, Object> row) {
+        String organizationId = java.util.Objects.toString(row.get("organization_id"), null);
+        return new RequisitionMasterDataPort.CatalogChoice(row.get("id").toString(), (String) row.get("name"),
+                (long) row.get("version"), organizationId);
+    }
+
+    private static RequisitionMasterDataPort.MasterReference masterReference(Map<String, Object> row) {
+        return new RequisitionMasterDataPort.MasterReference((long) row.get("id"), (String) row.get("name"),
+                (String) row.get("status"), (long) row.get("version"), (Long) row.get("organization_id"));
     }
 
     // ---- AssetInventoryReadPort.identify -> consumer-value shapes and JDBC pass-through ----
