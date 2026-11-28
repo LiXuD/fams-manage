@@ -41,19 +41,6 @@ public class AssetFactoryReplacementPort {
             String replacementAssetCode,
             String originalSerialNumber,
             String replacementSerialNumber) {
-
-        static TraceItem fromRow(Map<String, Object> row) {
-            return new TraceItem(
-                    (String) row.get("source_id"),
-                    row.get("original_asset_id").toString(),
-                    row.get("asset_id").toString(),
-                    row.get("repair_id").toString(),
-                    row.get("round_id").toString(),
-                    (String) row.get("original_code"),
-                    (String) row.get("replacement_code"),
-                    (String) row.get("original_serial"),
-                    (String) row.get("replacement_serial"));
-        }
     }
 
     /** Frozen {@code Map.of("items", ...)} envelope of the trace endpoint. */
@@ -190,11 +177,19 @@ public class AssetFactoryReplacementPort {
     @Transactional(propagation = Propagation.REQUIRED, readOnly = true)
     public Trace trace(AssetActorContext.Actor actor, long asset) {
         service.get(actor, asset);
-        var rows = db.queryForList(
-                "SELECT o.*,a.asset_code AS replacement_code FROM fams_asset_factory_replacement_origin o"
-                + " JOIN fams_asset a ON a.id=o.asset_id WHERE (o.asset_id=? OR o.original_asset_id=?)"
-                + " AND (a.card_stage NOT IN ('DRAFT','CANCELLED') OR a.creator_account_id=?)"
-                + " ORDER BY o.recorded_at,o.asset_id", asset, asset, actor.id());
-        return new Trace(rows.stream().map(TraceItem::fromRow).toList());
+        var rows = db.query("""
+                SELECT o.source_id,o.original_asset_id,o.asset_id,o.repair_id,o.round_id,
+                       o.original_code,a.asset_code AS replacement_code,o.original_serial,o.replacement_serial
+                FROM fams_asset_factory_replacement_origin o JOIN fams_asset a ON a.id=o.asset_id
+                WHERE (o.asset_id=? OR o.original_asset_id=?)
+                  AND (a.card_stage NOT IN ('DRAFT','CANCELLED') OR a.creator_account_id=?)
+                ORDER BY o.recorded_at,o.asset_id
+                """,
+                (rs, rowNum) -> new TraceItem(rs.getString("source_id"), rs.getString("original_asset_id"),
+                        rs.getString("asset_id"), rs.getString("repair_id"), rs.getString("round_id"),
+                        rs.getString("original_code"), rs.getString("replacement_code"),
+                        rs.getString("original_serial"), rs.getString("replacement_serial")),
+                asset, asset, actor.id());
+        return new Trace(rows);
     }
 }

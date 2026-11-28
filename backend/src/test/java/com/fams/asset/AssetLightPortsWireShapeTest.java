@@ -109,7 +109,7 @@ class AssetLightPortsWireShapeTest {
     void traceMatchesFrozenHttpEnvelopeAndItems() {
         var origin = originRow("6f9f1a2c-0000-4000-8000-000000000001", 41L, 9L, 5L, 6L,
                 "FA-009", "FA-041", null, "SN-NEW");
-        var typed = AssetFactoryReplacementPort.TraceItem.fromRow(origin);
+        var typed = traceFixture(origin);
         assertWireEquals(legacyTraceItem(origin), typed);
 
         // Null original_serial keeps the explicit key; the {"items": [...]} envelope is unchanged.
@@ -122,7 +122,7 @@ class AssetLightPortsWireShapeTest {
         assertWireEquals(
                 Map.of("items", List.of(legacyTraceItem(origin), legacyTraceItem(second))),
                 new AssetFactoryReplacementPort.Trace(
-                        List.of(typed, AssetFactoryReplacementPort.TraceItem.fromRow(second))));
+                        List.of(typed, traceFixture(second))));
     }
 
     // ---- AssetFactoryRepairPort.snapshot -> original_identity_json stored shape ----
@@ -132,7 +132,7 @@ class AssetLightPortsWireShapeTest {
         var row = assetRow(9L, 3L, "FA-001", "笔记本电脑", "M1", 7L, 8L);
         row.put("serial_number", null);
         var legacy = legacyIdentityProjection(9L, 3L, row, "UNDER_REPAIR");
-        var typed = AssetFactoryRepairPort.Identity.of(9L, 3L, row, "UNDER_REPAIR");
+        var typed = factoryIdentity(9L, 3L, row, "UNDER_REPAIR");
         assertWireEquals(legacy, typed);
 
         // Storage-side key-set proof: explicit null serialNumber key is retained.
@@ -149,7 +149,7 @@ class AssetLightPortsWireShapeTest {
         withSerial.put("serial_number", "SN-1");
         assertWireEquals(
                 legacyIdentityProjection(9L, 3L, withSerial, "FACTORY_REPAIR"),
-                AssetFactoryRepairPort.Identity.of(9L, 3L, withSerial, "FACTORY_REPAIR"));
+                factoryIdentity(9L, 3L, withSerial, "FACTORY_REPAIR"));
     }
 
     @Test
@@ -161,7 +161,7 @@ class AssetLightPortsWireShapeTest {
         var legacyStored =
                 JSON.writeValueAsString(legacyIdentityProjection(9L, 3L, row, "UNDER_REPAIR"));
         var guard = new AssetFactoryRepairPort(null, null, null, JSON);
-        var current = AssetFactoryRepairPort.Identity.of(9L, 3L, row, "UNDER_REPAIR");
+        var current = factoryIdentity(9L, 3L, row, "UNDER_REPAIR");
         assertDoesNotThrow(() -> guard.requireOriginal(current, legacyStored));
 
         // A null serial in the stored json matches a null serial component, and drift still 409s.
@@ -171,12 +171,12 @@ class AssetLightPortsWireShapeTest {
                 JSON.writeValueAsString(
                         legacyIdentityProjection(9L, 3L, nullSerialRow, "UNDER_REPAIR"));
         assertDoesNotThrow(() -> guard.requireOriginal(
-                AssetFactoryRepairPort.Identity.of(9L, 3L, nullSerialRow, "UNDER_REPAIR"),
+                factoryIdentity(9L, 3L, nullSerialRow, "UNDER_REPAIR"),
                 nullSerialStored));
         var changed = new LinkedHashMap<>(row);
         changed.put("serial_number", "SN-2");
         assertThrows(AssetHandoverPort.Failure.class, () -> guard.requireOriginal(
-                AssetFactoryRepairPort.Identity.of(9L, 3L, changed, "UNDER_REPAIR"),
+                factoryIdentity(9L, 3L, changed, "UNDER_REPAIR"),
                 legacyStored));
     }
 
@@ -261,6 +261,20 @@ class AssetLightPortsWireShapeTest {
         row.put("original_serial", originalSerial);
         row.put("replacement_serial", replacementSerial);
         return row;
+    }
+
+    private static AssetFactoryRepairPort.Identity factoryIdentity(
+            long id, long version, Map<String, Object> row, String lifecycle) {
+        return new AssetFactoryRepairPort.Identity(Long.toString(id), version, (String) row.get("asset_code"),
+                (String) row.get("name"), (String) row.get("serial_number"), lifecycle);
+    }
+
+    private static AssetFactoryReplacementPort.TraceItem traceFixture(Map<String, Object> row) {
+        return new AssetFactoryReplacementPort.TraceItem((String) row.get("source_id"),
+                row.get("original_asset_id").toString(), row.get("asset_id").toString(),
+                row.get("repair_id").toString(), row.get("round_id").toString(),
+                (String) row.get("original_code"), (String) row.get("replacement_code"),
+                (String) row.get("original_serial"), (String) row.get("replacement_serial"));
     }
 
     private static void assertWireEquals(Object legacy, Object typed) {

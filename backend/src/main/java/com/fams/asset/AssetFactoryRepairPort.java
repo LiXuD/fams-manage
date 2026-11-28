@@ -34,16 +34,9 @@ public class AssetFactoryRepairPort {
             @JsonProperty("name") String name,
             @JsonProperty("serialNumber") String serialNumber,
             @JsonProperty("lifecycle") String lifecycle) {
+    }
 
-        static Identity of(long asset, long version, Map<String, Object> row, String lifecycle) {
-            return new Identity(
-                    Long.toString(asset),
-                    version,
-                    (String) row.get("asset_code"),
-                    (String) row.get("name"),
-                    (String) row.get("serial_number"),
-                    lifecycle);
-        }
+    private record LockedAsset(Identity identity, String cardStage, String exceptionStatus) {
     }
 
     private final JdbcTemplate db;
@@ -91,18 +84,27 @@ public class AssetFactoryRepairPort {
         if (!java.util.List.of("UNDER_REPAIR", "FACTORY_REPAIR").contains(lifecycle)) {
             throw new IllegalArgumentException("Unsupported factory lifecycle");
         }
-        var rows = db.queryForList("SELECT * FROM fams_asset WHERE id=? FOR UPDATE", asset);
+        var rows = db.query("""
+                SELECT version,asset_code,name,serial_number,lifecycle_status,card_stage,exception_status
+                FROM fams_asset WHERE id=? FOR UPDATE
+                """,
+                (rs, rowNum) -> new LockedAsset(
+                        new Identity(Long.toString(asset), rs.getLong("version"), rs.getString("asset_code"),
+                                rs.getString("name"), rs.getString("serial_number"),
+                                rs.getString("lifecycle_status")),
+                        rs.getString("card_stage"), rs.getString("exception_status")),
+                asset);
         if (rows.isEmpty()) {
             throw new AssetHandoverPort.Failure("REPAIR_FACTORY_ASSET_NOT_FOUND", 404);
         }
         var row = rows.getFirst();
-        if (((Number) row.get("version")).longValue() != version
-                || !lifecycle.equals(row.get("lifecycle_status"))
-                || !"ACTIVE".equals(row.get("card_stage"))
-                || !"NORMAL".equals(row.get("exception_status"))) {
+        if (row.identity().version() != version
+                || !lifecycle.equals(row.identity().lifecycle())
+                || !"ACTIVE".equals(row.cardStage())
+                || !"NORMAL".equals(row.exceptionStatus())) {
             throw new AssetHandoverPort.Failure("REPAIR_FACTORY_ASSET_CHANGED", 409);
         }
-        return Identity.of(asset, version, row, lifecycle);
+        return row.identity();
     }
 
     /**
@@ -245,19 +247,19 @@ public class AssetFactoryRepairPort {
             }
             var locations =
                     db.queryForList(
-                            "SELECT id,warehouse_id FROM fams_location WHERE id=? AND version=? AND"
+                            "SELECT warehouse_id FROM fams_location WHERE id=? AND version=? AND"
                                     + " status='ACTIVE' FOR UPDATE",
-                            actualLocation,
+                            Long.class, actualLocation,
                             locationVersion);
             if (locations.isEmpty()) {
                 throw new AssetHandoverPort.Failure("REPAIR_FACTORY_LOCATION_CHANGED", 409);
             }
-            var warehouse = locations.getFirst().get("warehouse_id");
+            var warehouse = locations.getFirst();
             if (warehouse != null
                     && db.queryForList(
                                     "SELECT id FROM fams_warehouse WHERE id=? AND status='ACTIVE'"
                                             + " FOR SHARE",
-                                    warehouse)
+                                    Long.class, warehouse)
                             .isEmpty()) {
                 throw new AssetHandoverPort.Failure("REPAIR_FACTORY_LOCATION_CHANGED", 409);
             }
