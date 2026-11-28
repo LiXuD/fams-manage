@@ -1,6 +1,7 @@
 package com.fams.auth;
 
 import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -12,6 +13,12 @@ import java.util.Map;
 @Component
 @Profile("fams-product")
 public final class InventorySynchronizationIdentityPort {
+    private record IdentityRow(long id, String name, String accountStatus, boolean initialPasswordRequired,
+            String employeeStatus, String organizationStatus, Long bindingId, Long bindingVersion,
+            boolean eligibleRole) {}
+
+    private static final DataClassRowMapper<IdentityRow> IDENTITY = new DataClassRowMapper<>(IdentityRow.class);
+
     private final JdbcTemplate db;
 
     /**
@@ -38,7 +45,7 @@ public final class InventorySynchronizationIdentityPort {
         }
         String placeholders = String.join(",", java.util.Collections.nCopies(accounts.size(), "?"));
         var rows =
-                db.queryForList(
+                db.query(
                         "SELECT a.id,e.name,a.status AS"
                             + " account_status,a.initial_password_required,e.status AS"
                             + " employee_status,o.status AS organization_status,b.id AS"
@@ -51,26 +58,15 @@ public final class InventorySynchronizationIdentityPort {
                             + " b.account_id=a.id AND b.revoked_at IS NULL WHERE a.id IN ("
                                 + placeholders
                                 + ")",
-                        accounts.toArray());
+                        IDENTITY, accounts.toArray());
         Map<Long, State> result = new LinkedHashMap<>();
         for (var row : rows) {
-            boolean enabled =
-                    "ENABLED".equals(row.get("account_status"))
-                            && "ACTIVE".equals(row.get("employee_status"))
-                            && "ACTIVE".equals(row.get("organization_status"))
-                            && !Boolean.TRUE.equals(row.get("initial_password_required"))
-                            && ((Number) row.get("eligible_role")).intValue() == 1;
-            result.put(
-                    ((Number) row.get("id")).longValue(),
-                    new State(
-                            row.get("name").toString(),
-                            enabled,
-                            row.get("binding_id") == null
-                                    ? null
-                                    : ((Number) row.get("binding_id")).longValue(),
-                            row.get("binding_version") == null
-                                    ? null
-                                    : ((Number) row.get("binding_version")).longValue()));
+            boolean enabled = "ENABLED".equals(row.accountStatus())
+                    && "ACTIVE".equals(row.employeeStatus())
+                    && "ACTIVE".equals(row.organizationStatus())
+                    && !row.initialPasswordRequired()
+                    && row.eligibleRole();
+            result.put(row.id(), new State(row.name(), enabled, row.bindingId(), row.bindingVersion()));
         }
         return Map.copyOf(result);
     }

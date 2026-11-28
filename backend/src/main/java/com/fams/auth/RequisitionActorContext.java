@@ -3,6 +3,7 @@ package com.fams.auth;
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -131,8 +132,12 @@ public final class RequisitionActorContext {
         return revalidateBusinessIdentity(actor, false, true);
     }
 
+    private record EmployeeIdentity(long id, long organizationId) {}
+
+    private static final DataClassRowMapper<EmployeeIdentity> EMPLOYEE = new DataClassRowMapper<>(EmployeeIdentity.class);
+
     private Current revalidateBusinessIdentity(Actor actor, boolean repairParticipant, boolean scrapReader) {
-        if (db.queryForList("SELECT id FROM fams_system_account WHERE id=? FOR UPDATE", actor.id())
+        if (db.queryForList("SELECT id FROM fams_system_account WHERE id=? FOR UPDATE", Long.class, actor.id())
                 .isEmpty()) {
             throw AuthOperationException.sessionInvalid();
         }
@@ -163,12 +168,12 @@ public final class RequisitionActorContext {
             throw AuthOperationException.forbidden();
         }
         var people =
-                db.queryForList(
+                db.query(
                         "SELECT e.id,e.organization_id FROM fams_employee e JOIN"
                             + " fams_system_account a ON a.employee_id=e.id JOIN fams_organization"
                             + " o ON o.id=e.organization_id WHERE a.id=? AND e.status='ACTIVE' AND"
                             + " o.status='ACTIVE' FOR UPDATE",
-                        actor.id());
+                        EMPLOYEE, actor.id());
         if (people.isEmpty()) {
             throw AuthOperationException.sessionInvalid();
         }
@@ -176,8 +181,8 @@ public final class RequisitionActorContext {
         return new Current(
                 account.id(),
                 account.username(),
-                ((Number) person.get("id")).longValue(),
-                ((Number) person.get("organization_id")).longValue(),
+                person.id(),
+                person.organizationId(),
                 account.roles());
     }
 }

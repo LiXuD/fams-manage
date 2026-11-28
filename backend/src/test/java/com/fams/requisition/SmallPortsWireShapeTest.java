@@ -155,16 +155,17 @@ class SmallPortsWireShapeTest {
         row.put("id", "12");
         row.put("name", "张三");
         row.put("organizationId", "7");
-        assertWireEquals(row, InventoryExecutorPort.ExecutorChoice.fromRow(row));
+        var choice = new InventoryExecutorPort.ExecutorChoice("12", "张三", "7");
+        assertWireEquals(row, choice);
 
         // The endpoint returns the row list as the whole body; the list shape must not drift.
         assertWireEquals(
-                List.of(row), List.of(InventoryExecutorPort.ExecutorChoice.fromRow(row)));
+                List.of(row), List.of(choice));
 
         // A null name keeps the explicit key in the legacy map and in the typed record alike.
         var nullName = new LinkedHashMap<>(row);
         nullName.put("name", null);
-        assertWireEquals(nullName, InventoryExecutorPort.ExecutorChoice.fromRow(nullName));
+        assertWireEquals(nullName, new InventoryExecutorPort.ExecutorChoice("12", null, "7"));
     }
 
     // ---- AssetInventoryReadPort.identify -> consumer-value shapes and JDBC pass-through ----

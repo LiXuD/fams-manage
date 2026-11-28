@@ -44,7 +44,7 @@ public class OperationLogAccess {
         AuthAccount captured = AuthRequestContext.account(request);
         AuthSession session = AuthRequestContext.session(request);
         if (db.queryForList("SELECT id FROM fams_system_account WHERE id=? FOR UPDATE",
-                captured.id()).isEmpty()) {
+                Long.class, captured.id()).isEmpty()) {
             throw AuthOperationException.sessionInvalid();
         }
         AuthAccount current = accounts.findById(captured.id())
