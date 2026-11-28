@@ -30,8 +30,8 @@ class MiniProxyAttachmentReadController {
     ProxyConfirmationViews.DownloadGrant grant(@PathVariable UUID objectId) {
         var result = reads.grant(objectId);
         return new ProxyConfirmationViews.DownloadGrant(
-                result.get("url").toString().replace("/api/v1/attachments/", "/api/v1/mini/attachments/"),
-                ((Number) result.get("expiresAtEpochSecond")).longValue());
+                result.url().replace("/api/v1/attachments/", "/api/v1/mini/attachments/"),
+                result.expiresAtEpochSecond());
     }
 
     @GetMapping("/api/v1/mini/attachments/{objectId}/content")

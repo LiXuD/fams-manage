@@ -1,5 +1,6 @@
 package com.fams.inbound;
 
+import com.fams.attachment.AttachmentEvidenceWireShapeTest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -252,7 +253,7 @@ class InboundWireShapeTest {
                 attachmentRow(2L, LocalDateTime.of(2026, 9, 25, 8, 0, 0), false));
         var legacy = Map.of("items", rows);
         var typed = new InboundViews.AttachmentListPage(
-                rows.stream().map(InboundViews::attachmentEvidence).toList());
+                rows.stream().map(AttachmentEvidenceWireShapeTest::listedFixture).map(InboundViews::attachmentEvidence).toList());
         assertWireEquals(legacy, typed);
         // createdAt keeps the identical raw JDBC instance (no silent normalisation).
         assertSame(rows.get(0).get("createdAt"), typed.items().get(0).createdAt());

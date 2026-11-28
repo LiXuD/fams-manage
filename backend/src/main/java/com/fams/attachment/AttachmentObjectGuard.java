@@ -26,7 +26,7 @@ public final class AttachmentObjectGuard {
         }
         db.update("INSERT INTO fams_attachment_object_guard (object_id) VALUES (?) "
                 + "ON DUPLICATE KEY UPDATE object_id=object_id", id.toString());
-        db.queryForList("SELECT object_id FROM fams_attachment_object_guard WHERE object_id=? FOR UPDATE", id.toString());
+        db.queryForList("SELECT object_id FROM fams_attachment_object_guard WHERE object_id=? FOR UPDATE", String.class, id.toString());
     }
     public void requireStored(UUID id) {
         lock(id);

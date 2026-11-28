@@ -32,6 +32,8 @@ class PersistenceBoundaryTest {
             "loss.LossReadRepository", "transfer.TransferReadRepository",
             "targetchange.TargetChangeRepository", "targetchange.TargetChangePort",
             "attachment.AttachmentEvidencePort", "attachment.AttachmentRegistry", "repair.InventoryRepairPort",
+            "attachment.AttachmentReadService", "attachment.AttachmentUploadKeys", "attachment.AttachmentCleanupService",
+            "attachment.AttachmentObjectGuard", "attachment.AttachmentReconciliationService",
             "business.BorrowRequestDatePort", "loan.LoanReceiptPort", "loan.LoanRepository",
             "loan.AssetReturnRepository", "loan.AssetReturnReassignmentService",
             "loan.LoanReminderService", "loan.LoanReturnRepairPort",

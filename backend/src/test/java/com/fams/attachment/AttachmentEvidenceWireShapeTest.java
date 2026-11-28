@@ -167,6 +167,15 @@ public class AttachmentEvidenceWireShapeTest {
                 row.get("createdAt"));
     }
 
+    public static AttachmentReadService.ListedAttachment listedFixture(Map<String, Object> row) {
+        var metadata = metadataFixture(row);
+        return new AttachmentReadService.ListedAttachment(metadata.objectId(), metadata.filename(),
+                metadata.contentType(), metadata.sizeBytes(), metadata.scanStatus(), metadata.businessVersion(),
+                metadata.createdAt(), ((Number) row.get("revisionNumber")).longValue(),
+                (String) row.get("previousObjectId"), (String) row.get("correctionReason"),
+                (String) row.get("nextObjectId"));
+    }
+
     private static void assertWireEquals(Object legacy, Object typed) {
         // Round-trip through JSON text: integral node widths (int vs long) serialize to the
         // same bytes, and object key order was never stable in the Map-based responses.

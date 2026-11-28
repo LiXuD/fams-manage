@@ -1,9 +1,9 @@
 package com.fams.requisition;
 
+import com.fams.attachment.AttachmentReadService.ListedAttachment;
 import com.fams.attachment.AttachmentIntake;
 
 import java.util.List;
-import java.util.Map;
 
 /**
  * Typed wire shapes of the proxy confirmation receipt HTTP exits (JAVA-14b3): the attachment
@@ -45,19 +45,10 @@ public final class ProxyConfirmationViews {
     }
 
     /** Single production JDBC-alias-row mapping, frozen by the wire-shape oracles. */
-    public static AttachmentEvidence attachmentEvidence(Map<String, Object> row) {
-        return new AttachmentEvidence(
-                (String) row.get("objectId"),
-                (String) row.get("filename"),
-                (String) row.get("contentType"),
-                ((Number) row.get("sizeBytes")).longValue(),
-                (String) row.get("scanStatus"),
-                ((Number) row.get("businessVersion")).longValue(),
-                row.get("createdAt"),
-                ((Number) row.get("revisionNumber")).longValue(),
-                (String) row.get("previousObjectId"),
-                (String) row.get("correctionReason"),
-                (String) row.get("nextObjectId"));
+    public static AttachmentEvidence attachmentEvidence(ListedAttachment row) {
+        return new AttachmentEvidence(row.objectId(), row.filename(), row.contentType(), row.sizeBytes(),
+                row.scanStatus(), row.businessVersion(), row.createdAt(), row.revisionNumber(),
+                row.previousObjectId(), row.correctionReason(), row.nextObjectId());
     }
 
     /**

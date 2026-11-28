@@ -1,5 +1,6 @@
 package com.fams.requisition;
 
+import com.fams.attachment.AttachmentEvidenceWireShapeTest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -141,8 +142,8 @@ class ProxyConfirmationWireShapeTest {
             var legacy = Map.<String, Object>of("items", List.of(plain, revised));
             var typed = new ProxyConfirmationViews.AttachmentListPage(
                     List.of(
-                            ProxyConfirmationViews.attachmentEvidence(plain),
-                            ProxyConfirmationViews.attachmentEvidence(revised)));
+                            ProxyConfirmationViews.attachmentEvidence(AttachmentEvidenceWireShapeTest.listedFixture(plain)),
+                            ProxyConfirmationViews.attachmentEvidence(AttachmentEvidenceWireShapeTest.listedFixture(revised))));
             assertWireEquals(legacy, typed);
             JsonNode first = JSON.readTree(JSON.writeValueAsString(typed)).get("items").get(0);
             // Pre-batch queryForList maps always carried all 11 alias keys, revision columns
@@ -163,11 +164,11 @@ class ProxyConfirmationWireShapeTest {
         narrow.put("sizeBytes", 1024);
         narrow.put("businessVersion", 0);
         narrow.put("revisionNumber", 1);
-        assertWireEquals(narrow, ProxyConfirmationViews.attachmentEvidence(narrow));
+        assertWireEquals(narrow, ProxyConfirmationViews.attachmentEvidence(AttachmentEvidenceWireShapeTest.listedFixture(narrow)));
         // Envelope never holds null items; defensive copy keeps the record immutable.
         var rows = List.of(attachmentRow(Timestamp.from(INSTANT), false));
         var page = new ProxyConfirmationViews.AttachmentListPage(
-                new java.util.ArrayList<>(rows.stream().map(ProxyConfirmationViews::attachmentEvidence).toList()));
+                new java.util.ArrayList<>(rows.stream().map(AttachmentEvidenceWireShapeTest::listedFixture).map(ProxyConfirmationViews::attachmentEvidence).toList()));
         assertWireEquals(Map.of("items", rows), page);
     }
 

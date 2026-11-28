@@ -42,8 +42,8 @@ public final class InboundAttachmentReadController {
     @PostMapping("/api/v1/attachments/{objectId}/download-grant")
     InboundViews.DownloadGrant grant(@PathVariable UUID objectId) {
         var issued = service.grant(objectId);
-        return new InboundViews.DownloadGrant((String) issued.get("url"),
-                ((Number) issued.get("expiresAtEpochSecond")).longValue());
+        return new InboundViews.DownloadGrant(issued.url(),
+                issued.expiresAtEpochSecond());
     }
     @GetMapping("/api/v1/attachments/{objectId}/content")
     ResponseEntity<byte[]> content(@PathVariable UUID objectId, @RequestParam("grant") String grant)

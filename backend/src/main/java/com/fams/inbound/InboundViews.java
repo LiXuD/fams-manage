@@ -1,5 +1,6 @@
 package com.fams.inbound;
 
+import com.fams.attachment.AttachmentReadService.ListedAttachment;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fams.attachment.AttachmentIntake;
 
@@ -315,7 +316,7 @@ public final class InboundViews {
             String nextObjectId) {
     }
 
-    /** Download grant: the AttachmentReadService.grant map's two keys. */
+    /** Download grant: the two fields issued by AttachmentReadService.grant. */
     public record DownloadGrant(String url, long expiresAtEpochSecond) {
     }
 
@@ -469,19 +470,10 @@ public final class InboundViews {
         return new Operator(row.get("id").toString(), (String) row.get("name"));
     }
 
-    static AttachmentEvidence attachmentEvidence(Map<String, Object> row) {
-        return new AttachmentEvidence(
-                (String) row.get("objectId"),
-                (String) row.get("filename"),
-                (String) row.get("contentType"),
-                ((Number) row.get("sizeBytes")).longValue(),
-                (String) row.get("scanStatus"),
-                ((Number) row.get("businessVersion")).longValue(),
-                row.get("createdAt"),
-                ((Number) row.get("revisionNumber")).longValue(),
-                (String) row.get("previousObjectId"),
-                (String) row.get("correctionReason"),
-                (String) row.get("nextObjectId"));
+    static AttachmentEvidence attachmentEvidence(ListedAttachment row) {
+        return new AttachmentEvidence(row.objectId(), row.filename(), row.contentType(), row.sizeBytes(),
+                row.scanStatus(), row.businessVersion(), row.createdAt(), row.revisionNumber(),
+                row.previousObjectId(), row.correctionReason(), row.nextObjectId());
     }
 
     static AttachmentReceipt attachmentReceipt(AttachmentIntake.QuarantinedAttachment result,
