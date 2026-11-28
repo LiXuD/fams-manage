@@ -36,7 +36,8 @@ class InitialPortsWireShapeTest {
         var legacyView = legacyRepairView(42L, "REPAIR_REQUESTED");
         // Frozen consumer reads (LossService 835/848/1170): the raw view's "id" Object was
         // embedded directly; the typed path embeds Created.id() under the same keys.
-        var typed = LossRepairPort.Created.fromView(legacyView);
+        var summary = JSON.readValue(JSON.writeValueAsString(legacyView), RepairViews.RepairSummary.class);
+        var typed = new LossRepairPort.Created(summary.id());
         assertEquals(legacyView.get("id"), typed.id());
         assertWireEquals(
                 Map.of("execution", "input-frozen", "repairId", legacyView.get("id")),
@@ -52,17 +53,10 @@ class InitialPortsWireShapeTest {
 
     @Test
     void createdReplaysStoredPreRefactorResponseJson() {
-        // The idempotent replay path deserializes the pre-refactor saved repair receipt
-        // (response_json written by RepairService.saveReceipt from the same view) back into a
-        // Map; Created.fromView must yield the identical stringified id.
-        var legacyStored = JSON.writeValueAsString(legacyRepairView(42L, "REPAIR_REQUESTED"));
-        Map<String, Object> replayed = JSON.readValue(
-                legacyStored, new tools.jackson.core.type.TypeReference<Map<String, Object>>() {});
-        assertEquals("42", LossRepairPort.Created.fromView(replayed).id());
-        // JDBC integral-width variant: an Integer id still projects to the same string.
-        var integerId = new LinkedHashMap<String, Object>();
-        integerId.put("id", Integer.valueOf(42));
-        assertEquals("42", LossRepairPort.Created.fromView(integerId).id());
+        var legacyStored = JSON.writeValueAsString(legacyRepairView(9007199254740993L, "REPAIR_REQUESTED"));
+        var replayed = JSON.readValue(legacyStored, RepairViews.RepairSummary.class);
+        var receipt = new LossRepairPort.Created(replayed.id());
+        assertEquals("9007199254740993", receipt.id());
     }
 
     // ---- InventoryLateEvidencePort.append -> narrow Task input record ----
@@ -184,6 +178,8 @@ class InitialPortsWireShapeTest {
         result.put("id", Long.toString(id));
         result.put("assetId", "9");
         result.put("version", 0L);
+        result.put("assetVersion", 4L);
+        result.put("ownershipVersion", 0L);
         result.put("status", status);
         return result;
     }

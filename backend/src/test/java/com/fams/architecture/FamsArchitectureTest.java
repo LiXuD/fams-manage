@@ -42,6 +42,11 @@ class FamsArchitectureTest {
     }
 
     @Test
+    void jdbcQueriesUseNamedRowsOrScalars() {
+        FamsArchitectureRules.JDBC_QUERIES_USE_NAMED_ROWS_OR_SCALARS.check(productionClasses);
+    }
+
+    @Test
     void transactionalMethodsArePublic() {
         FamsArchitectureRules.TRANSACTIONAL_METHODS_ARE_PUBLIC.check(productionClasses);
     }

@@ -658,6 +658,14 @@ GitNexus 将旧主数据快照转换标为 HIGH，共 6 个直接调用。对生
 
 微信订阅 V87 在独立 MySQL 中通过 1 项 HTTP 复验，覆盖归属拒绝、幂等、一次性额度及站内信回退。复验仅临时移出编译后的手动联调启动类和其 Bean 配置，结束后恢复产物，源码维持原配置。直接调用 Surefire 的首轮未初始化 Mockito 代理，补齐 Maven `initialize` 后重跑成功。成功日志为 `.worktrees/backend-persistence-masterdata-reminder-v87-isolated.log`。原装配故障及完整产品门禁仍按 [V87 交接](V87-runtime-red-handoff.md)跟踪。
 
+### 报失转维修回执与 JDBC 防回退
+
+查找中和已结案找回转维修共用原维修提交及重放逻辑。维修服务以既有具名摘要返回结果，跨域端口提取字符串维修 ID。查询与事务、损坏资产锁接续、原始幂等指纹及已落库回执结构保持一致。
+
+架构规则检查生产 Java 字节码中的 Spring JDBC 方法调用。直接和命名参数 JDBC 的通用行字典重载会被拒绝，具名 RowMapper 及显式单列类型仍可使用。规则用例验证拒绝两类通用重载，同时允许包括 `byte[].class` 在内的单列参数及具名行映射。
+
+定向 27 项全部通过，其中 7 项真实 MySQL HTTP 和 20 项响应与架构检查，覆盖原键重放、同锁接续、双目的地竞争、晚审计回滚及结案后重新授权。首轮快照测试样本漏填旧回执中的资产版本及处理权版本，补齐后复跑。Checkstyle 0，Compose 已清理。通过日志 `.worktrees/backend-persistence-loss-repair-receipt-r2.log`。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。

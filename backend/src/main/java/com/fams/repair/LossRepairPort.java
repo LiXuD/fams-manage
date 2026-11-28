@@ -7,7 +7,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.Map;
 import java.util.UUID;
 
 /** Repair owns the linked application, its approval and the adopted lock. */
@@ -17,17 +16,8 @@ import java.util.UUID;
 public class LossRepairPort {
     public record Source(String reportId, long lockVersion, String evidenceJson) {}
 
-    /**
-     * Narrow identity of the created repair: the only reader (LossService) consumes the view's
-     * stringified "id" for the stored recovery/execution snapshot, the audit payload and the
-     * repairId response key (JAVA-10c; RepairService.view already stringifies id).
-     */
-    public record Created(String id) {
-        public static Created fromView(Map<String, Object> view) {
-            Object id = view.get("id");
-            return new Created(id == null ? null : id.toString());
-        }
-    }
+    /** Stringified repair id embedded into loss recovery responses, audit and snapshots. */
+    public record Created(String id) {}
 
     public static final class Failure extends RuntimeException {
         private final int status;
@@ -47,8 +37,8 @@ public class LossRepairPort {
     public Created createAfterConfirmation(
             Actor actor, UUID key, RepairInput.Submission input, Source source, long recoveryId) {
         try {
-            return Created.fromView(
-                    repairs.submitClosedLossRecovery(actor, key, input, source, recoveryId));
+            var repair = repairs.submitClosedLossRecovery(actor, key, input, source, recoveryId);
+            return new Created(repair.id());
         } catch (RepairFailure failure) {
             throw new Failure(failure.status(), failure.getMessage());
         }
@@ -61,7 +51,8 @@ public class LossRepairPort {
     public Created create(
             Actor actor, UUID key, RepairInput.Submission input, Source source) {
         try {
-            return Created.fromView(repairs.submitLossRecovery(actor, key, input, source));
+            var repair = repairs.submitLossRecovery(actor, key, input, source);
+            return new Created(repair.id());
         } catch (RepairFailure failure) {
             throw new Failure(failure.status(), failure.getMessage());
         }

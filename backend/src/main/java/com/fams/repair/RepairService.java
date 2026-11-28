@@ -42,10 +42,6 @@ import java.util.UUID;
 @Service
 @Profile("fams-product")
 public class RepairService {
-    /** Target type of the typed-view to Map mirrors required by frozen port consumers. */
-    private static final tools.jackson.core.type.TypeReference<Map<String, Object>> WIRE_MAP =
-            new tools.jackson.core.type.TypeReference<>() {};
-
     private record ApprovalPhoto(
             @JsonProperty("object_id") String objectId,
             @JsonProperty("content_sha256") String contentSha256,
@@ -446,10 +442,7 @@ public class RepairService {
                                 current.id(), row.processorAccountId());
     }
 
-    /**
-     * Map mirror of {@link #submitSummary} for the frozen InventoryRepairPort consumer; HTTP
-     * exits use submitSummary.
-     */
+    /** Submits a repair for HTTP callers and the inventory repair port. */
     @Transactional(
             isolation = Isolation.REPEATABLE_READ,
             rollbackFor = Exception.class,
@@ -459,10 +452,9 @@ public class RepairService {
         return submitSource(actor, key, input, null);
     }
 
-    Map<String, Object> submitLossRecovery(
+    RepairViews.RepairSummary submitLossRecovery(
             Actor actor, UUID key, RepairInput.Submission input, LossRepairPort.Source loss) {
-        return json.convertValue(
-                submitSource(actor, key, input, loss, null), WIRE_MAP);
+        return submitSource(actor, key, input, loss, null);
     }
 
     private RepairViews.RepairSummary submitSource(
@@ -470,11 +462,10 @@ public class RepairService {
         return submitSource(actor, key, input, loss, null);
     }
 
-    Map<String, Object> submitClosedLossRecovery(
+    RepairViews.RepairSummary submitClosedLossRecovery(
             Actor actor, UUID key, RepairInput.Submission input, LossRepairPort.Source loss,
             long recoveryId) {
-        return json.convertValue(
-                submitSource(actor, key, input, loss, recoveryId), WIRE_MAP);
+        return submitSource(actor, key, input, loss, recoveryId);
     }
 
     private RepairViews.RepairSummary submitSource(

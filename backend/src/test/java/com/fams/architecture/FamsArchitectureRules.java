@@ -5,8 +5,10 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
+import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaMethodCall;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
@@ -14,6 +16,8 @@ import com.tngtech.archunit.lang.SimpleConditionEvent;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.jdbc.core.JdbcOperations;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations;
 import org.springframework.transaction.annotation.Transactional;
 
 final class FamsArchitectureRules {
@@ -66,6 +70,23 @@ final class FamsArchitectureRules {
             .dependOnClassesThat()
             .areAnnotatedWith(Mapper.class)
             .because("persistence is owned by the Repository and Port boundary, not the service");
+
+    static final ArchRule JDBC_QUERIES_USE_NAMED_ROWS_OR_SCALARS = noClasses()
+            .should().callMethodWhere(new DescribedPredicate<JavaMethodCall>("return a generic JDBC row map") {
+                @Override
+                public boolean test(JavaMethodCall call) {
+                    var target = call.getTarget();
+                    var owner = target.getOwner();
+                    if (!owner.isAssignableTo(JdbcOperations.class)
+                            && !owner.isAssignableTo(NamedParameterJdbcOperations.class)) {
+                        return false;
+                    }
+                    return "queryForMap".equals(target.getName())
+                            || "queryForList".equals(target.getName()) && target.getRawParameterTypes().stream()
+                                    .noneMatch(type -> type.isEquivalentTo(Class.class));
+                }
+            })
+            .because("fixed result columns belong in named projections or explicit single-column types");
 
     static final ArchRule TRANSACTIONAL_METHODS_ARE_PUBLIC = methods()
             .that()
