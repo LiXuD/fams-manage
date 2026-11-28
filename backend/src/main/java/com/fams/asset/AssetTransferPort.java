@@ -3,7 +3,9 @@ package com.fams.asset;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,9 +23,8 @@ import java.util.Objects;
 @Transactional(propagation = Propagation.MANDATORY)
 public class AssetTransferPort {
     /**
-     * Requested transfer target supplied by the calling domain. Unlike the snapshot and custody
-     * records this one carries no JSON names because it is never persisted; it is pure validated
-     * input. {@code referenceVersions} pins the optimistic version the operator saw for each
+     * Requested transfer target accepted by the calling domain. The existing JSON form is also
+     * read from stored transfer targets. {@code referenceVersions} pins the optimistic version the operator saw for each
      * referenced master-data row under the fixed keys {@code owningOrganization}, {@code location},
      * {@code warehouse}, {@code usingOrganization} and {@code employee}, and a null map is rejected
      * outright so a target can never be validated without version pinning.
@@ -126,6 +127,32 @@ public class AssetTransferPort {
         }
     }
 
+    private static final DataClassRowMapper<Snapshot> SNAPSHOT_ROW = new DataClassRowMapper<>(Snapshot.class);
+    private static final DataClassRowMapper<ReferenceRow> REFERENCE_ROW = new DataClassRowMapper<>(ReferenceRow.class);
+    private static final DataClassRowMapper<LocationRow> LOCATION_ROW = new DataClassRowMapper<>(LocationRow.class);
+    private static final DataClassRowMapper<EmployeeRow> EMPLOYEE_ROW = new DataClassRowMapper<>(EmployeeRow.class);
+
+    private interface VersionedReference {
+        String status();
+
+        long version();
+    }
+
+    private record ReferenceRow(String status, long version) implements VersionedReference {}
+
+    private record LocationRow(String status, long version, String locationType, Long warehouseId)
+            implements VersionedReference {}
+
+    private record EmployeeRow(String status, long version, Long organizationId) implements VersionedReference {}
+
+    private record ReferenceVersions(Long owningOrganization, Long location, Long warehouse, Long usingOrganization,
+            Long employee) {
+        private ReferenceVersions(Map<String, Long> wire) {
+            this(wire.get("owningOrganization"), wire.get("location"), wire.get("warehouse"),
+                    wire.get("usingOrganization"), wire.get("employee"));
+        }
+    }
+
     private final JdbcTemplate db;
     private final AssetMapper mapper;
     private final ObjectMapper json;
@@ -152,45 +179,26 @@ public class AssetTransferPort {
      *     lifecycle no longer allow a transfer
      */
     public Snapshot snapshot(long id, long version) {
-        var rows =
-                db.queryForList(
-                        "SELECT id,version,asset_code,name,owning_organization_id,custody_type,"
-                            + "using_organization_id,responsible_employee_id,department_responsible_employee_id,"
-                            + "storage_warehouse_id,current_location_id,lifecycle_status,exception_status,card_stage,"
-                            + "parameter_version_id"
-                            + " FROM fams_asset WHERE id=? FOR UPDATE",
-                        id);
+        var rows = db.query("""
+                SELECT id,version,asset_code,name,owning_organization_id,custody_type,
+                       using_organization_id,responsible_employee_id,department_responsible_employee_id,
+                       storage_warehouse_id,current_location_id,lifecycle_status,exception_status,card_stage,
+                       parameter_version_id
+                FROM fams_asset WHERE id=? FOR UPDATE
+                """, SNAPSHOT_ROW, id);
         if (rows.isEmpty()) {
             throw new AssetHandoverPort.Failure("ASSET_NOT_FOUND", 404);
         }
         var row = rows.getFirst();
-        if (((Number) row.get("version")).longValue() != version
-                || !"ACTIVE".equals(row.get("card_stage"))
-                || !"NORMAL".equals(row.get("exception_status"))
-                || !("IN_STOCK".equals(row.get("lifecycle_status"))
-                        || "IN_USE".equals(row.get("lifecycle_status")))) {
+        if (row.version() != version
+                || !"ACTIVE".equals(row.cardStage())
+                || !"NORMAL".equals(row.exceptionStatus())
+                || !("IN_STOCK".equals(row.lifecycleStatus()) || "IN_USE".equals(row.lifecycleStatus()))) {
             throw new AssetHandoverPort.Failure("TRANSFER_SOURCE_CHANGED", 409);
         }
-        return new Snapshot(
-                ((Number) row.get("id")).longValue(),
-                ((Number) row.get("version")).longValue(),
-                (String) row.get("asset_code"),
-                (String) row.get("name"),
-                nullableId(row.get("owning_organization_id")),
-                (String) row.get("custody_type"),
-                nullableId(row.get("using_organization_id")),
-                nullableId(row.get("responsible_employee_id")),
-                nullableId(row.get("department_responsible_employee_id")),
-                nullableId(row.get("storage_warehouse_id")),
-                ((Number) row.get("current_location_id")).longValue(),
-                (String) row.get("lifecycle_status"),
-                (String) row.get("exception_status"),
-                (String) row.get("card_stage"),
-                ((Number) row.get("parameter_version_id")).longValue());
-    }
-
-    private static Long nullableId(Object value) {
-        return value == null ? null : ((Number) value).longValue();
+        Objects.requireNonNull(row.currentLocationId());
+        Objects.requireNonNull(row.parameterVersionId());
+        return row;
     }
 
     /**
@@ -226,27 +234,28 @@ public class AssetTransferPort {
                         || "SHARED".equals(target.custodyType()))) {
             throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 400);
         }
+        var versions = new ReferenceVersions(target.referenceVersions());
         if (target.owningOrganizationId() != null) {
-            reference(
-                    "fams_organization",
-                    target.owningOrganizationId(),
-                    target,
-                    "owningOrganization");
+            lockReference("SELECT status,version FROM fams_organization WHERE id=? FOR UPDATE",
+                    REFERENCE_ROW, target.owningOrganizationId(), versions.owningOrganization());
         }
-        var location = reference("fams_location", target.locationId(), target, "location");
+        var location = lockReference(
+                "SELECT status,version,location_type,warehouse_id FROM fams_location WHERE id=? FOR UPDATE",
+                LOCATION_ROW, target.locationId(), versions.location());
         if (stock) {
             if (target.warehouseId() == null
                     || target.usingOrganizationId() != null
                     || target.employeeId() != null) {
                 throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 400);
             }
-            reference("fams_warehouse", target.warehouseId(), target, "warehouse");
-            if (!"BIN".equals(location.get("location_type"))
-                    || !Objects.equals(location.get("warehouse_id"), target.warehouseId())) {
+            lockReference("SELECT status,version FROM fams_warehouse WHERE id=? FOR UPDATE",
+                    REFERENCE_ROW, target.warehouseId(), versions.warehouse());
+            if (!"BIN".equals(location.locationType())
+                    || !Objects.equals(location.warehouseId(), target.warehouseId())) {
                 throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 409);
             }
         } else {
-            if ("BIN".equals(location.get("location_type"))) {
+            if ("BIN".equals(location.locationType())) {
                 throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 409);
             }
             if (target.usingOrganizationId() == null
@@ -254,10 +263,12 @@ public class AssetTransferPort {
                     || target.warehouseId() != null) {
                 throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 400);
             }
-            reference(
-                    "fams_organization", target.usingOrganizationId(), target, "usingOrganization");
-            var employee = reference("fams_employee", target.employeeId(), target, "employee");
-            if (!Objects.equals(employee.get("organization_id"), target.usingOrganizationId())) {
+            lockReference("SELECT status,version FROM fams_organization WHERE id=? FOR UPDATE",
+                    REFERENCE_ROW, target.usingOrganizationId(), versions.usingOrganization());
+            var employee = lockReference(
+                    "SELECT status,version,organization_id FROM fams_employee WHERE id=? FOR UPDATE",
+                    EMPLOYEE_ROW, target.employeeId(), versions.employee());
+            if (!Objects.equals(employee.organizationId(), target.usingOrganizationId())) {
                 throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 409);
             }
             if ("SHARED".equals(target.custodyType())
@@ -266,7 +277,7 @@ public class AssetTransferPort {
                                         + " r ON r.account_id=a.id WHERE a.employee_id=? AND"
                                         + " a.status='ENABLED' AND"
                                         + " r.role_code='DEPARTMENT_ASSET_MANAGER' FOR UPDATE",
-                                    target.employeeId())
+                                    Long.class, target.employeeId())
                             .isEmpty()) {
                 throw new AssetHandoverPort.Failure("TRANSFER_SHARED_RECEIVER_INVALID", 409);
             }
@@ -294,13 +305,12 @@ public class AssetTransferPort {
         return result;
     }
 
-    private Map<String, Object> reference(String table, long id, Target target, String name) {
-        var rows = db.queryForList("SELECT * FROM " + table + " WHERE id=? FOR UPDATE", id);
+    private <T extends VersionedReference> T lockReference(
+            String sql, RowMapper<T> mapper, long id, Long expectedVersion) {
+        var rows = db.query(sql, mapper, id);
         if (rows.isEmpty()
-                || !"ACTIVE".equals(rows.getFirst().get("status"))
-                || !Objects.equals(
-                        target.referenceVersions().get(name),
-                        ((Number) rows.getFirst().get("version")).longValue())) {
+                || !"ACTIVE".equals(rows.getFirst().status())
+                || !Objects.equals(expectedVersion, rows.getFirst().version())) {
             throw new AssetHandoverPort.Failure("TRANSFER_REFERENCE_CHANGED", 409);
         }
         return rows.getFirst();

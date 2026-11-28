@@ -1,6 +1,7 @@
 package com.fams.asset;
 
 import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -9,6 +10,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
 /** Only the asset domain writes formal custody after the return domain validates its approval and lock. */
@@ -24,6 +26,15 @@ public class AssetReturnPort {
     public record Adopted(long id, long version) {
     }
 
+    private static final DataClassRowMapper<ReturnAsset> RETURN_ASSET_ROW = new DataClassRowMapper<>(ReturnAsset.class);
+
+    private record ReturnAsset(long id, long version, String cardStage, String lifecycleStatus, String exceptionStatus) {
+        boolean canInspect(long expectedVersion) {
+            return version == expectedVersion && "ACTIVE".equals(cardStage)
+                    && "NORMAL".equals(exceptionStatus) && List.of("BORROWED", "IN_USE").contains(lifecycleStatus);
+        }
+    }
+
     private final JdbcTemplate db;
     private final AssetMapper mapper;
     private final ObjectMapper json;
@@ -37,11 +48,8 @@ public class AssetReturnPort {
     /** Adopt the exact active loss item without a released or available-inventory interval. */
     public Adopted adoptLossRecovery(long asset, long version, long report,
             long lossItem, long lockVersion, long request) {
-        var rows = db.queryForList("SELECT * FROM fams_asset WHERE id=? FOR UPDATE", asset);
-        if (rows.size() != 1 || ((Number) rows.getFirst().get("version")).longValue() != version
-                || !"ACTIVE".equals(rows.getFirst().get("card_stage"))
-                || !"NORMAL".equals(rows.getFirst().get("exception_status"))
-                || !java.util.List.of("IN_USE", "BORROWED").contains(rows.getFirst().get("lifecycle_status"))) {
+        var row = lockReturnAsset(asset);
+        if (row == null || !row.canInspect(version)) {
             throw new AssetHandoverPort.Failure("ASSET_RETURN_CHANGED", 409);
         }
         if (db.update("UPDATE fams_asset_business_lock SET business_type='ASSET_RETURN',"
@@ -51,9 +59,7 @@ public class AssetReturnPort {
                 report, lossItem, lockVersion) != 1) {
             throw new AssetHandoverPort.Failure("RETURN_LOCK_CHANGED", 409);
         }
-        var row = rows.getFirst();
-        return new Adopted(((Number) row.get("id")).longValue(),
-                ((Number) row.get("version")).longValue());
+        return new Adopted(row.id(), row.version());
     }
 
     /**
@@ -77,12 +83,11 @@ public class AssetReturnPort {
      */
     public void inspect(long asset, long version, String result, Long warehouse, Long location,
             long actor, long source, Instant time) {
-        var rows = db.queryForList("SELECT * FROM fams_asset WHERE id=? FOR UPDATE", asset);
-        if (rows.isEmpty()) { throw new AssetHandoverPort.Failure("ASSET_NOT_FOUND", 404); }
-        var row = rows.getFirst();
-        if (((Number) row.get("version")).longValue() != version || !"ACTIVE".equals(row.get("card_stage"))
-                || !java.util.List.of("BORROWED", "IN_USE").contains(row.get("lifecycle_status"))
-                || !"NORMAL".equals(row.get("exception_status"))) {
+        var row = lockReturnAsset(asset);
+        if (row == null) {
+            throw new AssetHandoverPort.Failure("ASSET_NOT_FOUND", 404);
+        }
+        if (!row.canInspect(version)) {
             throw new AssetHandoverPort.Failure("ASSET_RETURN_CHANGED", 409);
         }
         Timestamp now = Timestamp.from(time);
@@ -90,7 +95,7 @@ public class AssetReturnPort {
             db.update("UPDATE fams_asset SET version=version+1,updated_by=?,updated_at=? WHERE id=? AND version=?",
                     actor, now, asset, version);
         } else {
-            if (!java.util.List.of("NORMAL", "DAMAGED").contains(result) || warehouse == null || location == null) {
+            if (!List.of("NORMAL", "DAMAGED").contains(result) || warehouse == null || location == null) {
                 throw new AssetHandoverPort.Failure("ASSET_RETURN_INVALID", 400);
             }
             db.update("UPDATE fams_asset SET lifecycle_status=?,custody_type='STORAGE',storage_warehouse_id=?,"
@@ -102,6 +107,13 @@ public class AssetReturnPort {
         mapper.event(asset, "MISSING".equals(result) ? "RETURN_MISSING_REPORTED"
                 : "DAMAGED".equals(result) ? "RETURN_DAMAGE_REPAIR" : "RETURN_ACCEPTED", time,
                 json.writeValueAsString(Map.of("returnId", Long.toString(source), "inspectionResult", result)), actor);
+    }
+
+    private ReturnAsset lockReturnAsset(long asset) {
+        return db.query("""
+                SELECT id,version,card_stage,lifecycle_status,exception_status
+                FROM fams_asset WHERE id=? FOR UPDATE
+                """, RETURN_ASSET_ROW, asset).stream().findFirst().orElse(null);
     }
 
     /** The loan owner has verified the pending continuation lock on a legacy missing return. */
