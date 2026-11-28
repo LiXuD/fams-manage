@@ -26,7 +26,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -34,7 +33,15 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 class InboundService {
     private static final Logger LOG = LoggerFactory.getLogger(InboundService.class);
-    private static final TypeReference<Map<String, Object>> WIRE_MAP = new TypeReference<>() { };
+
+    record ReferenceVersion(long id, long version) {
+        private Map<String, Object> fingerprintFields() {
+            return Map.of("id", Long.toString(id), "version", version);
+        }
+    }
+
+    record ReplacementDraft(LocalDate businessDate, ReferenceVersion asset, ReferenceVersion targetWarehouse,
+            ReferenceVersion targetLocation) {}
 
     private record Target(InboundTransitionRepository.Warehouse warehouse, InboundTransitionRepository.Location location) {}
 
@@ -84,15 +91,14 @@ class InboundService {
                 total, page, size);
     }
 
-    /**
-     * JAVA-10c frozen consumption: {@code FactoryReplacementInboundPort.createOwned} projects this
-     * document through {@code Receipt.fromView}/{@code Context.fromView}, which keep Map inputs by
-     * ruling. The typed {@link #createDetail} is the single assembly source; this wire Map is a
-     * convertValue mirror frozen equivalent by InboundWireShapeTest.
-     */
     @Transactional
-    public Map<String, Object> create(Actor actor, String key, Map<String, Object> body) {
-        return json.convertValue(createDetail(actor, key, body), WIRE_MAP);
+    public InboundViews.Receipt createReplacement(Actor actor, String key, ReplacementDraft draft) {
+        // Preserve the existing createInboundReceipt idempotency payload and numeric representations.
+        return createDetail(actor, key, Map.of(
+                "businessDate", draft.businessDate().toString(), "items", List.of(Map.of(
+                        "asset", draft.asset().fingerprintFields(),
+                        "targetWarehouse", draft.targetWarehouse().fingerprintFields(),
+                        "targetLocation", draft.targetLocation().fingerprintFields()))));
     }
 
     @Transactional
@@ -415,14 +421,9 @@ class InboundService {
         return result;
     }
 
-    /**
-     * JAVA-10c frozen consumption: {@code FactoryReplacementInboundPort.context} projects this
-     * document through {@code Context.fromView}/{@code Receipt.fromView}, which keep Map inputs
-     * by ruling. The typed {@link #getDetail} is the single assembly source; this wire Map is a
-     * convertValue mirror frozen equivalent by InboundWireShapeTest.
-     */
-    Map<String, Object> get(Actor actor, long receiptId) {
-        return json.convertValue(getDetail(actor, receiptId), WIRE_MAP);
+    // The port owns its transaction and may skip a receipt rejected by the visibility rules.
+    InboundViews.Receipt readDetailInTransaction(Actor actor, long receiptId) {
+        return getDetail(actor, receiptId);
     }
 
     @Transactional(propagation = Propagation.REQUIRED, readOnly = true)
@@ -656,22 +657,16 @@ class InboundService {
         }
     }
 
-    private Map<String, Object> one(String sql, Object... args) {
-        List<Map<String, Object>> rows = db.queryForList(sql, args);
-        return rows.isEmpty() ? null : rows.getFirst();
-    }
-
     private long lastId() {
         return Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
     }
     private Instant now() { return clock.instant().truncatedTo(ChronoUnit.MILLIS); }
 
     private Instant due(Instant now, long parameterVersionId, String timezone, long workdays) {
-        Map<String, Object> version = one("SELECT snapshot_json FROM fams_business_parameter_version "
-                + "WHERE id=?", parameterVersionId);
-        if (version == null) { throw InboundFailure.conflict("INBOUND_PARAMETERS_UNAVAILABLE"); }
+        String snapshot = transitions.parameterSnapshot(parameterVersionId);
+        if (snapshot == null) { throw InboundFailure.conflict("INBOUND_PARAMETERS_UNAVAILABLE"); }
         return BusinessCalendar.workdayDeadline(
-                json.readTree(text(version, "snapshot_json")), ZoneId.of(timezone), now, workdays);
+                json.readTree(snapshot), ZoneId.of(timezone), now, workdays);
     }
 
     private int days(JsonNode node, String name) {
@@ -705,11 +700,6 @@ class InboundService {
             if (result >= 0) { return result; }
         } catch (RuntimeException ignored) { }
         throw InboundFailure.invalid("INBOUND_REFERENCE_INVALID");
-    }
-
-    private String text(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        return value == null ? null : value.toString();
     }
 
     private String required(Object value, int max, String code) {

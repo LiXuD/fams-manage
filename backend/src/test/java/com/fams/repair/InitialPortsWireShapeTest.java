@@ -111,7 +111,7 @@ class InitialPortsWireShapeTest {
     void receiptKeepsTheStoredIdBindingAndHttpEmbedding() {
         // Frozen InboundService.receipt document: id is already the Long.toString string.
         var legacyReceipt = legacyReceiptDocument(88L, 4L, "COMPLETED", "IN-0088");
-        var typed = com.fams.inbound.FactoryReplacementInboundPort.Receipt.fromView(legacyReceipt);
+        var typed = new com.fams.inbound.FactoryReplacementInboundPort.Receipt("88");
         assertEquals(legacyReceipt.get("id"), typed.id());
 
         // INSERT binding for fams_repair_factory_replacement.inbound_receipt_id and the
@@ -132,7 +132,7 @@ class InitialPortsWireShapeTest {
                 "status", legacyReceipt.get("status"),
                 "receiptNumber", legacyReceipt.get("receiptNumber"));
         var typedContext =
-                com.fams.inbound.FactoryReplacementInboundPort.Context.fromView(legacyReceipt);
+                new com.fams.inbound.FactoryReplacementInboundPort.Context("88", 4L, "COMPLETED", "IN-0088");
         assertWireEquals(legacyContext, typedContext);
 
         // Embedding into the still-untyped replacementView response: the inbound object and the
@@ -158,9 +158,7 @@ class InitialPortsWireShapeTest {
         wideReceipt.put("version", Integer.valueOf(4));
         assertWireEquals(
                 Map.of("version", wideReceipt.get("version")),
-                Map.of("version",
-                        com.fams.inbound.FactoryReplacementInboundPort.Context
-                                .fromView(wideReceipt).version()));
+                Map.of("version", typedContext.version()));
     }
 
     // ---- frozen pre-JAVA-10c oracles (verbatim copies) ----

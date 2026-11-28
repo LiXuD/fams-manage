@@ -14,8 +14,6 @@ import com.fams.attachment.MalwareScanner;
 
 import org.junit.jupiter.api.Test;
 
-import tools.jackson.core.type.TypeReference;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.sql.Timestamp;
@@ -38,11 +36,10 @@ import java.util.UUID;
  * were HashMap/Map.of with unstable order). Coverage: all receipt states (conditional key
  * both ways), the accept triple, the reassignment snapshot, the unavailable receipt, every
  * attachment exit, each idempotency-stored shape replayed from its pre-batch JSON, and the
- * {@code FactoryReplacementInboundPort.fromView} consumption through the wire Map wrappers.
+ * the typed receipt projections consumed by {@code FactoryReplacementInboundPort}.
  */
 class InboundWireShapeTest {
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() { };
 
     // ---- receipt document (get/create/update/submit/cancel/decision/claim/reassign body) ----
 
@@ -326,10 +323,10 @@ class InboundWireShapeTest {
                 JSON.readTree(JSON.writeValueAsString(JSON.readValue(stored, InboundViews.Receipt.class))));
     }
 
-    // ---- FactoryReplacementInboundPort wire-Map consumption (JAVA-14b1 wrapper precedent) ----
+    // ---- FactoryReplacementInboundPort typed receipt projections ----
 
     @Test
-    void wireMapWrapperEqualsLegacyMapAndPortProjectionsStayEquivalent() {
+    void typedPortProjectionsKeepLegacyReceiptAndReplayValues() {
         var row = completedReceiptRow();
         var legacyItems = List.of(legacyItem(itemRow(5L, "ACCEPTED"), lockRow(5L),
                 acceptanceRow(70L, "note", 9L)));
@@ -339,33 +336,16 @@ class InboundWireShapeTest {
                 lockRow(5L), acceptanceRow(70L, "note", 9L))), originRow(), decisionRow("c"),
                 List.of(scopeRow(5L)), ownerRow(null));
 
-        // create/get wrappers: json.convertValue(typed) is tree-identical to the legacy map.
-        Map<String, Object> wire = JSON.convertValue(typed, MAP_TYPE);
-        assertWireEquals(legacy, wire);
+        assertWireEquals(legacy, typed);
+        assertEquals(legacy.get("id"), FactoryReplacementInboundPort.Receipt.fromReceipt(typed).id());
 
-        // Receipt.fromView (inbound_receipt_id binding of the repair side).
-        assertEquals(FactoryReplacementInboundPort.Receipt.fromView(legacy).id(),
-                FactoryReplacementInboundPort.Receipt.fromView(wire).id());
-        assertEquals(legacy.get("id"), FactoryReplacementInboundPort.Receipt.fromView(wire).id());
+        var legacyContext = Map.of("id", legacy.get("id"), "version", legacy.get("version"),
+                "status", legacy.get("status"), "receiptNumber", legacy.get("receiptNumber"));
+        assertWireEquals(legacyContext, FactoryReplacementInboundPort.Context.fromReceipt(typed));
 
-        // Context.fromView (the JAVA-10c frozen four-key projection embedded by repair HTTP).
-        var legacyContext = FactoryReplacementInboundPort.Context.fromView(legacy);
-        var wireContext = FactoryReplacementInboundPort.Context.fromView(wire);
-        assertWireEquals(Map.of("id", legacy.get("id"), "version", legacy.get("version"),
-                "status", legacy.get("status"), "receiptNumber", legacy.get("receiptNumber")),
-                legacyContext);
-        assertWireEquals(legacyContext, wireContext);
-
-        // After a stored-receipt replay through the typed record the port still reads the same
-        // four values (this is the reassign/declareUnavailable idempotency path end to end).
         var replayed = JSON.readValue(JSON.writeValueAsString(legacy), InboundViews.Receipt.class);
-        assertWireEquals(legacyContext,
-                FactoryReplacementInboundPort.Context.fromView(JSON.convertValue(replayed, MAP_TYPE)));
-
-        // The full legacy document keeps every nested key in the wrapper mirror as well.
-        JsonNode legacyTree = JSON.readTree(JSON.writeValueAsString(legacy));
-        JsonNode wireTree = JSON.readTree(JSON.writeValueAsString(wire));
-        assertEquals(legacyTree, wireTree);
+        assertWireEquals(legacyContext, FactoryReplacementInboundPort.Context.fromReceipt(replayed));
+        var wireTree = JSON.readTree(JSON.writeValueAsString(typed));
         assertNotNull(wireTree.path("snapshot").path("timezone"));
     }
 

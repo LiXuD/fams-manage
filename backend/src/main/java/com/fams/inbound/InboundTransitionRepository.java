@@ -61,6 +61,10 @@ class InboundTransitionRepository {
             Long owningOrganizationId) {}
     record Warehouse(long id, long version, String status, String code, String name) {}
     record Location(long id, long version, String status, String code, String name, Long warehouseId) {}
+    record SubmittedItem(long receiptId, long assetId) {}
+    record SubmittedReceipt(long version, String receiptStatus) {}
+    record SubmittedAssetLine(String assetCode, long assetVersion, String cardStage,
+            String executionStatus, boolean accepted) {}
     record Replacement(String sourceId, long assetId, long originalAssetId, long repairId, long roundId) {}
 
     private static final String RECEIPT_ITEM_COLUMNS = """
@@ -104,6 +108,12 @@ class InboundTransitionRepository {
     private static final DataClassRowMapper<DraftAsset> ASSET = new DataClassRowMapper<>(DraftAsset.class);
     private static final DataClassRowMapper<Warehouse> WAREHOUSE = new DataClassRowMapper<>(Warehouse.class);
     private static final DataClassRowMapper<Location> LOCATION = new DataClassRowMapper<>(Location.class);
+    private static final DataClassRowMapper<SubmittedItem> SUBMITTED_ITEM =
+            new DataClassRowMapper<>(SubmittedItem.class);
+    private static final DataClassRowMapper<SubmittedReceipt> SUBMITTED_RECEIPT =
+            new DataClassRowMapper<>(SubmittedReceipt.class);
+    private static final DataClassRowMapper<SubmittedAssetLine> SUBMITTED_ASSET_LINE =
+            new DataClassRowMapper<>(SubmittedAssetLine.class);
     private static final DataClassRowMapper<Replacement> REPLACEMENT = new DataClassRowMapper<>(Replacement.class);
 
     private final JdbcTemplate db;
@@ -117,6 +127,50 @@ class InboundTransitionRepository {
                 SELECT v.id,v.snapshot_json FROM fams_business_parameter_state s
                 JOIN fams_business_parameter_version v ON v.id=s.current_version_id WHERE s.singleton_id=1
                 """, PARAMETERS).stream().findFirst().orElse(null);
+    }
+
+    String parameterSnapshot(long parameterVersionId) {
+        return db.queryForList("""
+                SELECT snapshot_json FROM fams_business_parameter_version WHERE id=?
+                """, String.class, parameterVersionId).stream().findFirst().orElse(null);
+    }
+
+    List<Long> replacementReceiptCandidates(String source) {
+        return db.queryForList("""
+                SELECT o.receipt_id
+                FROM fams_inbound_factory_replacement_origin o
+                JOIN fams_inbound_receipt r ON r.id=o.receipt_id
+                WHERE o.source_id=?
+                ORDER BY (r.receipt_status='COMPLETED') DESC,
+                         (r.receipt_status NOT IN ('DRAFT','CANCELLED','REJECTED')) DESC,o.receipt_id DESC
+                """, Long.class, source);
+    }
+
+    SubmittedItem findSubmittedItem(String receiptNumber, String assetCode) {
+        return db.query("""
+                SELECT r.id AS receipt_id,i.asset_id
+                FROM fams_inbound_receipt r
+                JOIN fams_inbound_receipt_item i ON i.receipt_id=r.id
+                JOIN fams_asset a ON a.id=i.asset_id
+                WHERE r.receipt_no=? AND r.submitted_at IS NOT NULL AND a.asset_code=? LIMIT 1 FOR SHARE
+                """, SUBMITTED_ITEM, receiptNumber, assetCode).stream().findFirst().orElse(null);
+    }
+
+    SubmittedReceipt lockSubmittedReceipt(long receiptId) {
+        return db.query("""
+                SELECT version,receipt_status FROM fams_inbound_receipt
+                WHERE id=? AND submitted_at IS NOT NULL FOR UPDATE
+                """, SUBMITTED_RECEIPT, receiptId).stream().findFirst().orElse(null);
+    }
+
+    List<SubmittedAssetLine> lockSubmittedAssetLines(long receiptId, long assetId) {
+        return db.query("""
+                SELECT a.asset_code,a.version AS asset_version,a.card_stage,i.execution_status,
+                       EXISTS(SELECT 1 FROM fams_inbound_acceptance x
+                              WHERE x.receipt_item_id=i.id AND x.asset_id=a.id) AS accepted
+                FROM fams_inbound_receipt_item i JOIN fams_asset a ON a.id=i.asset_id
+                WHERE i.receipt_id=? AND i.asset_id=? FOR UPDATE
+                """, SUBMITTED_ASSET_LINE, receiptId, assetId);
     }
 
     DraftAsset lockDraftAsset(long id) {

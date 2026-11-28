@@ -13,8 +13,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 /** Creates only a draft; normal creator submission, administrator decision and acceptance remain separate. */
@@ -23,45 +21,17 @@ import java.util.UUID;
 @Transactional(propagation = Propagation.MANDATORY)
 public class FactoryReplacementInboundPort {
     private static final Logger LOG = LoggerFactory.getLogger(FactoryReplacementInboundPort.class);
-    /**
-     * Narrow identity of the created receipt (JAVA-10c): the whole InboundService.get document
-     * had exactly one consumer read, the stringified "id" bound into
-     * fams_repair_factory_replacement.inbound_receipt_id and embedded under
-     * inboundReceiptId in the still-untyped repair HTTP result (typed there by the inbound
-     * HTTP batch).
-     */
+    /** String identifier bound by repair and returned as inboundReceiptId. */
     public record Receipt(String id) {
-        /**
-         * Narrows an untyped receipt view map to its stringified id, tolerating a missing id by
-         * propagating null instead of failing.
-         *
-         * @param receipt receipt view map as returned by {@code InboundService}
-         * @return receipt identity holding the stringified id
-         */
-        public static Receipt fromView(Map<String, Object> receipt) {
-            Object id = receipt.get("id");
-            return new Receipt(id == null ? null : id.toString());
+        static Receipt fromReceipt(InboundViews.Receipt receipt) {
+            return new Receipt(receipt.id());
         }
     }
 
-    /**
-     * Frozen four-key projection embedded verbatim as the "inbound" object of the still
-     * untyped repair replacementView HTTP response (JAVA-10c; key names mirror the pre-refactor
-     * Map.of, values are the InboundService.receipt wire types: String id/status/receiptNumber,
-     * numeric version).
-     */
+    /** Context embedded in the repair replacement response. */
     public record Context(String id, long version, String status, String receiptNumber) {
-        /**
-         * Extracts the frozen four-key projection from an untyped receipt view map, coercing the
-         * numeric version to a long.
-         *
-         * @param receipt receipt view map as returned by {@code InboundService}
-         * @return context projection embedded in the repair replacement view response
-         */
-        public static Context fromView(Map<String, Object> receipt) {
-            return new Context((String) receipt.get("id"),
-                    ((Number) receipt.get("version")).longValue(),
-                    (String) receipt.get("status"), (String) receipt.get("receiptNumber"));
+        static Context fromReceipt(InboundViews.Receipt receipt) {
+            return new Context(receipt.id(), receipt.version(), receipt.status(), receipt.receiptNumber());
         }
     }
 
@@ -92,6 +62,7 @@ public class FactoryReplacementInboundPort {
     private final InboundService service;
     private final RequisitionActorContext actors;
     private final JdbcTemplate db;
+    private final InboundTransitionRepository repository;
     private final Clock clock;
     /**
      * Wires the port to the inbound service, actor revalidation, the replacement-origin table and
@@ -100,13 +71,15 @@ public class FactoryReplacementInboundPort {
      * @param service inbound service creating and reading receipts on behalf of the repair flow
      * @param actors context revalidating the repair caller before acting as a warehouse operator
      * @param db JDBC template writing {@code fams_inbound_factory_replacement_origin}
+     * @param repository reads candidate replacement receipts
      * @param clock time source for the origin row's recorded-at timestamp
      */
     public FactoryReplacementInboundPort(InboundService service, RequisitionActorContext actors,
-            JdbcTemplate db, Clock clock) {
+            JdbcTemplate db, InboundTransitionRepository repository, Clock clock) {
         this.service = service;
         this.actors = actors;
         this.db = db;
+        this.repository = repository;
         this.clock = clock;
     }
     /**
@@ -136,13 +109,13 @@ public class FactoryReplacementInboundPort {
             long oldAsset, long asset, long assetVersion, long repair, long round, LocalDate date,
             long warehouse, long warehouseVersion, long location, long locationVersion) {
         try {
-            return Receipt.fromView(createOwned(actor, source, oldAsset, asset, assetVersion,
+            return Receipt.fromReceipt(createOwned(actor, source, oldAsset, asset, assetVersion,
                     repair, round, date, warehouse, warehouseVersion, location, locationVersion));
         } catch (InboundFailure failure) {
             throw new Failure(failure.code(), failure.status());
         }
     }
-    private Map<String, Object> createOwned(RequisitionActorContext.Actor actor, UUID source,
+    private InboundViews.Receipt createOwned(RequisitionActorContext.Actor actor, UUID source,
             long oldAsset, long asset, long assetVersion, long repair, long round, LocalDate date,
             long warehouse, long warehouseVersion, long location, long locationVersion) {
         LOG.debug("INSERT fams_inbound_factory_replacement_origin for asset {} source {}.", asset, source);
@@ -152,17 +125,16 @@ public class FactoryReplacementInboundPort {
         }
         var owner = new InboundActorContext.Actor(current.id(), current.username(),
                 Role.WAREHOUSE_OPERATOR.name(), actor.requestId().toString());
-        var receipt = service.create(owner, "factory-replacement:" + source, Map.of(
-                "businessDate", date.toString(), "items", List.of(Map.of(
-                        "asset", Map.of("id", Long.toString(asset), "version", assetVersion),
-                        "targetWarehouse", Map.of("id", Long.toString(warehouse), "version", warehouseVersion),
-                        "targetLocation", Map.of("id", Long.toString(location), "version", locationVersion)))));
-        long receiptId = Long.parseLong(receipt.get("id").toString());
+        var draft = new InboundService.ReplacementDraft(date, new InboundService.ReferenceVersion(asset, assetVersion),
+                new InboundService.ReferenceVersion(warehouse, warehouseVersion),
+                new InboundService.ReferenceVersion(location, locationVersion));
+        var receipt = service.createReplacement(owner, "factory-replacement:" + source, draft);
+        long receiptId = Long.parseLong(receipt.id());
         db.update("INSERT INTO fams_inbound_factory_replacement_origin(receipt_id,source_id,"
                         + "asset_id,original_asset_id,repair_id,round_id,recorded_by,recorded_at)"
                         + " VALUES (?,?,?,?,?,?,?,?)", receiptId, source.toString(), asset, oldAsset,
                 repair, round, current.id(), clock.instant().truncatedTo(ChronoUnit.MILLIS));
-        return service.get(owner, receiptId);
+        return service.readDetailInTransaction(owner, receiptId);
     }
     /**
      * Resolves the current inbound context for a replacement source: candidates are ordered with
@@ -184,14 +156,11 @@ public class FactoryReplacementInboundPort {
             throw new Failure("INBOUND_RECEIPT_NOT_FOUND", 404);
         }
         // Owner visibility, including unsubmitted creator-private drafts, is authoritative.
-        for (var row : db.queryForList("SELECT o.receipt_id FROM fams_inbound_factory_replacement_origin o"
-                + " JOIN fams_inbound_receipt r ON r.id=o.receipt_id WHERE o.source_id=?"
-                + " ORDER BY (r.receipt_status='COMPLETED') DESC,"
-                + " (r.receipt_status NOT IN ('DRAFT','CANCELLED','REJECTED')) DESC,o.receipt_id DESC", source)) {
+        for (long receiptId : repository.replacementReceiptCandidates(source)) {
             try {
-                var receipt = service.get(new InboundActorContext.Actor(current.id(), current.username(),
-                        role, actor.requestId().toString()), ((Number) row.get("receipt_id")).longValue());
-                return Context.fromView(receipt);
+                var receipt = service.readDetailInTransaction(new InboundActorContext.Actor(current.id(),
+                        current.username(), role, actor.requestId().toString()), receiptId);
+                return Context.fromReceipt(receipt);
             } catch (InboundFailure failure) {
                 if (failure.status() != 404) { throw new Failure(failure.code(), failure.status()); }
             }
