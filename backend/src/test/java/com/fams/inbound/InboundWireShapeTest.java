@@ -557,8 +557,12 @@ class InboundWireShapeTest {
                 ((Number) row.get("version")).longValue(),
                 ((Number) owner.get("ownership_version")).longValue(),
                 owner.get("processor_account_id").toString(),
-                checks.stream().map(InboundViews::reassignmentItem).toList(),
-                operators.stream().map(InboundViews::operator).toList(),
+                checks.stream().map(check -> new InboundViews.ReassignmentItem((String) check.get("id"),
+                        ((Number) check.get("version")).longValue(), (String) check.get("status"),
+                        ((Number) check.get("assetVersion")).longValue(), ((Number) check.get("lockVersion")).longValue(),
+                        (String) check.get("assetCode"), (String) check.get("warehouseId"),
+                        (String) check.get("locationId"))).toList(),
+                operators.stream().map(op -> new InboundViews.Operator(op.get("id").toString(), (String) op.get("name"))).toList(),
                 declared ? (String) owner.get("unavailable_reason") : null);
     }
 

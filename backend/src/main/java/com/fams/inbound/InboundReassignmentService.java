@@ -28,14 +28,16 @@ import tools.jackson.databind.ObjectMapper;
 class InboundReassignmentService {
     private static final Logger LOG = LoggerFactory.getLogger(InboundReassignmentService.class);
     private final JdbcTemplate db;
+    private final InboundReassignmentRepository repository;
     private final RequisitionActorContext actors;
     private final InboundService inbound;
     private final ObjectMapper json;
     private final Clock clock;
 
-    InboundReassignmentService(JdbcTemplate db, RequisitionActorContext actors,
+    InboundReassignmentService(JdbcTemplate db, InboundReassignmentRepository repository, RequisitionActorContext actors,
             InboundService inbound, ObjectMapper json, Clock authClock) {
         this.db = db;
+        this.repository = repository;
         this.actors = actors;
         this.inbound = inbound;
         this.json = json;
@@ -47,24 +49,17 @@ class InboundReassignmentService {
         admin(actor);
         var row = processing(id);
         var owner = owner(id);
-        var operators = db.queryForList("SELECT a.id,e.name FROM fams_system_account a "
-                + "JOIN fams_employee e ON e.id=a.employee_id JOIN fams_organization o "
-                + "ON o.id=e.organization_id JOIN fams_account_role r ON r.account_id=a.id "
-                + "WHERE a.status='ENABLED' AND a.initial_password_required=FALSE "
-                + "AND e.status='ACTIVE' AND o.status='ACTIVE' AND r.role_code='WAREHOUSE_OPERATOR' "
-                + "AND a.id<>? ORDER BY a.id", owner.get("processor_account_id"));
-        // Evaluation order frozen: checks() takes the item/asset/lock FOR UPDATE sequence after
-        // the operators read, exactly as the pre-JAVA-15 Map.of argument position did.
-        var items = checks(id).stream().map(InboundViews::reassignmentItem).toList();
+        var operators = repository.operators(owner.processorAccountId());
+        var items = checks(id);
         LOG.debug("Inbound reassignment snapshot requested id {}.", id);
         return new InboundViews.ReassignmentSnapshot(
                 Long.toString(id),
-                number(row, "version"),
-                number(owner, "ownership_version"),
-                owner.get("processor_account_id").toString(),
+                row.version(),
+                owner.ownershipVersion(),
+                Long.toString(owner.processorAccountId()),
                 items,
-                operators.stream().map(InboundViews::operator).toList(),
-                unavailabilityDeclared(owner) ? (String) owner.get("unavailable_reason") : null);
+                operators,
+                unavailabilityDeclared(owner) ? owner.unavailableReason() : null);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -72,32 +67,24 @@ class InboundReassignmentService {
             InboundReassignmentController.Reassignment input) {
         var current = admin(actor);
         String digest = digest(id, version, input);
-        var prior = db.queryForList("SELECT payload_sha256,response_body_json FROM fams_idempotency_record "
-                + "WHERE actor_account_id=? AND operation_id='reassignInboundReceipt' "
-                + "AND idempotency_key=? FOR UPDATE", actor.id(), key);
-        if (!prior.isEmpty()) {
-            if (!digest.equals(prior.getFirst().get("payload_sha256"))) {
-                throw InboundFailure.conflict("INBOUND_IDEMPOTENCY_CONFLICT"); }
-            return json.readValue(prior.getFirst().get("response_body_json").toString(),
-                    InboundViews.Receipt.class);
+        var prior = repository.lockReply(actor.id(), "reassignInboundReceipt", key);
+        if (prior != null) {
+            if (!digest.equals(prior.payloadSha256())) {
+                throw InboundFailure.conflict("INBOUND_IDEMPOTENCY_CONFLICT");
+            }
+            return json.readValue(prior.responseJson(), InboundViews.Receipt.class);
         }
-        // Account locks precede receipt/ownership/item/asset locks, matching execution.
-        var target = db.queryForList("SELECT id,employee_id,status,initial_password_required "
-                + "FROM fams_system_account WHERE id=? FOR UPDATE", input.processorAccountId());
-        if (target.isEmpty() || !"ENABLED".equals(target.getFirst().get("status"))
-                || Boolean.TRUE.equals(target.getFirst().get("initial_password_required"))) {
-            throw InboundFailure.conflict("INBOUND_PROCESSOR_INVALID"); }
-        var eligible = db.queryForList("SELECT e.id FROM fams_employee e JOIN fams_organization o "
-                + "ON o.id=e.organization_id JOIN fams_account_role r ON r.account_id=? "
-                + "WHERE e.id=? AND e.status='ACTIVE' AND o.status='ACTIVE' "
-                + "AND r.role_code='WAREHOUSE_OPERATOR' FOR UPDATE",
-                input.processorAccountId(), target.getFirst().get("employee_id"));
-        if (eligible.isEmpty()) { throw InboundFailure.conflict("INBOUND_PROCESSOR_INVALID"); }
+        // The account locks precede the receipt, ownership, item and asset locks.
+        var target = repository.lockTargetAccount(input.processorAccountId());
+        if (target == null || !"ENABLED".equals(target.status()) || target.initialPasswordRequired()
+                || !repository.lockEligibleOperator(input.processorAccountId(), target.employeeId())) {
+            throw InboundFailure.conflict("INBOUND_PROCESSOR_INVALID");
+        }
         var row = processing(id);
         var owner = owner(id);
-        if (number(row, "version") != version) { throw InboundFailure.conflict("INBOUND_VERSION_CONFLICT"); }
-        if (number(owner, "ownership_version") != input.ownershipVersion()
-                || number(owner, "processor_account_id") == input.processorAccountId()) {
+        if (row.version() != version) { throw InboundFailure.conflict("INBOUND_VERSION_CONFLICT"); }
+        if (owner.ownershipVersion() != input.ownershipVersion()
+                || owner.processorAccountId() == input.processorAccountId()) {
             throw InboundFailure.conflict("INBOUND_OWNERSHIP_CHANGED"); }
         if (!Boolean.TRUE.equals(input.unsynchronizedResultsChecked())) {
             throw InboundFailure.invalid("INBOUND_REASSIGNMENT_CHECK_REQUIRED"); }
@@ -106,28 +93,29 @@ class InboundReassignmentService {
                 || input.items().stream().map(InboundReassignmentController.Item::id).distinct().count()
                     != checks.size()) { throw InboundFailure.conflict("INBOUND_REASSIGNMENT_SNAPSHOT_CHANGED"); }
         for (var item : checks) {
-            var submitted = input.items().stream().filter(i -> Long.toString(i.id()).equals(item.get("id")))
+            var submitted = input.items().stream().filter(i -> Long.toString(i.id()).equals(item.id()))
                     .findFirst().orElseThrow(() -> InboundFailure.conflict("INBOUND_REASSIGNMENT_SNAPSHOT_CHANGED"));
-            if (submitted.version() != number(item, "version") || !submitted.status().equals(item.get("status"))
-                    || submitted.assetVersion() != number(item, "assetVersion")
-                    || submitted.lockVersion() != number(item, "lockVersion")) {
+            if (submitted.version() != item.version() || !submitted.status().equals(item.status())
+                    || submitted.assetVersion() != item.assetVersion()
+                    || submitted.lockVersion() != item.lockVersion()) {
                 throw InboundFailure.conflict("INBOUND_REASSIGNMENT_SNAPSHOT_CHANGED"); }
         }
         Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
         db.update("UPDATE fams_inbound_processing_ownership SET processor_account_id=?,"
                 + "processor_username_snapshot=?,ownership_version=ownership_version+1,"
                 + "unavailable_at=NULL,unavailable_reason=NULL,unavailable_ownership_version=NULL WHERE id=?",
-                input.processorAccountId(), targetUsername(input.processorAccountId()), owner.get("id"));
+                input.processorAccountId(), repository.username(input.processorAccountId()), owner.id());
         db.update("UPDATE fams_inbound_receipt SET version=version+1,updated_at=?,updated_by=? WHERE id=?",
                 now, actor.id(), id);
         db.update("UPDATE fams_todo SET assignee_account_id=? WHERE business_type='INBOUND' "
                 + "AND business_id=? AND pool_type='WAREHOUSE_OPERATOR' AND closed_at IS NULL",
                 input.processorAccountId(), id);
-        var details = Map.of("previousProcessorAccountId", owner.get("processor_account_id").toString(),
+        var details = Map.of("previousProcessorAccountId", Long.toString(owner.processorAccountId()),
                 "processorAccountId", Long.toString(input.processorAccountId()),
                 "ownershipVersionBefore", input.ownershipVersion(),
                 "ownershipVersionAfter", input.ownershipVersion() + 1, "reason", input.reason(),
-                "evidence", input.evidence(), "unsynchronizedResultsChecked", true, "items", checks);
+                "evidence", input.evidence(), "unsynchronizedResultsChecked", true, "items",
+                checks.stream().map(InboundReassignmentService::auditItem).toList());
         db.update("INSERT INTO fams_audit_event (request_id,actor_account_id,actor_role,action,"
                 + "resource_type,resource_id,before_version,after_version,occurred_at,detail_json) "
                 + "VALUES (?,?,'ASSET_ADMIN','INBOUND_CONTROLLED_REASSIGNMENT','INBOUND',?,?,?,?,?)",
@@ -154,32 +142,27 @@ class InboundReassignmentService {
         }
         var row = processing(id);
         var owner = owner(id);
-        if (number(owner, "processor_account_id") != current.id()) {
+        if (owner.processorAccountId() != current.id()) {
             throw new InboundFailure("INBOUND_FORBIDDEN", "Current warehouse operator required", 403);
         }
         String reason = input.reason().strip();
         String digest = digest(id, version, Map.of("ownershipVersion", input.ownershipVersion(), "reason", reason));
-        var prior = db.queryForList("""
-                SELECT payload_sha256,response_body_json FROM fams_idempotency_record
-                WHERE actor_account_id=? AND operation_id='declareInboundProcessorUnavailable'
-                    AND idempotency_key=? FOR UPDATE
-                """, actor.id(), key);
-        if (!prior.isEmpty()) {
-            if (!digest.equals(prior.getFirst().get("payload_sha256"))) {
+        var prior = repository.lockReply(actor.id(), "declareInboundProcessorUnavailable", key);
+        if (prior != null) {
+            if (!digest.equals(prior.payloadSha256())) {
                 throw InboundFailure.conflict("INBOUND_IDEMPOTENCY_CONFLICT");
             }
-            return json.readValue(prior.getFirst().get("response_body_json").toString(),
-                    InboundViews.UnavailabilityResult.class);
+            return json.readValue(prior.responseJson(), InboundViews.UnavailabilityResult.class);
         }
-        if (number(row, "version") != version) {
+        if (row.version() != version) {
             throw InboundFailure.conflict("INBOUND_VERSION_CONFLICT");
         }
-        if (number(owner, "ownership_version") != input.ownershipVersion()) {
+        if (owner.ownershipVersion() != input.ownershipVersion()) {
             throw InboundFailure.conflict("INBOUND_OWNERSHIP_CHANGED");
         }
         Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
         boolean alreadyDeclared = unavailabilityDeclared(owner);
-        if (alreadyDeclared && !reason.equals(owner.get("unavailable_reason"))) {
+        if (alreadyDeclared && !reason.equals(owner.unavailableReason())) {
             throw InboundFailure.conflict("INBOUND_UNAVAILABILITY_ALREADY_RECORDED");
         }
         if (!alreadyDeclared) {
@@ -187,7 +170,7 @@ class InboundReassignmentService {
                     UPDATE fams_inbound_processing_ownership
                     SET unavailable_at=?,unavailable_reason=?,unavailable_ownership_version=?
                     WHERE id=?
-                    """, now, reason, input.ownershipVersion(), owner.get("id"));
+                    """, now, reason, input.ownershipVersion(), owner.id());
             db.update("""
                     INSERT INTO fams_audit_event (request_id,actor_account_id,actor_role,action,resource_type,
                         resource_id,before_version,after_version,occurred_at,detail_json)
@@ -212,9 +195,9 @@ class InboundReassignmentService {
         return result;
     }
 
-    private boolean unavailabilityDeclared(Map<String, Object> owner) {
-        return owner.get("unavailable_ownership_version") instanceof Number declared
-                && declared.longValue() == number(owner, "ownership_version");
+    private boolean unavailabilityDeclared(InboundReassignmentRepository.Owner owner) {
+        Long declared = owner.unavailableOwnershipVersion();
+        return declared != null && declared == owner.ownershipVersion();
     }
 
     private RequisitionActorContext.Current admin(Actor actor) {
@@ -224,48 +207,47 @@ class InboundReassignmentService {
         return current;
     }
 
-    private Map<String, Object> processing(long id) {
-        var rows = db.queryForList("SELECT * FROM fams_inbound_receipt WHERE id=? FOR UPDATE", id);
-        if (rows.isEmpty()) { throw InboundFailure.missing(); }
-        if (!"WAREHOUSE_PROCESSING".equals(rows.getFirst().get("receipt_status"))) {
-            throw InboundFailure.conflict("INBOUND_NOT_PROCESSING"); }
+    private InboundReassignmentRepository.Receipt processing(long id) {
+        var row = repository.lockReceipt(id);
+        if (row == null) {
+            throw InboundFailure.missing();
+        }
+        if (!"WAREHOUSE_PROCESSING".equals(row.status())) {
+            throw InboundFailure.conflict("INBOUND_NOT_PROCESSING");
+        }
+        return row;
+    }
+
+    private InboundReassignmentRepository.Owner owner(long id) {
+        var rows = repository.lockOwners(id);
+        if (rows.size() != 1) {
+            throw InboundFailure.conflict("INBOUND_OWNERSHIP_CHANGED");
+        }
         return rows.getFirst();
     }
 
-    private Map<String, Object> owner(long id) {
-        var rows = db.queryForList("SELECT * FROM fams_inbound_processing_ownership "
-                + "WHERE receipt_id=? AND archived_at IS NULL FOR UPDATE", id);
-        if (rows.size() != 1) { throw InboundFailure.conflict("INBOUND_OWNERSHIP_CHANGED"); }
-        return rows.getFirst();
-    }
-
-    private List<Map<String, Object>> checks(long id) {
-        var rows = db.queryForList(
-                "SELECT * FROM fams_inbound_receipt_item WHERE receipt_id=? ORDER BY id FOR UPDATE", id);
-        List<Map<String, Object>> result = new ArrayList<>();
+    private List<InboundViews.ReassignmentItem> checks(long id) {
+        var rows = repository.lockItems(id);
+        var result = new ArrayList<InboundViews.ReassignmentItem>();
         for (var row : rows) {
-            var asset = db.queryForMap("SELECT version FROM fams_asset WHERE id=? FOR UPDATE", row.get("asset_id"));
-            var locks = db.queryForList("SELECT lock_version FROM fams_asset_business_lock WHERE "
-                    + "business_type='INBOUND' AND business_id=? AND business_item_id=? "
-                    + "AND asset_id=? AND released_at IS NULL FOR UPDATE", id, row.get("id"), row.get("asset_id"));
-            boolean pending = "PENDING".equals(row.get("execution_status"));
+            long assetVersion = repository.lockAssetVersion(row.assetId());
+            var locks = repository.lockActiveAssetLinks(id, row);
+            boolean pending = "PENDING".equals(row.status());
             if ((pending && locks.size() != 1) || (!pending && !locks.isEmpty())) {
-                throw InboundFailure.conflict("INBOUND_ASSET_LOCK_CONFLICT"); }
-            result.add(Map.of("id", row.get("id").toString(), "version", row.get("version"),
-                    "status", row.get("execution_status"), "assetVersion", asset.get("version"),
-                    "lockVersion", pending ? locks.getFirst().get("lock_version") : -1L,
-                    "assetCode", row.get("asset_code_snapshot"),
-                    "warehouseId", row.get("target_warehouse_id").toString(),
-                    "locationId", row.get("target_location_id").toString()));
+                throw InboundFailure.conflict("INBOUND_ASSET_LOCK_CONFLICT");
+            }
+            result.add(new InboundViews.ReassignmentItem(Long.toString(row.id()), row.version(), row.status(),
+                    assetVersion, pending ? locks.getFirst() : -1L, row.assetCode(),
+                    Long.toString(row.warehouseId()), Long.toString(row.locationId())));
         }
         return result;
     }
 
-    private String targetUsername(long id) {
-        return db.queryForObject("SELECT username FROM fams_system_account WHERE id=?", String.class, id);
+    private static Map<String, Object> auditItem(InboundViews.ReassignmentItem item) {
+        return Map.of("id", item.id(), "version", item.version(), "status", item.status(),
+                "assetVersion", item.assetVersion(), "lockVersion", item.lockVersion(),
+                "assetCode", item.assetCode(), "warehouseId", item.warehouseId(), "locationId", item.locationId());
     }
-
-    private long number(Map<String, Object> row, String key) { return ((Number) row.get(key)).longValue(); }
 
     private String digest(long id, long version, Object input) {
         try {

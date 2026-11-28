@@ -516,6 +516,12 @@ Java 21 与独立 MySQL 的定向验证覆盖标签更换、贴标确认、打�
 
 复跑 94 项通过，包括 6 项真实 MySQL 检查和 88 项单测、响应与架构检查。覆盖入库和代确认附件列表、下载权限、上传修订回执、过期候选并发复查、删除重试和孤儿协调。首轮 Checkstyle 检出一项无用导入，移除后 Checkstyle 0。ClamAV 专项按独立开关跳过一项。Compose 已清理，日志为 `.worktrees/backend-persistence-attachment-read-clean-r2.log`。接续领用及入库的固定业务投影。
 
+### 入库转派和处理人不可用声明
+
+转派的收货主单、当前处理权、候选账号和幂等回执以具名结果读取。逐行核对入库明细、资产版本及活动锁，保留处理账号到主单、处理权、明细及资产的加锁顺序。已执行明细继续返回锁版本 `-1`，原回执及审计的 JSON 字段保持兼容。声明处理人不可用时沿用先锁主单和处理权再读回执的顺序。仓储已加入持久层架构检查。
+
+50 项真实 MySQL 回归及 25 项响应和架构检查通过，ClamAV 专项一项按开关跳过。入库 HTTP 覆盖已执行明细、失败回滚、重复键与实际接手。单独使用干净数据库运行值班回归，覆盖入库处理人主动声明和转派待办。两个 Compose 任务均已清理。日志为 `.worktrees/backend-persistence-inbound-reassignment.log` 和 `.worktrees/backend-persistence-inbound-reassignment-duty.log`。接续入库主单、明细及批量目标。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。

@@ -30,7 +30,7 @@ class PersistenceBoundaryTest {
             "repair.RepairFactoryScopeRepository", "repair.RepairFactoryRoundRepository", "repair.RepairFactoryFactsRepository",
             "repair.RepairFactoryReplacementRepository", "repair.RepairFactoryHeaderRepository",
             "loss.LossReadRepository", "transfer.TransferReadRepository",
-            "targetchange.TargetChangeRepository", "targetchange.TargetChangePort",
+            "targetchange.TargetChangeRepository", "targetchange.TargetChangePort", "inbound.InboundReassignmentRepository",
             "attachment.AttachmentEvidencePort", "attachment.AttachmentRegistry", "repair.InventoryRepairPort",
             "attachment.AttachmentReadService", "attachment.AttachmentUploadKeys", "attachment.AttachmentCleanupService",
             "attachment.AttachmentObjectGuard", "attachment.AttachmentReconciliationService",

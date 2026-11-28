@@ -453,22 +453,6 @@ public final class InboundViews {
                 date(asset, "inbound_business_date"));
     }
 
-    /** One frozen row of InboundReassignmentService.checks (already camel-keyed by the query). */
-    static ReassignmentItem reassignmentItem(Map<String, Object> check) {
-        return new ReassignmentItem(
-                (String) check.get("id"),
-                num(check, "version"),
-                (String) check.get("status"),
-                num(check, "assetVersion"),
-                num(check, "lockVersion"),
-                (String) check.get("assetCode"),
-                (String) check.get("warehouseId"),
-                (String) check.get("locationId"));
-    }
-
-    static Operator operator(Map<String, Object> row) {
-        return new Operator(row.get("id").toString(), (String) row.get("name"));
-    }
 
     static AttachmentEvidence attachmentEvidence(ListedAttachment row) {
         return new AttachmentEvidence(row.objectId(), row.filename(), row.contentType(), row.sizeBytes(),
