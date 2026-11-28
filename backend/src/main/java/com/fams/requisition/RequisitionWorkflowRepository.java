@@ -129,6 +129,18 @@ class RequisitionWorkflowRepository {
                 """, Long.class, request, version).isEmpty();
     }
 
+    boolean hasActiveOwnership(long requestId) {
+        return !db.queryForList("""
+                SELECT id FROM fams_requisition_ownership WHERE request_id=? AND archived_at IS NULL
+                """, Long.class, requestId).isEmpty();
+    }
+
+    boolean hasPendingChange(long requestId) {
+        return !db.queryForList("""
+                SELECT id FROM fams_requisition_change_proposal WHERE request_id=? AND proposal_status='PENDING'
+                """, Long.class, requestId).isEmpty();
+    }
+
     Long lockLatestFollowup(long demandId) {
         return db.queryForList("""
                 SELECT latest_request_id FROM fams_requisition_followup WHERE source_demand_id=? FOR UPDATE

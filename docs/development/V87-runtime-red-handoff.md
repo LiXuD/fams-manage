@@ -59,3 +59,8 @@ public class LocalMiniServerApplication {
 ## 6. 借用原生回归的同类基线失败
 
 2026-11-27，独立 MySQL 中的 `HandoverHttpTest.nativeBorrowReceiptAndM05HandlersPersistOneExtensionAndReturnAfterLostResponses` 在整改工作树和干净远端基线 `d947f397` 均于原生脚本登录阶段返回 HTTP 500，尚未执行借用签收。两边为同一 `NoUniqueBeanDefinitionException`，冲突 Bean 是 `localMiniWechatIdentity` 与该测试的 `requisitionWechatFixture`。本次只登记于此。整改工作树日志 `.worktrees/backend-persistence-loan-persistence.log`，基线隔离复验日志 `.worktrees/backend-persistence-loan-baseline-r1.log`。
+
+
+## 7. 领用与交接扩展回归复现
+
+2026-11-28，改后候选在真实 MySQL 运行完整 `RequisitionHttpTest` 与 `HandoverHttpTest` 时，领用 2 项、交接 7 项在小程序登录返回 HTTP 500。改前干净候选 `bb3054e8` 用同一开关逐项复跑，9 个测试方法全部复现相同的 `NoUniqueBeanDefinitionException`，冲突 Bean 为 `localMiniWechatIdentity` 与 `requisitionWechatFixture`。涉及领用登录、领用原生页面、交接签收、借用/归还、调拨改派及签收。候选日志 `.worktrees/backend-persistence-requisition-visibility.log`，改前对照日志 `.worktrees/backend-persistence-requisition-visibility-baseline.log`。两套独立数据库均已清理。

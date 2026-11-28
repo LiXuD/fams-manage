@@ -1,5 +1,7 @@
 package com.fams.requisition;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
@@ -24,6 +26,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -104,18 +107,8 @@ class RequisitionService {
         if (status != null && !STATUSES.contains(status)) {
             throw RequisitionFailure.invalid("REQUISITION_FILTER_INVALID");
         }
-        var args = new ArrayList<Object>();
-        String scope = scope(current, args);
-        args.add(status);
-        args.add(status);
-        String from =
-                " FROM fams_requisition r WHERE ("
-                        + scope
-                        + ") AND (? IS NULL OR request_status=?)";
-        long total = read.countSummaries(from, args);
-        args.add(size);
-        args.add((page - 1) * size);
-        var items = read.summaries(from, args);
+        long total = read.countSummaries(current, status);
+        var items = read.summaries(current, status, size, (page - 1) * size);
         return new RequisitionViews.Page<>(
                 items.stream().map(row -> RequisitionViews.summary(json, row)).toList(),
                 total,
@@ -466,12 +459,7 @@ class RequisitionService {
                     proposal.previousRequestVersion(),
                     id);
         }
-        boolean claimed =
-                one(
-                                "SELECT id FROM fams_requisition_ownership WHERE request_id=? AND"
-                                        + " archived_at IS NULL",
-                                id)
-                        != null;
+        boolean claimed = workflow.hasActiveOwnership(id);
         changeStatus(id, claimed ? state(id) : "WAITING_WAREHOUSE_CLAIM");
         closeTodo(id, "ADMIN_DECISION");
         if (!claimed) {
@@ -499,11 +487,7 @@ class RequisitionService {
                 .contains(header.requestStatus())) {
             throw RequisitionFailure.conflict("REQUISITION_STATE_CONFLICT");
         }
-        if (one(
-                        "SELECT id FROM fams_requisition_change_proposal WHERE request_id=? AND"
-                                + " proposal_status='PENDING'",
-                        id)
-                != null) {
+        if (workflow.hasPendingChange(id)) {
             throw RequisitionFailure.conflict("REQUISITION_APPROVED_CHANGE_PENDING");
         }
         db.update(
@@ -837,14 +821,10 @@ class RequisitionService {
             }
         }
         checkVersion(header, version);
-        var reasons =
-                cleanRows(
-                        db.queryForList(
-                                "SELECT reason_code,reason_description,quantity,recorded_at FROM"
-                                        + " fams_requisition_unfulfillable WHERE request_id=? AND"
-                                        + " demand_id=? ORDER BY id",
-                                id,
-                                demandId));
+        var reasons = read.followupReasons(id, demandId).stream()
+                .map(row -> new FollowupReasonSnapshot(row.reasonCode(), row.reasonDescription(),
+                        row.quantity(), row.recordedAt().toInstant(ZoneOffset.UTC).toString()))
+                .toList();
         Demand original = inputFromRow(source, (int) source.unfulfillableQuantity());
         Reference category = original.category();
         Reference organization = original.organization();
@@ -1146,46 +1126,8 @@ class RequisitionService {
         return owner.id();
     }
 
-    private String scope(Current current, List<Object> args) {
-        args.add(current.id());
-        String result = "r.creator_account_id=?";
-        if (current.has(Role.ASSET_ADMIN)) {
-            return result + " OR r.submitted_at IS NOT NULL";
-        }
-        if (current.has(Role.WAREHOUSE_OPERATOR)) {
-            args.add(current.id());
-            return result
-                    + " OR r.request_status IN"
-                    + " ('WAITING_WAREHOUSE_CLAIM','WAREHOUSE_PROCESSING','WAITING_HANDOVER',"
-                    + "'PARTIALLY_COMPLETED','COMPLETED','UNFULFILLABLE')"
-                    + " OR (r.request_status='PENDING_ADMIN_DECISION' AND EXISTS (SELECT 1 FROM"
-                    + " fams_requisition_change_proposal p WHERE p.request_id=r.id AND"
-                    + " p.proposal_status='PENDING')) OR (r.request_status='CANCELLED' AND EXISTS"
-                    + " (SELECT 1 FROM fams_requisition_ownership o WHERE o.request_id=r.id AND"
-                    + " o.processor_account_id=?))";
-        }
-        args.add(current.employeeId());
-        args.add(current.employeeId());
-        result +=
-                " OR EXISTS (SELECT 1 FROM fams_requisition_demand d WHERE d.request_id=r.id "
-                        + "AND (d.target_employee_id=? OR d.target_department_employee_id=?))";
-        if (current.has(Role.DEPARTMENT_ASSET_MANAGER)) {
-            args.add(current.organizationId());
-            result +=
-                    " OR EXISTS (SELECT 1 FROM fams_requisition_demand d WHERE d.request_id=r.id"
-                            + " AND d.target_organization_id=?)";
-        }
-        return result;
-    }
-
     private void requireVisible(Current current, long id) {
-        List<Object> args = new ArrayList<>();
-        String scope = scope(current, args);
-        args.add(id);
-        if (one(
-                        "SELECT r.id FROM fams_requisition r WHERE (" + scope + ") AND r.id=?",
-                        args.toArray())
-                == null) {
+        if (!read.isVisible(current, id)) {
             throw RequisitionFailure.unavailable();
         }
     }
@@ -1416,10 +1358,9 @@ class RequisitionService {
         return lastId();
     }
 
-    private Map<String, Object> one(String sql, Object... args) {
-        var values = db.queryForList(sql, args);
-        return values.isEmpty() ? null : values.getFirst();
-    }
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    @JsonPropertyOrder({"reasonCode", "reasonDescription", "quantity", "recordedAt"})
+    private record FollowupReasonSnapshot(String reasonCode, String reasonDescription, int quantity, String recordedAt) {}
 
     private long lastId() {
         return Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
@@ -1452,36 +1393,4 @@ class RequisitionService {
         }
     }
 
-    private List<Map<String, Object>> cleanRows(List<Map<String, Object>> values) {
-        return values.stream().map(this::clean).toList();
-    }
-
-    private Map<String, Object> clean(Map<String, Object> value) {
-        var result = new LinkedHashMap<String, Object>();
-        value.forEach(
-                (key, raw) -> {
-                    String[] parts = key.split("_");
-                    StringBuilder name = new StringBuilder(parts[0]);
-                    for (int i = 1; i < parts.length; i++) {
-                        name.append(Character.toUpperCase(parts[i].charAt(0)))
-                                .append(parts[i].substring(1));
-                    }
-                    String field = name.toString();
-                    Object cleaned = raw;
-                    if (raw instanceof Timestamp time) {
-                        cleaned = time.toInstant().toString();
-                    } else if (raw instanceof java.time.LocalDateTime time) {
-                        cleaned = time.toInstant(java.time.ZoneOffset.UTC).toString();
-                    } else if (raw instanceof java.sql.Date date) {
-                        cleaned = date.toLocalDate().toString();
-                    } else if (raw instanceof Number
-                            && (field.equals("id") || field.endsWith("Id"))) {
-                        cleaned = raw.toString();
-                    } else if (field.endsWith("Json") && raw != null) {
-                        cleaned = json.readValue(raw.toString(), Object.class);
-                    }
-                    result.put(field, cleaned);
-                });
-        return result;
-    }
 }

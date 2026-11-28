@@ -1,7 +1,11 @@
 package com.fams.requisition;
 
+import com.fams.auth.RequisitionActorContext.Current;
+import com.fams.auth.Role;
+
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -54,6 +58,10 @@ class RequisitionReadRepository {
             Long brandId, String model, long version,
             Long categoryId) {}
 
+    record FollowupReasonRow(String reasonCode, String reasonDescription, int quantity, LocalDateTime recordedAt) {}
+
+    private static final DataClassRowMapper<FollowupReasonRow> FOLLOWUP_REASON =
+            new DataClassRowMapper<>(FollowupReasonRow.class);
     private static final DataClassRowMapper<SummaryRow> SUMMARY = new DataClassRowMapper<>(SummaryRow.class);
     private static final DataClassRowMapper<HandoverRow> HANDOVER = new DataClassRowMapper<>(HandoverRow.class);
     private static final DataClassRowMapper<EventRow> HANDOVER_EVENT = new DataClassRowMapper<>(EventRow.class);
@@ -95,13 +103,69 @@ class RequisitionReadRepository {
                 .stream().findFirst().orElse(null);
     }
 
-    List<SummaryRow> summaries(String from, List<Object> args) {
+    List<SummaryRow> summaries(Current current, String status, int size, int offset) {
+        var args = new ArrayList<Object>();
+        String from = summaryFilter(current, status, args);
+        args.add(size);
+        args.add(offset);
         return db.query(SUMMARY_COLUMNS + from + " ORDER BY updated_at DESC,r.id DESC LIMIT ? OFFSET ?",
                 SUMMARY, args.toArray());
     }
 
-    long countSummaries(String from, List<Object> args) {
+    long countSummaries(Current current, String status) {
+        var args = new ArrayList<Object>();
+        String from = summaryFilter(current, status, args);
         return Objects.requireNonNull(db.queryForObject("SELECT COUNT(*)" + from, Long.class, args.toArray()));
+    }
+
+    boolean isVisible(Current current, long id) {
+        var args = new ArrayList<Object>();
+        String from = visibleFrom(current, args);
+        args.add(id);
+        return !db.queryForList("SELECT r.id" + from + " AND r.id=?", Long.class, args.toArray()).isEmpty();
+    }
+
+    private String summaryFilter(Current current, String status, List<Object> args) {
+        String from = visibleFrom(current, args);
+        args.add(status);
+        args.add(status);
+        return from + " AND (? IS NULL OR request_status=?)";
+    }
+
+    private String visibleFrom(Current current, List<Object> args) {
+        return " FROM fams_requisition r WHERE (" + scope(current, args) + ")";
+    }
+
+    private String scope(Current current, List<Object> args) {
+        args.add(current.id());
+        String result = "r.creator_account_id=?";
+        if (current.has(Role.ASSET_ADMIN)) {
+            return result + " OR r.submitted_at IS NOT NULL";
+        }
+        if (current.has(Role.WAREHOUSE_OPERATOR)) {
+            args.add(current.id());
+            return result
+                    + " OR r.request_status IN"
+                    + " ('WAITING_WAREHOUSE_CLAIM','WAREHOUSE_PROCESSING','WAITING_HANDOVER',"
+                    + "'PARTIALLY_COMPLETED','COMPLETED','UNFULFILLABLE')"
+                    + " OR (r.request_status='PENDING_ADMIN_DECISION' AND EXISTS (SELECT 1 FROM"
+                    + " fams_requisition_change_proposal p WHERE p.request_id=r.id AND"
+                    + " p.proposal_status='PENDING')) OR (r.request_status='CANCELLED' AND EXISTS"
+                    + " (SELECT 1 FROM fams_requisition_ownership o WHERE o.request_id=r.id AND"
+                    + " o.processor_account_id=?))";
+        }
+        args.add(current.employeeId());
+        args.add(current.employeeId());
+        result +=
+                " OR EXISTS (SELECT 1 FROM fams_requisition_demand d WHERE d.request_id=r.id "
+                        + "AND (d.target_employee_id=? OR d.target_department_employee_id=?))";
+        if (current.has(Role.DEPARTMENT_ASSET_MANAGER)) {
+            args.add(current.organizationId());
+            result +=
+                    " OR EXISTS (SELECT 1 FROM fams_requisition_demand d WHERE d.request_id=r.id"
+                            + " AND d.target_organization_id=?)";
+        }
+        return result;
     }
 
     List<InventoryRow> inventory(long category, int size, int offset) {
@@ -185,6 +249,13 @@ class RequisitionReadRepository {
                 proposed_at,decided_at,audit_event_id
                 FROM fams_requisition_change_proposal WHERE request_id=? ORDER BY id
                 """, CHANGE_PROPOSAL, id);
+    }
+
+    List<FollowupReasonRow> followupReasons(long requestId, long demandId) {
+        return db.query("""
+                SELECT reason_code,reason_description,quantity,recorded_at
+                FROM fams_requisition_unfulfillable WHERE request_id=? AND demand_id=? ORDER BY id
+                """, FOLLOWUP_REASON, requestId, demandId);
     }
 
     List<FollowupRow> followups(long id) {

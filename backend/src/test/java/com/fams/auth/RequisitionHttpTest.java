@@ -210,6 +210,11 @@ class RequisitionHttpTest {
                         "{\"quantity\":1,\"reason\":\"STOCK_SHORTAGE\"}");
         jdbc.update("UPDATE fams_asset_category SET version=version+1 WHERE id=?", base);
         var followup = action(employee, original, "/demands/" + line + "/followup", null);
+        var sourceReason = followup.path("sourceReasonSnapshotJson").get(0);
+        assertEquals("STOCK_SHORTAGE", sourceReason.path("reasonCode").asText());
+        assertTrue(sourceReason.path("reasonDescription").isNull());
+        assertEquals(1, sourceReason.path("quantity").asInt());
+        assertEquals(original.path("unfulfillable").get(0).path("recordedAt"), sourceReason.path("recordedAt"));
         assertEquals(1, followup.path("demands").get(0).path("categoryVersionSnapshot").asInt());
         assertEquals(0, original.path("demands").get(0).path("categoryVersionSnapshot").asInt());
         jdbc.update("UPDATE fams_organization SET status='DISABLED' WHERE id=?", base);
