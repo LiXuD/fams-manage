@@ -447,37 +447,30 @@ class InboundService {
     private InboundViews.Receipt receipt(long receiptId) {
         var row = transitions.receiptHeader(receiptId);
         if (row == null) { throw InboundFailure.missing(); }
-        List<InboundViews.Item> items = lines(receiptId).stream().map(this::item).toList();
+        List<InboundViews.Item> items = transitions.receiptItems(receiptId).stream().map(this::item).toList();
         var origin = transitions.replacementByReceipt(receiptId);
-        Map<String, Object> decision = one("SELECT * FROM fams_inbound_decision WHERE receipt_id=?", receiptId);
-        List<Map<String, Object>> scope = decision == null ? List.of()
-                : db.queryForList("SELECT * FROM fams_inbound_approval_scope_item "
-                        + "WHERE decision_id=? ORDER BY receipt_item_id", id(decision));
-        Map<String, Object> owner = one("SELECT * FROM fams_inbound_processing_ownership "
-                + "WHERE receipt_id=? ORDER BY id DESC LIMIT 1", receiptId);
+        var decision = transitions.receiptDecision(receiptId);
+        List<InboundTransitionRepository.DecisionScope> scope = decision == null ? List.of()
+                : transitions.decisionScope(decision.id());
+        var owner = transitions.latestReceiptOwner(receiptId);
         return InboundViews.receipt(row, items, origin, decision, scope, owner);
     }
 
     private InboundViews.Item item(long itemId) {
-        Map<String, Object> row = one("SELECT * FROM fams_inbound_receipt_item WHERE id=?", itemId);
-        return item(row);
+        return item(transitions.receiptItem(itemId));
     }
 
-    private InboundViews.Item item(Map<String, Object> row) {
-        Map<String, Object> lock = one("SELECT * FROM fams_asset_business_lock "
-                + "WHERE business_type='INBOUND' AND business_item_id=? ORDER BY id DESC LIMIT 1", id(row));
-        Map<String, Object> acceptance = one("SELECT * FROM fams_inbound_acceptance "
-                + "WHERE receipt_item_id=?", id(row));
+    private InboundViews.Item item(InboundTransitionRepository.ReceiptItem row) {
+        var lock = transitions.latestItemLock(row.id());
+        var acceptance = transitions.itemAcceptance(row.id());
         return InboundViews.item(row, lock, acceptance);
     }
 
     private InboundViews.AcceptedAsset acceptedAsset(long assetId) {
-        Map<String, Object> asset = one("SELECT * FROM fams_asset WHERE id=?", assetId);
-        Map<String, Object> warehouse = one("SELECT version FROM fams_warehouse WHERE id=?",
-                number(asset, "storage_warehouse_id"));
-        Map<String, Object> location = one("SELECT version FROM fams_location WHERE id=?",
-                number(asset, "current_location_id"));
-        return InboundViews.acceptedAsset(asset, warehouse, location, assetId);
+        var asset = transitions.acceptedAsset(assetId);
+        long warehouseVersion = transitions.warehouseVersion(asset.storageWarehouseId());
+        long locationVersion = transitions.locationVersion(asset.currentLocationId());
+        return InboundViews.acceptedAsset(asset, warehouseVersion, locationVersion, assetId);
     }
 
     private InboundTransitionRepository.Replacement replacementOrigin(List<ResolvedItem> resolved) {
@@ -663,11 +656,6 @@ class InboundService {
         }
     }
 
-    private List<Map<String, Object>> lines(long receiptId) {
-        return db.queryForList("SELECT * FROM fams_inbound_receipt_item WHERE receipt_id=? "
-                + "ORDER BY id", receiptId);
-    }
-
     private Map<String, Object> one(String sql, Object... args) {
         List<Map<String, Object>> rows = db.queryForList(sql, args);
         return rows.isEmpty() ? null : rows.getFirst();
@@ -719,10 +707,6 @@ class InboundService {
         throw InboundFailure.invalid("INBOUND_REFERENCE_INVALID");
     }
 
-    private long id(Map<String, Object> row) { return number(row, "id"); }
-    private long number(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
-    }
     private String text(Map<String, Object> row, String key) {
         Object value = row.get(key);
         return value == null ? null : value.toString();

@@ -53,8 +53,8 @@ class InboundWireShapeTest {
                 legacyItem(itemRow(5L, "ACCEPTED"), lockRow(5L), acceptanceRow(70L, "late label", 9L)),
                 legacyItem(itemRow(6L, "PENDING"), lockRow(6L), null));
         var typedItems = List.of(
-                InboundViews.item(itemRow(5L, "ACCEPTED"), lockRow(5L), acceptanceRow(70L, "late label", 9L)),
-                InboundViews.item(itemRow(6L, "PENDING"), lockRow(6L), null));
+                typedItem(itemRow(5L, "ACCEPTED"), lockRow(5L), acceptanceRow(70L, "late label", 9L)),
+                typedItem(itemRow(6L, "PENDING"), lockRow(6L), null));
         var legacy = legacyReceipt(row, legacyItems, originRow(), decisionRow("ok note"),
                 List.of(scopeRow(5L), scopeRow(6L)), ownerRow(null));
         var typed = typedReceipt(row, typedItems, originRow(), decisionRow("ok note"),
@@ -85,7 +85,7 @@ class InboundWireShapeTest {
     void draftReceiptMatchesLegacyAssemblyWithoutConditionalKeys() {
         var row = draftReceiptRow();
         var legacyItems = List.of(legacyItem(itemRow(5L, "PENDING"), null, null));
-        var typedItems = List.of(InboundViews.item(itemRow(5L, "PENDING"), null, null));
+        var typedItems = List.of(typedItem(itemRow(5L, "PENDING"), null, null));
         var legacy = legacyReceipt(row, legacyItems, null, null, List.of(), null);
         var typed = typedReceipt(row, typedItems, null, null, List.of(), null);
         assertWireEquals(legacy, typed);
@@ -111,7 +111,7 @@ class InboundWireShapeTest {
         wide.put("business_date", LocalDate.of(2026, 9, 24));
         wide.put("created_at", LocalDateTime.of(2026, 9, 24, 1, 2, 3));
         var items = List.of(legacyItem(itemRow(5L, "PENDING"), null, null));
-        var typedItems = List.of(InboundViews.item(itemRow(5L, "PENDING"), null, null));
+        var typedItems = List.of(typedItem(itemRow(5L, "PENDING"), null, null));
         assertWireEquals(legacyReceipt(wide, items, null, null, List.of(), null),
                 typedReceipt(wide, typedItems, null, null, List.of(), null));
 
@@ -135,7 +135,7 @@ class InboundWireShapeTest {
         cancelled.put("cancellation_reason", "no longer needed");
         var items = List.of(legacyItem(itemRow(5L, "ACCEPTED"), lockRow(5L),
                 acceptanceRow(70L, null, 9L)));
-        var typedItems = List.of(InboundViews.item(itemRow(5L, "ACCEPTED"), lockRow(5L),
+        var typedItems = List.of(typedItem(itemRow(5L, "ACCEPTED"), lockRow(5L),
                 acceptanceRow(70L, null, 9L)));
         assertWireEquals(legacyReceipt(cancelled, items, null, decisionRow(null),
                 List.of(scopeRow(5L)), ownerRow(Timestamp.from(Instant.parse("2026-09-25T00:00:00Z")))),
@@ -150,7 +150,7 @@ class InboundWireShapeTest {
         var warehouse = Map.<String, Object>of("version", 3L);
         var location = Map.<String, Object>of("version", 1L);
         assertWireEquals(legacyAcceptedAsset(asset, warehouse, location, 41L),
-                InboundViews.acceptedAsset(asset, warehouse, location, 41L));
+                typedAcceptedAsset(asset, warehouse, location, 41L));
     }
 
     @Test
@@ -158,7 +158,7 @@ class InboundWireShapeTest {
         var row = completedReceiptRow();
         var legacyItems = List.of(legacyItem(itemRow(5L, "ACCEPTED"), lockRow(5L),
                 acceptanceRow(70L, "note", 9L)));
-        var typedItems = List.of(InboundViews.item(itemRow(5L, "ACCEPTED"), lockRow(5L),
+        var typedItems = List.of(typedItem(itemRow(5L, "ACCEPTED"), lockRow(5L),
                 acceptanceRow(70L, "note", 9L)));
         var legacy = new HashMap<String, Object>();
         legacy.put("receipt", legacyReceipt(row, legacyItems, originRow(), decisionRow("c"),
@@ -169,8 +169,8 @@ class InboundWireShapeTest {
         var typed = new InboundViews.AcceptResult(
                 typedReceipt(row, typedItems, originRow(), decisionRow("c"),
                         List.of(scopeRow(5L)), ownerRow(null)),
-                InboundViews.item(itemRow(5L, "ACCEPTED"), lockRow(5L), acceptanceRow(70L, "note", 9L)),
-                InboundViews.acceptedAsset(assetRow(),
+                typedItem(itemRow(5L, "ACCEPTED"), lockRow(5L), acceptanceRow(70L, "note", 9L)),
+                typedAcceptedAsset(assetRow(),
                         Map.<String, Object>of("version", 3L), Map.<String, Object>of("version", 1L), 41L));
         assertWireEquals(legacy, typed);
         var tree = JSON.readTree(JSON.writeValueAsString(typed));
@@ -186,7 +186,7 @@ class InboundWireShapeTest {
                 "items", List.of(legacyReceipt(row, List.of(legacyItem(itemRow(5L, "PENDING"),
                         null, null)), null, null, List.of(), null)));
         var typed = new InboundViews.Page<>(List.of(typedReceipt(row,
-                List.of(InboundViews.item(itemRow(5L, "PENDING"), null, null)), null, null,
+                List.of(typedItem(itemRow(5L, "PENDING"), null, null)), null, null,
                 List.of(), null)), 1L, 1, 50);
         assertWireEquals(legacy, typed);
     }
@@ -317,7 +317,7 @@ class InboundWireShapeTest {
     @Test
     void typedStoredShapesRoundTripIdempotently() {
         var row = completedReceiptRow();
-        var items = List.of(InboundViews.item(itemRow(5L, "ACCEPTED"), lockRow(5L),
+        var items = List.of(typedItem(itemRow(5L, "ACCEPTED"), lockRow(5L),
                 acceptanceRow(70L, "note", 9L)));
         var receipt = typedReceipt(row, items, originRow(), decisionRow("c"),
                 List.of(scopeRow(5L)), ownerRow(null));
@@ -335,7 +335,7 @@ class InboundWireShapeTest {
                 acceptanceRow(70L, "note", 9L)));
         var legacy = legacyReceipt(row, legacyItems, originRow(), decisionRow("c"),
                 List.of(scopeRow(5L)), ownerRow(null));
-        var typed = typedReceipt(row, List.of(InboundViews.item(itemRow(5L, "ACCEPTED"),
+        var typed = typedReceipt(row, List.of(typedItem(itemRow(5L, "ACCEPTED"),
                 lockRow(5L), acceptanceRow(70L, "note", 9L))), originRow(), decisionRow("c"),
                 List.of(scopeRow(5L)), ownerRow(null));
 
@@ -588,7 +588,113 @@ class InboundWireShapeTest {
                 (String) origin.get("source_id"), fixtureNumber(origin, "asset_id"),
                 fixtureNumber(origin, "original_asset_id"), fixtureNumber(origin, "repair_id"),
                 fixtureNumber(origin, "round_id"));
-        return InboundViews.receipt(header, items, replacement, decision, scope, owner);
+        return InboundViews.receipt(header, items, replacement,
+                decision == null ? null : receiptDecision(decision),
+                scope.stream().map(InboundWireShapeTest::decisionScope).toList(),
+                owner == null ? null : receiptOwner(owner));
+    }
+
+    private static InboundViews.Item typedItem(Map<String, Object> row, Map<String, Object> lock,
+            Map<String, Object> acceptance) {
+        return InboundViews.item(receiptItem(row), lock == null ? null : itemLock(lock),
+                acceptance == null ? null : itemAcceptance(acceptance));
+    }
+
+    private static InboundViews.AcceptedAsset typedAcceptedAsset(Map<String, Object> asset,
+            Map<String, Object> warehouse, Map<String, Object> location, long assetId) {
+        return InboundViews.acceptedAsset(acceptedAssetRow(asset), fixtureNumber(warehouse, "version"),
+                fixtureNumber(location, "version"), assetId);
+    }
+
+    private static InboundTransitionRepository.ReceiptItem receiptItem(Map<String, Object> row) {
+        return new InboundTransitionRepository.ReceiptItem(
+                fixtureNumber(row, "id"),
+                fixtureNumber(row, "asset_id"),
+                fixtureNumber(row, "asset_version_snapshot"),
+                fixtureNumber(row, "target_warehouse_id"),
+                fixtureNumber(row, "warehouse_version_snapshot"),
+                fixtureNumber(row, "target_location_id"),
+                fixtureNumber(row, "location_version_snapshot"),
+                (String) row.get("execution_status"),
+                (String) row.get("asset_code_snapshot"),
+                (String) row.get("asset_name_snapshot"),
+                (String) row.get("warehouse_code_snapshot"),
+                (String) row.get("warehouse_name_snapshot"),
+                (String) row.get("location_code_snapshot"),
+                (String) row.get("location_name_snapshot"));
+    }
+
+    private static InboundTransitionRepository.ItemLock itemLock(Map<String, Object> row) {
+        return new InboundTransitionRepository.ItemLock(
+                fixtureNumber(row, "asset_id"),
+                fixtureNumber(row, "business_id"),
+                fixtureNumber(row, "business_item_id"),
+                fixtureNumber(row, "lock_version"),
+                fixtureDateTime(row, "acquired_at"));
+    }
+
+    private static InboundTransitionRepository.ItemAcceptance itemAcceptance(Map<String, Object> row) {
+        return new InboundTransitionRepository.ItemAcceptance(
+                fixtureNumber(row, "id"),
+                fixtureNumber(row, "receipt_item_id"),
+                fixtureNumber(row, "asset_id"),
+                fixtureNumber(row, "accepted_by_account_id"),
+                fixtureNumber(row, "receipt_version_before"),
+                fixtureNumber(row, "asset_version_before"),
+                fixtureNumber(row, "asset_version_after"),
+                fixtureNumber(row, "lock_version"),
+                fixtureNumber(row, "storage_warehouse_id"),
+                fixtureNumber(row, "warehouse_version_at_acceptance"),
+                fixtureNumber(row, "storage_location_id"),
+                fixtureNumber(row, "location_version_at_acceptance"),
+                (String) row.get("accepted_by_username_snapshot"),
+                (String) row.get("observed_asset_code"),
+                (String) row.get("notes"),
+                fixtureDateTime(row, "accepted_at"),
+                LocalDate.parse(row.get("business_date").toString()));
+    }
+
+    private static InboundTransitionRepository.ReceiptDecision receiptDecision(Map<String, Object> row) {
+        return new InboundTransitionRepository.ReceiptDecision(
+                fixtureNumber(row, "id"),
+                fixtureNumber(row, "receipt_version_before"),
+                fixtureNumber(row, "decided_by_account_id"),
+                (String) row.get("decision_result"),
+                (String) row.get("decided_by_username_snapshot"),
+                (String) row.get("comment_text"),
+                fixtureDateTime(row, "decided_at"));
+    }
+
+    private static InboundTransitionRepository.DecisionScope decisionScope(Map<String, Object> row) {
+        return new InboundTransitionRepository.DecisionScope(
+                fixtureNumber(row, "receipt_item_id"),
+                fixtureNumber(row, "approved_asset_id"),
+                fixtureNumber(row, "approved_asset_version"),
+                fixtureNumber(row, "approved_warehouse_id"),
+                fixtureNumber(row, "approved_warehouse_version"),
+                fixtureNumber(row, "approved_location_id"),
+                fixtureNumber(row, "approved_location_version"));
+    }
+
+    private static InboundTransitionRepository.ReceiptOwner receiptOwner(Map<String, Object> row) {
+        return new InboundTransitionRepository.ReceiptOwner(
+                fixtureNumber(row, "processor_account_id"),
+                fixtureNumber(row, "ownership_version"),
+                (String) row.get("processor_username_snapshot"),
+                fixtureDateTime(row, "acquired_at"),
+                fixtureDateTime(row, "archived_at"));
+    }
+
+    private static InboundTransitionRepository.AcceptedAssetRow acceptedAssetRow(Map<String, Object> row) {
+        return new InboundTransitionRepository.AcceptedAssetRow(
+                fixtureNumber(row, "version"),
+                fixtureNumber(row, "storage_warehouse_id"),
+                fixtureNumber(row, "current_location_id"),
+                (String) row.get("asset_code"),
+                (String) row.get("lifecycle_status"),
+                (String) row.get("exception_status"),
+                (String) row.get("card_stage"),
+                LocalDate.parse(row.get("inbound_business_date").toString()));
     }
 
     private static long fixtureNumber(Map<String, Object> row, String column) {

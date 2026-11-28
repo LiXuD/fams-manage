@@ -26,6 +26,25 @@ class InboundTransitionRepository {
             LocalDateTime warehouseFirstExecutionDueAt, LocalDateTime cancelledAt, LocalDateTime completedAt,
             String notes, String cancellationReason) {}
 
+    record ReceiptItem(long id, long assetId, long assetVersionSnapshot, long targetWarehouseId,
+            long warehouseVersionSnapshot, long targetLocationId, long locationVersionSnapshot,
+            String executionStatus, String assetCodeSnapshot, String assetNameSnapshot, String warehouseCodeSnapshot,
+            String warehouseNameSnapshot, String locationCodeSnapshot, String locationNameSnapshot) {}
+    record ItemLock(long assetId, long businessId, long businessItemId, long lockVersion, LocalDateTime acquiredAt) {}
+    record ItemAcceptance(long id, long receiptItemId, long assetId, long acceptedByAccountId,
+            long receiptVersionBefore, long assetVersionBefore, long assetVersionAfter, long lockVersion,
+            long storageWarehouseId, long warehouseVersionAtAcceptance, long storageLocationId,
+            long locationVersionAtAcceptance, String acceptedByUsernameSnapshot, String observedAssetCode,
+            String notes, LocalDateTime acceptedAt, LocalDate businessDate) {}
+    record ReceiptDecision(long id, long receiptVersionBefore, long decidedByAccountId, String decisionResult,
+            String decidedByUsernameSnapshot, String commentText, LocalDateTime decidedAt) {}
+    record DecisionScope(long receiptItemId, long approvedAssetId, long approvedAssetVersion, long approvedWarehouseId,
+            long approvedWarehouseVersion, long approvedLocationId, long approvedLocationVersion) {}
+    record ReceiptOwner(long processorAccountId, long ownershipVersion, String processorUsernameSnapshot,
+            LocalDateTime acquiredAt, LocalDateTime archivedAt) {}
+    record AcceptedAssetRow(long version, long storageWarehouseId, long currentLocationId, String assetCode,
+            String lifecycleStatus, String exceptionStatus, String cardStage, LocalDate inboundBusinessDate) {}
+
     record Line(long id, long assetId, long assetVersionSnapshot, String executionStatus,
             long targetWarehouseId, long warehouseVersionSnapshot, long targetLocationId, long locationVersionSnapshot) {}
 
@@ -44,6 +63,14 @@ class InboundTransitionRepository {
     record Location(long id, long version, String status, String code, String name, Long warehouseId) {}
     record Replacement(String sourceId, long assetId, long originalAssetId, long repairId, long roundId) {}
 
+    private static final String RECEIPT_ITEM_COLUMNS = """
+            SELECT id, asset_id, asset_version_snapshot, target_warehouse_id, warehouse_version_snapshot,
+                   target_location_id, location_version_snapshot, execution_status, asset_code_snapshot,
+                   asset_name_snapshot, warehouse_code_snapshot, warehouse_name_snapshot,
+                   location_code_snapshot, location_name_snapshot
+            FROM fams_inbound_receipt_item
+            """;
+
     private static final String LINE_COLUMNS = """
             SELECT id,asset_id,asset_version_snapshot,execution_status,target_warehouse_id,
                    warehouse_version_snapshot,target_location_id,location_version_snapshot
@@ -53,6 +80,20 @@ class InboundTransitionRepository {
     private static final DataClassRowMapper<Header> HEADER = new DataClassRowMapper<>(Header.class);
     private static final DataClassRowMapper<ReceiptHeader> RECEIPT_HEADER =
             new DataClassRowMapper<>(ReceiptHeader.class);
+    private static final DataClassRowMapper<ReceiptItem> RECEIPT_ITEM =
+            new DataClassRowMapper<>(ReceiptItem.class);
+    private static final DataClassRowMapper<ItemLock> ITEM_LOCK =
+            new DataClassRowMapper<>(ItemLock.class);
+    private static final DataClassRowMapper<ItemAcceptance> ITEM_ACCEPTANCE =
+            new DataClassRowMapper<>(ItemAcceptance.class);
+    private static final DataClassRowMapper<ReceiptDecision> RECEIPT_DECISION =
+            new DataClassRowMapper<>(ReceiptDecision.class);
+    private static final DataClassRowMapper<DecisionScope> DECISION_SCOPE =
+            new DataClassRowMapper<>(DecisionScope.class);
+    private static final DataClassRowMapper<ReceiptOwner> RECEIPT_OWNER =
+            new DataClassRowMapper<>(ReceiptOwner.class);
+    private static final DataClassRowMapper<AcceptedAssetRow> ACCEPTED_ASSET =
+            new DataClassRowMapper<>(AcceptedAssetRow.class);
     private static final DataClassRowMapper<Line> LINE = new DataClassRowMapper<>(Line.class);
     private static final DataClassRowMapper<Approval> APPROVAL = new DataClassRowMapper<>(Approval.class);
     private static final DataClassRowMapper<Owner> OWNER = new DataClassRowMapper<>(Owner.class);
@@ -131,6 +172,80 @@ class InboundTransitionRepository {
                        cancelled_at,completed_at,notes,cancellation_reason
                 FROM fams_inbound_receipt WHERE id=?
                 """, RECEIPT_HEADER, id).stream().findFirst().orElse(null);
+    }
+
+    List<ReceiptItem> receiptItems(long receiptId) {
+        return db.query(RECEIPT_ITEM_COLUMNS + " WHERE receipt_id=? ORDER BY id", RECEIPT_ITEM, receiptId);
+    }
+
+    ReceiptItem receiptItem(long itemId) {
+        return db.query(RECEIPT_ITEM_COLUMNS + " WHERE id=?", RECEIPT_ITEM, itemId)
+                .stream().findFirst().orElse(null);
+    }
+
+    ItemLock latestItemLock(long itemId) {
+        return db.query("""
+                SELECT asset_id, business_id, business_item_id, lock_version, acquired_at
+                FROM fams_asset_business_lock
+                WHERE business_type='INBOUND' AND business_item_id=? ORDER BY id DESC LIMIT 1
+                """, ITEM_LOCK, itemId).stream().findFirst().orElse(null);
+    }
+
+    ItemAcceptance itemAcceptance(long itemId) {
+        return db.query("""
+                SELECT id, receipt_item_id, asset_id, accepted_by_account_id, receipt_version_before,
+                       asset_version_before, asset_version_after, lock_version, storage_warehouse_id,
+                       warehouse_version_at_acceptance, storage_location_id, location_version_at_acceptance,
+                       accepted_by_username_snapshot, observed_asset_code, notes, accepted_at, business_date
+                FROM fams_inbound_acceptance
+                WHERE receipt_item_id=?
+                """, ITEM_ACCEPTANCE, itemId).stream().findFirst().orElse(null);
+    }
+
+    ReceiptDecision receiptDecision(long receiptId) {
+        return db.query("""
+                SELECT id, receipt_version_before, decided_by_account_id, decision_result,
+                       decided_by_username_snapshot, comment_text, decided_at
+                FROM fams_inbound_decision
+                WHERE receipt_id=?
+                """, RECEIPT_DECISION, receiptId).stream().findFirst().orElse(null);
+    }
+
+    List<DecisionScope> decisionScope(long decisionId) {
+        return db.query("""
+                SELECT receipt_item_id, approved_asset_id, approved_asset_version, approved_warehouse_id,
+                       approved_warehouse_version, approved_location_id, approved_location_version
+                FROM fams_inbound_approval_scope_item
+                WHERE decision_id=? ORDER BY receipt_item_id
+                """, DECISION_SCOPE, decisionId);
+    }
+
+    ReceiptOwner latestReceiptOwner(long receiptId) {
+        return db.query("""
+                SELECT processor_account_id, ownership_version, processor_username_snapshot, acquired_at,
+                       archived_at
+                FROM fams_inbound_processing_ownership
+                WHERE receipt_id=? ORDER BY id DESC LIMIT 1
+                """, RECEIPT_OWNER, receiptId).stream().findFirst().orElse(null);
+    }
+
+    AcceptedAssetRow acceptedAsset(long assetId) {
+        return db.query("""
+                SELECT version, storage_warehouse_id, current_location_id, asset_code, lifecycle_status,
+                       exception_status, card_stage, inbound_business_date
+                FROM fams_asset
+                WHERE id=?
+                """, ACCEPTED_ASSET, assetId).stream().findFirst().orElse(null);
+    }
+
+    long warehouseVersion(long warehouseId) {
+        return Objects.requireNonNull(db.queryForObject(
+                "SELECT version FROM fams_warehouse WHERE id=?", Long.class, warehouseId));
+    }
+
+    long locationVersion(long locationId) {
+        return Objects.requireNonNull(db.queryForObject(
+                "SELECT version FROM fams_location WHERE id=?", Long.class, locationId));
     }
 
     Header lockHeader(long id) {

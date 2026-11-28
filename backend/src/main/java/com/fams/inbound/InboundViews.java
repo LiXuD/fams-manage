@@ -4,21 +4,16 @@ import com.fams.attachment.AttachmentReadService.ListedAttachment;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fams.attachment.AttachmentIntake;
 
-import java.sql.Timestamp;
-import java.time.Instant;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Typed wire shapes of the inbound domain HTTP exits, mirroring the frozen pre-JAVA-15 row
  * projections of {@code InboundService.receipt}/{@code item}/{@code acceptance} and the
  * {@code InboundReassignmentService} snapshots. Identifier columns stringify through the same
  * {@code Long.toString}/{@code toString} calls the pre-batch maps performed; DATETIME values
- * surface as ISO instants through the pre-batch instant() semantics (Timestamp/Instant/
- * LocalDateTime driver shapes), DATE values as yyyy-MM-dd strings; conditional keys (the legacy
+ * surface as UTC ISO instants, DATE values as yyyy-MM-dd strings; conditional keys (the legacy
  * putTime/putOptional guarded puts) are frozen with {@code @JsonInclude(NON_NULL)} because the
  * global mapper (JsonConfiguration) has inclusion ALWAYS and otherwise emits them as explicit
  * nulls. Key sets, value shapes and id stringification replicate the previous Map assemblies
@@ -336,8 +331,8 @@ public final class InboundViews {
 
     /** Receipt document assembly; the caller loads every row in the frozen pre-batch read order. */
     static Receipt receipt(InboundTransitionRepository.ReceiptHeader row, List<Item> items,
-            InboundTransitionRepository.Replacement origin, Map<String, Object> decision,
-            List<Map<String, Object>> scopeRows, Map<String, Object> owner) {
+            InboundTransitionRepository.Replacement origin, InboundTransitionRepository.ReceiptDecision decision,
+            List<InboundTransitionRepository.DecisionScope> scopeRows, InboundTransitionRepository.ReceiptOwner owner) {
         String parameterVersionId = Long.toString(row.parameterVersionId());
         String businessDate = row.businessDate().toString();
         return new Receipt(
@@ -366,11 +361,10 @@ public final class InboundViews {
                 row.cancellationReason(),
                 decision == null ? null : decision(decision, scopeRows),
                 owner == null ? null : new CurrentProcessor(
-                        identity(num(owner, "processor_account_id"),
-                                text(owner, "processor_username_snapshot")),
-                        time(owner, "acquired_at"),
-                        num(owner, "ownership_version"),
-                        time(owner, "archived_at")));
+                        identity(owner.processorAccountId(), owner.processorUsernameSnapshot()),
+                        time(owner.acquiredAt()),
+                        owner.ownershipVersion(),
+                        time(owner.archivedAt())));
     }
 
     private static String time(LocalDateTime value) {
@@ -378,80 +372,80 @@ public final class InboundViews {
     }
 
     /** Item row with its optional lock/acceptance rows; both were guarded conditional puts. */
-    static Item item(Map<String, Object> row, Map<String, Object> lock,
-            Map<String, Object> acceptance) {
+    static Item item(InboundTransitionRepository.ReceiptItem row, InboundTransitionRepository.ItemLock lock,
+            InboundTransitionRepository.ItemAcceptance acceptance) {
         return new Item(
-                Long.toString(num(row, "id")),
-                text(row, "execution_status"),
-                ref(num(row, "asset_id"), num(row, "asset_version_snapshot")),
-                new AssetSnapshot(text(row, "asset_code_snapshot"), text(row, "asset_name_snapshot")),
-                ref(num(row, "target_warehouse_id"), num(row, "warehouse_version_snapshot")),
-                ref(num(row, "target_location_id"), num(row, "location_version_snapshot")),
-                new TargetSnapshot(text(row, "warehouse_code_snapshot"),
-                        text(row, "warehouse_name_snapshot")),
-                new TargetSnapshot(text(row, "location_code_snapshot"),
-                        text(row, "location_name_snapshot")),
+                Long.toString(row.id()),
+                row.executionStatus(),
+                ref(row.assetId(), row.assetVersionSnapshot()),
+                new AssetSnapshot(row.assetCodeSnapshot(), row.assetNameSnapshot()),
+                ref(row.targetWarehouseId(), row.warehouseVersionSnapshot()),
+                ref(row.targetLocationId(), row.locationVersionSnapshot()),
+                new TargetSnapshot(row.warehouseCodeSnapshot(),
+                        row.warehouseNameSnapshot()),
+                new TargetSnapshot(row.locationCodeSnapshot(),
+                        row.locationNameSnapshot()),
                 lock == null ? null : new BusinessLock(
-                        Long.toString(num(lock, "asset_id")),
+                        Long.toString(lock.assetId()),
                         "INBOUND",
-                        Long.toString(num(lock, "business_id")),
-                        Long.toString(num(lock, "business_item_id")),
-                        num(lock, "lock_version"),
-                        time(lock, "acquired_at")),
+                        Long.toString(lock.businessId()),
+                        Long.toString(lock.businessItemId()),
+                        lock.lockVersion(),
+                        time(lock.acquiredAt())),
                 acceptance == null ? null : acceptance(acceptance));
     }
 
-    static Acceptance acceptance(Map<String, Object> row) {
+    static Acceptance acceptance(InboundTransitionRepository.ItemAcceptance row) {
         return new Acceptance(
-                Long.toString(num(row, "id")),
-                Long.toString(num(row, "receipt_item_id")),
-                Long.toString(num(row, "asset_id")),
-                identity(num(row, "accepted_by_account_id"),
-                        text(row, "accepted_by_username_snapshot")),
-                time(row, "accepted_at"),
-                date(row, "business_date"),
-                num(row, "receipt_version_before"),
-                num(row, "asset_version_before"),
-                num(row, "asset_version_after"),
-                num(row, "lock_version"),
-                text(row, "observed_asset_code"),
-                storage(num(row, "storage_warehouse_id"), num(row, "warehouse_version_at_acceptance"),
-                        num(row, "storage_location_id"), num(row, "location_version_at_acceptance")),
-                row.get("notes") == null ? null : text(row, "notes"));
+                Long.toString(row.id()),
+                Long.toString(row.receiptItemId()),
+                Long.toString(row.assetId()),
+                identity(row.acceptedByAccountId(), row.acceptedByUsernameSnapshot()),
+                time(row.acceptedAt()),
+                row.businessDate().toString(),
+                row.receiptVersionBefore(),
+                row.assetVersionBefore(),
+                row.assetVersionAfter(),
+                row.lockVersion(),
+                row.observedAssetCode(),
+                storage(row.storageWarehouseId(), row.warehouseVersionAtAcceptance(),
+                        row.storageLocationId(), row.locationVersionAtAcceptance()),
+                row.notes());
     }
 
-    static ScopeItem scope(Map<String, Object> row) {
+    static ScopeItem scope(InboundTransitionRepository.DecisionScope row) {
         return new ScopeItem(
-                Long.toString(num(row, "receipt_item_id")),
-                ref(num(row, "approved_asset_id"), num(row, "approved_asset_version")),
-                ref(num(row, "approved_warehouse_id"), num(row, "approved_warehouse_version")),
-                ref(num(row, "approved_location_id"), num(row, "approved_location_version")));
+                Long.toString(row.receiptItemId()),
+                ref(row.approvedAssetId(), row.approvedAssetVersion()),
+                ref(row.approvedWarehouseId(), row.approvedWarehouseVersion()),
+                ref(row.approvedLocationId(), row.approvedLocationVersion()));
     }
 
-    static Decision decision(Map<String, Object> row, List<Map<String, Object>> scopeRows) {
+    static Decision decision(InboundTransitionRepository.ReceiptDecision row,
+            List<InboundTransitionRepository.DecisionScope> scopeRows) {
         return new Decision(
-                Long.toString(num(row, "id")),
-                text(row, "decision_result"),
-                num(row, "receipt_version_before"),
-                identity(num(row, "decided_by_account_id"), text(row, "decided_by_username_snapshot")),
-                time(row, "decided_at"),
-                row.get("comment_text") == null ? null : text(row, "comment_text"),
-                new Scope(num(row, "receipt_version_before"),
+                Long.toString(row.id()),
+                row.decisionResult(),
+                row.receiptVersionBefore(),
+                identity(row.decidedByAccountId(), row.decidedByUsernameSnapshot()),
+                time(row.decidedAt()),
+                row.commentText(),
+                new Scope(row.receiptVersionBefore(),
                         scopeRows.stream().map(InboundViews::scope).toList()));
     }
 
-    static AcceptedAsset acceptedAsset(Map<String, Object> asset, Map<String, Object> warehouse,
-            Map<String, Object> location, long assetId) {
+    static AcceptedAsset acceptedAsset(InboundTransitionRepository.AcceptedAssetRow asset, long warehouseVersion,
+            long locationVersion, long assetId) {
         return new AcceptedAsset(
                 Long.toString(assetId),
-                text(asset, "asset_code"),
-                text(asset, "lifecycle_status"),
-                text(asset, "exception_status"),
-                text(asset, "card_stage"),
-                num(asset, "version"),
-                storage(num(asset, "storage_warehouse_id"), num(warehouse, "version"),
-                        num(asset, "current_location_id"), num(location, "version")),
-                date(asset, "inbound_business_date"));
+                asset.assetCode(),
+                asset.lifecycleStatus(),
+                asset.exceptionStatus(),
+                asset.cardStage(),
+                asset.version(),
+                storage(asset.storageWarehouseId(), warehouseVersion,
+                        asset.currentLocationId(), locationVersion),
+                asset.inboundBusinessDate().toString());
     }
 
 
@@ -470,46 +464,5 @@ public final class InboundViews {
                 result.file().size(),
                 result.scanResult().name(),
                 version + 1);
-    }
-
-    private static long num(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
-    }
-
-    private static String text(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        return value == null ? null : value.toString();
-    }
-
-    /** Pre-batch InboundService.putTime: absent guarded key when the column is null. */
-    private static String time(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        return value == null ? null : instant(value).toString();
-    }
-
-    /** Pre-batch InboundService.instant(): every driver shape surfaces as the same ISO instant. */
-    private static Instant instant(Object value) {
-        if (value instanceof Timestamp stamp) {
-            return stamp.toInstant();
-        }
-        if (value instanceof Instant instant) {
-            return instant;
-        }
-        if (value instanceof LocalDateTime dateTime) {
-            return dateTime.toInstant(ZoneOffset.UTC);
-        }
-        return Instant.parse(value.toString());
-    }
-
-    /** Pre-batch InboundService.localDate(value).toString(): yyyy-MM-dd for every DATE shape. */
-    private static String date(Map<String, Object> row, String key) {
-        Object value = row.get(key);
-        if (value instanceof java.sql.Date day) {
-            return day.toLocalDate().toString();
-        }
-        if (value instanceof LocalDate day) {
-            return day.toString();
-        }
-        return LocalDate.parse(value.toString()).toString();
     }
 }
