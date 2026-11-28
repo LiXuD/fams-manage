@@ -427,14 +427,14 @@ class InboundService {
 
     @Transactional(propagation = Propagation.REQUIRED, readOnly = true)
     public InboundViews.Receipt getDetail(Actor actor, long receiptId) {
-        Map<String, Object> header = one("SELECT * FROM fams_inbound_receipt WHERE id=?", receiptId);
+        var header = transitions.receiptHeader(receiptId);
         if (header == null) { throw InboundFailure.missing(); }
-        String status = text(header, "receipt_status");
+        String status = header.receiptStatus();
         if ("WAREHOUSE_OPERATOR".equals(actor.role())) {
-            if (number(header, "creator_account_id") != actor.id()
+            if (header.creatorAccountId() != actor.id()
                     && !List.of("WAITING_WAREHOUSE_CLAIM", "WAREHOUSE_PROCESSING", "COMPLETED")
                             .contains(status)) { throw InboundFailure.missing(); }
-        } else if (header.get("submitted_at") == null) { throw InboundFailure.missing(); }
+        } else if (header.submittedAt() == null) { throw InboundFailure.missing(); }
         LOG.debug("Inbound receipt detail requested id {}.", receiptId);
         return receipt(receiptId);
     }
@@ -445,11 +445,10 @@ class InboundService {
      * then the latest processing ownership.
      */
     private InboundViews.Receipt receipt(long receiptId) {
-        Map<String, Object> row = one("SELECT * FROM fams_inbound_receipt WHERE id=?", receiptId);
+        var row = transitions.receiptHeader(receiptId);
         if (row == null) { throw InboundFailure.missing(); }
         List<InboundViews.Item> items = lines(receiptId).stream().map(this::item).toList();
-        Map<String, Object> origin = one("SELECT source_id,original_asset_id,asset_id,repair_id,round_id"
-                + " FROM fams_inbound_factory_replacement_origin WHERE receipt_id=?", receiptId);
+        var origin = transitions.replacementByReceipt(receiptId);
         Map<String, Object> decision = one("SELECT * FROM fams_inbound_decision WHERE receipt_id=?", receiptId);
         List<Map<String, Object>> scope = decision == null ? List.of()
                 : db.queryForList("SELECT * FROM fams_inbound_approval_scope_item "

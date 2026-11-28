@@ -335,38 +335,35 @@ public final class InboundViews {
     }
 
     /** Receipt document assembly; the caller loads every row in the frozen pre-batch read order. */
-    static Receipt receipt(Map<String, Object> row, List<Item> items, Map<String, Object> origin,
-            Map<String, Object> decision, List<Map<String, Object>> scopeRows,
-            Map<String, Object> owner) {
-        String parameterVersionId = Long.toString(num(row, "parameter_version_id"));
-        String businessDate = date(row, "business_date");
+    static Receipt receipt(InboundTransitionRepository.ReceiptHeader row, List<Item> items,
+            InboundTransitionRepository.Replacement origin, Map<String, Object> decision,
+            List<Map<String, Object>> scopeRows, Map<String, Object> owner) {
+        String parameterVersionId = Long.toString(row.parameterVersionId());
+        String businessDate = row.businessDate().toString();
         return new Receipt(
-                Long.toString(num(row, "id")),
-                text(row, "receipt_no"),
-                text(row, "receipt_status"),
+                Long.toString(row.id()),
+                row.receiptNo(),
+                row.receiptStatus(),
                 businessDate,
-                identity(num(row, "creator_account_id"), text(row, "creator_username_snapshot")),
-                time(row, "created_at"),
-                num(row, "version"),
+                identity(row.creatorAccountId(), row.creatorUsernameSnapshot()),
+                time(row.createdAt()),
+                row.version(),
                 parameterVersionId,
-                new Snapshot(parameterVersionId, businessDate, text(row, "timezone_snapshot"),
-                        num(row, "admin_decision_deadline_workdays"),
-                        num(row, "warehouse_claim_deadline_workdays"),
-                        num(row, "warehouse_first_execution_deadline_workdays")),
+                new Snapshot(parameterVersionId, businessDate, row.timezoneSnapshot(),
+                        row.adminDecisionDeadlineWorkdays(), row.warehouseClaimDeadlineWorkdays(),
+                        row.warehouseFirstExecutionDeadlineWorkdays()),
                 items,
-                origin == null ? null : new FactoryReplacement(origin.get("source_id"),
-                        origin.get("original_asset_id").toString(),
-                        origin.get("asset_id").toString(),
-                        origin.get("repair_id").toString(),
-                        origin.get("round_id").toString()),
-                time(row, "submitted_at"),
-                time(row, "admin_decision_due_at"),
-                time(row, "warehouse_claim_due_at"),
-                time(row, "warehouse_first_execution_due_at"),
-                time(row, "cancelled_at"),
-                time(row, "completed_at"),
-                row.get("notes") == null ? null : text(row, "notes"),
-                row.get("cancellation_reason") == null ? null : text(row, "cancellation_reason"),
+                origin == null ? null : new FactoryReplacement(origin.sourceId(),
+                        Long.toString(origin.originalAssetId()), Long.toString(origin.assetId()),
+                        Long.toString(origin.repairId()), Long.toString(origin.roundId())),
+                time(row.submittedAt()),
+                time(row.adminDecisionDueAt()),
+                time(row.warehouseClaimDueAt()),
+                time(row.warehouseFirstExecutionDueAt()),
+                time(row.cancelledAt()),
+                time(row.completedAt()),
+                row.notes(),
+                row.cancellationReason(),
                 decision == null ? null : decision(decision, scopeRows),
                 owner == null ? null : new CurrentProcessor(
                         identity(num(owner, "processor_account_id"),
@@ -374,6 +371,10 @@ public final class InboundViews {
                         time(owner, "acquired_at"),
                         num(owner, "ownership_version"),
                         time(owner, "archived_at")));
+    }
+
+    private static String time(LocalDateTime value) {
+        return value == null ? null : value.toInstant(ZoneOffset.UTC).toString();
     }
 
     /** Item row with its optional lock/acceptance rows; both were guarded conditional puts. */

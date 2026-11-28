@@ -534,6 +534,12 @@ Java 21 与独立 MySQL 的定向验证覆盖标签更换、贴标确认、打�
 
 50 项真实 MySQL、29 项单测、响应与架构检查通过，另在独立数据库复跑更新后的入库 HTTP 用例，确认无所属仓库的有效库位返回 409 和既有错误码。ClamAV 专项一项按开关跳过。两套 Compose 已清理，日志为 `.worktrees/backend-persistence-inbound-targets.log` 和 `.worktrees/backend-persistence-inbound-targets-location.log`。接续入库详情装配和跨域来源。
 
+### 入库详情单据头与返厂换新来源
+
+入库详情权限判断和回执组装共用具名单据头，返厂换新来源复用具名来源投影，SQL 显式列出所需字段。保留两次单据头的读取时机、草稿可见范围、回执日期与期限的 UTC 序列化、字符串 ID 和可选字段。GitNexus 将详情入口和回执组装标为 HIGH，分别识别 3 个和 9 个直接调用点。
+
+48 项真实 MySQL HTTP 和 25 项响应、架构检查全部通过。Checkstyle 0，Compose 已清理，日志为 `.worktrees/backend-persistence-inbound-detail.log`。接续详情明细、审批、处理权和跨域 Port 的固定字段。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。

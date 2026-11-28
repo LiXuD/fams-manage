@@ -1,6 +1,7 @@
 package com.fams.inbound;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 
@@ -16,6 +17,14 @@ class InboundTransitionRepository {
     record Header(long creatorAccountId, long version, String receiptStatus, LocalDate businessDate,
             String notes, long parameterVersionId, String timezoneSnapshot, long adminDecisionDeadlineWorkdays,
             long warehouseClaimDeadlineWorkdays, long warehouseFirstExecutionDeadlineWorkdays) {}
+
+    record ReceiptHeader(long id, String receiptNo, String receiptStatus, LocalDate businessDate,
+            long creatorAccountId, String creatorUsernameSnapshot, LocalDateTime createdAt, long version,
+            long parameterVersionId, String timezoneSnapshot, long adminDecisionDeadlineWorkdays,
+            long warehouseClaimDeadlineWorkdays, long warehouseFirstExecutionDeadlineWorkdays,
+            LocalDateTime submittedAt, LocalDateTime adminDecisionDueAt, LocalDateTime warehouseClaimDueAt,
+            LocalDateTime warehouseFirstExecutionDueAt, LocalDateTime cancelledAt, LocalDateTime completedAt,
+            String notes, String cancellationReason) {}
 
     record Line(long id, long assetId, long assetVersionSnapshot, String executionStatus,
             long targetWarehouseId, long warehouseVersionSnapshot, long targetLocationId, long locationVersionSnapshot) {}
@@ -42,6 +51,8 @@ class InboundTransitionRepository {
             """;
 
     private static final DataClassRowMapper<Header> HEADER = new DataClassRowMapper<>(Header.class);
+    private static final DataClassRowMapper<ReceiptHeader> RECEIPT_HEADER =
+            new DataClassRowMapper<>(ReceiptHeader.class);
     private static final DataClassRowMapper<Line> LINE = new DataClassRowMapper<>(Line.class);
     private static final DataClassRowMapper<Approval> APPROVAL = new DataClassRowMapper<>(Approval.class);
     private static final DataClassRowMapper<Owner> OWNER = new DataClassRowMapper<>(Owner.class);
@@ -98,10 +109,28 @@ class InboundTransitionRepository {
                 """, REPLACEMENT, assetId).stream().findFirst().orElse(null);
     }
 
+    Replacement replacementByReceipt(long receiptId) {
+        return db.query("""
+                SELECT source_id,asset_id,original_asset_id,repair_id,round_id
+                FROM fams_inbound_factory_replacement_origin WHERE receipt_id=?
+                """, REPLACEMENT, receiptId).stream().findFirst().orElse(null);
+    }
+
     Long replacementAsset(long receiptId) {
         return db.queryForList("""
                 SELECT asset_id FROM fams_inbound_factory_replacement_origin WHERE receipt_id=?
                 """, Long.class, receiptId).stream().findFirst().orElse(null);
+    }
+
+    ReceiptHeader receiptHeader(long id) {
+        return db.query("""
+                SELECT id,receipt_no,receipt_status,business_date,creator_account_id,creator_username_snapshot,
+                       created_at,version,parameter_version_id,timezone_snapshot,admin_decision_deadline_workdays,
+                       warehouse_claim_deadline_workdays,warehouse_first_execution_deadline_workdays,
+                       submitted_at,admin_decision_due_at,warehouse_claim_due_at,warehouse_first_execution_due_at,
+                       cancelled_at,completed_at,notes,cancellation_reason
+                FROM fams_inbound_receipt WHERE id=?
+                """, RECEIPT_HEADER, id).stream().findFirst().orElse(null);
     }
 
     Header lockHeader(long id) {
