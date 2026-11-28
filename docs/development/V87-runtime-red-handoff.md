@@ -64,3 +64,6 @@ public class LocalMiniServerApplication {
 ## 7. 领用与交接扩展回归复现
 
 2026-11-28，改后候选在真实 MySQL 运行完整 `RequisitionHttpTest` 与 `HandoverHttpTest` 时，领用 2 项、交接 7 项在小程序登录返回 HTTP 500。改前干净候选 `bb3054e8` 用同一开关逐项复跑，9 个测试方法全部复现相同的 `NoUniqueBeanDefinitionException`，冲突 Bean 为 `localMiniWechatIdentity` 与 `requisitionWechatFixture`。涉及领用登录、领用原生页面、交接签收、借用/归还、调拨改派及签收。候选日志 `.worktrees/backend-persistence-requisition-visibility.log`，改前对照日志 `.worktrees/backend-persistence-requisition-visibility-baseline.log`。两套独立数据库均已清理。
+
+
+维修原生用例 `RepairProxyHttpRuntimeCase.nativeRepairHandlersUseOpaqueSessionsAndRetryOriginalEvidenceThroughActualHttp` 在业务结果通知整改前后均于登录阶段复现同一 Bean 冲突。本次改前基线为 `d8c190d9`，对照日志为 `.worktrees/backend-persistence-business-result-notice-baseline.log`。

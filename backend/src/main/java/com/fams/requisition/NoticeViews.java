@@ -4,7 +4,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
-import java.util.Map;
 
 /**
  * Typed wire shapes of the business-result-notice HTTP exits (JAVA-14b2).
@@ -65,29 +64,15 @@ public final class NoticeViews {
     public record ObjectionReceipt(String noticeId, String status, String businessType, String businessId) {
     }
 
-    /** Frozen pre-JAVA-14b2 list() row projection over one JDBC row map. */
-    static NoticeItem noticeItem(ObjectMapper json, Map<String, Object> row) {
-        return new NoticeItem(
-                row.get("id").toString(),
-                (String) row.get("business_type"),
-                row.get("business_id").toString(),
-                row.get("item_id").toString(),
-                json.readTree(row.get("content_json").toString()),
-                row.get("created_at").toString(),
-                row.get("read_at") != null,
-                "1".equals(String.valueOf(row.get("review_requested")))
-                        || Boolean.TRUE.equals(row.get("review_requested")));
+    static NoticeItem noticeItem(ObjectMapper json, BusinessResultNoticeRepository.NoticeRow row) {
+        return new NoticeItem(Long.toString(row.id()), row.businessType(), Long.toString(row.businessId()),
+                Long.toString(row.itemId()), json.readTree(row.contentJson()), row.createdAt(), row.read(),
+                row.reviewRequested());
     }
 
-    /** Frozen pre-JAVA-14b2 reviewRequests() row projection over one JDBC row map. */
-    static ReviewRequestItem reviewRequestItem(ObjectMapper json, Map<String, Object> row) {
-        return new ReviewRequestItem(
-                row.get("id").toString(),
-                row.get("execution_id").toString(),
-                row.get("business_id").toString(),
-                (String) row.get("business_type"),
-                (String) row.get("recipient"),
-                json.readTree(row.get("detail_json").toString()).path("reason").asText(),
-                row.get("occurred_at").toString());
+    static ReviewRequestItem reviewRequestItem(ObjectMapper json, BusinessResultNoticeRepository.ReviewRequestRow row) {
+        return new ReviewRequestItem(Long.toString(row.id()), Long.toString(row.executionId()),
+                Long.toString(row.businessId()), row.businessType(), row.recipient(),
+                json.readTree(row.detailJson()).path("reason").asText(), row.occurredAt());
     }
 }

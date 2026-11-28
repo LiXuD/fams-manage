@@ -35,21 +35,21 @@ class BusinessResultNoticeWireShapeTest {
     void noticeItemMatchesLegacyProjectionAcrossDriverShapes() {
         var read = legacyWire(noticeRow(Timestamp.from(Instant.parse("2026-11-20T02:00:00Z")), true, 1L));
         assertWireEquals(read, NoticeViews.noticeItem(JSON,
-                noticeRow(Timestamp.from(Instant.parse("2026-11-20T02:00:00Z")), true, 1L)));
+                noticeProjection(noticeRow(Timestamp.from(Instant.parse("2026-11-20T02:00:00Z")), true, 1L))));
 
         var unread = legacyWire(noticeRow(LocalDateTime.of(2026, 11, 20, 2, 0, 0), false, 0L));
         assertWireEquals(unread, NoticeViews.noticeItem(JSON,
-                noticeRow(LocalDateTime.of(2026, 11, 20, 2, 0, 0), false, 0L)));
+                noticeProjection(noticeRow(LocalDateTime.of(2026, 11, 20, 2, 0, 0), false, 0L))));
 
         // EXISTS surfaces as Boolean on some drivers; the legacy predicate accepted both.
         var booleanFlag = noticeRow(Timestamp.from(Instant.parse("2026-11-20T02:00:00Z")), false, null);
         booleanFlag.put("review_requested", Boolean.TRUE);
-        assertWireEquals(legacyWire(booleanFlag), NoticeViews.noticeItem(JSON, booleanFlag));
+        assertWireEquals(legacyWire(booleanFlag), NoticeViews.noticeItem(JSON, noticeProjection(booleanFlag)));
 
         // A JSON 'null' content snapshot stays an explicit null key under the ALWAYS mapper.
         var nullContent = noticeRow(Timestamp.from(Instant.parse("2026-11-20T02:00:00Z")), false, 0L);
         nullContent.put("content_json", "null");
-        var typed = NoticeViews.noticeItem(JSON, nullContent);
+        var typed = NoticeViews.noticeItem(JSON, noticeProjection(nullContent));
         assertWireEquals(legacyWire(nullContent), typed);
         assertTrue(JSON.readTree(JSON.writeValueAsString(typed)).has("content"));
     }
@@ -57,7 +57,7 @@ class BusinessResultNoticeWireShapeTest {
     @Test
     void noticePageMatchesLegacyAssemblyWithAndWithoutRows() {
         var row = noticeRow(Timestamp.from(Instant.parse("2026-11-20T02:00:00Z")), true, 1L);
-        var items = List.of(NoticeViews.noticeItem(JSON, row));
+        var items = List.of(NoticeViews.noticeItem(JSON, noticeProjection(row)));
         var legacyItems = List.of(legacyWire(row));
         assertWireEquals(legacyListPage(legacyItems, 2, 20, 41L, 3L),
                 new NoticeViews.NoticePage(items, 2, 20, 41L, 3L));
@@ -69,18 +69,18 @@ class BusinessResultNoticeWireShapeTest {
     void reviewRequestItemMatchesLegacyProjection() {
         var row = reviewRow(Timestamp.from(Instant.parse("2026-11-21T08:30:00Z")),
                 "{\"reason\":\"实物不符\",\"executionId\":\"77\"}");
-        assertWireEquals(legacyWire(row), NoticeViews.reviewRequestItem(JSON, row));
+        assertWireEquals(legacyWire(row), NoticeViews.reviewRequestItem(JSON, reviewProjection(row)));
 
         var local = reviewRow(LocalDateTime.of(2026, 11, 21, 8, 30, 0), "{\"note\":\"x\"}");
-        assertWireEquals(legacyWire(local), NoticeViews.reviewRequestItem(JSON, local));
-        assertEquals("", JSON.readTree(JSON.writeValueAsString(NoticeViews.reviewRequestItem(JSON, local)))
+        assertWireEquals(legacyWire(local), NoticeViews.reviewRequestItem(JSON, reviewProjection(local)));
+        assertEquals("", JSON.readTree(JSON.writeValueAsString(NoticeViews.reviewRequestItem(JSON, reviewProjection(local))))
                 .path("reason").asText(), "absent reason keeps the asText empty-string fallback");
     }
 
     @Test
     void reviewRequestPageMatchesLegacyAssemblyWithAndWithoutRows() {
         var row = reviewRow(Timestamp.from(Instant.parse("2026-11-21T08:30:00Z")), "{\"reason\":\"r\"}");
-        var items = List.of(NoticeViews.reviewRequestItem(JSON, row));
+        var items = List.of(NoticeViews.reviewRequestItem(JSON, reviewProjection(row)));
         var legacyItems = List.of(legacyWire(row));
         assertWireEquals(legacyReviewPage(legacyItems, 7L, 1, 20),
                 new NoticeViews.ReviewRequestPage(items, 7L, 1, 20));
@@ -121,6 +121,20 @@ class BusinessResultNoticeWireShapeTest {
         assertEquals(JSON.readTree(JSON.writeValueAsString(fresh)),
                 JSON.readTree(JSON.writeValueAsString(JSON.readValue(
                         JSON.writeValueAsString(fresh), NoticeViews.ObjectionReceipt.class))));
+    }
+
+    private static BusinessResultNoticeRepository.NoticeRow noticeProjection(Map<String, Object> row) {
+        var requested = row.get("review_requested");
+        boolean reviewRequested = Boolean.TRUE.equals(requested) || Long.valueOf(1L).equals(requested);
+        return new BusinessResultNoticeRepository.NoticeRow((long) row.get("id"), (String) row.get("business_type"),
+                (long) row.get("business_id"), (long) row.get("item_id"), (String) row.get("content_json"),
+                row.get("created_at").toString(), row.get("read_at") != null, reviewRequested);
+    }
+
+    private static BusinessResultNoticeRepository.ReviewRequestRow reviewProjection(Map<String, Object> row) {
+        return new BusinessResultNoticeRepository.ReviewRequestRow((long) row.get("id"), (long) row.get("execution_id"),
+                (long) row.get("business_id"), (String) row.get("business_type"), (String) row.get("recipient"),
+                (String) row.get("detail_json"), row.get("occurred_at").toString());
     }
 
     private static Map<String, Object> noticeRow(Object createdAt, boolean read, Long reviewRequested) {

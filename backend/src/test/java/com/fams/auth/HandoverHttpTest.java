@@ -3632,6 +3632,8 @@ class HandoverHttpTest {
         var notice = JSON.readTree(noticeCall(employee, "GET", "").body()).path("items").get(0);
         assertTrue(notice.path("id").isTextual());
         assertEquals(large, notice.path("id").asText());
+        assertEquals(jdbc.queryForMap("SELECT created_at FROM fams_business_result_notice WHERE id=?", large)
+                .get("created_at").toString(), notice.path("createdAt").asText());
         assertTrue(notice.path("businessId").isTextual());
         var read = noticeCall(employee, "POST", "/" + large + "/read");
         assertEquals(200, read.statusCode(), read.body());
@@ -3639,6 +3641,10 @@ class HandoverHttpTest {
         assertEquals(200, noticeObjection(employee, large, "Please check the exact result identifier", key()).statusCode());
         var review = JSON.readTree(noticeCall(admin, "GET", "/review-requests").body()).path("items").get(0);
         assertEquals(large, review.path("noticeId").asText());
+        assertEquals(jdbc.queryForMap("""
+                SELECT occurred_at FROM fams_audit_event WHERE resource_type='BUSINESS_RESULT_NOTICE'
+                AND resource_id=? AND action='RESULT_NOTICE_OBJECTION'
+                """, large).get("occurred_at").toString(), review.path("createdAt").asText());
         assertEquals(1, count("SELECT COUNT(*) FROM fams_audit_event WHERE resource_type='BUSINESS_RESULT_NOTICE' AND resource_id=? AND action='RESULT_NOTICE_OBJECTION'", large));
     }
 
