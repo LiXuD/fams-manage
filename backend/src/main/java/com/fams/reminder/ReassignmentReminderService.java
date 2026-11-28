@@ -4,11 +4,9 @@ import com.fams.masterdata.BusinessCalendar;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -22,80 +20,9 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 @Profile("fams-product")
 class ReassignmentReminderService {
-    // The original acquisition survives later edits.
-    // A first handover or an explicit transfer resolves the original timeout.
-    private static final String FIRST_EXECUTION = """
-            SELECT 'REQUISITION' business_type, request.id business_id, ownership.id claim_id,
-                   ownership.acquired_at, request.parameter_snapshot_json
-            FROM fams_requisition request JOIN fams_requisition_ownership ownership
-              ON ownership.request_id=request.id AND ownership.active_guard=1 AND ownership.ownership_version=0
-            WHERE request.request_status IN ('WAREHOUSE_PROCESSING','WAITING_HANDOVER')
-              AND NOT EXISTS (
-                  SELECT 1 FROM fams_requisition_allocation item
-                  JOIN fams_requisition_handover handover ON handover.allocation_id=item.id
-                  WHERE item.request_id=request.id
-              )
-            UNION ALL
-            SELECT 'TRANSFER', request.id, todo.id, todo.opened_at,
-                   (SELECT item.parameter_snapshot_json FROM fams_transfer_item item
-                    WHERE item.request_id=request.id ORDER BY item.id LIMIT 1)
-            FROM fams_transfer request JOIN fams_todo todo
-              ON todo.business_type='TRANSFER' AND todo.business_id=request.id AND todo.todo_type='EXECUTION'
-                AND todo.active_guard=1 AND todo.assignee_account_id=request.processor_account_id
-            WHERE request.request_status IN ('PROCESSING','WAITING_HANDOVER') AND request.ownership_version=0
-              AND NOT EXISTS (
-                  SELECT 1 FROM fams_transfer_event event WHERE event.request_id=request.id
-                    AND event.event_type IN ('TRANSFER_DELIVER','TRANSFER_VERIFY')
-              )
-            UNION ALL
-            SELECT 'ASSET_RETURN', returned.id, todo.id, todo.opened_at, returned.parameter_snapshot_json
-            FROM fams_asset_return returned JOIN fams_todo todo
-              ON todo.business_type='ASSET_RETURN' AND todo.business_id=returned.id AND todo.todo_type='INSPECTION'
-                AND todo.pool_type='WAREHOUSE_OPERATOR' AND todo.active_guard=1
-                AND todo.assignee_account_id=returned.processor_account_id
-            WHERE returned.return_status='WAREHOUSE_PROCESSING' AND returned.ownership_version=0
-              AND returned.inspection_result IS NULL
-              AND EXISTS (
-                  SELECT 1 FROM fams_asset_business_lock held
-                  WHERE held.business_type='ASSET_RETURN' AND held.business_id=returned.id
-                    AND held.business_item_id=returned.id AND held.asset_id=returned.asset_id
-                    AND held.released_at IS NULL
-              )
-            UNION ALL
-            SELECT 'REPAIR', repair.id, repair.id, repair.claimed_at,
-                CASE
-                  WHEN repair.first_execution_parameter_snapshot_json IS NOT NULL
-                    THEN repair.first_execution_parameter_snapshot_json
-                  WHEN origin.repair_id IS NOT NULL THEN source_return.parameter_snapshot_json
-                  WHEN version.effective_at < repair.created_at
-                    AND JSON_UNQUOTE(JSON_EXTRACT(version.snapshot_json,'$.timezone'))=repair.timezone_id
-                    AND EXISTS (SELECT 1 FROM fams_repair_event event
-                                WHERE event.repair_id=repair.id AND event.action='REPAIR_SUBMITTED')
-                    THEN version.snapshot_json
-                END
-            FROM fams_repair_request repair
-            LEFT JOIN fams_repair_return_origin origin ON origin.repair_id=repair.id
-            LEFT JOIN fams_return_followup followup ON followup.id=origin.followup_id
-            LEFT JOIN fams_asset_return source_return ON source_return.id=followup.return_id
-                AND source_return.asset_id=repair.asset_id AND followup.asset_id=repair.asset_id
-            LEFT JOIN fams_business_parameter_version version ON repair.first_execution_parameter_snapshot_json IS NULL
-                AND origin.repair_id IS NULL AND version.id=(
-                    SELECT last_parameters.id FROM fams_business_parameter_version last_parameters
-                    WHERE last_parameters.effective_at <= repair.created_at
-                    ORDER BY last_parameters.effective_at DESC, last_parameters.version DESC LIMIT 1
-                )
-            WHERE repair.repair_status='WAREHOUSE_PROCESSING' AND repair.ownership_version=1
-                AND repair.claimed_at IS NOT NULL AND repair.accepted_at IS NULL
-                AND repair.processor_account_id IS NOT NULL
-                AND EXISTS (
-                    SELECT 1 FROM fams_asset_business_lock held
-                    WHERE held.business_type='REPAIR' AND held.business_id=repair.id
-                        AND held.asset_id=repair.asset_id AND held.released_at IS NULL
-                )
-            """;
-
     // Inbound ownership version starts at zero; the first acceptance or a controlled transfer advances it.
-    private static final String SOURCE = "WITH first_execution AS (" + FIRST_EXECUTION + "), " + """
+    private static final String SOURCE = "WITH first_execution AS ("
+            + ReminderScanRepository.FIRST_EXECUTION + "), " + """
             owned_work AS (
                 SELECT t.business_type, t.business_id,
                     COALESCE(t.assignee_account_id, o.processor_account_id) AS owner_id,
@@ -183,11 +110,14 @@ class ReassignmentReminderService {
             """;
 
     private final JdbcTemplate db;
+    private final ReminderScanRepository repository;
     private final Clock clock;
     private final ObjectMapper json;
 
-    ReassignmentReminderService(JdbcTemplate db, Clock clock, ObjectMapper json) {
+    ReassignmentReminderService(JdbcTemplate db, ReminderScanRepository repository,
+            Clock clock, ObjectMapper json) {
         this.db = db;
+        this.repository = repository;
         this.clock = clock;
         this.json = json;
     }
@@ -216,16 +146,17 @@ class ReassignmentReminderService {
     }
 
     private String expiredClaims(Instant now) {
-        var candidates = db.queryForList(FIRST_EXECUTION);
+        var candidates = repository.firstExecutionClaims();
         var expired = candidates.stream().filter(row -> firstExecutionExpired(row, now))
-                .map(row -> Map.of("businessType", row.get("business_type"), "businessId", row.get("business_id"),
-                        "claimId", row.get("claim_id"))).toList();
+                .map(row -> new ExpiredClaim(row.businessType(), row.businessId(), row.claimId())).toList();
         return json.writeValueAsString(expired);
     }
 
-    private boolean firstExecutionExpired(Map<String, Object> row, Instant now) {
-        if (row.get("parameter_snapshot_json") == null) { return false; }
-        var snapshot = json.readTree(row.get("parameter_snapshot_json").toString());
+    private record ExpiredClaim(String businessType, long businessId, long claimId) {}
+
+    private boolean firstExecutionExpired(ReminderScanRepository.FirstExecutionClaim row, Instant now) {
+        if (row.parameterSnapshotJson() == null) { return false; }
+        var snapshot = json.readTree(row.parameterSnapshotJson());
         int workdays = snapshot.path("warehouseFirstExecutionDeadlineWorkdays").asInt(2);
         var days = snapshot.path("workWeek");
         if (days.isMissingNode() && snapshot instanceof tools.jackson.databind.node.ObjectNode object) {
@@ -237,9 +168,7 @@ class ReassignmentReminderService {
                     .anyMatch(weekday -> weekday.name().equals(day.asText())))) {
             return false;
         }
-        var acquired = row.get("acquired_at");
-        Instant origin = acquired instanceof Timestamp timestamp
-                ? timestamp.toInstant() : ((LocalDateTime) acquired).toInstant(ZoneOffset.UTC);
+        Instant origin = row.acquiredAt().toInstant(ZoneOffset.UTC);
         var zone = ZoneId.of(snapshot.path("timezone").asText("Asia/Shanghai"));
         return !now.isBefore(BusinessCalendar.workdayDeadline(snapshot, zone, origin, workdays));
     }

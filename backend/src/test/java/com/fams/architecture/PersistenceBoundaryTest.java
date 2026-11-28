@@ -42,6 +42,7 @@ class PersistenceBoundaryTest {
             "loan.LoanLossPort", "loan.LoanRepairPort", "loan.LoanInitialPort",
             "repair.RepairInitialPort", "repair.RepairInitialRepository",
             "requisition.RequisitionBorrowDatePort", "reminder.DutyRepository", "reminder.MessageReadRepository",
+            "reminder.ReminderScanRepository",
             "inventory.InventoryTaskRepository", "inventory.InventoryObservationRepository", "inventory.InventoryNormalReviewRepository",
             "inventory.InventorySelectionRepository", "inventory.InventoryReadinessRepository",
             "inventory.InventorySynchronizationRepository", "inventory.InventoryFindingRepository",

@@ -175,7 +175,7 @@ class DutyEscalationRuntimeCase {
     }
 
     private void scan(String time) {
-        new DutyEscalationService(db, json, Clock.fixed(Instant.parse(time), ZoneOffset.UTC)).escalate();
+        new DutyEscalationService(db, new ReminderScanRepository(db), json, Clock.fixed(Instant.parse(time), ZoneOffset.UTC)).escalate();
     }
 
     private long count(String type) {
