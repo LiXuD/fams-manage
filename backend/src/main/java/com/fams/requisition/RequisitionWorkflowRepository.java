@@ -2,6 +2,7 @@ package com.fams.requisition;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.DataClassRowMapper;
@@ -23,6 +24,34 @@ class RequisitionWorkflowRepository {
     record AssetLock(LocalDateTime releasedAt, String businessType, long businessId, long businessItemId) {}
     record Replay(long id, long resourceId, String payloadSha256, String responseBodyJson) {}
 
+    record Parameters(long id, String snapshotJson) {}
+    record DemandRow(long id, long requestId, long lineNo,
+            long categoryId, long categoryVersionSnapshot, String categoryNameSnapshot,
+            String specification, String preferredBrand, String preferredModel,
+            String purpose, LocalDate expectedDate, String custodyType,
+            long targetOrganizationId, long organizationVersionSnapshot, Long targetEmployeeId,
+            Long targetDepartmentEmployeeId, long employeeVersionSnapshot, long targetLocationId,
+            long locationVersionSnapshot, String targetSnapshotJson, long requestedQuantity,
+            long pendingAllocationQuantity, long pendingHandoverQuantity, long completedQuantity,
+            long unfulfillableQuantity, long cancelledQuantity, long version) {
+        long employeeId() {
+            return targetEmployeeId == null ? targetDepartmentEmployeeId : targetEmployeeId;
+        }
+    }
+
+    private static final String DEMAND_COLUMNS = """
+                SELECT
+                id,request_id,line_no,category_id,
+                category_version_snapshot,category_name_snapshot,specification,preferred_brand,
+                preferred_model,purpose,expected_date,custody_type,
+                target_organization_id,organization_version_snapshot,target_employee_id,target_department_employee_id,
+                employee_version_snapshot,target_location_id,location_version_snapshot,target_snapshot_json,
+                requested_quantity,pending_allocation_quantity,pending_handover_quantity,completed_quantity,
+                unfulfillable_quantity,cancelled_quantity,version
+                FROM fams_requisition_demand
+                """;
+    private static final DataClassRowMapper<DemandRow> DEMAND = new DataClassRowMapper<>(DemandRow.class);
+    private static final DataClassRowMapper<Parameters> PARAMETERS = new DataClassRowMapper<>(Parameters.class);
     private static final DataClassRowMapper<Header> HEADER = new DataClassRowMapper<>(Header.class);
     private static final DataClassRowMapper<Proposal> PROPOSAL = new DataClassRowMapper<>(Proposal.class);
     private static final DataClassRowMapper<Assignment> ASSIGNMENT = new DataClassRowMapper<>(Assignment.class);
@@ -105,4 +134,20 @@ class RequisitionWorkflowRepository {
                 SELECT latest_request_id FROM fams_requisition_followup WHERE source_demand_id=? FOR UPDATE
                 """, Long.class, demandId).stream().findFirst().orElse(null);
     }
+    DemandRow lockDemand(long request, long demand) {
+        return db.query(DEMAND_COLUMNS + " WHERE request_id=? AND id=? FOR UPDATE", DEMAND, request, demand)
+                .stream().findFirst().orElse(null);
+    }
+
+    List<DemandRow> demands(long request) {
+        return db.query(DEMAND_COLUMNS + " WHERE request_id=? ORDER BY line_no", DEMAND, request);
+    }
+
+    Parameters parameters() {
+        return db.query("""
+                SELECT v.id,v.snapshot_json FROM fams_business_parameter_state s
+                JOIN fams_business_parameter_version v ON v.id=s.current_version_id WHERE s.singleton_id=1
+                """, PARAMETERS).stream().findFirst().orElse(null);
+    }
+
 }

@@ -86,13 +86,15 @@ class RequisitionWireShapeTest {
 
     @Test
     void demandRowMatchesLegacyClean() {
-        assertWireEquals(legacyClean(demandRow()), RequisitionViews.demand(JSON, demandRow()));
+        assertWireEquals(legacyClean(demandRow()), RequisitionViews.demand(JSON, demandProjection(demandRow())));
         var shared = new LinkedHashMap<>(demandRow());
         shared.put("custody_type", "SHARED");
         shared.put("target_employee_id", null);
         shared.put("target_department_employee_id", 4L);
         shared.put("expected_date", java.time.LocalDate.of(2026, 11, 20));
-        assertWireEquals(legacyClean(shared), RequisitionViews.demand(JSON, shared));
+        assertWireEquals(legacyClean(shared), RequisitionViews.demand(JSON, demandProjection(shared)));
+        assertEquals(JSON.writeValueAsString(legacyClean(shared)),
+                JSON.writeValueAsString(RequisitionService.demandSnapshot(JSON, demandProjection(shared))));
     }
 
     @Test
@@ -345,6 +347,37 @@ class RequisitionWireShapeTest {
         return row;
     }
 
+    static RequisitionWorkflowRepository.DemandRow demandProjection(Map<String, Object> row) {
+        return new RequisitionWorkflowRepository.DemandRow(
+                ((Number) row.get("id")).longValue(),
+                ((Number) row.get("request_id")).longValue(),
+                ((Number) row.get("line_no")).longValue(),
+                ((Number) row.get("category_id")).longValue(),
+                ((Number) row.get("category_version_snapshot")).longValue(),
+                (String) row.get("category_name_snapshot"),
+                (String) row.get("specification"),
+                (String) row.get("preferred_brand"),
+                (String) row.get("preferred_model"),
+                (String) row.get("purpose"),
+                java.time.LocalDate.parse(row.get("expected_date").toString()),
+                (String) row.get("custody_type"),
+                ((Number) row.get("target_organization_id")).longValue(),
+                ((Number) row.get("organization_version_snapshot")).longValue(),
+                row.get("target_employee_id") == null ? null : ((Number) row.get("target_employee_id")).longValue(),
+                row.get("target_department_employee_id") == null ? null : ((Number) row.get("target_department_employee_id")).longValue(),
+                ((Number) row.get("employee_version_snapshot")).longValue(),
+                ((Number) row.get("target_location_id")).longValue(),
+                ((Number) row.get("location_version_snapshot")).longValue(),
+                (String) row.get("target_snapshot_json"),
+                ((Number) row.get("requested_quantity")).longValue(),
+                ((Number) row.get("pending_allocation_quantity")).longValue(),
+                ((Number) row.get("pending_handover_quantity")).longValue(),
+                ((Number) row.get("completed_quantity")).longValue(),
+                ((Number) row.get("unfulfillable_quantity")).longValue(),
+                ((Number) row.get("cancelled_quantity")).longValue(),
+                ((Number) row.get("version")).longValue());
+    }
+
     private static Map<String, Object> demandRow() {
         var row = new LinkedHashMap<String, Object>();
         row.put("id", 20L);
@@ -560,7 +593,7 @@ class RequisitionWireShapeTest {
         return RequisitionViews.detail(
                 JSON,
                 headerRow(),
-                List.of(demandRow()),
+                List.of(RequisitionWireShapeTest.demandProjection(demandRow())),
                 List.of(handoverRow()),
                 List.of(handoverEventRow()),
                 List.of(decisionRow()),

@@ -207,7 +207,7 @@ class ReassignmentWireShapeTest {
         return RequisitionViews.detail(
                 JSON,
                 headerRow(),
-                List.of(demandRow()),
+                List.of(RequisitionWireShapeTest.demandProjection(demandRow())),
                 List.of(handoverRow()),
                 List.of(handoverEventRow()),
                 List.of(decisionRow()),

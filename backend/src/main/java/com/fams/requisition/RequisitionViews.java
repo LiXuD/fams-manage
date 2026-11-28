@@ -328,7 +328,7 @@ public final class RequisitionViews {
     static Detail detail(
             ObjectMapper json,
             Map<String, Object> header,
-            List<Map<String, Object>> demandRows,
+            List<RequisitionWorkflowRepository.DemandRow> demandRows,
             List<Map<String, Object>> handoverRows,
             List<Map<String, Object>> handoverEventRows,
             List<Map<String, Object>> decisionRows,
@@ -368,35 +368,35 @@ public final class RequisitionViews {
                 followupRows.stream().map(RequisitionViews::followup).toList());
     }
 
-    static Demand demand(ObjectMapper json, Map<String, Object> row) {
+    static Demand demand(ObjectMapper json, RequisitionWorkflowRepository.DemandRow row) {
         return new Demand(
-                id(row, "id"),
-                id(row, "request_id"),
-                num(row, "line_no"),
-                id(row, "category_id"),
-                num(row, "category_version_snapshot"),
-                (String) row.get("category_name_snapshot"),
-                (String) row.get("specification"),
-                (String) row.get("preferred_brand"),
-                (String) row.get("preferred_model"),
-                (String) row.get("purpose"),
-                date(row, "expected_date"),
-                (String) row.get("custody_type"),
-                id(row, "target_organization_id"),
-                num(row, "organization_version_snapshot"),
-                id(row, "target_employee_id"),
-                id(row, "target_department_employee_id"),
-                num(row, "employee_version_snapshot"),
-                id(row, "target_location_id"),
-                num(row, "location_version_snapshot"),
-                node(json, row, "target_snapshot_json"),
-                num(row, "requested_quantity"),
-                num(row, "pending_allocation_quantity"),
-                num(row, "pending_handover_quantity"),
-                num(row, "completed_quantity"),
-                num(row, "unfulfillable_quantity"),
-                num(row, "cancelled_quantity"),
-                num(row, "version"));
+                Long.toString(row.id()),
+                Long.toString(row.requestId()),
+                row.lineNo(),
+                Long.toString(row.categoryId()),
+                row.categoryVersionSnapshot(),
+                row.categoryNameSnapshot(),
+                row.specification(),
+                row.preferredBrand(),
+                row.preferredModel(),
+                row.purpose(),
+                row.expectedDate().toString(),
+                row.custodyType(),
+                Long.toString(row.targetOrganizationId()),
+                row.organizationVersionSnapshot(),
+                java.util.Objects.toString(row.targetEmployeeId(), null),
+                java.util.Objects.toString(row.targetDepartmentEmployeeId(), null),
+                row.employeeVersionSnapshot(),
+                Long.toString(row.targetLocationId()),
+                row.locationVersionSnapshot(),
+                json.readTree(row.targetSnapshotJson()),
+                row.requestedQuantity(),
+                row.pendingAllocationQuantity(),
+                row.pendingHandoverQuantity(),
+                row.completedQuantity(),
+                row.unfulfillableQuantity(),
+                row.cancelledQuantity(),
+                row.version());
     }
 
     static Handover handover(ObjectMapper json, Map<String, Object> row) {

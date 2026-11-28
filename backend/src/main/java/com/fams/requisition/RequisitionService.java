@@ -5,6 +5,8 @@ import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
 import com.fams.masterdata.RequisitionMasterDataPort;
+import com.fams.masterdata.RequisitionMasterDataPort.MasterReference;
+import com.fams.requisition.RequisitionWorkflowRepository.DemandRow;
 import com.fams.requisition.RequisitionInput.Allocation;
 import com.fams.requisition.RequisitionInput.Demand;
 import com.fams.requisition.RequisitionInput.Draft;
@@ -264,7 +266,7 @@ class RequisitionService {
                 id,
                 header.requestVersion(),
                 input.result(),
-                encode(cleanRows(demandRows)),
+                encode(demandRows.stream().map(row -> demandSnapshot(json, row)).toList()),
                 input.comment(),
                 current.id(),
                 now(),
@@ -351,11 +353,11 @@ class RequisitionService {
             var old = rows.get(i);
             Demand next = input.demands().get(i);
             long immutable =
-                    number(old, "pending_handover_quantity")
-                            + number(old, "completed_quantity")
-                            + number(old, "unfulfillable_quantity")
-                            + number(old, "cancelled_quantity");
-            Demand prior = inputFromRow(old, (int) number(old, "requested_quantity"));
+                    old.pendingHandoverQuantity()
+                            + old.completedQuantity()
+                            + old.unfulfillableQuantity()
+                            + old.cancelledQuantity();
+            Demand prior = inputFromRow(old, (int) old.requestedQuantity());
             boolean sameTarget =
                     next.category().id() == prior.category().id()
                             && next.organization().id() == prior.organization().id()
@@ -389,11 +391,11 @@ class RequisitionService {
                 var row = resolved.get(i);
                 Demand next = draft.demands().get(i);
                 long immutable =
-                        number(old, "pending_handover_quantity")
-                                + number(old, "completed_quantity")
-                                + number(old, "unfulfillable_quantity")
-                                + number(old, "cancelled_quantity");
-                var category = (RequisitionMasterDataPort.MasterReference) row.get("category");
+                        old.pendingHandoverQuantity()
+                                + old.completedQuantity()
+                                + old.unfulfillableQuantity()
+                                + old.cancelledQuantity();
+                var category = row.category();
                 db.update(
                         "UPDATE fams_requisition_demand SET"
                             + " category_id=?,category_version_snapshot=?,category_name_snapshot=?,"
@@ -424,14 +426,14 @@ class RequisitionService {
                         encode(
                                 Map.of(
                                         "employee",
-                                        row.get("employee"),
+                                        row.employee(),
                                         "organization",
-                                        row.get("organization"),
+                                        row.organization(),
                                         "location",
-                                        row.get("location"))),
+                                        row.location())),
                         next.quantity(),
                         next.quantity() - immutable,
-                        number(old, "id"));
+                        old.id());
             }
         }
         long audit =
@@ -451,7 +453,7 @@ class RequisitionService {
                 id,
                 header.requestVersion(),
                 input.result(),
-                encode(cleanRows(demands(id))),
+                encode(demands(id).stream().map(row -> demandSnapshot(json, row)).toList()),
                 input.comment(),
                 current.id(),
                 now(),
@@ -566,12 +568,12 @@ class RequisitionService {
                                 + " FROM fams_asset a WHERE "
                                 + inventoryPredicate()
                                 + " ORDER BY a.id LIMIT ? OFFSET ?",
-                        number(demand, "category_id"),
+                        demand.categoryId(),
                         size,
                         (page - 1) * size);
         return new RequisitionViews.Page<>(
                 values.stream().map(RequisitionViews::inventoryAsset).toList(),
-                available(number(demand, "category_id")),
+                available(demand.categoryId()),
                 page,
                 size);
     }
@@ -601,7 +603,7 @@ class RequisitionService {
                     || blank(input.replacementReason())) {
                 throw RequisitionFailure.conflict("REQUISITION_REPLACEMENT_INVALID");
             }
-        } else if (number(demand, "pending_allocation_quantity") < 1) {
+        } else if (demand.pendingAllocationQuantity() < 1) {
             throw RequisitionFailure.conflict("REQUISITION_QUANTITY_EXCEEDED");
         }
         var assetIds = new java.util.TreeSet<Long>();
@@ -618,7 +620,7 @@ class RequisitionService {
         }
         if (asset == null
                 || asset.version() != input.asset().version()
-                || asset.categoryId() != number(demand, "category_id")
+                || asset.categoryId() != demand.categoryId()
                 || !"ACTIVE".equals(asset.cardStage())
                 || !"IN_STOCK".equals(asset.lifecycleStatus())
                 || !"NORMAL".equals(asset.exceptionStatus())) {
@@ -726,7 +728,7 @@ class RequisitionService {
         owner(current, header, true);
         var demand = demand(id, demandId);
         requireApprovedScope(header, demand);
-        if (input.quantity() > number(demand, "pending_allocation_quantity")
+        if (input.quantity() > demand.pendingAllocationQuantity()
                 || !List.of(
                                 "STOCK_SHORTAGE",
                                 "SPECIFICATION_MISMATCH",
@@ -748,9 +750,9 @@ class RequisitionService {
         var summary =
                 Map.of(
                         "categoryId",
-                        Long.toString(number(demand, "category_id")),
+                        Long.toString(demand.categoryId()),
                         "availableCount",
-                        available(number(demand, "category_id")),
+                        available(demand.categoryId()),
                         "queriedAt",
                         clock.instant().toString(),
                         "criteria",
@@ -766,7 +768,7 @@ class RequisitionService {
                 input.quantity(),
                 input.reason(),
                 input.description(),
-                encode(clean(demand)),
+                encode(demandSnapshot(json, demand)),
                 encode(summary),
                 current.id(),
                 now(),
@@ -799,7 +801,7 @@ class RequisitionService {
         var header = header(id);
         checkVersion(header, version);
         creator(current, header);
-        if (demands(id).stream().noneMatch(d -> number(d, "unfulfillable_quantity") > 0)) {
+        if (demands(id).stream().noneMatch(d -> d.unfulfillableQuantity() > 0)) {
             throw RequisitionFailure.conflict("REQUISITION_NO_UNFULFILLED_DEMAND");
         }
         todo(id, "UNFULFILLABLE_REVIEW", "ASSET_ADMIN", null);
@@ -827,7 +829,7 @@ class RequisitionService {
         var header = header(id);
         creator(current, header);
         var source = demand(id, demandId);
-        if (number(source, "unfulfillable_quantity") < 1) {
+        if (source.unfulfillableQuantity() < 1) {
             throw RequisitionFailure.conflict("REQUISITION_NO_UNFULFILLED_DEMAND");
         }
         Long latestId = workflow.lockLatestFollowup(demandId);
@@ -838,10 +840,8 @@ class RequisitionService {
                             && demands(latestId).stream()
                                     .allMatch(
                                             d ->
-                                                    number(d, "completed_quantity") == 0
-                                                            && number(
-                                                                            d,
-                                                                            "pending_handover_quantity")
+                                                    d.completedQuantity() == 0
+                                                            && d.pendingHandoverQuantity()
                                                                     == 0);
             if (!failed) {
                 requireVisible(current, latestId);
@@ -857,34 +857,31 @@ class RequisitionService {
                                         + " demand_id=? ORDER BY id",
                                 id,
                                 demandId));
-        Map<String, Object> refreshed = new LinkedHashMap<>(source);
-        for (var field :
-                Map.of(
-                                "category",
-                                "category_id",
-                                "organization",
-                                "target_organization_id",
-                                "employee",
-                                source.get("target_employee_id") != null
-                                        ? "target_employee_id"
-                                        : "target_department_employee_id",
-                                "location",
-                                "target_location_id")
-                        .entrySet()) {
-            var row = references.current(field.getKey(), number(source, field.getValue()), true);
+        Demand original = inputFromRow(source, (int) source.unfulfillableQuantity());
+        Reference category = original.category();
+        Reference organization = original.organization();
+        Reference employee = original.employee();
+        Reference location = original.location();
+        // Keep the reference traversal used by the previous follow-up request.
+        for (var field : Map.of("category", category, "organization", organization,
+                "employee", employee, "location", location).entrySet()) {
+            var row = references.current(field.getKey(), field.getValue().id(), true);
             if (row == null || !"ACTIVE".equals(row.status())) {
                 throw RequisitionFailure.conflict("REQUISITION_REFERENCE_CHANGED");
             }
-            refreshed.put(field.getKey() + "_version_snapshot", row.version());
+            var currentReference = new Reference(field.getValue().id(), row.version());
+            switch (field.getKey()) {
+                case "category" -> category = currentReference;
+                case "organization" -> organization = currentReference;
+                case "employee" -> employee = currentReference;
+                case "location" -> location = currentReference;
+                default -> throw new IllegalStateException("Unknown reference type");
+            }
         }
-        Draft copied =
-                new Draft(
-                        List.of(
-                                inputFromRow(
-                                        refreshed,
-                                        (int) number(source, "unfulfillable_quantity"))),
-                        header.requestType(),
-                        header.expectedReturnDate());
+        var refreshed = new Demand(category, original.specification(), original.preferredBrand(),
+                original.preferredModel(), original.purpose(), original.expectedDate(), original.custodyType(),
+                organization, employee, location, original.quantity());
+        Draft copied = new Draft(List.of(refreshed), header.requestType(), header.expectedReturnDate());
         long next = createDraft(current, copied, id, demandId, encode(reasons));
         db.update(
                 "INSERT INTO fams_requisition_followup"
@@ -917,15 +914,11 @@ class RequisitionService {
     private long createDraft(
             Current current, Draft input, Long sourceId, Long sourceDemand, String reasons) {
         var resolved = resolve(current, input);
-        var parameters =
-                one(
-                        "SELECT v.id,v.snapshot_json FROM fams_business_parameter_state s JOIN"
-                                + " fams_business_parameter_version v ON v.id=s.current_version_id"
-                                + " WHERE s.singleton_id=1");
+        var parameters = workflow.parameters();
         if (parameters == null) {
             throw RequisitionFailure.conflict("REQUISITION_PARAMETERS_UNAVAILABLE");
         }
-        borrowDate(input, text(parameters, "snapshot_json"));
+        borrowDate(input, parameters.snapshotJson());
         db.update(
                 "INSERT INTO fams_requisition"
                     + " (request_no,creator_account_id,creator_username_snapshot,request_status,"
@@ -935,8 +928,8 @@ class RequisitionService {
                 "REQ-" + UUID.randomUUID(),
                 current.id(),
                 current.username(),
-                number(parameters, "id"),
-                text(parameters, "snapshot_json"),
+                parameters.id(),
+                parameters.snapshotJson(),
                 input.requestType(),
                 input.expectedReturnDate(),
                 sourceId,
@@ -949,7 +942,10 @@ class RequisitionService {
         return id;
     }
 
-    private List<Map<String, Object>> resolve(Current current, Draft input) {
+    private record ResolvedDemand(Demand input, MasterReference category, MasterReference organization,
+            MasterReference employee, MasterReference location) {}
+
+    private List<ResolvedDemand> resolve(Current current, Draft input) {
         if (input == null
                 || input.demands() == null
                 || input.demands().isEmpty()
@@ -961,7 +957,7 @@ class RequisitionService {
                 || "BORROW".equals(input.requestType()) && input.expectedReturnDate() == null) {
             throw RequisitionFailure.invalid("LOAN_RETURN_DATE_INVALID");
         }
-        List<Map<String, Object>> result = new ArrayList<>();
+        List<ResolvedDemand> result = new ArrayList<>();
         for (Demand d : input.demands()) {
             if (d.quantity() < 1
                     || d.quantity() > 10000
@@ -986,18 +982,7 @@ class RequisitionService {
                                     || d.employee().id() != current.employeeId())) {
                 throw RequisitionFailure.forbidden();
             }
-            result.add(
-                    Map.of(
-                            "input",
-                            d,
-                            "category",
-                            category,
-                            "organization",
-                            organization,
-                            "employee",
-                            employee,
-                            "location",
-                            location));
+            result.add(new ResolvedDemand(d, category, organization, employee, location));
         }
         return result;
     }
@@ -1015,11 +1000,11 @@ class RequisitionService {
         return row;
     }
 
-    private void insertDemands(long id, List<Map<String, Object>> resolved) {
+    private void insertDemands(long id, List<ResolvedDemand> resolved) {
         int line = 0;
         for (var row : resolved) {
-            Demand d = (Demand) row.get("input");
-            var category = (RequisitionMasterDataPort.MasterReference) row.get("category");
+            Demand d = row.input();
+            var category = row.category();
             db.update(
                     "INSERT INTO fams_requisition_demand"
                         + " (request_id,line_no,category_id,category_version_snapshot,"
@@ -1051,20 +1036,20 @@ class RequisitionService {
                     encode(
                             Map.of(
                                     "organization",
-                                    row.get("organization"),
+                                    row.organization(),
                                     "employee",
-                                    row.get("employee"),
+                                    row.employee(),
                                     "location",
-                                    row.get("location"))),
+                                    row.location())),
                     d.quantity(),
                     d.quantity());
         }
     }
 
-    private Draft draftFromRows(RequisitionWorkflowRepository.Header header, List<Map<String, Object>> rows) {
+    private Draft draftFromRows(RequisitionWorkflowRepository.Header header, List<DemandRow> rows) {
         return new Draft(
                 rows.stream()
-                        .map(d -> inputFromRow(d, (int) number(d, "requested_quantity")))
+                        .map(d -> inputFromRow(d, (int) d.requestedQuantity()))
                         .toList(),
                 header.requestType(),
                 header.expectedReturnDate());
@@ -1080,31 +1065,27 @@ class RequisitionService {
         }
     }
 
-    private Demand inputFromRow(Map<String, Object> d, int quantity) {
-        long employee =
-                d.get("target_employee_id") != null
-                        ? number(d, "target_employee_id")
-                        : number(d, "target_department_employee_id");
+    private Demand inputFromRow(DemandRow d, int quantity) {
         return new Demand(
-                new Reference(number(d, "category_id"), number(d, "category_version_snapshot")),
-                text(d, "specification"),
-                text(d, "preferred_brand"),
-                text(d, "preferred_model"),
-                text(d, "purpose"),
-                java.time.LocalDate.parse(d.get("expected_date").toString()),
-                text(d, "custody_type"),
+                new Reference(d.categoryId(), d.categoryVersionSnapshot()),
+                d.specification(),
+                d.preferredBrand(),
+                d.preferredModel(),
+                d.purpose(),
+                d.expectedDate(),
+                d.custodyType(),
                 new Reference(
-                        number(d, "target_organization_id"),
-                        number(d, "organization_version_snapshot")),
-                new Reference(employee, number(d, "employee_version_snapshot")),
+                        d.targetOrganizationId(),
+                        d.organizationVersionSnapshot()),
+                new Reference(d.employeeId(), d.employeeVersionSnapshot()),
                 new Reference(
-                        number(d, "target_location_id"), number(d, "location_version_snapshot")),
+                        d.targetLocationId(), d.locationVersionSnapshot()),
                 quantity);
     }
 
-    private void revalidateTargets(List<Map<String, Object>> rows) {
+    private void revalidateTargets(List<DemandRow> rows) {
         for (var d : rows) {
-            var input = inputFromRow(d, (int) number(d, "requested_quantity"));
+            var input = inputFromRow(d, (int) d.requestedQuantity());
             reference("category", input.category());
             reference("organization", input.organization());
             var employee = reference("employee", input.employee());
@@ -1122,7 +1103,7 @@ class RequisitionService {
         var source =
                 demand(header.sourceRequestId(), header.sourceDemandId());
         long quantity = input.demands().stream().mapToLong(Demand::quantity).sum();
-        if (input.demands().size() != 1 || quantity > number(source, "unfulfillable_quantity")) {
+        if (input.demands().size() != 1 || quantity > source.unfulfillableQuantity()) {
             throw RequisitionFailure.conflict("REQUISITION_SOURCE_QUANTITY_EXCEEDED");
         }
         Long link = workflow.lockLatestFollowup(header.sourceDemandId());
@@ -1131,12 +1112,12 @@ class RequisitionService {
         }
     }
 
-    private void requireApprovedScope(RequisitionWorkflowRepository.Header header, Map<String, Object> demand) {
+    private void requireApprovedScope(RequisitionWorkflowRepository.Header header, DemandRow demand) {
         if (!approved(header)) {
             throw RequisitionFailure.conflict("REQUISITION_NOT_APPROVED");
         }
         if (!workflow.hasApprovedDecision(header.id(), header.requestVersion())
-                || number(demand, "request_id") != header.id()) {
+                || demand.requestId() != header.id()) {
             throw RequisitionFailure.conflict("REQUISITION_APPROVAL_MISSING");
         }
     }
@@ -1247,32 +1228,26 @@ class RequisitionService {
         return value;
     }
 
-    private Map<String, Object> demand(long id, long demandId) {
-        var value =
-                one(
-                        "SELECT * FROM fams_requisition_demand WHERE request_id=? AND id=? FOR"
-                                + " UPDATE",
-                        id,
-                        demandId);
+    private DemandRow demand(long id, long demandId) {
+        var value = workflow.lockDemand(id, demandId);
         if (value == null) {
             throw RequisitionFailure.unavailable();
         }
         return value;
     }
 
-    private List<Map<String, Object>> demands(long id) {
-        return db.queryForList(
-                "SELECT * FROM fams_requisition_demand WHERE request_id=? ORDER BY line_no", id);
+    private List<DemandRow> demands(long id) {
+        return workflow.demands(id);
     }
 
     private String state(long id) {
         long pending = 0, handover = 0, completed = 0, requested = 0, cancelled = 0;
         for (var d : demands(id)) {
-            pending += number(d, "pending_allocation_quantity");
-            handover += number(d, "pending_handover_quantity");
-            completed += number(d, "completed_quantity");
-            requested += number(d, "requested_quantity");
-            cancelled += number(d, "cancelled_quantity");
+            pending += d.pendingAllocationQuantity();
+            handover += d.pendingHandoverQuantity();
+            completed += d.completedQuantity();
+            requested += d.requestedQuantity();
+            cancelled += d.cancelledQuantity();
         }
         if (handover > 0) {
             return "WAITING_HANDOVER";
@@ -1362,6 +1337,38 @@ class RequisitionService {
                         "SELECT COUNT(*) FROM fams_asset a WHERE " + inventoryPredicate(),
                         Long.class,
                         category));
+    }
+
+    static Map<String, Object> demandSnapshot(ObjectMapper json, DemandRow row) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("id", Long.toString(row.id()));
+        snapshot.put("requestId", Long.toString(row.requestId()));
+        snapshot.put("lineNo", row.lineNo());
+        snapshot.put("categoryId", Long.toString(row.categoryId()));
+        snapshot.put("categoryVersionSnapshot", row.categoryVersionSnapshot());
+        snapshot.put("categoryNameSnapshot", row.categoryNameSnapshot());
+        snapshot.put("specification", row.specification());
+        snapshot.put("preferredBrand", row.preferredBrand());
+        snapshot.put("preferredModel", row.preferredModel());
+        snapshot.put("purpose", row.purpose());
+        snapshot.put("expectedDate", row.expectedDate().toString());
+        snapshot.put("custodyType", row.custodyType());
+        snapshot.put("targetOrganizationId", Long.toString(row.targetOrganizationId()));
+        snapshot.put("organizationVersionSnapshot", row.organizationVersionSnapshot());
+        snapshot.put("targetEmployeeId", Objects.toString(row.targetEmployeeId(), null));
+        snapshot.put("targetDepartmentEmployeeId", Objects.toString(row.targetDepartmentEmployeeId(), null));
+        snapshot.put("employeeVersionSnapshot", row.employeeVersionSnapshot());
+        snapshot.put("targetLocationId", Long.toString(row.targetLocationId()));
+        snapshot.put("locationVersionSnapshot", row.locationVersionSnapshot());
+        snapshot.put("targetSnapshotJson", json.readValue(row.targetSnapshotJson(), Object.class));
+        snapshot.put("requestedQuantity", row.requestedQuantity());
+        snapshot.put("pendingAllocationQuantity", row.pendingAllocationQuantity());
+        snapshot.put("pendingHandoverQuantity", row.pendingHandoverQuantity());
+        snapshot.put("completedQuantity", row.completedQuantity());
+        snapshot.put("unfulfillableQuantity", row.unfulfillableQuantity());
+        snapshot.put("cancelledQuantity", row.cancelledQuantity());
+        snapshot.put("version", row.version());
+        return snapshot;
     }
 
     private Map<String, Object> assetSnapshot(RequisitionWorkflowRepository.Asset row) {
@@ -1482,14 +1489,6 @@ class RequisitionService {
 
     private Timestamp now() {
         return Timestamp.from(clock.instant());
-    }
-
-    private long number(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
-    }
-
-    private String text(Map<String, Object> row, String key) {
-        return row.get(key) == null ? null : row.get(key).toString();
     }
 
     private boolean blank(String value) {
