@@ -29,24 +29,24 @@ class ReminderWireShapeTest {
     @Test
     void todoItemMatchesLegacyProjectionWithTimestampMomentAndNullDeadline() {
         var row = todoRow();
-        assertWireEquals(legacyItem(row, Set.of()), ReminderViews.messageItem(row, Set.of()));
-        assertWireEquals(legacyItem(row, Set.of("TODO:101")), ReminderViews.messageItem(row, Set.of("TODO:101")));
+        assertWireEquals(legacyItem(row, Set.of()), typedItem(row, Set.of()));
+        assertWireEquals(legacyItem(row, Set.of("TODO:101")), typedItem(row, Set.of("TODO:101")));
     }
 
     @Test
     void reminderItemMatchesLegacyProjectionAcrossDriverMomentShapes() {
         var reminder = reminderRow();
-        assertWireEquals(legacyItem(reminder, Set.of()), ReminderViews.messageItem(reminder, Set.of()));
+        assertWireEquals(legacyItem(reminder, Set.of()), typedItem(reminder, Set.of()));
 
         var timestampDeadline = new LinkedHashMap<>(reminder);
         timestampDeadline.put("moment", LocalDateTime.of(2026, 11, 20, 4, 5, 6));
         timestampDeadline.put("deadline_at", Timestamp.from(Instant.parse("2026-11-21T00:00:00Z")));
         assertWireEquals(legacyItem(timestampDeadline, Set.of("REMINDER:202")),
-                ReminderViews.messageItem(timestampDeadline, Set.of("REMINDER:202")));
+                typedItem(timestampDeadline, Set.of("REMINDER:202")));
 
         var localDeadline = new LinkedHashMap<>(reminder);
         localDeadline.put("deadline_at", LocalDateTime.of(2026, 11, 21, 0, 0, 0));
-        assertWireEquals(legacyItem(localDeadline, Set.of()), ReminderViews.messageItem(localDeadline, Set.of()));
+        assertWireEquals(legacyItem(localDeadline, Set.of()), typedItem(localDeadline, Set.of()));
     }
 
     @Test
@@ -55,12 +55,12 @@ class ReminderWireShapeTest {
         row.put("parent_business_id", null);
         row.put("parent_business_type", null);
         row.put("assignee_account_id", null);
-        assertWireEquals(legacyItem(row, Set.of()), ReminderViews.messageItem(row, Set.of()));
+        assertWireEquals(legacyItem(row, Set.of()), typedItem(row, Set.of()));
 
         row.put("parent_business_id", 7L);
         row.put("parent_business_type", "LOAN");
         row.put("assignee_account_id", 12L);
-        assertWireEquals(legacyItem(row, Set.of()), ReminderViews.messageItem(row, Set.of()));
+        assertWireEquals(legacyItem(row, Set.of()), typedItem(row, Set.of()));
     }
 
     @Test
@@ -76,7 +76,7 @@ class ReminderWireShapeTest {
                 "pageSize", 20,
                 "view", "INBOX");
         var typed = new ReminderViews.MessagePage(
-                List.of(ReminderViews.messageItem(todo, read), ReminderViews.messageItem(reminder, read)),
+                List.of(typedItem(todo, read), typedItem(reminder, read)),
                 2L, 1L, 1, 20, "INBOX");
         assertWireEquals(legacy, typed);
 
@@ -88,7 +88,7 @@ class ReminderWireShapeTest {
                 "pageSize", 50,
                 "view", "EXCEPTION");
         assertWireEquals(exception, new ReminderViews.MessagePage(
-                List.of(ReminderViews.messageItem(reminder, Set.of())), 0L, 0L, 3, 50, "EXCEPTION"));
+                List.of(typedItem(reminder, Set.of())), 0L, 0L, 3, 50, "EXCEPTION"));
     }
 
     @Test
@@ -101,8 +101,8 @@ class ReminderWireShapeTest {
     @Test
     void typedViewsRoundTripThroughJsonText() {
         var page = new ReminderViews.MessagePage(
-                List.of(ReminderViews.messageItem(todoRow(), Set.of("TODO:101")),
-                        ReminderViews.messageItem(reminderRow(), Set.of())),
+                List.of(typedItem(todoRow(), Set.of("TODO:101")),
+                        typedItem(reminderRow(), Set.of())),
                 2L, 1L, 1, 20, "INBOX");
         assertRoundTrip(page, ReminderViews.MessagePage.class);
         assertRoundTrip(new ReminderViews.MessageReadReceipt("REMINDER", "202", true),
@@ -186,6 +186,24 @@ class ReminderWireShapeTest {
     }
 
     /** Frozen pre-JAVA-11b MessageService.item projection; reference oracle only. */
+    private static ReminderViews.MessageItem typedItem(Map<String, Object> row, Set<String> read) {
+        var message = new MessageReadRepository.MessageRow((String) row.get("message_kind"),
+                ((Number) row.get("id")).longValue(), (String) row.get("business_type"),
+                ((Number) row.get("business_id")).longValue(), nullableId(row.get("parent_business_id")),
+                (String) row.get("parent_business_type"), (String) row.get("stage"), (String) row.get("object_stage"),
+                (String) row.get("pool_type"), nullableId(row.get("assignee_account_id")),
+                fixtureTime(row.get("moment")), fixtureTime(row.get("deadline_at")));
+        return ReminderViews.messageItem(message, read);
+    }
+
+    private static Long nullableId(Object value) {
+        return value == null ? null : ((Number) value).longValue();
+    }
+
+    private static LocalDateTime fixtureTime(Object value) {
+        return value == null ? null : LocalDateTime.ofInstant(legacyInstant(value), java.time.ZoneOffset.UTC);
+    }
+
     private static Map<String, Object> legacyItem(Map<String, Object> row, Set<String> read) {
         var kind = String.valueOf(row.get("message_kind"));
         return Map.ofEntries(Map.entry("kind", kind), Map.entry("id", row.get("id").toString()),

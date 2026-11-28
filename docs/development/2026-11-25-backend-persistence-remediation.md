@@ -564,6 +564,12 @@ Java 21 与独立 MySQL 的定向验证覆盖标签更换、贴标确认、打�
 
 3 项真实 MySQL 检查和 19 项响应与架构检查通过。HTTP 覆盖上传版本、错误报告、其他角色拒绝访问、开关窗口、审核及发布结果。容量复验完成 10,000 行预览与落库，验证 20,000 行上限和 100,000 条资产的索引读取。Checkstyle 0。运行时和容量日志为 `.worktrees/backend-persistence-import-intake.log` 与 `.worktrees/backend-persistence-import-intake-capacity.log`。首轮并行 Maven 执行时架构扫描未能读全构建产物，等容量测试结束后串行复跑，19 项响应与架构检查全部通过，日志为 `.worktrees/backend-persistence-import-intake-architecture.log`。接续提醒、值班和消息服务的固定字段。
 
+### 值班配置和消息中心读取
+
+值班配置的当前联系人、锁定版本及历史幂等回执使用具名投影。保留成员有效性、替换顺序和已保存的回执。消息中心显式读取分页结果列与业务父级关联，继续复用列表、总数和未读数的可见范围。标记已读仍锁定可访问的消息，只写入个人已读记录。保留分页顺序、字符串 ID、空字段和 UTC 时间。两个仓储均纳入持久层架构检查。
+
+2 项真实 MySQL HTTP 与 17 项响应和架构检查通过。覆盖值班权限、版本冲突、幂等重放、消息列表范围和个人已读。Checkstyle 0，日志为 `.worktrees/backend-persistence-duty-messages.log`。接续日常提醒、值班升级和处理人改派的扫描投影。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。

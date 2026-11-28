@@ -8,7 +8,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -142,11 +141,13 @@ public class MessageService {
             + "))) AND";
 
     private final JdbcTemplate db;
+    private final MessageReadRepository repository;
     private final RequisitionActorContext actors;
     private final Clock clock;
 
-    MessageService(JdbcTemplate db, RequisitionActorContext actors, Clock clock) {
+    MessageService(JdbcTemplate db, MessageReadRepository repository, RequisitionActorContext actors, Clock clock) {
         this.db = db;
+        this.repository = repository;
         this.actors = actors;
         this.clock = clock;
     }
@@ -162,24 +163,7 @@ public class MessageService {
         var args = exception ? exceptionArgs(current) : inboxArgs(current);
         var paged = new ArrayList<>(args);
         paged.addAll(List.of(pageSize, (long) (page - 1) * pageSize));
-        // CHECKSTYLE.OFF: LineLength - frozen SQL/CSV literal; re-wrapping changes the value
-        var rows = db.queryForList("""
-                SELECT m.*, COALESCE(allocation.request_id, transfer.request_id, factory.repair_id,
-                    extension.loan_id, extension.request_id) parent_business_id,
-                    CASE WHEN extension.loan_id IS NOT NULL THEN 'LOAN'
-                         WHEN extension.request_id IS NOT NULL THEN 'REQUISITION' END parent_business_type
-                FROM (
-                """ + sql + """
-                ) m
-                LEFT JOIN fams_requisition_allocation allocation
-                    ON m.business_type='REQUISITION_ALLOCATION' AND allocation.id=m.business_id
-                LEFT JOIN fams_transfer_item transfer ON m.business_type='TRANSFER_ITEM' AND transfer.id=m.business_id
-                LEFT JOIN fams_repair_factory_round factory
-                    ON m.business_type='REPAIR_FACTORY_ROUND' AND factory.id=m.business_id
-                LEFT JOIN fams_loan_extension extension ON m.business_type='LOAN_EXTENSION' AND extension.id=m.business_id
-                """
-        // CHECKSTYLE.ON: LineLength
-                + " ORDER BY m.moment DESC,m.id DESC LIMIT ? OFFSET ?", paged.toArray());
+        var rows = repository.page(sql, paged);
         var read = readIds(current.id(), rows);
         var unreadArgs = new ArrayList<>(args);
         unreadArgs.add(current.id());
@@ -211,7 +195,7 @@ public class MessageService {
         var columns = "TODO".equals(kind) ? "t.id" : "r.id";
         var table = "TODO".equals(kind) ? "fams_todo t" : "fams_business_reminder r";
         if (db.queryForList("SELECT " + columns + " FROM " + table + " WHERE " + columns
-                + "=? AND" + addressable + " FOR UPDATE", args.toArray()).isEmpty()) {
+                + "=? AND" + addressable + " FOR UPDATE", Long.class, args.toArray()).isEmpty()) {
             throw new ReminderFailure(404, "MESSAGE_NOT_AVAILABLE");
         }
         db.update("INSERT INTO fams_message_receipt (account_id,message_kind,message_id,read_at)"
@@ -286,18 +270,18 @@ public class MessageService {
                 + markers(pools.size()) + ")))";
     }
 
-    private Set<String> readIds(long account, List<Map<String, Object>> rows) {
+    private Set<String> readIds(long account, List<MessageReadRepository.MessageRow> rows) {
         var read = new HashSet<String>();
         collect(read, account, "TODO", ids(rows, "TODO"));
         collect(read, account, "REMINDER", ids(rows, "REMINDER"));
         return read;
     }
 
-    private static List<Long> ids(List<Map<String, Object>> rows, String kind) {
+    private static List<Long> ids(List<MessageReadRepository.MessageRow> rows, String kind) {
         var ids = new ArrayList<Long>();
         for (var row : rows) {
-            if (kind.equals(row.get("message_kind"))) {
-                ids.add(((Number) row.get("id")).longValue());
+            if (kind.equals(row.messageKind())) {
+                ids.add(row.id());
             }
         }
         return List.copyOf(ids);
