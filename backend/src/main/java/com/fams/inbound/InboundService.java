@@ -10,7 +10,6 @@ import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +35,10 @@ import tools.jackson.databind.ObjectMapper;
 class InboundService {
     private static final Logger LOG = LoggerFactory.getLogger(InboundService.class);
     private static final TypeReference<Map<String, Object>> WIRE_MAP = new TypeReference<>() { };
+
+    private record Target(InboundTransitionRepository.Warehouse warehouse, InboundTransitionRepository.Location location) {}
+
+    private record ResolvedItem(InboundTransitionRepository.DraftAsset asset, Target target) {}
 
     private final JdbcTemplate db;
     private final InboundTransitionRepository transitions;
@@ -100,18 +103,16 @@ class InboundService {
         if (prior != null) { return prior; }
         LocalDate date = date(body.get("businessDate"));
         List<Map<String, Object>> inputs = items(body);
-        Map<String, Object> parameter = one("SELECT v.id, v.snapshot_json FROM fams_business_parameter_state s "
-                + "JOIN fams_business_parameter_version v ON v.id = s.current_version_id "
-                + "WHERE s.singleton_id = 1");
+        var parameter = transitions.currentParameters();
         if (parameter == null) { throw InboundFailure.conflict("INBOUND_PARAMETERS_UNAVAILABLE"); }
-        JsonNode snapshot = json.readTree(text(parameter, "snapshot_json"));
+        JsonNode snapshot = json.readTree(parameter.snapshotJson());
         String timezone = snapshot.path("timezone").asText();
         ZoneId.of(timezone);
         int adminDays = days(snapshot, "adminDecisionDeadlineWorkdays");
         int claimDays = days(snapshot, "warehouseClaimDeadlineWorkdays");
         int executeDays = days(snapshot, "warehouseFirstExecutionDeadlineWorkdays");
-        List<Map<String, Object>> resolved = resolve(actor, inputs, body);
-        Map<String, Object> replacement = replacementOrigin(resolved);
+        var resolved = resolve(actor, inputs, body);
+        var replacement = replacementOrigin(resolved);
         if (replacement != null && resolved.size() != 1) {
             throw InboundFailure.conflict("INBOUND_REPLACEMENT_SINGLE_ASSET_REQUIRED");
         }
@@ -122,7 +123,7 @@ class InboundService {
                 + "timezone_snapshot,admin_decision_deadline_workdays,warehouse_claim_deadline_workdays,"
                 + "warehouse_first_execution_deadline_workdays,notes,version,created_at,updated_at,"
                 + "created_by,updated_by) VALUES (?,?,?,'DRAFT',?,?,?,?,?,?,?,0,?,?,?,?)",
-                allocation.number(), actor.id(), actor.username(), date, id(parameter),
+                allocation.number(), actor.id(), actor.username(), date, parameter.id(),
                 timezone, adminDays, claimDays, executeDays, optional(body.get("notes"), 2000),
                 now, now, actor.id(), actor.id());
         long receiptId = lastId();
@@ -130,9 +131,9 @@ class InboundService {
         if (replacement != null) {
             db.update("INSERT INTO fams_inbound_factory_replacement_origin(receipt_id,source_id,"
                             + "asset_id,original_asset_id,repair_id,round_id,recorded_by,recorded_at)"
-                            + " VALUES (?,?,?,?,?,?,?,?)", receiptId, replacement.get("source_id"),
-                    replacement.get("asset_id"), replacement.get("original_asset_id"),
-                    replacement.get("repair_id"), replacement.get("round_id"), actor.id(), now);
+                            + " VALUES (?,?,?,?,?,?,?,?)", receiptId, replacement.sourceId(),
+                    replacement.assetId(), replacement.originalAssetId(),
+                    replacement.repairId(), replacement.roundId(), actor.id(), now);
         }
         numbers.markUsed(allocation.id());
         audit(actor, "INBOUND_DRAFT_CREATED", receiptId, null, 0L, now);
@@ -160,11 +161,9 @@ class InboundService {
         if (body.containsKey("items") || body.containsKey("defaultTargetWarehouse")
                 || body.containsKey("defaultTargetLocation")) {
             List<Map<String, Object>> inputs = items(body);
-            List<Map<String, Object>> resolved = resolve(actor, inputs, body);
-            Map<String, Object> origin = one("SELECT asset_id FROM fams_inbound_factory_replacement_origin"
-                    + " WHERE receipt_id=?", receiptId);
-            if (origin != null && (resolved.size() != 1
-                    || id(object(resolved.getFirst().get("asset"))) != number(origin, "asset_id"))) {
+            var resolved = resolve(actor, inputs, body);
+            Long origin = transitions.replacementAsset(receiptId);
+            if (origin != null && (resolved.size() != 1 || resolved.getFirst().asset().id() != origin)) {
                 throw InboundFailure.conflict("INBOUND_REPLACEMENT_ORIGIN_IMMUTABLE");
             }
             if (origin == null && replacementOrigin(resolved) != null) {
@@ -195,14 +194,14 @@ class InboundService {
         Instant now = now();
         for (var line : lines.stream()
                 .sorted(Comparator.comparingLong(InboundTransitionRepository.Line::assetId)).toList()) {
-            Map<String, Object> asset = asset(line.assetId(), true);
+            var asset = transitions.lockDraftAsset(line.assetId());
             eligible(actor, asset, line.assetVersionSnapshot());
-            if (asset.get("category_id") == null || asset.get("model") == null
-                    || asset.get("unit") == null || asset.get("owning_organization_id") == null) {
+            if (asset.categoryId() == null || asset.model() == null
+                    || asset.unit() == null || asset.owningOrganizationId() == null) {
                 throw InboundFailure.conflict("INBOUND_ASSET_INCOMPLETE");
             }
-            activeReference("fams_asset_category", number(asset, "category_id"));
-            activeReference("fams_organization", number(asset, "owning_organization_id"));
+            activeReference("fams_asset_category", asset.categoryId());
+            activeReference("fams_organization", asset.owningOrganizationId());
             target(line.targetWarehouseId(), line.warehouseVersionSnapshot(),
                     line.targetLocationId(), line.locationVersionSnapshot());
             db.update("INSERT INTO fams_asset_business_lock (asset_id,business_type,business_id,"
@@ -210,7 +209,7 @@ class InboundService {
                     line.assetId(), receiptId, line.id(), now);
             if (db.update("UPDATE fams_asset SET card_stage='PENDING_INBOUND',version=version+1,"
                     + "updated_at=?,updated_by=? WHERE id=? AND version=? AND card_stage='DRAFT'",
-                    now, actor.id(), line.assetId(), number(asset, "version")) != 1) {
+                    now, actor.id(), line.assetId(), asset.version()) != 1) {
                 throw InboundFailure.conflict("INBOUND_ASSET_VERSION_CONFLICT");
             }
         }
@@ -355,20 +354,20 @@ class InboundService {
                 || scope.approvedWarehouseId() != line.targetWarehouseId()
                 || scope.approvedLocationId() != line.targetLocationId()) {
             throw InboundFailure.conflict("INBOUND_APPROVED_SCOPE_MISMATCH"); }
-        Map<String, Object> asset = asset(line.assetId(), true);
+        var asset = transitions.lockDraftAsset(line.assetId());
         long assetVersion = longValue(body.get("assetVersion"));
-        if (number(asset, "version") != assetVersion
-                || !"PENDING_INBOUND".equals(text(asset, "card_stage"))
-                || !"WAITING_INBOUND".equals(text(asset, "lifecycle_status"))) {
+        if (asset.version() != assetVersion
+                || !"PENDING_INBOUND".equals(asset.cardStage())
+                || !"WAITING_INBOUND".equals(asset.lifecycleStatus())) {
             throw InboundFailure.conflict("INBOUND_ASSET_STATE_CONFLICT"); }
         String observed = required(body.get("observedAssetCode"), 128,
                 "INBOUND_OBSERVED_ASSET_CODE_MISMATCH");
-        if (!observed.equals(text(asset, "asset_code"))) {
+        if (!observed.equals(asset.assetCode())) {
             throw InboundFailure.conflict("INBOUND_OBSERVED_ASSET_CODE_MISMATCH"); }
         var lock = transitions.lockAssetLink(line.assetId(), receiptId, itemId);
         if (lock == null || lock.lockVersion() != longValue(body.get("lockVersion"))) {
             throw InboundFailure.conflict("INBOUND_ASSET_LOCK_CONFLICT"); }
-        Map<String, Object> targets = target(line.targetWarehouseId(),
+        var targets = target(line.targetWarehouseId(),
                 scope.approvedWarehouseVersion(), line.targetLocationId(),
                 scope.approvedLocationVersion());
         Instant now = now();
@@ -395,7 +394,7 @@ class InboundService {
                 owner.id(), actor.id(), actor.username(), now, header.businessDate(), version,
                 assetVersion, assetVersion + 1, lock.lockVersion(), observed,
                 line.targetWarehouseId(), line.targetLocationId(),
-                number(targets, "warehouse_version"), number(targets, "location_version"),
+                targets.warehouse().version(), targets.location().version(),
                 optional(body.get("notes"), 1000), auditId);
         long pending = Objects.requireNonNull(db.queryForObject(
                 "SELECT COUNT(*) FROM fams_inbound_receipt_item "
@@ -474,7 +473,7 @@ class InboundService {
     }
 
     private InboundViews.AcceptedAsset acceptedAsset(long assetId) {
-        Map<String, Object> asset = asset(assetId, false);
+        Map<String, Object> asset = one("SELECT * FROM fams_asset WHERE id=?", assetId);
         Map<String, Object> warehouse = one("SELECT version FROM fams_warehouse WHERE id=?",
                 number(asset, "storage_warehouse_id"));
         Map<String, Object> location = one("SELECT version FROM fams_location WHERE id=?",
@@ -482,89 +481,79 @@ class InboundService {
         return InboundViews.acceptedAsset(asset, warehouse, location, assetId);
     }
 
-    private Map<String, Object> replacementOrigin(List<Map<String, Object>> resolved) {
+    private InboundTransitionRepository.Replacement replacementOrigin(List<ResolvedItem> resolved) {
         for (var row : resolved) {
-            var origin = one("SELECT * FROM fams_inbound_factory_replacement_origin WHERE asset_id=?"
-                    + " ORDER BY receipt_id DESC LIMIT 1", id(object(row.get("asset"))));
+            var origin = transitions.replacementByAsset(row.asset().id());
             if (origin != null) { return origin; }
         }
         return null;
     }
 
-    private List<Map<String, Object>> resolve(Actor actor, List<Map<String, Object>> inputs,
-            Map<String, Object> body) {
+    private List<ResolvedItem> resolve(Actor actor, List<Map<String, Object>> inputs, Map<String, Object> body) {
         Set<Long> seen = new HashSet<>();
-        List<Map<String, Object>> result = new ArrayList<>();
-        for (Map<String, Object> input : inputs) {
-            Map<String, Object> selected = object(input.get("asset"));
+        List<ResolvedItem> result = new ArrayList<>();
+        for (var input : inputs) {
+            var selected = object(input.get("asset"));
             long assetId = longValue(selected.get("id"));
             if (!seen.add(assetId)) { throw InboundFailure.conflict("INBOUND_DUPLICATE_ASSET"); }
-            Map<String, Object> asset = asset(assetId, true);
+            var asset = transitions.lockDraftAsset(assetId);
             eligible(actor, asset, longValue(selected.get("version")));
-            Map<String, Object> warehouse = object(input.getOrDefault("targetWarehouse",
-                    body.get("defaultTargetWarehouse")));
-            Map<String, Object> location = object(input.getOrDefault("targetLocation",
-                    body.get("defaultTargetLocation")));
-            Map<String, Object> target = target(longValue(warehouse.get("id")),
-                    longValue(warehouse.get("version")), longValue(location.get("id")),
-                    longValue(location.get("version")));
-            Map<String, Object> row = new HashMap<>();
-            row.put("asset", asset);
-            row.putAll(target);
-            result.add(row);
+            var warehouse = object(input.getOrDefault("targetWarehouse", body.get("defaultTargetWarehouse")));
+            var location = object(input.getOrDefault("targetLocation", body.get("defaultTargetLocation")));
+            var target = target(longValue(warehouse.get("id")), longValue(warehouse.get("version")),
+                    longValue(location.get("id")), longValue(location.get("version")));
+            result.add(new ResolvedItem(asset, target));
         }
         return result;
     }
 
-    private Map<String, Object> target(long warehouseId, long warehouseVersion,
-            long locationId, long locationVersion) {
-        Map<String, Object> warehouse = one("SELECT id,version,status,code,name FROM fams_warehouse "
-                + "WHERE id=? FOR UPDATE", warehouseId);
-        Map<String, Object> location = one("SELECT id,version,status,warehouse_id,code,name "
-                + "FROM fams_location WHERE id=? FOR UPDATE", locationId);
-        if (warehouse == null || location == null || !"ACTIVE".equals(text(warehouse, "status"))
-                || !"ACTIVE".equals(text(location, "status"))) {
-            throw InboundFailure.conflict("INBOUND_MASTER_DATA_DISABLED"); }
-        if (number(warehouse, "version") != warehouseVersion
-                || number(location, "version") != locationVersion) {
-            throw InboundFailure.conflict("INBOUND_REFERENCE_VERSION_CONFLICT"); }
-        if (number(location, "warehouse_id") != warehouseId) {
-            throw InboundFailure.conflict("INBOUND_WAREHOUSE_LOCATION_MISMATCH"); }
-        return Map.of("warehouse", warehouse, "location", location,
-                "warehouse_version", warehouseVersion, "location_version", locationVersion);
+    private Target target(long warehouseId, long warehouseVersion, long locationId, long locationVersion) {
+        var warehouse = transitions.lockWarehouse(warehouseId);
+        var location = transitions.lockLocation(locationId);
+        if (warehouse == null || location == null || !"ACTIVE".equals(warehouse.status())
+                || !"ACTIVE".equals(location.status())) {
+            throw InboundFailure.conflict("INBOUND_MASTER_DATA_DISABLED");
+        }
+        if (warehouse.version() != warehouseVersion || location.version() != locationVersion) {
+            throw InboundFailure.conflict("INBOUND_REFERENCE_VERSION_CONFLICT");
+        }
+        if (!Objects.equals(location.warehouseId(), warehouseId)) {
+            throw InboundFailure.conflict("INBOUND_WAREHOUSE_LOCATION_MISMATCH");
+        }
+        return new Target(warehouse, location);
     }
 
-    private void eligible(Actor actor, Map<String, Object> asset, long version) {
+    private void eligible(Actor actor, InboundTransitionRepository.DraftAsset asset, long version) {
         if (asset == null) { throw InboundFailure.conflict("INBOUND_ASSET_NOT_FOUND"); }
-        if (number(asset, "creator_account_id") != actor.id()) {
-            throw InboundFailure.conflict("INBOUND_ASSET_NOT_CREATOR"); }
-        if (number(asset, "version") != version) {
-            throw InboundFailure.conflict("INBOUND_ASSET_VERSION_CONFLICT"); }
-        if (!"DRAFT".equals(text(asset, "card_stage"))
-                || !"WAITING_INBOUND".equals(text(asset, "lifecycle_status"))
-                || !"NORMAL".equals(text(asset, "exception_status"))) {
-            throw InboundFailure.conflict("INBOUND_ASSET_NOT_DRAFT"); }
-        if (one("SELECT id FROM fams_asset_business_lock WHERE asset_id=? "
-                + "AND released_at IS NULL", id(asset)) != null) {
-            throw InboundFailure.conflict("INBOUND_ASSET_LOCKED"); }
+        if (asset.creatorAccountId() != actor.id()) {
+            throw InboundFailure.conflict("INBOUND_ASSET_NOT_CREATOR");
+        }
+        if (asset.version() != version) {
+            throw InboundFailure.conflict("INBOUND_ASSET_VERSION_CONFLICT");
+        }
+        if (!"DRAFT".equals(asset.cardStage()) || !"WAITING_INBOUND".equals(asset.lifecycleStatus())
+                || !"NORMAL".equals(asset.exceptionStatus())) {
+            throw InboundFailure.conflict("INBOUND_ASSET_NOT_DRAFT");
+        }
+        if (transitions.hasActiveAssetLink(asset.id())) {
+            throw InboundFailure.conflict("INBOUND_ASSET_LOCKED");
+        }
     }
 
-    private void insertItems(long receiptId, List<Map<String, Object>> resolved, Instant now) {
-        for (Map<String, Object> row : resolved) {
-            Map<String, Object> asset = object(row.get("asset"));
-            Map<String, Object> warehouse = object(row.get("warehouse"));
-            Map<String, Object> location = object(row.get("location"));
-            db.update("INSERT INTO fams_inbound_receipt_item (receipt_id,asset_id,"
-                    + "asset_version_snapshot,asset_code_snapshot,asset_name_snapshot,"
-                    + "target_warehouse_id,warehouse_version_snapshot,warehouse_code_snapshot,"
-                    + "warehouse_name_snapshot,target_location_id,location_version_snapshot,"
-                    + "location_code_snapshot,location_name_snapshot,execution_status,version,"
-                    + "created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING',0,?,?)",
-                    receiptId, id(asset), number(asset, "version"), text(asset, "asset_code"),
-                    text(asset, "name"), id(warehouse), number(warehouse, "version"),
-                    text(warehouse, "code"), text(warehouse, "name"), id(location),
-                    number(location, "version"), text(location, "code"), text(location, "name"),
-                    now, now);
+    private void insertItems(long receiptId, List<ResolvedItem> resolved, Instant now) {
+        for (var row : resolved) {
+            var asset = row.asset();
+            var warehouse = row.target().warehouse();
+            var location = row.target().location();
+            db.update("""
+                    INSERT INTO fams_inbound_receipt_item (receipt_id,asset_id,asset_version_snapshot,
+                        asset_code_snapshot,asset_name_snapshot,target_warehouse_id,warehouse_version_snapshot,
+                        warehouse_code_snapshot,warehouse_name_snapshot,target_location_id,location_version_snapshot,
+                        location_code_snapshot,location_name_snapshot,execution_status,version,created_at,updated_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING',0,?,?)
+                    """, receiptId, asset.id(), asset.version(), asset.assetCode(), asset.name(),
+                    warehouse.id(), warehouse.version(), warehouse.code(), warehouse.name(),
+                    location.id(), location.version(), location.code(), location.name(), now, now);
         }
     }
 
@@ -668,14 +657,11 @@ class InboundService {
             throw InboundFailure.conflict("INBOUND_VERSION_CONFLICT"); }
     }
 
-    private Map<String, Object> asset(long assetId, boolean lock) {
-        return one("SELECT * FROM fams_asset WHERE id=?" + (lock ? " FOR UPDATE" : ""), assetId);
-    }
-
     private void activeReference(String table, long id) {
-        Map<String, Object> row = one("SELECT status FROM " + table + " WHERE id=? FOR UPDATE", id);
-        if (row == null || !"ACTIVE".equals(text(row, "status"))) {
-            throw InboundFailure.conflict("INBOUND_MASTER_DATA_DISABLED"); }
+        var statuses = db.queryForList("SELECT status FROM " + table + " WHERE id=? FOR UPDATE", String.class, id);
+        if (statuses.isEmpty() || !"ACTIVE".equals(statuses.getFirst())) {
+            throw InboundFailure.conflict("INBOUND_MASTER_DATA_DISABLED");
+        }
     }
 
     private List<Map<String, Object>> lines(long receiptId) {

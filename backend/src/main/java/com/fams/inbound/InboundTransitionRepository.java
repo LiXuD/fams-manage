@@ -27,6 +27,14 @@ class InboundTransitionRepository {
     record AssetLock(long id, long lockVersion) {}
     record ReceiptReplay(String payloadSha256, String responseBodyJson) {}
 
+    record Parameters(long id, String snapshotJson) {}
+    record DraftAsset(long id, long version, long creatorAccountId, String cardStage, String lifecycleStatus,
+            String exceptionStatus, String assetCode, String name, Long categoryId, String model, String unit,
+            Long owningOrganizationId) {}
+    record Warehouse(long id, long version, String status, String code, String name) {}
+    record Location(long id, long version, String status, String code, String name, Long warehouseId) {}
+    record Replacement(String sourceId, long assetId, long originalAssetId, long repairId, long roundId) {}
+
     private static final String LINE_COLUMNS = """
             SELECT id,asset_id,asset_version_snapshot,execution_status,target_warehouse_id,
                    warehouse_version_snapshot,target_location_id,location_version_snapshot
@@ -40,10 +48,60 @@ class InboundTransitionRepository {
     private static final DataClassRowMapper<AssetLock> LOCK = new DataClassRowMapper<>(AssetLock.class);
     private static final DataClassRowMapper<ReceiptReplay> REPLAY = new DataClassRowMapper<>(ReceiptReplay.class);
 
+    private static final DataClassRowMapper<Parameters> PARAMETERS = new DataClassRowMapper<>(Parameters.class);
+    private static final DataClassRowMapper<DraftAsset> ASSET = new DataClassRowMapper<>(DraftAsset.class);
+    private static final DataClassRowMapper<Warehouse> WAREHOUSE = new DataClassRowMapper<>(Warehouse.class);
+    private static final DataClassRowMapper<Location> LOCATION = new DataClassRowMapper<>(Location.class);
+    private static final DataClassRowMapper<Replacement> REPLACEMENT = new DataClassRowMapper<>(Replacement.class);
+
     private final JdbcTemplate db;
 
     InboundTransitionRepository(JdbcTemplate db) {
         this.db = db;
+    }
+
+    Parameters currentParameters() {
+        return db.query("""
+                SELECT v.id,v.snapshot_json FROM fams_business_parameter_state s
+                JOIN fams_business_parameter_version v ON v.id=s.current_version_id WHERE s.singleton_id=1
+                """, PARAMETERS).stream().findFirst().orElse(null);
+    }
+
+    DraftAsset lockDraftAsset(long id) {
+        return db.query("""
+                SELECT id,version,creator_account_id,card_stage,lifecycle_status,exception_status,asset_code,
+                       name,category_id,model,unit,owning_organization_id
+                FROM fams_asset WHERE id=? FOR UPDATE
+                """, ASSET, id).stream().findFirst().orElse(null);
+    }
+
+    boolean hasActiveAssetLink(long assetId) {
+        return !db.queryForList("""
+                SELECT id FROM fams_asset_business_lock WHERE asset_id=? AND released_at IS NULL
+                """, Long.class, assetId).isEmpty();
+    }
+
+    Warehouse lockWarehouse(long warehouseId) {
+        return db.query("SELECT id,version,status,code,name FROM fams_warehouse WHERE id=? FOR UPDATE",
+                WAREHOUSE, warehouseId).stream().findFirst().orElse(null);
+    }
+
+    Location lockLocation(long locationId) {
+        return db.query("SELECT id,version,status,warehouse_id,code,name FROM fams_location WHERE id=? FOR UPDATE",
+                LOCATION, locationId).stream().findFirst().orElse(null);
+    }
+
+    Replacement replacementByAsset(long assetId) {
+        return db.query("""
+                SELECT source_id,asset_id,original_asset_id,repair_id,round_id
+                FROM fams_inbound_factory_replacement_origin WHERE asset_id=? ORDER BY receipt_id DESC LIMIT 1
+                """, REPLACEMENT, assetId).stream().findFirst().orElse(null);
+    }
+
+    Long replacementAsset(long receiptId) {
+        return db.queryForList("""
+                SELECT asset_id FROM fams_inbound_factory_replacement_origin WHERE receipt_id=?
+                """, Long.class, receiptId).stream().findFirst().orElse(null);
     }
 
     Header lockHeader(long id) {

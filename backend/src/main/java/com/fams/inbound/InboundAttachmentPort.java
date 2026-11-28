@@ -13,6 +13,10 @@ import org.springframework.stereotype.Component;
 @Profile("fams-product")
 public final class InboundAttachmentPort implements AttachmentBusinessPort {
     private static final Logger LOG = LoggerFactory.getLogger(InboundAttachmentPort.class);
+    record WritableReceipt(long creatorAccountId, String status, long version) {}
+
+    private record ReadableReceipt(long creatorAccountId, String status, boolean submitted) {}
+
     private final JdbcTemplate db;
     /**
      * Wires the port to the inbound receipt tables.
@@ -35,15 +39,16 @@ public final class InboundAttachmentPort implements AttachmentBusinessPort {
      *         exist or is not readable by this actor
      */
     public void requireReaderLocked(long actorId, java.util.Set<Role> roles, long businessId) {
-        var rows = db.queryForList("SELECT creator_account_id,receipt_status,submitted_at FROM fams_inbound_receipt "
-                + "WHERE id=? FOR UPDATE", businessId);
+        var rows = db.query("SELECT creator_account_id,receipt_status,submitted_at FROM fams_inbound_receipt "
+                + "WHERE id=? FOR UPDATE", (rs, rowNum) -> new ReadableReceipt(rs.getLong("creator_account_id"),
+                rs.getString("receipt_status"), rs.getObject("submitted_at") != null), businessId);
         if (rows.isEmpty()) { throw InboundFailure.missing(); }
         var receipt = rows.getFirst();
-        boolean readable = roles.contains(Role.ASSET_ADMIN) && receipt.get("submitted_at") != null;
+        boolean readable = roles.contains(Role.ASSET_ADMIN) && receipt.submitted();
         if (roles.contains(Role.WAREHOUSE_OPERATOR)) {
-            readable = readable || ((Number) receipt.get("creator_account_id")).longValue() == actorId
+            readable = readable || receipt.creatorAccountId() == actorId
                     || java.util.Set.of("WAITING_WAREHOUSE_CLAIM", "WAREHOUSE_PROCESSING", "COMPLETED")
-                        .contains(receipt.get("receipt_status"));
+                        .contains(receipt.status());
         }
         if (!readable) { throw InboundFailure.missing(); }
     }
@@ -54,21 +59,23 @@ public final class InboundAttachmentPort implements AttachmentBusinessPort {
 
     @Override
     public void requireWritable(long actorId, long businessId, long expectedVersion, boolean lock) {
-        var receipts = db.queryForList("SELECT creator_account_id,receipt_status,version FROM fams_inbound_receipt "
-                + "WHERE id=?" + (lock ? " FOR UPDATE" : ""), businessId);
+        var receipts = db.query("SELECT creator_account_id,receipt_status,version FROM fams_inbound_receipt "
+                + "WHERE id=?" + (lock ? " FOR UPDATE" : ""),
+                (rs, rowNum) -> new WritableReceipt(rs.getLong("creator_account_id"),
+                        rs.getString("receipt_status"), rs.getLong("version")), businessId);
         if (receipts.isEmpty()) { throw InboundFailure.missing(); }
         var receipt = receipts.getFirst();
-        String state = (String) receipt.get("receipt_status");
+        String state = receipt.status();
         boolean writable = "DRAFT".equals(state)
-                && ((Number) receipt.get("creator_account_id")).longValue() == actorId;
+                && receipt.creatorAccountId() == actorId;
         if ("WAREHOUSE_PROCESSING".equals(state)) {
             var owners = db.queryForList("SELECT processor_account_id FROM fams_inbound_processing_ownership "
-                    + "WHERE receipt_id=? AND archived_at IS NULL" + (lock ? " FOR UPDATE" : ""), businessId);
+                    + "WHERE receipt_id=? AND archived_at IS NULL" + (lock ? " FOR UPDATE" : ""), Long.class, businessId);
             writable = owners.size() == 1
-                    && ((Number) owners.getFirst().get("processor_account_id")).longValue() == actorId;
+                    && owners.getFirst() == actorId;
         }
         if (!writable) { throw InboundFailure.conflict("INBOUND_ATTACHMENT_READ_ONLY"); }
-        if (expectedVersion >= 0 && ((Number) receipt.get("version")).longValue() != expectedVersion) {
+        if (expectedVersion >= 0 && receipt.version() != expectedVersion) {
             throw InboundFailure.conflict("INBOUND_VERSION_CONFLICT");
         }
     }

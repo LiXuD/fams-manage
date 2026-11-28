@@ -467,6 +467,15 @@ class InboundHttpTest {
                 "\"targetLocation\":{\"id\":\"2\"");
         assertStatus(409, call("POST", "/api/v1/inbound-receipts", crossWarehouse,
                 creator, headers(creator, 65, null)));
+        jdbc.update("""
+                INSERT INTO fams_location (id,code,code_normalized,name,location_type,warehouse_id,status,version,
+                    created_at,updated_at) VALUES (10002,'ROOM10002','ROOM10002','Office','ROOM',NULL,'ACTIVE',0,?,?)
+                """, now, now);
+        String noWarehouse = validBody.replace("\"targetLocation\":{\"id\":\"1\"",
+                "\"targetLocation\":{\"id\":\"10002\"");
+        assertEquals("INBOUND_WAREHOUSE_LOCATION_MISMATCH",
+                JSON.readTree(assertStatus(409, call("POST", "/api/v1/inbound-receipts", noWarehouse,
+                        creator, headers(creator, 170, null))).body()).path("code").asText());
         jdbc.update("UPDATE fams_location SET status='DISABLED' WHERE id=1");
         assertStatus(409, call("POST", "/api/v1/inbound-receipts", validBody,
                 creator, headers(creator, 66, null)));
