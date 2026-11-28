@@ -61,11 +61,13 @@ class ReassignmentWireShapeTest {
         // Pending row carries the live lock version, finished rows freeze -1 (frozen branch).
         var rows = legacyChecks();
         for (int i = 0; i < rows.size(); i++) {
-            assertWireEquals(rows.get(i), RequisitionViews.reassignmentItem(rows.get(i)));
+            var item = typedItem(rows.get(i));
+            assertWireEquals(rows.get(i), item);
+            assertWireEquals(rows.get(i), RequisitionReassignmentService.auditItem(item));
         }
         assertWireEquals(
                 Map.of("id", "12", "name", "王仓管"),
-                RequisitionViews.operator(operatorRows().get(0)));
+                typedOperator(operatorRows().get(0)));
     }
 
     // ---- get -> getDetail consumption-surface equivalence ----
@@ -156,12 +158,22 @@ class ReassignmentWireShapeTest {
                 ((Number) headerRow().get("version")).longValue(),
                 ((Number) ownershipRow().get("ownership_version")).longValue(),
                 ownershipRow().get("processor_account_id").toString(),
-                checks.stream().map(RequisitionViews::reassignmentItem).toList(),
-                operators.stream().map(RequisitionViews::operator).toList(),
+                checks.stream().map(ReassignmentWireShapeTest::typedItem).toList(),
+                operators.stream().map(ReassignmentWireShapeTest::typedOperator).toList(),
                 declared);
     }
 
     /** Copies the frozen RequisitionReassignmentService.checks row Map projection. */
+    private static RequisitionViews.ReassignmentItem typedItem(Map<String, Object> row) {
+        return new RequisitionViews.ReassignmentItem((String) row.get("id"), ((Number) row.get("version")).longValue(),
+                (String) row.get("status"), ((Number) row.get("assetVersion")).longValue(),
+                ((Number) row.get("lockVersion")).longValue(), (String) row.get("assetCode"));
+    }
+
+    private static RequisitionViews.Operator typedOperator(Map<String, Object> row) {
+        return new RequisitionViews.Operator(row.get("id").toString(), (String) row.get("name"));
+    }
+
     private static List<Map<String, Object>> legacyChecks() {
         var rows = new ArrayList<Map<String, Object>>();
         // Pending allocation: live lock version from fams_asset_business_lock.

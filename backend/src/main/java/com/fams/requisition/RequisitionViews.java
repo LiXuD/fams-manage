@@ -545,9 +545,7 @@ public final class RequisitionViews {
     }
 
     /**
-     * Reassignment processing item (JAVA-14c): one frozen row of
-     * {@code RequisitionReassignmentService.checks} projected to the wire. The internal
-     * {@code checks}/{@code processing}/{@code owner} row Maps stay Maps; only this exit is typed.
+     * Reassignment processing item assembled from the locked allocation, asset and business lock.
      */
     public record ReassignmentItem(
             String id,
@@ -579,20 +577,6 @@ public final class RequisitionViews {
             items = items == null ? null : List.copyOf(items);
             operators = operators == null ? null : List.copyOf(operators);
         }
-    }
-
-    static ReassignmentItem reassignmentItem(Map<String, Object> check) {
-        return new ReassignmentItem(
-                (String) check.get("id"),
-                num(check, "version"),
-                (String) check.get("status"),
-                num(check, "assetVersion"),
-                num(check, "lockVersion"),
-                (String) check.get("assetCode"));
-    }
-
-    static Operator operator(Map<String, Object> row) {
-        return new Operator(id(row, "id"), (String) row.get("name"));
     }
 
     private static String id(Map<String, Object> row, String key) {

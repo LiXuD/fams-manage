@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.job.DurableJobRepository;
 import com.fams.job.DurableJobService;
 
 import java.time.Clock;
@@ -183,7 +184,7 @@ class BusinessReminderRuntimeCase {
                 + " VALUES (?,'WAREHOUSE_OPERATOR','2026-11-01 12:00:00')",
                 WAREHOUSE_ACCOUNT);
         var clock = Clock.fixed(Instant.parse("2026-11-10T00:00:00Z"), ZoneOffset.UTC);
-        var jobs = new DurableJobService(db, clock);
+        var jobs = new DurableJobService(db, new DurableJobRepository(db), clock);
         var queue = new NotificationDeliveryQueue(db, jobs, clock);
         queue.enqueue("custodian-reminder");
         queue.enqueue("custodian-reminder");
@@ -320,12 +321,13 @@ class BusinessReminderRuntimeCase {
         assertEquals(0, fallbackDeliveries("REPAIR_FACTORY_ROUND"));
 
         var before = smsClock("2026-11-18T15:59:59Z");
-        new NotificationDeliveryQueue(db, new DurableJobService(db, before), before).enqueue("fallback-test");
+        new NotificationDeliveryQueue(db, new DurableJobService(db, new DurableJobRepository(db), before), before)
+                .enqueue("fallback-test");
         assertEquals(0, fallbackDeliveries("REPAIR_FACTORY_ROUND"));
 
         var start = smsClock("2026-11-18T16:00:00Z");
         reminderService(start).scan();
-        var jobs = new DurableJobService(db, start);
+        var jobs = new DurableJobService(db, new DurableJobRepository(db), start);
         var queue = new NotificationDeliveryQueue(db, jobs, start);
         queue.enqueue("fallback-test");
         queue.enqueue("fallback-test");
@@ -366,12 +368,13 @@ class BusinessReminderRuntimeCase {
 
         var early = smsClock("2026-11-21T12:00:00Z");
         reminderService(early).scan();
-        new NotificationDeliveryQueue(db, new DurableJobService(db, early), early).enqueue("fallback-test");
+        new NotificationDeliveryQueue(db, new DurableJobService(db, new DurableJobRepository(db), early), early)
+                .enqueue("fallback-test");
         assertEquals(2, fallbackNotices("LOAN"));
         assertEquals(1, fallbackDeliveries("LOAN"));
 
         var retryClock = smsClock("2026-11-21T16:00:00Z");
-        var retryJobs = new DurableJobService(db, retryClock);
+        var retryJobs = new DurableJobService(db, new DurableJobRepository(db), retryClock);
         var retryQueue = new NotificationDeliveryQueue(db, retryJobs, retryClock);
         retryQueue.enqueue("fallback-test");
         assertEquals(2, fallbackDeliveries("LOAN"));

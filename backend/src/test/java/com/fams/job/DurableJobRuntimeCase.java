@@ -45,7 +45,7 @@ class DurableJobRuntimeCase {
                 + "status,created_at,updated_at) VALUES (1,1,'worker','WORKER','test-only','ENABLED',NOW(),NOW())");
         db.execute("CREATE TABLE d6_08_business_probe (id INT NOT NULL PRIMARY KEY)");
         var clock = new AdjustableClock();
-        var jobs = new DurableJobService(db, clock);
+        var jobs = new DurableJobService(db, new DurableJobRepository(db), clock);
         var tx = new TransactionTemplate(new DataSourceTransactionManager(datasource));
         var start = new CountDownLatch(1);
         try (var workers = Executors.newFixedThreadPool(2)) {
@@ -118,7 +118,7 @@ class DurableJobRuntimeCase {
     @Test
     void processOneClaimsBeforeForcedStop() throws Exception {
         var db = database();
-        var jobs = new DurableJobService(db, new AdjustableClock());
+        var jobs = new DurableJobService(db, new DurableJobRepository(db), new AdjustableClock());
         var tx = transaction(db);
         var ticket = tx.execute(status -> jobs.submit("ASSET_IMPORT", "restart-batch", 1,
                 "restart-request-0001", HASH));
@@ -134,7 +134,7 @@ class DurableJobRuntimeCase {
         var db = database();
         var clock = new AdjustableClock();
         clock.advance(Duration.ofMinutes(3));
-        var jobs = new DurableJobService(db, clock);
+        var jobs = new DurableJobService(db, new DurableJobRepository(db), clock);
         var tx = transaction(db);
         var claim = tx.execute(status -> jobs.claim("ASSET_IMPORT", "process-two", LEASE).orElseThrow());
         assertEquals("restart-batch", claim.businessReference());

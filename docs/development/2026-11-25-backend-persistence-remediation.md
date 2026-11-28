@@ -576,6 +576,12 @@ Java 21 与独立 MySQL 的定向验证覆盖标签更换、贴标确认、打�
 
 6 项真实 MySQL 及 17 项响应与架构检查通过。覆盖重复扫描去重、冻结时区、值班主备、未读升级、调拨显式改派及维修实际接收后关闭首执待办。首轮调拨测试的反射构造引用旧签名，更新调拨与维修测试夹具后两项均通过。Checkstyle 0，两套 Compose 已清理。日志为 `.worktrees/backend-persistence-reminder-scan.log` 和 `.worktrees/backend-persistence-reminder-scan-reassignment.log`。接续持久任务和领用改派的固定字段。
 
+### 持久任务租约和领用改派
+
+持久任务提交、领取和租约校验显式读取所需列，并返回具名记录。保留领取顺序、跳过并发锁、执行代次、持有者、有效期和退避规则。领用改派的申请、处理权、候选账号、明细和历史回执使用具名投影，继续按原序锁定账号、主单、处理权、需求、分配和资产。历史审计保留原字段名与数值类型，已完成项继续使用锁版本 `-1`。两个仓储均纳入持久层架构检查。
+
+8 项真实 MySQL 与 17 项单测、响应及架构检查通过。覆盖租约过期、旧代次拒绝、通知重试、改派竞争、审计失败回滚及代确认原处理人权限失效。代确认用例首轮按开关跳过，启用开关后已通过。独立强制重启验证以代次 2 接管期初发布，发布 1 条且无重复。日志为 `.worktrees/backend-persistence-job-requisition.log`、`.worktrees/backend-persistence-job-requisition-ownership.log` 和 `.worktrees/backend-persistence-job-requisition-restart.log`。接续领用交接与代确认的固定字段。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。
