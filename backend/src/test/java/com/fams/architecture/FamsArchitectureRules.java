@@ -8,13 +8,21 @@ import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.sli
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaMethodCall;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
+import java.util.Arrays;
 import java.util.Optional;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations;
@@ -70,6 +78,41 @@ final class FamsArchitectureRules {
             .dependOnClassesThat()
             .areAnnotatedWith(Mapper.class)
             .because("persistence is owned by the Repository and Port boundary, not the service");
+
+    private static final Pattern SQL_LITERALS_AND_COMMENTS = Pattern.compile(
+            "'(?:''|\\\\.|[^'\\\\])*'|\"(?:\"\"|\\\\.|[^\"\\\\])*\"|`(?:``|[^`])*`|--[^\\r\\n]*|/\\*[\\s\\S]*?\\*/");
+    private static final Pattern COMPLEX_SQL = Pattern.compile(
+            "\\b(?:JOIN|UNION|INTERSECT|EXCEPT|HAVING)\\b|\\bGROUP\\s+BY\\b"
+                    + "|\\bOVER\\s*\\(|\\(\\s*SELECT\\b|^\\s*WITH\\b|<\\s*(?:script|if|choose|foreach|where|trim|set)\\b",
+            Pattern.CASE_INSENSITIVE);
+
+    static final ArchRule COMPLEX_MYBATIS_SQL_USES_XML = methods()
+            .that()
+            .areDeclaredInClassesThat().areAnnotatedWith(Mapper.class)
+            .should(new ArchCondition<JavaMethod>("keep complex SQL in Mapper XML") {
+                @Override
+                public void check(JavaMethod method, ConditionEvents events) {
+                    var declared = method.reflect();
+                    boolean complex = Stream.of(declared.getAnnotationsByType(Select.class),
+                                    declared.getAnnotationsByType(Insert.class), declared.getAnnotationsByType(Update.class),
+                                    declared.getAnnotationsByType(Delete.class))
+                            .flatMap(Arrays::stream)
+                            .map(annotation -> switch (annotation) {
+                                case Select select -> select.value();
+                                case Insert insert -> insert.value();
+                                case Update update -> update.value();
+                                case Delete delete -> delete.value();
+                                default -> throw new IllegalStateException("Unsupported mapper annotation");
+                            })
+                            .map(parts -> String.join("\n", parts))
+                            .map(sql -> SQL_LITERALS_AND_COMMENTS.matcher(sql).replaceAll(" "))
+                            .anyMatch(sql -> COMPLEX_SQL.matcher(sql).find());
+                    if (complex) {
+                        events.add(SimpleConditionEvent.violated(method, method.getFullName()
+                                + " declares complex SQL in a MyBatis annotation. Move it to Mapper XML."));
+                    }
+                }
+            });
 
     static final ArchRule JDBC_QUERIES_USE_NAMED_ROWS_OR_SCALARS = noClasses()
             .should().callMethodWhere(new DescribedPredicate<JavaMethodCall>("return a generic JDBC row map") {

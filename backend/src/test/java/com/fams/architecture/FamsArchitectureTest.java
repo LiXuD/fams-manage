@@ -42,6 +42,11 @@ class FamsArchitectureTest {
     }
 
     @Test
+    void complexMyBatisSqlUsesXml() {
+        FamsArchitectureRules.COMPLEX_MYBATIS_SQL_USES_XML.check(productionClasses);
+    }
+
+    @Test
     void jdbcQueriesUseNamedRowsOrScalars() {
         FamsArchitectureRules.JDBC_QUERIES_USE_NAMED_ROWS_OR_SCALARS.check(productionClasses);
     }
