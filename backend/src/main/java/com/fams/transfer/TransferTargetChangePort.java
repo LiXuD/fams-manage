@@ -53,7 +53,7 @@ class TransferTargetChangePort implements TargetChangePort {
             var target = json.treeToValue(input, AssetTransferPort.Target.class);
             if (target == null || target.locationId() < 1 || target.custodyType() == null
                     || target.referenceVersions() == null
-                    || target.referenceVersions().values().stream().anyMatch(value -> value == null || value < 0)) {
+                    || target.referenceVersions().containsNegativeVersion()) {
                 throw TargetChangeFailure.invalid("TRANSFER_TARGET_INVALID");
             }
             return target;

@@ -1,6 +1,8 @@
 package com.fams.asset;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonValue;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.DataClassRowMapper;
@@ -25,9 +27,7 @@ public class AssetTransferPort {
     /**
      * Requested transfer target accepted by the calling domain. The existing JSON form is also
      * read from stored transfer targets. {@code referenceVersions} pins the optimistic version the operator saw for each
-     * referenced master-data row under the fixed keys {@code owningOrganization}, {@code location},
-     * {@code warehouse}, {@code usingOrganization} and {@code employee}, and a null map is rejected
-     * outright so a target can never be validated without version pinning.
+     * referenced master-data row. A target without reference versions cannot be validated.
      *
      * @param owningOrganizationId optional new owning organization; null leaves ownership untouched
      * @param custodyType target custody, STORAGE when the source is in stock and PERSONAL or SHARED
@@ -37,7 +37,7 @@ public class AssetTransferPort {
      * @param employeeId receiver employee, required for PERSONAL and SHARED, forbidden for STORAGE
      * @param warehouseId storage warehouse, required for STORAGE and forbidden otherwise
      * @param locationId target location; a BIN for storage custody, a non-BIN otherwise
-     * @param referenceVersions pinned master-data versions keyed by the five fixed reference names
+     * @param referenceVersions pinned master-data versions
      */
     public record Target(
             Long owningOrganizationId,
@@ -46,17 +46,50 @@ public class AssetTransferPort {
             Long employeeId,
             Long warehouseId,
             long locationId,
-            Map<String, Long> referenceVersions) {
-        /**
-         * Freezes the pinned reference versions of the requested target. The copy makes the target
-         * immutable, so validation and the later write cannot observe different versions if the
-         * caller mutates its own map. A null map is preserved as null and rejected by
-         * {@link #validateTarget(Snapshot, Target)} rather than silently treated as unpinned.
-         *
-         * @param referenceVersions pinned versions to retain; copied when non-null
-         */
-        public Target {
-            referenceVersions = referenceVersions == null ? null : Map.copyOf(referenceVersions);
+            ReferenceVersions referenceVersions) {}
+
+    /**
+     * Pins the reference rows that participate in asset locking. Jackson retains the original
+     * version object, including extra entries, for historical snapshots and request fingerprints.
+     */
+    public static final class ReferenceVersions {
+        @JsonValue
+        private final Map<String, Long> wire;
+
+        private final Long owningOrganization;
+        private final Long location;
+        private final Long warehouse;
+        private final Long usingOrganization;
+        private final Long employee;
+
+        private ReferenceVersions(Map<String, Long> wire) {
+            this.wire = Map.copyOf(wire);
+            owningOrganization = this.wire.get("owningOrganization");
+            location = this.wire.get("location");
+            warehouse = this.wire.get("warehouse");
+            usingOrganization = this.wire.get("usingOrganization");
+            employee = this.wire.get("employee");
+        }
+
+        /** Converts the historical JSON object to immutable reference pins. */
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static ReferenceVersions fromWire(Map<String, Long> wire) {
+            return new ReferenceVersions(wire);
+        }
+
+        /** Checks all submitted versions, including entries preserved for wire compatibility. */
+        public boolean containsNegativeVersion() {
+            return wire.values().stream().anyMatch(version -> version < 0);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof ReferenceVersions versions && wire.equals(versions.wire);
+        }
+
+        @Override
+        public int hashCode() {
+            return wire.hashCode();
         }
     }
 
@@ -145,14 +178,6 @@ public class AssetTransferPort {
 
     private record EmployeeRow(String status, long version, Long organizationId) implements VersionedReference {}
 
-    private record ReferenceVersions(Long owningOrganization, Long location, Long warehouse, Long usingOrganization,
-            Long employee) {
-        private ReferenceVersions(Map<String, Long> wire) {
-            this(wire.get("owningOrganization"), wire.get("location"), wire.get("warehouse"),
-                    wire.get("usingOrganization"), wire.get("employee"));
-        }
-    }
-
     private final JdbcTemplate db;
     private final AssetMapper mapper;
     private final ObjectMapper json;
@@ -234,14 +259,14 @@ public class AssetTransferPort {
                         || "SHARED".equals(target.custodyType()))) {
             throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 400);
         }
-        var versions = new ReferenceVersions(target.referenceVersions());
+        var versions = target.referenceVersions();
         if (target.owningOrganizationId() != null) {
             lockReference("SELECT status,version FROM fams_organization WHERE id=? FOR UPDATE",
-                    REFERENCE_ROW, target.owningOrganizationId(), versions.owningOrganization());
+                    REFERENCE_ROW, target.owningOrganizationId(), versions.owningOrganization);
         }
         var location = lockReference(
                 "SELECT status,version,location_type,warehouse_id FROM fams_location WHERE id=? FOR UPDATE",
-                LOCATION_ROW, target.locationId(), versions.location());
+                LOCATION_ROW, target.locationId(), versions.location);
         if (stock) {
             if (target.warehouseId() == null
                     || target.usingOrganizationId() != null
@@ -249,7 +274,7 @@ public class AssetTransferPort {
                 throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 400);
             }
             lockReference("SELECT status,version FROM fams_warehouse WHERE id=? FOR UPDATE",
-                    REFERENCE_ROW, target.warehouseId(), versions.warehouse());
+                    REFERENCE_ROW, target.warehouseId(), versions.warehouse);
             if (!"BIN".equals(location.locationType())
                     || !Objects.equals(location.warehouseId(), target.warehouseId())) {
                 throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 409);
@@ -264,10 +289,10 @@ public class AssetTransferPort {
                 throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 400);
             }
             lockReference("SELECT status,version FROM fams_organization WHERE id=? FOR UPDATE",
-                    REFERENCE_ROW, target.usingOrganizationId(), versions.usingOrganization());
+                    REFERENCE_ROW, target.usingOrganizationId(), versions.usingOrganization);
             var employee = lockReference(
                     "SELECT status,version,organization_id FROM fams_employee WHERE id=? FOR UPDATE",
-                    EMPLOYEE_ROW, target.employeeId(), versions.employee());
+                    EMPLOYEE_ROW, target.employeeId(), versions.employee);
             if (!Objects.equals(employee.organizationId(), target.usingOrganizationId())) {
                 throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 409);
             }

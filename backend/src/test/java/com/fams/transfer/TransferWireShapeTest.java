@@ -232,8 +232,9 @@ class TransferWireShapeTest {
 
     @Test
     void targetWireMatchesLegacyTargetChangeTarget() {
+        var versions = Map.of("warehouse", 1L, "location", 2L, "legacyPin", 3L);
         var target = new AssetTransferPort.Target(
-                null, "STORAGE", null, null, 2L, 9L, Map.of("warehouse", 1L, "location", 2L));
+                null, "STORAGE", null, null, 2L, 9L, AssetTransferPort.ReferenceVersions.fromWire(versions));
         var legacy = new LinkedHashMap<String, Object>();
         legacy.put("owningOrganizationId", null);
         legacy.put("custodyType", "STORAGE");
@@ -241,9 +242,17 @@ class TransferWireShapeTest {
         legacy.put("employeeId", null);
         legacy.put("warehouseId", "2");
         legacy.put("locationId", "9");
-        legacy.put("referenceVersions", target.referenceVersions());
+        legacy.put("referenceVersions", versions);
         assertWireEquals(legacy, TransferViews.targetWire(target));
         assertWireEquals(legacy, TransferService.targetChangeTarget(target));
+        // The fingerprint and stored target use the same serialized version object as before.
+        var encoded = JSON.writeValueAsString(TransferViews.targetWire(target));
+        assertEquals(target, JSON.readValue(encoded, AssetTransferPort.Target.class));
+        assertEquals(JSON.writeValueAsString(Map.copyOf(versions)),
+                JSON.writeValueAsString(target.referenceVersions()));
+        var invalid = JSON.readValue("{\"location\":2,\"legacyPin\":-1}",
+                AssetTransferPort.ReferenceVersions.class);
+        assertEquals(true, invalid.containsNegativeVersion());
     }
 
     @Test

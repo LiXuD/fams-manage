@@ -11,7 +11,6 @@ import tools.jackson.databind.node.ObjectNode;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -245,11 +244,7 @@ public final class TransferViews {
             String employeeId,
             String warehouseId,
             String locationId,
-            Map<String, Long> referenceVersions) {
-        public TargetWire {
-            referenceVersions = referenceVersions == null ? null : Map.copyOf(referenceVersions);
-        }
-    }
+            AssetTransferPort.ReferenceVersions referenceVersions) {}
 
     public record SourceView(
             String id,

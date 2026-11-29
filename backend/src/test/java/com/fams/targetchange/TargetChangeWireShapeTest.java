@@ -2,6 +2,7 @@ package com.fams.targetchange;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.fams.asset.AssetTransferPort.ReferenceVersions;
 import com.fams.transfer.TransferViews;
 
 import org.junit.jupiter.api.Test;
@@ -118,7 +119,7 @@ class TargetChangeWireShapeTest {
     @Test
     void transferContextImplementsEnvelopeWithoutShapeChange() {
         var target = new TransferViews.TargetWire(
-                null, "STORAGE", null, null, "2", "9", Map.of("warehouse", 1L, "location", 2L));
+                null, "STORAGE", null, null, "2", "9", ReferenceVersions.fromWire(Map.of("warehouse", 1L, "location", 2L)));
         var source = new TransferViews.SourceView(
                 "40", 3, "FA-1", "laptop", "1", "STORAGE", null, null, null, "2", "9",
                 "IN_STOCK", "NORMAL", "ACTIVE", "7");
