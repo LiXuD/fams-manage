@@ -119,6 +119,10 @@
 
 ### 资产查询结果映射
 
+2026-11-29，针对远端基线 `d947f397f3b6627da36e350cc58aadc0df255bf3` 与整改候选 `1a0b8008c883c6dd2764767e01a116755717a573` 运行同一 HTTP 夹具。两个独立 MySQL 环境分别使用相同的仓库员、另一仓库员、管理员、主数据和固定业务日期。夹具通过 HTTP 新建、复制和重放创建请求，随后对物理状态与日期使用相同的数据设置。14 个响应的状态码、正文及 Cache-Control 值逐项匹配，包含资产列表两页的排序与总数、组合筛选、盘点截点空结果、详情引用及空值、跨账号访问、非法筛选、失效版本和 CSV 导出权限。比较时只剔除错误响应的随机请求 ID。导出正文 UTF-8 编码 632 字节，两端完全相同，含 BOM。
+
+两侧各 1 项真实 MySQL HTTP 测试通过，Checkstyle 均为 0，隔离资源已清理。完整 HTTP 响应快照和原始日志为 `.worktrees/backend-persistence-asset-comparison-{base,candidate}.json` 和 `.worktrees/backend-persistence-asset-comparison-{base,candidate}-r2.log`。
+
 列表、详情和写入前的行锁统一返回 `AssetLedgerRow`，读侧引用返回 `AssetReferenceRow`。XML 声明显式列和构造器映射，读侧的列表与详情只取展示字段，锁定读取另取编辑所需的归一化序列号和密文。Service、导出、返厂换新及期初撤销通过具名访问器读取字段。SQL 保留列表排序、分页条件、详情物理去向和原行锁谓词。
 
 刷新后的 GitNexus 索引将 `AssetMapper.lock` 标为高风险，直接调用路径为资产 Repository、返厂换新及期初撤销。暂存区检查为中风险，提示的退还流程来自同文件命中，源码 diff 中 `assetIdByTokenHash` 的查询和签名保持一致。候选需覆盖资产 HTTP、50 条批量引用次数、D6-24 盘点日期与逾期时区、返厂换新及期初导入撤销。
