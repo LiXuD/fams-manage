@@ -78,7 +78,7 @@ class AssetService {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public PageAsset list(Actor actor, int page, int pageSize, Map<String, String> query) {
+    public PageAsset list(Actor actor, int page, int pageSize, AssetSearchRequest query) {
         if (page < 1 || pageSize < 1 || pageSize > 200) {
             throw AssetOperationException.invalid("ASSET_FILTER_INVALID", "Invalid page range.");
         }
@@ -92,7 +92,7 @@ class AssetService {
                 assetRepository.count(actor.id(), filters), items);
     }
 
-    AssetSearchQuery filters(Map<String, String> query) {
+    AssetSearchQuery filters(AssetSearchRequest query) {
         String assetCode = null;
         String name = null;
         String serialNumber = null;
@@ -116,53 +116,49 @@ class AssetService {
         BusinessReference businessReference = null;
         BorrowOverdue borrowOverdue = null;
         Set<String> filterFields = new HashSet<>();
-        for (var entry : query.entrySet()) {
-            String key = entry.getKey();
-            String value = entry.getValue();
-            if (value == null || value.isBlank() || "page".equals(key) || "pageSize".equals(key)) {
-                continue;
-            }
-            switch (key) {
-                case "assetCode" -> assetCode = value.strip();
-                case "name" -> name = value.strip();
-                case "serialNumber" -> serialNumber = value.strip().toUpperCase(Locale.ROOT);
-                case "assetCategoryId" -> assetCategoryId = parseId(value);
-                case "warehouseId" -> warehouseId = parseId(value);
-                case "locationId" -> locationId = parseId(value);
-                case "organizationId" -> organizationId = parseId(value);
-                case "usingOrganizationId" -> usingOrganizationId = parseId(value);
-                case "responsibleEmployeeId" -> responsibleEmployeeId = parseId(value);
-                case "departmentResponsibleEmployeeId" -> departmentResponsibleEmployeeId = parseId(value);
-                case "lifecycle" -> lifecycle = enumName(AssetLifecycle.class, value);
-                case "exception" -> exception = enumName(AssetException.class, value);
-                case "usageMode" -> usageMode = enumName(UsageMode.class, value);
-                case "inboundDateFrom" -> inboundDateFrom = filterDate(value);
-                case "inboundDateTo" -> inboundDateTo = filterDate(value);
-                case "lastInventoryDateFrom" -> lastInventoryDateFrom = filterDate(value);
-                case "lastInventoryDateTo" -> lastInventoryDateTo = filterDate(value);
-                case "inventoryBefore" -> inventoryBefore = filterDate(value);
-                case "borrowOverdue" -> borrowOverdue = borrowOverdue(value);
-                case "currentProcessorId" -> {
+        for (var criterion : query.criteria()) {
+            String value = criterion.value();
+            switch (criterion.field()) {
+                case ASSET_CODE -> assetCode = value.strip();
+                case NAME -> name = value.strip();
+                case SERIAL_NUMBER -> serialNumber = value.strip().toUpperCase(Locale.ROOT);
+                case ASSET_CATEGORY -> assetCategoryId = parseId(value);
+                case WAREHOUSE -> warehouseId = parseId(value);
+                case LOCATION -> locationId = parseId(value);
+                case ORGANIZATION -> organizationId = parseId(value);
+                case USING_ORGANIZATION -> usingOrganizationId = parseId(value);
+                case RESPONSIBLE_EMPLOYEE -> responsibleEmployeeId = parseId(value);
+                case DEPARTMENT_RESPONSIBLE_EMPLOYEE -> departmentResponsibleEmployeeId = parseId(value);
+                case LIFECYCLE -> lifecycle = enumName(AssetLifecycle.class, value);
+                case EXCEPTION -> exception = enumName(AssetException.class, value);
+                case USAGE_MODE -> usageMode = enumName(UsageMode.class, value);
+                case INBOUND_FROM -> inboundDateFrom = filterDate(value);
+                case INBOUND_TO -> inboundDateTo = filterDate(value);
+                case LAST_INVENTORY_FROM -> lastInventoryDateFrom = filterDate(value);
+                case LAST_INVENTORY_TO -> lastInventoryDateTo = filterDate(value);
+                case INVENTORY_BEFORE -> inventoryBefore = filterDate(value);
+                case BORROW_OVERDUE -> borrowOverdue = borrowOverdue(value);
+                case CURRENT_PROCESSOR -> {
                     long id = businessReferenceId(value.strip());
                     if (id == 0) {
                         throw AssetOperationException.invalid("ASSET_FILTER_INVALID", "An account ID is invalid.");
                     }
                     currentProcessorId = id;
                 }
-                case "businessReference" -> {
+                case BUSINESS_REFERENCE -> {
                     String reference = required(value, 128, "ASSET_FILTER_INVALID");
                     businessReference = new BusinessReference(businessReferenceId(reference), reference);
                 }
-                case "longUninventoried" -> {
+                case LONG_UNINVENTORIED -> {
                     if (!"true".equals(value) && !"false".equals(value)) {
                         throw AssetOperationException.invalid("ASSET_FILTER_INVALID", "A boolean filter is invalid.");
                     }
                     longUninventoried = Boolean.parseBoolean(value);
                 }
-                default -> throw AssetOperationException.invalid("ASSET_FILTER_INVALID",
+                case UNKNOWN -> throw AssetOperationException.invalid("ASSET_FILTER_INVALID",
                         "An unknown asset filter was supplied.");
             }
-            filterFields.add(key);
+            filterFields.add(criterion.field().parameter());
         }
         if (longUninventoried != null && inventoryBefore == null) {
             throw AssetOperationException.invalid("ASSET_FILTER_INVALID",

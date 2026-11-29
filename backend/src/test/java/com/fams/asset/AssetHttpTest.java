@@ -418,6 +418,7 @@ class AssetHttpTest {
         String route = "/api/v1/assets/export.csv";
         assertEquals(401, request("GET", route, null, null, Map.of()).statusCode());
         assertEquals(403, request("GET", route, null, other, Map.of()).statusCode());
+        assertEquals(403, request("GET", route + "?unsupported=1", null, other, Map.of()).statusCode());
         assertEquals(403, request("GET", route, null, admin, Map.of()).statusCode());
 
         var owned = request("POST", "/api/v1/assets",
@@ -444,6 +445,7 @@ class AssetHttpTest {
         assertFalse(csv.body().contains("Ledger foreign draft"), csv.body());
         assertEquals(2, csv.body().lines().count());
         assertEquals(400, request("GET", route + "?borrowOverdue=1", null, warehouse, Map.of()).statusCode());
+        assertEquals(400, request("GET", route + "?unsupported=1", null, warehouse, Map.of()).statusCode());
         jdbc.update("DELETE FROM fams_account_field_permission WHERE authorization_id=1"
                 + " AND permission_code='BULK_EXPORT'");
         assertEquals(403, request("GET", route, null, warehouse, Map.of()).statusCode());

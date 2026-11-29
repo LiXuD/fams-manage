@@ -28,6 +28,6 @@ class AssetLedgerExportController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=asset-ledger.csv")
-                .body(ledger.export(actors.capture(), filters));
+                .body(ledger.export(actors.capture(), AssetSearchRequest.fromParameters(filters)));
     }
 }

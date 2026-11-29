@@ -696,6 +696,12 @@ HTTP 边界保留原请求的序列化字节供幂等指纹使用。入库 Servi
 
 定向 46 项全部通过，其中 10 项真实 MySQL HTTP，覆盖封存前后补证、原键重放、过期排除、终态取消与终止、损坏维修独立结算以及晚审计回滚。36 项响应和架构检查通过，冻结快照序列化逐字节对照有封存项和无封存项两种分支。Checkstyle 0，日志为 `.worktrees/backend-persistence-late-evidence-packet.log`。
 
+### 资产列表与 CSV 筛选输入
+
+HTTP 参数转换为按原顺序排列的具名筛选项，资产列表与导出共用原有 `AssetSearchQuery`、可见范围和 SQL 条件。导出在事务内先重验权限，再校验筛选，保留原分页忽略规则、筛选审计字段及 CSV 行列输出。导出 Service 签名加入防回退检查。
+
+12 项全部通过。真实 MySQL HTTP 集成用例覆盖列表筛选、草稿可见范围、CSV 字段与转义，并确认无权限时未知筛选仍返回 403、有权限时返回 400。批量引用次数及 10 项架构检查通过，Checkstyle 0。日志为 `.worktrees/backend-persistence-asset-search-request.log`。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。

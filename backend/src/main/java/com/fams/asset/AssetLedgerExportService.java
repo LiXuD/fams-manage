@@ -40,7 +40,7 @@ class AssetLedgerExportService {
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
-    public String export(RequisitionActorContext.Actor actor, Map<String, String> query) {
+    public String export(RequisitionActorContext.Actor actor, AssetSearchRequest query) {
         access.require(actor);
         var filters = assets.filters(query);
         if (assetRepository.count(actor.id(), filters) > MAX_ROWS) {

@@ -44,7 +44,7 @@ class AssetListReferenceQueryTest {
         var service = new AssetService(new AssetRepository(mapper), mock(AssetMasterDataPort.class),
                 mock(AssetSecretCodec.class), new ObjectMapper(), Clock.systemUTC(), "FAMS");
         var result = service.list(new Actor(1, "worker", true, false, "WAREHOUSE_OPERATOR", "test"),
-                1, 50, Map.of());
+                1, 50, AssetSearchRequest.fromParameters(Map.of()));
         assertEquals(50, result.getItems().size());
         verify(mapper).list(anyLong(), any(AssetSearchQuery.class), anyInt(), anyInt());
         verify(mapper).count(anyLong(), any(AssetSearchQuery.class));

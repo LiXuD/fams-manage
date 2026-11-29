@@ -15,6 +15,7 @@ import java.util.Map;
 class PersistenceBoundaryTest {
     private static final List<String> TYPED_BOUNDARIES = List.of(
             "asset.AssetMapper", "asset.AssetRepository", "asset.AssetScrapPort",
+            "asset.AssetLedgerExportService",
             "asset.AssetLossPort", "asset.AssetLossRepository", "asset.AssetRepairPort",
             "asset.AssetHandoverPort", "asset.AssetInventoryReadPort", "asset.AssetInventorySealPort",
             "asset.AssetReturnPort", "asset.AssetTransferPort",
