@@ -79,6 +79,19 @@
 
 2026-11-29，干净候选 `d8ef09c3b92c081eb085077c24ca7e0714bd8fb6` 的默认产品门禁退出 1。门禁通过 V86 系统操作日志和渠道版本检查，在 `WechatSubscriptionHttpRuntimeCase` 小程序登录步骤复现基线 HTTP 500。后续 Java 用例、前端质量、依赖和恢复检查未执行。Compose 清理、Git 差异检查和工作树干净后检均通过。原始日志为 `.worktrees/backend-persistence-product-d8ef09c3.log`。V87 仍按[原交接](V87-runtime-red-handoff.md)跟踪。候选之后的入库、补证和资产筛选变更均已有各自定向验证，最终候选仍需重跑全量门禁。
 
+### 固定候选补充验收
+
+2026-11-29，固定候选 `a5efb2767650dfc02563bca27f6a9f2741d6a53d` 完成以下检查。
+
+| 检查项 | 结果与证据 |
+|---|---|
+| 远端与本地来源 | 刷新远端后 `origin/main` 为 `d947f397f3b6627da36e350cc58aadc0df255bf3`。逐个比对原始 SHA，远端和候选均包含 77/77，`HEAD..origin/main` 为 0，提交差异检查通过。根工作树当前 46 个改动路径与下方两张处置表逐项匹配。 |
+| JDBC 与跨层签名 | Java 生产源码扫描未发现 `queryForMap` 或通用行 `queryForList`，扫到的 240 处 `queryForList` 均有显式单列类型。Service、Repository、Mapper 和 Port 文件的公开 `Map` 签名扫描命中四处。三处用 Long 键索引具名值，分别为报失进度、资产盘点上下文与同步身份状态。第四处为调拨历史参考版本的序列化转换。 |
+| MyBatis 组织与打包 | 扫描 157 个 SQL 注解，未发现命中联表、子查询、分组、集合合并、动态脚本、窗口函数或 Provider 检测规则的语句。归档中 8 个 Mapper XML 各出现一次，内容与源文件逐字节一致，XML 内 49 个语句 ID 唯一。架构用例通过 MyBatis 实际注册，验证指定语句来自对应 XML。 |
+| Java 质量与恢复 | JDK 21 下执行 `rtk ./mvnw -f backend/pom.xml -Pquality -Dtest=PersistenceBoundaryTest,FamsArchitectureRulesTest,FamsArchitectureTest package`，15 项通过，Checkstyle 0。可执行 JAR 用产品配置启动，在隔离 MySQL 完成 87 个迁移，管理健康端点返回 HTTP 200 和 UP。另用原有运行时兼容配置验证同一 JAR 的任务探针在应用重启及 MySQL 重启后仍可读取，Compose 清理通过。 |
+
+日志为 `.worktrees/backend-persistence-a5efb276-package-audit.log` 和 `.worktrees/backend-persistence-a5efb276-packaged-runtime.log`。独立的默认产品门禁仍在固定候选上运行，日志为 `.worktrees/backend-persistence-product-a5efb276.log`。V87 小程序登录、完整门禁终态、独立复核、远端 CI 和正式 QA 均待各自证据。
+
 ## 最终验收
 
 1. 对 1 个根工作树独有提交及 46 个本地改动路径完成逐项语义核对。记录远端替代证据、仅本地保留原因或应纳入的独立提交。迁移号冲突以已纳入远端历史的脚本为基础，仅为确需新增的数据结构安排后续版本。
