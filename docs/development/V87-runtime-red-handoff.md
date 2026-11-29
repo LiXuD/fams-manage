@@ -67,3 +67,16 @@ public class LocalMiniServerApplication {
 
 
 维修原生用例 `RepairProxyHttpRuntimeCase.nativeRepairHandlersUseOpaqueSessionsAndRetryOriginalEvidenceThroughActualHttp` 在业务结果通知整改前后均于登录阶段复现同一 Bean 冲突。本次改前基线为 `d8c190d9`，对照日志为 `.worktrees/backend-persistence-business-result-notice-baseline.log`。
+
+## 8. 固定候选及远端基线的七类用例对照
+
+2026-11-29，`a5efb276` 的默认产品门禁再次在 V87 小程序登录返回 HTTP 500 后退出。随后在同一候选补跑默认门禁的后续 Java 步骤，并在干净远端 `d947f397` 使用独立 MySQL 复跑受影响的 7 个测试类。两份 Surefire 结果逐项比对后，35 个失败的测试类、方法、Port 类型和冲突 Bean 名称完全一致。
+
+| 测试类 | 失败数 | 冲突 Bean |
+|---|---:|---|
+| `HandoverHttpTest`、`RequisitionHttpTest` | 13 + 2 | `localMiniWechatIdentity` 与 `requisitionWechatFixture` |
+| `InventoryObservationHttpRuntimeCase`、`InventoryTaskHttpRuntimeCase`、`RepairProxyHttpRuntimeCase` | 1 + 1 + 1 | `localMiniWechatIdentity` 与 `requisitionWechatFixture` |
+| `MiniSessionHttpTest` | 6 | `localMiniWechatIdentity` 与 `testOnlyWechatExchange` |
+| `MiniBindingHttpTest` | 11 | `localMiniSms` 与 `testOnlySms` |
+
+原会话修复后，需同时复验微信身份和短信两个替身的装配，再运行默认完整门禁。候选日志为 `.worktrees/backend-persistence-a5efb276-post-v87-java.log`，基线日志为 `.worktrees/backend-persistence-d947f397-local-mini-baseline.log`。两套独立 MySQL 均已清理。

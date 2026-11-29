@@ -90,7 +90,19 @@
 | MyBatis 组织与打包 | 扫描 157 个 SQL 注解，未发现命中联表、子查询、分组、集合合并、动态脚本、窗口函数或 Provider 检测规则的语句。归档中 8 个 Mapper XML 各出现一次，内容与源文件逐字节一致，XML 内 49 个语句 ID 唯一。架构用例通过 MyBatis 实际注册，验证指定语句来自对应 XML。 |
 | Java 质量与恢复 | JDK 21 下执行 `rtk ./mvnw -f backend/pom.xml -Pquality -Dtest=PersistenceBoundaryTest,FamsArchitectureRulesTest,FamsArchitectureTest package`，15 项通过，Checkstyle 0。可执行 JAR 用产品配置启动，在隔离 MySQL 完成 87 个迁移，管理健康端点返回 HTTP 200 和 UP。另用原有运行时兼容配置验证同一 JAR 的任务探针在应用重启及 MySQL 重启后仍可读取，Compose 清理通过。 |
 
-日志为 `.worktrees/backend-persistence-a5efb276-package-audit.log` 和 `.worktrees/backend-persistence-a5efb276-packaged-runtime.log`。独立的默认产品门禁仍在固定候选上运行，日志为 `.worktrees/backend-persistence-product-a5efb276.log`。V87 小程序登录、完整门禁终态、独立复核、远端 CI 和正式 QA 均待各自证据。
+日志为 `.worktrees/backend-persistence-a5efb276-package-audit.log` 和 `.worktrees/backend-persistence-a5efb276-packaged-runtime.log`。
+
+### 固定候选完整门禁结果
+
+| 检查项 | 实际结果 |
+|---|---|
+| 默认产品开发门禁 | `a5efb276` 的默认门禁退出 1。V87 前的 51 个 Java 运行时步骤均通过，含 V86 操作日志授权、脱敏及通知配置版本链。V87 小程序登录断言收到 HTTP 500，与干净 `d947f397` 基线复现一致，继续按 [V87 交接](V87-runtime-red-handoff.md)跟踪。Compose 清理和工作树后检通过。 |
+| V87 后续 Java 步骤补验 | 对同一候选代码及隔离 MySQL，独立执行默认门禁在 V87 后配置的 23 个定向步骤和 Java 总套件。20 个定向步骤通过。维修代确认、盘点任务和盘点采集的 3 个原生场景均因 `MiniWechatIdentityPort` 重复注册失败。Java 总套件另有领用 2、交接 13、小程序会话 6、绑定 11 个失败，Surefire 报告均出现 `NoUniqueBeanDefinitionException`。绑定 11 个用例涉及 `MiniSmsPort`，其余涉及 `MiniWechatIdentityPort`。Compose 清理通过。 |
+| TypeScript 与依赖补验 | 现有门禁的 TypeScript 检查全部通过。Web 427 项、小程序 359 项均通过，生产 Web 和原生小程序打包通过，lint、类型检查及负样例通过。依赖树与版本核对、npm 高危等级审计命令通过。 |
+
+将补验中受影响的 7 个测试类在干净的 `d947f397` 独立工作树复跑。35 个失败与候选的类、方法、Port 类型及两个冲突 Bean 名称均一一匹配，见 [V87 交接补证](V87-runtime-red-handoff.md#8-固定候选及远端基线的七类用例对照)。
+
+日志为 `.worktrees/backend-persistence-product-a5efb276.log`、`.worktrees/backend-persistence-a5efb276-post-v87-java.log`、`.worktrees/backend-persistence-a5efb276-typescript.log` 和 `.worktrees/backend-persistence-a5efb276-dependencies.log`。候选仍待联调替身冲突修复及完整门禁通过，独立复核、远端 CI 和正式 QA 分别以对应结果登记。
 
 ## 最终验收
 
