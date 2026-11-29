@@ -94,21 +94,22 @@ class InboundService {
     @Transactional
     public InboundViews.Receipt createReplacement(Actor actor, String key, ReplacementDraft draft) {
         // Preserve the existing createInboundReceipt idempotency payload and numeric representations.
-        return createDetail(actor, key, Map.of(
+        var payload = Map.<String, Object>of(
                 "businessDate", draft.businessDate().toString(), "items", List.of(Map.of(
                         "asset", draft.asset().fingerprintFields(),
                         "targetWarehouse", draft.targetWarehouse().fingerprintFields(),
-                        "targetLocation", draft.targetLocation().fingerprintFields()))));
+                        "targetLocation", draft.targetLocation().fingerprintFields())));
+        return createDetail(actor, key, InboundDraftRequest.from(payload, json));
     }
 
     @Transactional
-    public InboundViews.Receipt createDetail(Actor actor, String key, Map<String, Object> body) {
-        String digest = digest("create", body);
+    public InboundViews.Receipt createDetail(Actor actor, String key, InboundDraftRequest body) {
+        String digest = digestJson("create", body.fingerprintJson());
         InboundViews.Receipt prior = replay(actor, "createInboundReceipt", key, digest,
                 InboundViews.Receipt.class);
         if (prior != null) { return prior; }
-        LocalDate date = date(body.get("businessDate"));
-        List<Map<String, Object>> inputs = items(body);
+        LocalDate date = body.businessDate();
+        var inputs = body.lines();
         var parameter = transitions.currentParameters();
         if (parameter == null) { throw InboundFailure.conflict("INBOUND_PARAMETERS_UNAVAILABLE"); }
         JsonNode snapshot = json.readTree(parameter.snapshotJson());
@@ -117,7 +118,7 @@ class InboundService {
         int adminDays = days(snapshot, "adminDecisionDeadlineWorkdays");
         int claimDays = days(snapshot, "warehouseClaimDeadlineWorkdays");
         int executeDays = days(snapshot, "warehouseFirstExecutionDeadlineWorkdays");
-        var resolved = resolve(actor, inputs, body);
+        var resolved = resolve(actor, inputs);
         var replacement = replacementOrigin(resolved);
         if (replacement != null && resolved.size() != 1) {
             throw InboundFailure.conflict("INBOUND_REPLACEMENT_SINGLE_ASSET_REQUIRED");
@@ -130,7 +131,7 @@ class InboundService {
                 + "warehouse_first_execution_deadline_workdays,notes,version,created_at,updated_at,"
                 + "created_by,updated_by) VALUES (?,?,?,'DRAFT',?,?,?,?,?,?,?,0,?,?,?,?)",
                 allocation.number(), actor.id(), actor.username(), date, parameter.id(),
-                timezone, adminDays, claimDays, executeDays, optional(body.get("notes"), 2000),
+                timezone, adminDays, claimDays, executeDays, body.notes(),
                 now, now, actor.id(), actor.id());
         long receiptId = lastId();
         insertItems(receiptId, resolved, now);
@@ -151,23 +152,19 @@ class InboundService {
 
     @Transactional
     public InboundViews.Receipt update(Actor actor, long receiptId, long version, String key,
-            Map<String, Object> body) {
-        String digest = digest("update:" + receiptId + ":" + version, body);
+            InboundDraftRequest body) {
+        String digest = digestJson("update:" + receiptId + ":" + version, body.fingerprintJson());
         InboundViews.Receipt prior = replay(actor, "updateInboundReceipt", key, digest,
                 InboundViews.Receipt.class);
         if (prior != null) { return prior; }
         var header = lockedReceipt(receiptId);
         creatorDraft(actor, header, version);
-        if (body.isEmpty()) { throw InboundFailure.invalid("INBOUND_UPDATE_EMPTY"); }
+        if (body.empty()) { throw InboundFailure.invalid("INBOUND_UPDATE_EMPTY"); }
         Instant now = now();
-        LocalDate date = body.containsKey("businessDate") ? date(body.get("businessDate"))
-                : header.businessDate();
-        String notes = body.containsKey("notes") ? optional(body.get("notes"), 2000)
-                : header.notes();
-        if (body.containsKey("items") || body.containsKey("defaultTargetWarehouse")
-                || body.containsKey("defaultTargetLocation")) {
-            List<Map<String, Object>> inputs = items(body);
-            var resolved = resolve(actor, inputs, body);
+        LocalDate date = body.hasBusinessDate() ? body.businessDate() : header.businessDate();
+        String notes = body.hasNotes() ? body.notes() : header.notes();
+        if (body.replacesItems()) {
+            var resolved = resolve(actor, body.lines());
             Long origin = transitions.replacementAsset(receiptId);
             if (origin != null && (resolved.size() != 1 || resolved.getFirst().asset().id() != origin)) {
                 throw InboundFailure.conflict("INBOUND_REPLACEMENT_ORIGIN_IMMUTABLE");
@@ -482,19 +479,18 @@ class InboundService {
         return null;
     }
 
-    private List<ResolvedItem> resolve(Actor actor, List<Map<String, Object>> inputs, Map<String, Object> body) {
+    private List<ResolvedItem> resolve(Actor actor, List<InboundDraftRequest.Line> inputs) {
         Set<Long> seen = new HashSet<>();
         List<ResolvedItem> result = new ArrayList<>();
         for (var input : inputs) {
-            var selected = object(input.get("asset"));
-            long assetId = longValue(selected.get("id"));
+            var selected = input.asset();
+            long assetId = selected.id();
             if (!seen.add(assetId)) { throw InboundFailure.conflict("INBOUND_DUPLICATE_ASSET"); }
             var asset = transitions.lockDraftAsset(assetId);
-            eligible(actor, asset, longValue(selected.get("version")));
-            var warehouse = object(input.getOrDefault("targetWarehouse", body.get("defaultTargetWarehouse")));
-            var location = object(input.getOrDefault("targetLocation", body.get("defaultTargetLocation")));
-            var target = target(longValue(warehouse.get("id")), longValue(warehouse.get("version")),
-                    longValue(location.get("id")), longValue(location.get("version")));
+            eligible(actor, asset, selected.version());
+            var warehouse = input.warehouse();
+            var location = input.location();
+            var target = target(warehouse.id(), warehouse.version(), location.id(), location.version());
             result.add(new ResolvedItem(asset, target));
         }
         return result;
@@ -624,9 +620,13 @@ class InboundService {
     }
 
     private String digest(String operation, Object payload) {
+        return digestJson(operation, json.writeValueAsString(payload));
+    }
+
+    private String digestJson(String operation, String payload) {
         try {
             byte[] bytes = MessageDigest.getInstance("SHA-256").digest(
-                    (operation + ":" + json.writeValueAsString(payload)).getBytes(StandardCharsets.UTF_8));
+                    (operation + ":" + payload).getBytes(StandardCharsets.UTF_8));
             return java.util.HexFormat.of().formatHex(bytes);
         } catch (NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
     }
@@ -673,25 +673,6 @@ class InboundService {
         int value = node.path(name).asInt();
         if (value < 1 || value > 30) { throw InboundFailure.conflict("INBOUND_PARAMETERS_UNAVAILABLE"); }
         return value;
-    }
-
-    private List<Map<String, Object>> items(Map<String, Object> body) {
-        Object value = body.get("items");
-        if (!(value instanceof List<?> list) || list.isEmpty() || list.size() > 500) {
-            throw InboundFailure.invalid("INBOUND_ITEMS_INVALID"); }
-        return list.stream().map(this::object).toList();
-    }
-
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> object(Object value) {
-        if (!(value instanceof Map<?, ?> map)) {
-            throw InboundFailure.invalid("INBOUND_REQUEST_INVALID"); }
-        return (Map<String, Object>) map;
-    }
-
-    private LocalDate date(Object value) {
-        try { return LocalDate.parse(value.toString()); }
-        catch (RuntimeException error) { throw InboundFailure.invalid("INBOUND_DATE_INVALID"); }
     }
 
     private long longValue(Object value) {

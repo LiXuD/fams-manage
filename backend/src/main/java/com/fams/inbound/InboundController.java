@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.ObjectMapper;
 
 @Profile("fams-product")
 @RestController
@@ -27,10 +28,12 @@ import org.springframework.web.bind.annotation.RestController;
 class InboundController {
     private final InboundService service;
     private final InboundActorContext actors;
+    private final ObjectMapper json;
 
-    InboundController(InboundService service, InboundActorContext actors) {
+    InboundController(InboundService service, InboundActorContext actors, ObjectMapper json) {
         this.service = service;
         this.actors = actors;
+        this.json = json;
     }
 
     @GetMapping
@@ -46,7 +49,7 @@ class InboundController {
             @RequestHeader("Idempotency-Key") @Size(min = 16, max = 128) String key,
             @RequestBody Map<String, Object> body) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(service.createDetail(actors.requireWarehouse(), key, body));
+                .body(service.createDetail(actors.requireWarehouse(), key, InboundDraftRequest.from(body, json)));
     }
 
     @GetMapping("/{receiptId}")
@@ -59,7 +62,7 @@ class InboundController {
             @RequestHeader("Idempotency-Key") @Size(min = 16, max = 128) String key,
             @RequestHeader("If-Match-Version") @Min(0) long version,
             @RequestBody Map<String, Object> body) {
-        return service.update(actors.requireWarehouse(), receiptId, version, key, body);
+        return service.update(actors.requireWarehouse(), receiptId, version, key, InboundDraftRequest.from(body, json));
     }
 
     @PostMapping("/{receiptId}/submit")

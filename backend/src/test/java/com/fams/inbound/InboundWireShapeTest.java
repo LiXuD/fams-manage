@@ -4,7 +4,9 @@ import com.fams.attachment.AttachmentEvidenceWireShapeTest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fams.attachment.AttachmentFormat;
@@ -40,6 +42,33 @@ import java.util.UUID;
  */
 class InboundWireShapeTest {
     private static final ObjectMapper JSON = new ObjectMapper();
+
+    @Test
+    void draftFieldsKeepLegacyPresenceDefaultsAndFingerprint() {
+        var asset = Map.of("id", "9007199254740993", "version", 0);
+        var line = new LinkedHashMap<String, Object>();
+        line.put("asset", asset);
+        var body = new LinkedHashMap<String, Object>();
+        body.put("items", List.of(line));
+        body.put("defaultTargetWarehouse", Map.of("id", 9, "version", 1));
+        body.put("defaultTargetLocation", Map.of("id", "12", "version", 2));
+        body.put("legacyExtra", "included in the original digest");
+
+        var draft = InboundDraftRequest.from(body, JSON);
+        assertEquals(JSON.writeValueAsString(body), draft.fingerprintJson());
+        assertFalse(draft.hasNotes());
+        assertEquals(9007199254740993L, draft.lines().getFirst().asset().id());
+        assertEquals(9L, draft.lines().getFirst().warehouse().id());
+        assertEquals(12L, draft.lines().getFirst().location().id());
+
+        body.put("notes", null);
+        line.put("targetWarehouse", null);
+        var explicitNulls = InboundDraftRequest.from(body, JSON);
+        assertTrue(explicitNulls.hasNotes());
+        assertNull(explicitNulls.notes());
+        assertEquals("INBOUND_REQUEST_INVALID", assertThrows(InboundFailure.class,
+                () -> explicitNulls.lines().getFirst().warehouse()).code());
+    }
 
     // ---- receipt document (get/create/update/submit/cancel/decision/claim/reassign body) ----
 
