@@ -29,12 +29,12 @@
 
 | 批次 | 落点与现有调用 | 验收重点 | 当前进度 |
 |---|---|---|---|
-| 0 基线 | 固定 77 个提交和远端 HEAD，复核根工作树独有变更，运行旧代码门禁 | Git 祖先、基线质量与运行时用例、V87 实际结果 | V87 独立复现，完整基线门禁在 V87 中止 |
-| 1 资产查询 | `AssetMapper.find/list/count/referenceViews`、`AssetSearchSql`、`AssetReferenceBatchSql` → `AssetRepository` → `AssetService.get/list`、`AssetLedgerExportService.export` | MyBatis XML 共享筛选，验证分页、草稿与取消可见范围、逾期时区、空值、批量引用次数、CSV 字节和审计载荷 | 筛选、列表、计数、详情、批量引用和锁定读取已实现，候选定向 8 项通过 |
+| 0 基线 | 固定 77 个提交和远端 HEAD，复核根工作树独有变更，运行旧代码门禁 | Git 祖先、基线质量与运行时用例、V87 实际结果 | 两端 77/77，根工作树 46/46 路径与处置表匹配。V87 基线预存失败已独立复现 |
+| 1 资产查询 | `AssetMapper.find/list/count/referenceViews`、`AssetSearchSql`、`AssetReferenceBatchSql` → `AssetRepository` → `AssetService.get/list`、`AssetLedgerExportService.export` | MyBatis XML 共享筛选，验证分页、草稿与取消可见范围、逾期时区、空值、批量引用次数、CSV 字节和审计载荷 | 筛选、列表、计数、详情、批量引用和锁定读取已实施，候选定向 8 项通过。另有 [14 个 HTTP 响应与远端基线一致](#资产查询结果映射) |
 | 2 资产写入 | `AssetMapper.insert/update/insertInitial/lock` → Repository、`AssetService.create/update/copy`、`AssetInitialPublicationPort` | 生成键和版本条件、锁顺序、事务回滚、期初承接、历史快照、幂等回执 | 具名写入和生成键回填已实现，7 项定向通过 |
 | 3 主数据和账号 | `LocationMapper.find/findForUpdate/findByCode/list/listActive`、`IdentityMasterDataMapper` 的组织及员工投影、`AccountAdminMapper` 的账号及授权投影 → 各域 Repository | 复用具名 Row；授权范围、层级、停用及锁语义，打包产物加载 Mapper XML 且映射唯一 | 累计迁移 34 条 SQL，按切片通过真实 MySQL 定向验证和包启动验证 |
-| 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 报废和维修读取分别通过 26 项和 88 项定向验证；报失列表、详情及锁定读取均已类型化；调拨分页、详情和事务读取已类型化；盘点任务、范围、观察采集、选择、证据处置、差异复核、就绪、封存、迟到复核、迟到损坏维修及终态补证登记已类型化，接续报表口径核对 |
-| 5 门禁与交付 | 现有架构约束和产品门禁，最终提交比对 | 远端最新祖先、全量门禁、独立复核，按实际证据登记 CI 和 QA | 持久层防回退检查和全仓 lint 通过，干净候选 `d8ef09c3` 在 V87 再次复现基线登录失败，最终候选门禁与独立复核待完成 |
+| 4 JDBC 业务域 | 从 `ScrapReadService.list/visible/view` 和 `ScrapViews.request` 开始，再细化维修、报失、调拨、盘点和报表各域方法、调用方及相关测试 | 固定列在 JDBC 边界映射为具名类型，回归可见范围、状态、事务、历史恢复与报表聚合 | 各域落点、快照兼容及定向回归见[已验证切片](#已验证切片)。[报表投影](#报表显式投影)和封存列表、明细、CSV 已有 MySQL 定向证据。受联调替身冲突影响的原生场景待复验 |
+| 5 门禁与交付 | 现有架构约束和产品门禁，最终提交比对 | 远端最新祖先、全量门禁、独立复核，按实际证据登记 CI 和 QA | 18 项架构检查通过。[完整门禁](#固定候选完整门禁结果)在 V87 阶段失败。独立复核、远端 CI 和正式 QA 待对应证据 |
 
 每批开始和送审前刷新远端，记录候选 SHA、调用影响和复验结果。确认最终候选同时包含 `d947f397` 和最新 `origin/main`。远端推进时先整合新增提交，再复验受影响路径。
 
@@ -51,7 +51,7 @@
 
 每个子批从现役调用方和测试建立方法清单，同时登记读写方向、固定字段、动态字段、权限谓词和事务锁顺序。完成后复核先前批次残留的固定字段 Map，再进入门禁阶段。已持久化的 JSON 载荷保留原字段、类型和解析规则。
 
-## 剩余整改工作与验收顺序
+## 批次实施与验收要求
 
 | 顺序 | 工作项 | 完成证据 |
 |---|---|---|
@@ -62,7 +62,7 @@
 | 5 | 送审前重新 fetch。将新出现的远端提交按原 SHA 纳入候选历史并按变更路径复验，依次核对清单中的 77 个 SHA、最新远端 SHA 和远端独有提交数。 | 77/77 为祖先，最新 `origin/main` 为祖先，`HEAD..origin/main` 为 0。记录远端和候选完整 SHA。 |
 | 6 | 在固定候选执行完整产品开发门禁。V87 基线登录故障按原交接推进，收到修复后在纳入该修复的候选上复跑。门禁通过后做独立复核，并按各自证据登记远端 CI 与正式 QA。 | 完整门禁日志与候选 SHA 对应，V87 登录断言通过，独立复核结论已登记。 |
 
-### 当前复核线索
+### 历史扫描与定位记录
 
 - MyBatis 源码扫描覆盖 14 个 Java 文件的 157 个 SQL 注解（86 个查询、37 个更新、34 个插入）。逐个扫描注解体字面量，未发现联表、子查询、分组、动态脚本、窗口函数或 SQL Provider 语句。最终候选仍需复核复杂 XML 的注册、唯一性及运行时结果。
 - JDBC 签名扫描将 `queryForList(sql, Class, …)` 与返回通用行的重载区分。优先复核 `TargetChangeWorkflow` 的列表、待审批冲突读取、幂等回执及锁定主行，其次补齐 `AssetHandoverPort`、资产盘点 Port、`ScrapReviewService`、盘点附件与留存读取。按真实调用核对各字段、锁和时间转换，再区分固定结构与业务载荷。扫描只用于定位，两种 JDBC 方法之外的固定字典接口仍需结合调用方核对。
@@ -105,6 +105,10 @@
 日志为 `.worktrees/backend-persistence-product-a5efb276.log`、`.worktrees/backend-persistence-a5efb276-post-v87-java.log`、`.worktrees/backend-persistence-a5efb276-typescript.log` 和 `.worktrees/backend-persistence-a5efb276-dependencies.log`。候选仍待联调替身冲突修复及完整门禁通过，独立复核、远端 CI 和正式 QA 分别以对应结果登记。
 
 ## 最终验收
+
+2026-11-29，审核分支 `822bf4bad25a9d33dee891cfad969ec543470161` 存有原 77 个提交，`HEAD..origin/main` 为 0，远端仍为 `d947f397`。根工作树 46 个路径与处置表相符。当前生产代码、契约、应用和门禁脚本与完整门禁实跑候选 `a5efb276` 相同，此后增量为测试规则和验证记录。远端无整改分支、开放的 PR 或该分支 CI 运行记录。
+
+恢复验收的前提是原任务交付测试替身隔离修复。整合后先复验 V87 微信登录，以及同一装配问题影响的微信身份和短信测试，然后在包含最新远端主线的固定候选上跑默认完整门禁。独立复核、远端 CI 和正式 QA 按各自结果登记。
 
 2026-11-29，在既有 XML 加载和 JDBC 具名行检查上补充复杂 SQL 注解防回退。生产 `@Mapper` 接口的 SQL 注解包含联表、动态脚本、子查询、分组、集合查询、窗口函数或 CTE 时，架构检查会报告具体方法。简单注解及 SQL 字符串中的同名词通过。JDK 21 复跑三组架构测试共 18 项通过，Checkstyle 0，日志为 `.worktrees/backend-persistence-complex-sql-rule.log`。此改动在测试源集，默认产品门禁仍需在纳入联调替身修复后复跑。
 
