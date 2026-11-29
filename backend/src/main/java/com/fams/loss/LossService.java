@@ -374,8 +374,8 @@ public class LossService {
         var stored = new AssetLossPort.StoredSource(
                 snapshot,
                 null,
-                Map.of("repairId", Long.toString(repairId), "roundId", Long.toString(roundId),
-                        "processorAccountId", Long.toString(source.processorAccountId())),
+                new AssetLossPort.FactorySource(Long.toString(repairId), Long.toString(roundId),
+                        Long.toString(source.processorAccountId())),
                 null,
                 null);
         var submission = new LossInput.Submission(source.assetId(), source.assetVersion(),
@@ -426,9 +426,8 @@ public class LossService {
                 snapshot,
                 null,
                 null,
-                Map.of("repairId", Long.toString(repairId),
-                        "processorAccountId", Long.toString(source.processorAccountId()),
-                        "handling", json.readTree(source.contextJson())),
+                new AssetLossPort.InternalRepairSource(Long.toString(repairId),
+                        Long.toString(source.processorAccountId()), json.readTree(source.contextJson())),
                 null);
         var submission = new LossInput.Submission(source.assetId(), input.assetVersion(),
                 input.lastSeenAt(), input.lastLocation(), input.circumstances());
@@ -450,9 +449,8 @@ public class LossService {
         validTime(facts.lastSeenAt());
         var snapshot = assets.returnSubmission(opening.assetId(), opening.assetVersion());
         var stored = new AssetLossPort.StoredSource(snapshot,
-                Map.of("returnId", Long.toString(opening.returnId()),
-                        "followupId", Long.toString(opening.followupId()),
-                        "processorAccountId", Long.toString(opening.processorAccountId())),
+                new AssetLossPort.ReturnSource(Long.toString(opening.returnId()), Long.toString(opening.followupId()),
+                        Long.toString(opening.processorAccountId())),
                 null, null, null);
         var input = new LossInput.Submission(opening.assetId(), opening.assetVersion(), facts.lastSeenAt(),
                 facts.lastLocation(), facts.circumstances());

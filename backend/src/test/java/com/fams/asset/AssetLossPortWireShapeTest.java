@@ -94,21 +94,22 @@ class AssetLossPortWireShapeTest {
         initial.put("initialSource", Map.of("batchId", "b1", "sheetRow", 2,
                 "businessDate", LocalDate.parse("2026-09-12"), "operatorAccountId", "3"));
 
+        var returnSource = new AssetLossPort.ReturnSource("12", "13", "3");
+        var factorySource = new AssetLossPort.FactorySource("4", "5", "3");
+        var internalSource = new AssetLossPort.InternalRepairSource("4", "3",
+                JSON.readTree("{\"method\":\"INTERNAL\"}"));
+        var initialSource = new AssetLossPort.InitialSource("b1", 2, LocalDate.parse("2026-09-12"), "3");
         assertWireEquals(bare, new StoredSource(snapshot, null, null, null, null));
-        assertWireEquals(returning, new StoredSource(snapshot, Map.of("returnId", "12",
-                "followupId", "13", "processorAccountId", "3"), null, null, null));
-        assertWireEquals(factory, new StoredSource(snapshot, null, Map.of("repairId", "4",
-                "roundId", "5", "processorAccountId", "3"), null, null));
-        assertWireEquals(internal, new StoredSource(snapshot, null, null, Map.of(
-                "repairId", "4", "processorAccountId", "3",
-                "handling", JSON.readTree("{\"method\":\"INTERNAL\"}")), null));
-        assertWireEquals(initial, new StoredSource(snapshot, null, null, null, Map.of(
-                "batchId", "b1", "sheetRow", 2,
-                "businessDate", LocalDate.parse("2026-09-12"), "operatorAccountId", "3")));
+        assertWireEquals(returning, new StoredSource(snapshot, returnSource, null, null, null));
+        assertWireEquals(factory, new StoredSource(snapshot, null, factorySource, null, null));
+        assertWireEquals(internal, new StoredSource(snapshot, null, null, internalSource, null));
+        assertWireEquals(initial, new StoredSource(snapshot, null, null, null, initialSource));
+
+        factory.put("initialSource", initial.get("initialSource"));
+        assertWireEquals(factory, new StoredSource(snapshot, null, factorySource, null, initialSource));
 
         // Absent handoff keys stay absent; the eleven snapshot keys stay present with nulls.
-        var tree = JSON.readTree(JSON.writeValueAsString(new StoredSource(snapshot, null,
-                Map.of("repairId", "4", "roundId", "5", "processorAccountId", "3"), null, null)));
+        var tree = JSON.readTree(JSON.writeValueAsString(new StoredSource(snapshot, null, factorySource, null, null)));
         assertEquals(12, tree.size());
         assertFalse(tree.has("returnSource"));
         assertTrue(tree.has("departmentResponsibleEmployeeId"));

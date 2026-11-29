@@ -672,6 +672,12 @@ GitNexus 将旧主数据快照转换标为 HIGH，共 6 个直接调用。对生
 
 定向 52 项全部通过。其中 16 项为真实 MySQL HTTP，覆盖调拨审批、实物接收、版本漂移、原键重放、并发、晚期回滚、报失找回转调拨和盘点联动。其余 36 项覆盖历史目标 JSON 和架构规则。额外参考键的序列化字节与旧版本字典一致。Checkstyle 0，Compose 已清理。日志为 `.worktrees/backend-persistence-transfer-reference-versions.log`。
 
+### 报失来源快照
+
+归还报失、内部维修报失、返厂报失和期初导入使用具名来源。保留报失来源对象的扁平资产字段、字符串标识、原日期格式及可选来源键。内部维修原始处置文档继续以 JSON 节点嵌入。返厂期初场景保留 `factorySource` 和 `initialSource` 并存，期初确认快照复用同一具名来源。历史快照读取、原键重放和交接锁规则沿用原路径。
+
+期初确认、复查日程及撤回审计使用具名载荷。首轮编译发现复查日程仍按旧 Map 复制来源，改为扁平具名记录。扩大回归 37 项中 36 项通过，期初 HTTP 因缺少账号与目录夹具未进入业务。依产品门禁顺序在同一独立 MySQL 内依次复跑持久任务、期初批次和期初 HTTP，3 项全部通过，验证期初确认、遗失核销、返厂派发事实和撤回。合计 39 项通过，含 10 项 MySQL 和 29 项响应与架构检查。Checkstyle 0。日志为 `.worktrees/backend-persistence-loss-source-r2.log` 和 `.worktrees/backend-persistence-loss-source-initial.log`。
+
 ## 根工作树独有变更
 
 根工作树独有提交 `42ae4708` 只修改 `AGENTS.md` 中的 AOCI 接入段，与远端 `AGENTS.md` 有路径重叠。已核对远端变更仅刷新 GitNexus 元数据，远端仍保留与本地删除前逐字节相同的 AOCI 规则区块，远端树无 `.aoci` 目录。已将该本地提交的 119 行删除补丁独立合入整改分支，逐字节确认远端 GitNexus 区块保留。

@@ -1,13 +1,12 @@
 package com.fams.loss;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.fams.asset.AssetLossPort;
 import com.fams.business.InitialScrapPort.LossFacts;
 import com.fams.business.InitialScrapPort.Opening;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -68,14 +67,14 @@ public class LossInitialPort {
                 || facts.lastSeenAt().isAfter(facts.confirmedAt()) || facts.confirmedAt().isAfter(opening.time())) {
             throw new IllegalStateException("ASSET_IMPORT_INITIAL_LOSS_INVALID");
         }
-        var provenance = Map.<String, Object>of("batchId", opening.batch().toString(), "sheetRow", opening.row(),
-                "businessDate", businessDate, "operatorAccountId", Long.toString(opening.actorId()));
-        var custody = new AssetLossPort.StoredSource(snapshot, null,
-                factory ? Map.of("repairId", Long.toString(repair), "roundId", Long.toString(round),
-                        "processorAccountId", Long.toString(opening.actorId())) : null,
-                null, provenance);
-        var confirmation = Map.<String, Object>of("initialSource", provenance, "confirmedAt", facts.confirmedAt(),
-                "responsibilityEvidence", facts.evidence());
+        var provenance = new AssetLossPort.InitialSource(opening.batch().toString(), opening.row(),
+                businessDate, Long.toString(opening.actorId()));
+        var factorySource = factory
+                ? new AssetLossPort.FactorySource(Long.toString(repair), Long.toString(round),
+                        Long.toString(opening.actorId()))
+                : null;
+        var custody = new AssetLossPort.StoredSource(snapshot, null, factorySource, null, provenance);
+        var confirmation = new Confirmation(provenance, facts.confirmedAt(), facts.evidence());
         String custodyJson = json.writeValueAsString(custody);
         String confirmationJson = json.writeValueAsString(confirmation);
         // CHECKSTYLE.OFF: LineLength - frozen SQL/CSV literal; re-wrapping changes the value
@@ -97,9 +96,7 @@ public class LossInitialPort {
                 VALUES ('WAREHOUSE_OPERATOR',?,'LOST_REPORT',?,'LOST_FOLLOW_UP','OPEN',?)
                 """, opening.actorId(), id, opening.time());
         // CHECKSTYLE.ON: LineLength
-        var schedule = new LinkedHashMap<String, Object>(provenance);
-        schedule.put("reviewDate", businessDate.plusDays(30).toString());
-        schedule.put("reviewTimezone", timezone);
+        var schedule = new ReviewSchedule(provenance, businessDate.plusDays(30).toString(), timezone);
         event(id, opening.actorId(), "LOSS_INITIAL_OPENED", 0, schedule, opening.time());
         LOG.debug("Initial loss rows written for actor {} repair {}.", opening.actorId(), repair);
         return new Confirmed(id, custodyJson, confirmationJson);
@@ -126,11 +123,19 @@ public class LossInitialPort {
         }
         db.update("UPDATE fams_todo SET todo_status='CLOSED',closed_at=? WHERE business_type='LOST_REPORT'"
                 + " AND business_id=? AND closed_at IS NULL", time, report);
-        event(report, actor, "LOSS_INITIAL_ROLLED_BACK", 1, Map.of("assetId", Long.toString(asset)), time);
+        event(report, actor, "LOSS_INITIAL_ROLLED_BACK", 1, new Rollback(Long.toString(asset)), time);
         LOG.debug("UPDATE fams_todo closed for loss report {} asset {}.", report, asset);
     }
 
-    private void event(long report, long actor, String action, long version, Map<String, ?> detail, Instant time) {
+    private record Confirmation(AssetLossPort.InitialSource initialSource, Instant confirmedAt,
+            String responsibilityEvidence) {}
+
+    private record ReviewSchedule(@JsonUnwrapped AssetLossPort.InitialSource provenance,
+            String reviewDate, String reviewTimezone) {}
+
+    private record Rollback(String assetId) {}
+
+    private void event(long report, long actor, String action, long version, Object detail, Instant time) {
         db.update("""
                 INSERT INTO fams_loss_event(report_id,action,before_version,after_version,actor_account_id,
                     actor_username,actor_role,detail_json,occurred_at)

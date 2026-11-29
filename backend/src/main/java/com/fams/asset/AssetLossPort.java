@@ -18,6 +18,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -63,46 +64,25 @@ public class AssetLossPort {
         }
     }
 
-    /**
-     * Flat stored shape of fams_loss_report.source_snapshot_json: the eleven snapshot keys plus
-     * the conditional handoff key written by the flow that opened the report. Absent keys stay
-     * absent (NON_NULL), matching the pre-typing LinkedHashMap that only carried the extra key
-     * on return/factory/internal-repair/initial openings.
-     */
+    /** Return follow-up identifiers frozen on the loss report as JSON strings. */
+    public record ReturnSource(String returnId, String followupId, String processorAccountId) {}
+
+    /** Factory dispatch identifiers frozen on the loss report as JSON strings. */
+    public record FactorySource(String repairId, String roundId, String processorAccountId) {}
+
+    /** Internal repair identifiers and the original handling document. */
+    public record InternalRepairSource(String repairId, String processorAccountId, JsonNode handling) {}
+
+    /** Initial import provenance embedded in the custody and confirmation snapshots. */
+    public record InitialSource(String batchId, int sheetRow, LocalDate businessDate, String operatorAccountId) {}
+
+    /** Flat stored asset snapshot with optional handoff and initial import facts. */
     public record StoredSource(
             @JsonUnwrapped Snapshot snapshot,
-            @JsonInclude(JsonInclude.Include.NON_NULL)
-            @JsonProperty("returnSource")
-            Map<String, String> returnSource,
-            @JsonInclude(JsonInclude.Include.NON_NULL)
-            @JsonProperty("factorySource")
-            Map<String, String> factorySource,
-            @JsonInclude(JsonInclude.Include.NON_NULL)
-            @JsonProperty("internalRepairSource")
-            Map<String, Object> internalRepairSource,
-            @JsonInclude(JsonInclude.Include.NON_NULL)
-            @JsonProperty("initialSource")
-            Map<String, Object> initialSource) {
-        /**
-         * Freezes the four conditional handoff maps of the stored loss source. Each map is copied so a
-         * later mutation by the opening flow cannot change what was serialized into
-         * {@code source_snapshot_json}, and each is preserved as null when absent because the NON_NULL
-         * inclusion is what keeps an ordinary loss opening from carrying empty handoff keys.
-         *
-         * @param returnSource return-flow handoff labels, or null when the report was not opened by a
-         *     return
-         * @param factorySource factory-flow handoff labels, or null when not opened by a factory repair
-         * @param internalRepairSource internal-repair handoff facts, or null when not opened by one
-         * @param initialSource initial-import provenance facts, or null when not opened by an import
-         */
-        public StoredSource {
-            returnSource = returnSource == null ? null : Map.copyOf(returnSource);
-            factorySource = factorySource == null ? null : Map.copyOf(factorySource);
-            internalRepairSource =
-                    internalRepairSource == null ? null : Map.copyOf(internalRepairSource);
-            initialSource = initialSource == null ? null : Map.copyOf(initialSource);
-        }
-    }
+            @JsonInclude(JsonInclude.Include.NON_NULL) ReturnSource returnSource,
+            @JsonInclude(JsonInclude.Include.NON_NULL) FactorySource factorySource,
+            @JsonInclude(JsonInclude.Include.NON_NULL) InternalRepairSource internalRepairSource,
+            @JsonInclude(JsonInclude.Include.NON_NULL) InitialSource initialSource) {}
 
     /**
      * Recovery verification view; embedded under the recoveryAsset key of the untyped loss
