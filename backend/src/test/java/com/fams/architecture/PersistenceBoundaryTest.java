@@ -54,6 +54,7 @@ class PersistenceBoundaryTest {
             "inventory.InventorySelectionRepository", "inventory.InventoryReadinessRepository",
             "inventory.InventorySynchronizationRepository", "inventory.InventoryFindingRepository",
             "inventory.InventorySealRepository", "inventory.InventorySealSourceRepository",
+            "inventory.InventoryLateEvidencePort", "inventory.InventoryLateEvidencePort$Task",
             "inventory.InventoryLateRepository", "inventory.InventoryLateRegistrationRepository",
             "inventory.InventoryAssetUse", "inventory.InventoryAttachmentPort", "inventory.InventoryPhotoReadService",
             "inventory.InventoryRepairPhotoReadService", "inventory.InventoryUploadRetention");

@@ -64,7 +64,7 @@ class InitialPortsWireShapeTest {
     @Test
     void taskKeepsPacketSqlAndGuardValuesOfTheRawRow() {
         var row = taskRow(15L, "COMPLETED", 3L);
-        var task = com.fams.inventory.InventoryLateEvidencePort.Task.fromRow(row);
+        var task = new com.fams.inventory.InventoryLateEvidencePort.Task(15L, "COMPLETED", 3L);
 
         // SQL bindings: the FOR SHARE/INSERT statements bound the raw row's Long id before and
         // bind the same long value after typing.
@@ -86,7 +86,7 @@ class InitialPortsWireShapeTest {
         // JDBC integral-width variant: an Integer version stores the same JSON number.
         var wide = taskRow(15L, "TERMINATED", 3L);
         wide.put("version", Integer.valueOf(3));
-        var wideTask = com.fams.inventory.InventoryLateEvidencePort.Task.fromRow(wide);
+        var wideTask = new com.fams.inventory.InventoryLateEvidencePort.Task(15L, "TERMINATED", 3L);
         var legacyWide = new LinkedHashMap<String, Object>();
         legacyWide.put("taskVersion", wide.get("version"));
         assertWireEquals(legacyWide, Map.of("taskVersion", wideTask.version()));
@@ -95,7 +95,7 @@ class InitialPortsWireShapeTest {
         // accept set {COMPLETED, CANCELLED, TERMINATED} and the reject behavior are unchanged.
         assertEquals(row.get("task_status"), task.taskStatus());
         assertEquals("DRAFT",
-                com.fams.inventory.InventoryLateEvidencePort.Task.fromRow(taskRow(1L, "DRAFT", 0L))
+                new com.fams.inventory.InventoryLateEvidencePort.Task(1L, "DRAFT", 0L)
                         .taskStatus());
     }
 

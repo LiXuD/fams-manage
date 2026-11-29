@@ -711,6 +711,42 @@ class InventoryMainWireShapeTest {
     }
 
     @Test
+    void lateEvidencePacketKeepsBytesUsedByTheSnapshotHash() {
+        var facts = Map.of("condition", "NORMAL");
+        var frozen = Map.of("item_id", "11");
+        var legacy = new LinkedHashMap<String, Object>();
+        legacy.put("taskId", "7");
+        legacy.put("terminalStatus", "COMPLETED");
+        legacy.put("taskVersion", 3L);
+        legacy.put("observationId", "12");
+        legacy.put("classificationContext", "TERMINAL_TASK_AT_REGISTRATION");
+        legacy.put("assetId", null);
+        legacy.put("rawObservedAt", NOW.toString());
+        legacy.put("calibratedObservedAt", null);
+        legacy.put("receivedAt", NOW.toString());
+        legacy.put("outcome", "LATE_REVIEW");
+        legacy.put("facts", facts);
+        legacy.put("sealedAt", NOW.toString());
+        legacy.put("reportSha256", "abc");
+        legacy.put("frozenItem", frozen);
+        legacy.put("acceptedObservationId", null);
+        legacy.put("comparisonKind", "FINDING");
+        legacy.put("supplementOnly", true);
+        legacy.put("provesOriginalSealCondition", false);
+
+        var packet = new InventoryLateEvidencePort.SnapshotPacket("7", "COMPLETED", 3, "12",
+                "TERMINAL_TASK_AT_REGISTRATION", null, NOW.toString(), null, NOW.toString(), "LATE_REVIEW",
+                facts, NOW.toString(), "abc", frozen, null, null, "FINDING", true, false);
+        assertEquals(JSON.writeValueAsString(legacy), JSON.writeValueAsString(packet));
+
+        legacy.remove("frozenItem");
+        var noFrozenItem = new InventoryLateEvidencePort.SnapshotPacket("7", "COMPLETED", 3, "12",
+                "TERMINAL_TASK_AT_REGISTRATION", null, NOW.toString(), null, NOW.toString(), "LATE_REVIEW",
+                facts, NOW.toString(), "abc", null, null, null, "FINDING", true, false);
+        assertEquals(JSON.writeValueAsString(legacy), JSON.writeValueAsString(noFrozenItem));
+    }
+
+    @Test
     void consumptionPointsOfTheSchedulerAndTheLateChainKeepTheirValues() throws Exception {
         // InventorySchedule drives its bounded catch-up on this exact boolean contract.
         var startDue = InventoryService.class.getMethod("startDue");
@@ -724,8 +760,8 @@ class InventoryMainWireShapeTest {
         assertEquals(Long.parseLong(legacy.get("id").toString()), Long.parseLong(typed.id()));
         assertEquals(((Number) legacy.get("version")).longValue(), typed.version());
 
-        // The evidence port Task projection the late chain feeds stays Map-based and unchanged.
-        var task = InventoryLateEvidencePort.Task.fromRow(row);
+        // The evidence port consumes the named locked task identity.
+        var task = new InventoryLateEvidencePort.Task(7L, "COMPLETED", 3L);
         assertEquals(7L, task.id());
         assertEquals("COMPLETED", task.taskStatus());
         assertEquals(3L, task.version());

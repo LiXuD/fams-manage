@@ -1,5 +1,8 @@
 package com.fams.inventory;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
@@ -13,9 +16,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Record terminal supplemental evidence under the uploader's existing task lock and transaction.
@@ -25,27 +26,23 @@ import java.util.Map;
 @Transactional(propagation = Propagation.MANDATORY)
 public class InventoryLateEvidencePort {
     private static final Logger LOG = LoggerFactory.getLogger(InventoryLateEvidencePort.class);
-    /**
-     * Narrow task identity the evidence chain reads (JAVA-10c): id and version are BIGINT columns
-     * bound into FOR SHARE/INSERT statements verbatim as before and projected into the stored
-     * fams_inventory_late_case.snapshot_json packet keys exactly like the previous raw row Map.
-     */
-    public record Task(long id, String taskStatus, long version) {
-        /**
-         * Projects the three identity columns when replaying a historical task fixture. The BIGINT id and version are narrowed to long exactly as the previous raw-row
-         * reads did, and task_status stays the literal column value the terminal-status check
-         * compares against.
-         *
-         * @param row raw fams_inventory_task row containing id, task_status and version
-         * @return narrow task identity carrying only the columns the evidence chain reads
-         */
-        public static Task fromRow(Map<String, Object> row) {
-            return new Task(
-                    ((Number) row.get("id")).longValue(),
-                    (String) row.get("task_status"),
-                    ((Number) row.get("version")).longValue());
-        }
-    }
+    /** Identity of the terminal task locked by the caller. */
+    public record Task(long id, String taskStatus, long version) {}
+
+    // Property order is part of the historical snapshot hash.
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    @JsonPropertyOrder({"taskId", "terminalStatus", "taskVersion", "observationId", "classificationContext",
+        "assetId", "rawObservedAt", "calibratedObservedAt", "receivedAt", "outcome", "facts", "sealedAt",
+        "reportSha256", "frozenItem", "acceptedReviewAtTerminal", "acceptedObservationId", "comparisonKind",
+        "supplementOnly", "provesOriginalSealCondition"})
+    record SnapshotPacket(
+            String taskId, String terminalStatus, long taskVersion, String observationId, String classificationContext,
+            String assetId, String rawObservedAt, String calibratedObservedAt, String receivedAt, String outcome,
+            Object facts, String sealedAt, String reportSha256,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Object frozenItem,
+            @JsonInclude(JsonInclude.Include.NON_NULL) FindingViews.ReviewState acceptedReviewAtTerminal,
+            String acceptedObservationId, String comparisonKind, boolean supplementOnly,
+            boolean provesOriginalSealCondition) {}
 
     private final JdbcTemplate db;
     private final InventoryLateRegistrationRepository registration;
@@ -102,30 +99,22 @@ public class InventoryLateEvidencePort {
             return;
         }
         var report = registration.seal(task.id());
-        var packet = new LinkedHashMap<String, Object>();
-        packet.put("taskId", Long.toString(task.id()));
-        packet.put("terminalStatus", task.taskStatus());
-        packet.put("taskVersion", task.version());
-        packet.put("observationId", Long.toString(observationId));
-        packet.put("classificationContext", "TERMINAL_TASK_AT_REGISTRATION");
         Long itemId = raw.itemId();
         Long assetId = itemId == null ? null : registration.assetId(task.id(), itemId);
-        packet.put("assetId", assetId == null ? null : assetId.toString());
-        packet.put("rawObservedAt", SelectionViews.timeValue(raw.rawObservedAt()));
-        packet.put("calibratedObservedAt", SelectionViews.timeValue(raw.calibratedObservedAt()));
-        packet.put("receivedAt", SelectionViews.timeValue(raw.receivedAt()));
-        packet.put("outcome", raw.outcome());
-        packet.put("facts", json.readValue(raw.factsJson(), Object.class));
-        packet.put("sealedAt", report == null ? null : SelectionViews.timeValue(report.createdAt()));
+        Object facts = json.readValue(raw.factsJson(), Object.class);
         String reportHash = report == null ? null : report.reportSha256();
-        packet.put("reportSha256", reportHash);
+        Object frozenItem = null;
+        FindingViews.ReviewState acceptedReview = null;
         Long acceptedId = null;
         if (itemId != null) {
             if (report != null) {
                 var frozen = registration.sealedItem(task.id(), itemId);
                 if (frozen != null) {
                     var snapshot = json.readTree(frozen);
-                    packet.put("frozenItem", json.readValue(frozen, Object.class));
+                    frozenItem = json.readValue(frozen, Object.class);
+                    if (frozenItem == null) {
+                        frozenItem = snapshot;
+                    }
                     if ("ACCEPTED".equals(snapshot.path("review").path("review_status").asText())) {
                         acceptedId = Long.valueOf(snapshot.path("review").path("observation_id").asText());
                     }
@@ -134,7 +123,7 @@ public class InventoryLateEvidencePort {
                 var review = sealSources.acceptedReview(task.id(), itemId);
                 if (review != null) {
                     acceptedId = review.observationId();
-                    packet.put("acceptedReviewAtTerminal", FindingViews.normalReviewState(review));
+                    acceptedReview = FindingViews.normalReviewState(review);
                 }
             }
         }
@@ -152,10 +141,13 @@ public class InventoryLateEvidencePort {
                             ? "FACTS_MATCH"
                             : "FROZEN_CONFLICT";
         }
-        packet.put("acceptedObservationId", acceptedId == null ? null : acceptedId.toString());
-        packet.put("comparisonKind", kind);
-        packet.put("supplementOnly", true);
-        packet.put("provesOriginalSealCondition", false);
+        var packet = new SnapshotPacket(Long.toString(task.id()), task.taskStatus(), task.version(),
+                Long.toString(observationId), "TERMINAL_TASK_AT_REGISTRATION",
+                assetId == null ? null : assetId.toString(), SelectionViews.timeValue(raw.rawObservedAt()),
+                SelectionViews.timeValue(raw.calibratedObservedAt()), SelectionViews.timeValue(raw.receivedAt()),
+                raw.outcome(), facts, report == null ? null : SelectionViews.timeValue(report.createdAt()),
+                reportHash, frozenItem, acceptedReview, acceptedId == null ? null : acceptedId.toString(),
+                kind, true, false);
         String snapshot = json.writeValueAsString(packet);
         LOG.debug("Recording late supplemental evidence rows for task {} observation {}.", task.id(), observationId);
         boolean needsReview =
