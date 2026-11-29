@@ -18,10 +18,11 @@ record InboundDraftRequest(
         JsonNode defaultLocation) {
 
     static InboundDraftRequest from(Map<String, Object> body, ObjectMapper json) {
-        String fingerprintJson = json.writeValueAsString(body);
-        var fields = json.readTree(fingerprintJson);
-        return new InboundDraftRequest(fingerprintJson, body.isEmpty(), fields.get("businessDate"), fields.get("notes"),
-                fields.get("items"), fields.get("defaultTargetWarehouse"), fields.get("defaultTargetLocation"));
+        var request = InboundRequest.from(body, json);
+        var fields = request.fields();
+        return new InboundDraftRequest(request.fingerprintJson(), body.isEmpty(), fields.get("businessDate"),
+                fields.get("notes"), fields.get("items"), fields.get("defaultTargetWarehouse"),
+                fields.get("defaultTargetLocation"));
     }
 
     boolean hasBusinessDate() {
@@ -41,13 +42,7 @@ record InboundDraftRequest(
     }
 
     String notes() {
-        if (notesValue == null || notesValue.isNull()) {
-            return null;
-        }
-        if (!notesValue.isTextual() || notesValue.asText().length() > 2000) {
-            throw InboundFailure.invalid("INBOUND_FIELD_INVALID");
-        }
-        return notesValue.asText().strip();
+        return InboundRequest.optionalText(notesValue, 2000);
     }
 
     boolean replacesItems() {
@@ -91,25 +86,11 @@ record InboundDraftRequest(
         }
 
         long id() {
-            return nonnegativeLong(idValue);
+            return InboundRequest.nonnegativeLong(idValue);
         }
 
         long version() {
-            return nonnegativeLong(versionValue);
-        }
-
-        private static long nonnegativeLong(JsonNode value) {
-            if (value != null && (value.isTextual() || value.isIntegralNumber())) {
-                try {
-                    long result = Long.parseLong(value.asText());
-                    if (result >= 0) {
-                        return result;
-                    }
-                } catch (NumberFormatException ignored) {
-                    // Values outside the signed 64-bit range are invalid references.
-                }
-            }
-            throw InboundFailure.invalid("INBOUND_REFERENCE_INVALID");
+            return InboundRequest.nonnegativeLong(versionValue);
         }
     }
 }

@@ -230,8 +230,8 @@ class InboundService {
 
     @Transactional
     public InboundViews.Receipt cancel(Actor actor, long receiptId, long version, String key,
-            Map<String, Object> body) {
-        String digest = digest("cancel:" + receiptId + ":" + version, body);
+            InboundRequest.Cancellation body) {
+        String digest = digestJson("cancel:" + receiptId + ":" + version, body.fingerprintJson());
         InboundViews.Receipt prior = replay(actor, "cancelInboundReceipt", key, digest,
                 InboundViews.Receipt.class);
         if (prior != null) { return prior; }
@@ -242,7 +242,7 @@ class InboundService {
         String status = header.receiptStatus();
         if (!"DRAFT".equals(status) && !"PENDING_ADMIN_DECISION".equals(status)) {
             throw InboundFailure.conflict("INBOUND_CANCELLATION_NOT_ALLOWED"); }
-        String reason = required(body.get("reason"), 500, "INBOUND_CANCEL_REASON_REQUIRED");
+        String reason = body.reason();
         Instant now = now();
         if ("PENDING_ADMIN_DECISION".equals(status)) {
             releaseAll(receiptId, actor, now, "CANCELLED");
@@ -259,8 +259,8 @@ class InboundService {
 
     @Transactional
     public InboundViews.Receipt decide(Actor actor, long receiptId, long version, String key,
-            Map<String, Object> body) {
-        String digest = digest("decision:" + receiptId + ":" + version, body);
+            InboundRequest.Decision body) {
+        String digest = digestJson("decision:" + receiptId + ":" + version, body.fingerprintJson());
         InboundViews.Receipt prior = replay(actor, "decideInboundReceipt", key, digest,
                 InboundViews.Receipt.class);
         if (prior != null) { return prior; }
@@ -268,12 +268,10 @@ class InboundService {
         checkVersion(header, version);
         if (!"PENDING_ADMIN_DECISION".equals(header.receiptStatus())) {
             throw InboundFailure.conflict("INBOUND_NOT_PENDING_DECISION"); }
-        String decision = required(body.get("decision"), 20, "INBOUND_DECISION_INVALID");
+        String decision = body.outcome();
         if (!List.of("APPROVED", "REJECTED").contains(decision)) {
             throw InboundFailure.invalid("INBOUND_DECISION_INVALID"); }
-        String comment = "REJECTED".equals(decision)
-                ? required(body.get("reason"), 1000, "INBOUND_DECISION_REASON_REQUIRED")
-                : optional(body.get("comment"), 1000);
+        String comment = body.comment(decision);
         Instant now = now();
         db.update("INSERT INTO fams_inbound_decision (receipt_id,decision_result,comment_text,"
                 + "decided_by_account_id,decided_by_username_snapshot,decided_role,"
@@ -336,8 +334,8 @@ class InboundService {
 
     @Transactional
     public InboundViews.AcceptResult accept(Actor actor, long receiptId, long itemId, long version,
-            String key, Map<String, Object> body) {
-        String digest = digest("accept:" + receiptId + ":" + itemId + ":" + version, body);
+            String key, InboundRequest.Acceptance body) {
+        String digest = digestJson("accept:" + receiptId + ":" + itemId + ":" + version, body.fingerprintJson());
         InboundViews.AcceptResult prior = replay(actor, "acceptInboundReceiptItem", key, digest,
                 InboundViews.AcceptResult.class);
         if (prior != null) { return prior; }
@@ -358,17 +356,16 @@ class InboundService {
                 || scope.approvedLocationId() != line.targetLocationId()) {
             throw InboundFailure.conflict("INBOUND_APPROVED_SCOPE_MISMATCH"); }
         var asset = transitions.lockDraftAsset(line.assetId());
-        long assetVersion = longValue(body.get("assetVersion"));
+        long assetVersion = body.assetVersion();
         if (asset.version() != assetVersion
                 || !"PENDING_INBOUND".equals(asset.cardStage())
                 || !"WAITING_INBOUND".equals(asset.lifecycleStatus())) {
             throw InboundFailure.conflict("INBOUND_ASSET_STATE_CONFLICT"); }
-        String observed = required(body.get("observedAssetCode"), 128,
-                "INBOUND_OBSERVED_ASSET_CODE_MISMATCH");
+        String observed = body.observedAssetCode();
         if (!observed.equals(asset.assetCode())) {
             throw InboundFailure.conflict("INBOUND_OBSERVED_ASSET_CODE_MISMATCH"); }
         var lock = transitions.lockAssetLink(line.assetId(), receiptId, itemId);
-        if (lock == null || lock.lockVersion() != longValue(body.get("lockVersion"))) {
+        if (lock == null || lock.lockVersion() != body.lockVersion()) {
             throw InboundFailure.conflict("INBOUND_ASSET_LOCK_CONFLICT"); }
         var targets = target(line.targetWarehouseId(),
                 scope.approvedWarehouseVersion(), line.targetLocationId(),
@@ -398,7 +395,7 @@ class InboundService {
                 assetVersion, assetVersion + 1, lock.lockVersion(), observed,
                 line.targetWarehouseId(), line.targetLocationId(),
                 targets.warehouse().version(), targets.location().version(),
-                optional(body.get("notes"), 1000), auditId);
+                body.notes(), auditId);
         long pending = Objects.requireNonNull(db.queryForObject(
                 "SELECT COUNT(*) FROM fams_inbound_receipt_item "
                 + "WHERE receipt_id=? AND execution_status='PENDING'", Long.class, receiptId));
@@ -673,26 +670,5 @@ class InboundService {
         int value = node.path(name).asInt();
         if (value < 1 || value > 30) { throw InboundFailure.conflict("INBOUND_PARAMETERS_UNAVAILABLE"); }
         return value;
-    }
-
-    private long longValue(Object value) {
-        try {
-            long result = Long.parseLong(value.toString());
-            if (result >= 0) { return result; }
-        } catch (RuntimeException ignored) { }
-        throw InboundFailure.invalid("INBOUND_REFERENCE_INVALID");
-    }
-
-    private String required(Object value, int max, String code) {
-        if (!(value instanceof String text) || text.isBlank() || text.strip().length() > max) {
-            throw InboundFailure.invalid(code); }
-        return text.strip();
-    }
-
-    private String optional(Object value, int max) {
-        if (value == null) { return null; }
-        if (!(value instanceof String text) || text.length() > max) {
-            throw InboundFailure.invalid("INBOUND_FIELD_INVALID"); }
-        return text.strip();
     }
 }

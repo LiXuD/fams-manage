@@ -77,7 +77,8 @@ class InboundController {
             @RequestHeader("Idempotency-Key") @Size(min = 16, max = 128) String key,
             @RequestHeader("If-Match-Version") @Min(0) long version,
             @RequestBody Map<String, Object> body) {
-        return service.cancel(actors.requireWarehouse(), receiptId, version, key, body);
+        return service.cancel(actors.requireWarehouse(), receiptId, version, key,
+                InboundRequest.from(body, json).cancellation());
     }
 
     @PostMapping("/{receiptId}/decision")
@@ -85,7 +86,8 @@ class InboundController {
             @RequestHeader("Idempotency-Key") @Size(min = 16, max = 128) String key,
             @RequestHeader("If-Match-Version") @Min(0) long version,
             @RequestBody Map<String, Object> body) {
-        return service.decide(actors.requireAdmin(), receiptId, version, key, body);
+        return service.decide(actors.requireAdmin(), receiptId, version, key,
+                InboundRequest.from(body, json).decision());
     }
 
     @PostMapping("/{receiptId}/claim")
@@ -100,6 +102,7 @@ class InboundController {
             @RequestHeader("Idempotency-Key") @Size(min = 16, max = 128) String key,
             @RequestHeader("If-Match-Version") @Min(0) long version,
             @RequestBody Map<String, Object> body) {
-        return service.accept(actors.requireWarehouse(), receiptId, itemId, version, key, body);
+        return service.accept(actors.requireWarehouse(), receiptId, itemId, version, key,
+                InboundRequest.from(body, json).acceptance());
     }
 }

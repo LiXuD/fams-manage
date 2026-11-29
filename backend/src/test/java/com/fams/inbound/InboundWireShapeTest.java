@@ -70,6 +70,26 @@ class InboundWireShapeTest {
                 () -> explicitNulls.lines().getFirst().warehouse()).code());
     }
 
+    @Test
+    void inboundCommandsPreserveFingerprintAndValidateOnlyUsedFields() {
+        var approval = Map.of("decision", " APPROVED ", "reason", List.of("ignored"), "comment", " checked ");
+        var decision = InboundRequest.from(approval, JSON).decision();
+        assertEquals(JSON.writeValueAsString(approval), decision.fingerprintJson());
+        assertEquals("APPROVED", decision.outcome());
+        assertEquals("checked", decision.comment(decision.outcome()));
+
+        var rejection = InboundRequest.from(Map.of("decision", "REJECTED"), JSON).decision();
+        assertEquals("INBOUND_DECISION_REASON_REQUIRED", assertThrows(InboundFailure.class,
+                () -> rejection.comment(rejection.outcome())).code());
+
+        var accept = InboundRequest.from(Map.of("assetVersion", "42", "lockVersion", 1,
+                "observedAssetCode", " FA-12 "), JSON).acceptance();
+        assertEquals(42, accept.assetVersion());
+        assertEquals(1, accept.lockVersion());
+        assertEquals("FA-12", accept.observedAssetCode());
+        assertNull(accept.notes());
+    }
+
     // ---- receipt document (get/create/update/submit/cancel/decision/claim/reassign body) ----
 
     @Test
