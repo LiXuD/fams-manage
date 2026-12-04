@@ -26,6 +26,7 @@ class AssetReturnRepository {
             "(? OR responsible_employee_id=? OR (? AND using_organization_id=?))";
     private static final String ELIGIBLE = """
             FROM fams_asset a WHERE a.card_stage='ACTIVE' AND a.exception_status='NORMAL'
+              AND (? IS NULL OR a.id=?)
               AND a.lifecycle_status IN ('IN_USE','BORROWED')
               AND (? OR COALESCE(a.responsible_employee_id,a.department_responsible_employee_id)=?
                    OR (? AND a.using_organization_id=?))
@@ -90,17 +91,17 @@ class AssetReturnRepository {
     }
 
     List<LoanViews.ReturnAssetChoice> eligible(boolean administrator, long employee, boolean departmentManager,
-            long organization, int limit, int offset) {
+            long organization, Long assetId, int limit, long offset) {
         return db.query("SELECT a.id,a.asset_code,a.name,a.version,a.lifecycle_status " + ELIGIBLE
                         + "ORDER BY a.id DESC LIMIT ? OFFSET ?",
                 (row, index) -> new LoanViews.ReturnAssetChoice(row.getString("id"), row.getString("asset_code"),
                         row.getString("name"), row.getLong("version"), row.getString("lifecycle_status")),
-                administrator, employee, departmentManager, organization, limit, offset);
+                assetId, assetId, administrator, employee, departmentManager, organization, limit, offset);
     }
 
-    long countEligible(boolean administrator, long employee, boolean departmentManager, long organization) {
+    long countEligible(boolean administrator, long employee, boolean departmentManager, long organization, Long assetId) {
         return Objects.requireNonNull(db.queryForObject("SELECT COUNT(*) " + ELIGIBLE,
-                Long.class, administrator, employee, departmentManager, organization), "RETURN_COUNT_MISSING");
+                Long.class, assetId, assetId, administrator, employee, departmentManager, organization), "RETURN_COUNT_MISSING");
     }
 
     ReturnRow lockReturn(long id) {

@@ -18,6 +18,22 @@ function fixture() {
     return { page, sessions, writes, loseNext() { lose = true; } };
 }
 
+test("department return uses the eligible asset retrieved for the selected id", async () => {
+    const f = fixture();
+    const asset = { id: "9007199254740993", assetCode: "DEPT-21", name: "资产", version: 8 };
+    const request = f.sessions.request;
+    f.sessions.request = (method, path, ...args) => path.includes("eligible-assets") && path.endsWith(`&assetId=${asset.id}`)
+        ? Promise.resolve({ items: [asset], total: 1 }) : request(method, path, ...args);
+    f.page.onLoad({ assetId: asset.id });
+    await f.page.onShow();
+    assert.equal(f.page.data.selectedAsset?.id, asset.id);
+    f.page.data.reason = "部门设备退库";
+    await f.page.onReturn();
+    assert.deepEqual(f.writes[0].body, { assetId: asset.id, assetVersion: 8, reason: "部门设备退库" });
+    await f.page.onShowAllReturnAssets();
+    assert.equal(f.page.data.selectedAsset, null);
+});
+
 test("native extension retries the immutable date, reason, version and key after an uncertain response", async () => {
     const f = fixture(); await f.page.onShow(); await f.page.onSelect({ currentTarget: { dataset: { id: "41" } } });
     f.page.data.dueDate = "2099-02-01"; f.page.data.reason = "continued use";

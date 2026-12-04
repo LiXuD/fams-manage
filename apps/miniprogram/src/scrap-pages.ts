@@ -52,7 +52,7 @@ const attachmentLabel = { request: "申请附件", disposition: "处置凭证" }
 interface Data {
     rows: Scrap[]; detail: Scrap | null; assets: Asset[]; selectedAsset: string;
     overdueOnly: boolean; canListOverdue: boolean; businessDate: string;
-    page: number; total: number; assetPage: number; assetTotal: number;
+    page: number; total: number; assetPage: number; assetTotal: number; focusedAsset: boolean;
     places: Choice[]; people: Choice[]; location: string; custodian: string;
     locationPage: number; locationTotal: number; peoplePage: number; peopleTotal: number;
     bins: Choice[]; binPage: number; binTotal: number;
@@ -73,7 +73,7 @@ const emptyAttachments = () => ({ capabilities: null, requestFiles: [], disposit
 const blank = (): Data => ({
     ...emptyAttachments(), recipient: "", dispositionEvidence: [],
     overdueOnly: false, canListOverdue: false, businessDate: "",
-    rows: [], detail: null, assets: [], selectedAsset: "", page: 1, total: 0, assetPage: 1, assetTotal: 0,
+    rows: [], detail: null, assets: [], selectedAsset: "", page: 1, total: 0, assetPage: 1, assetTotal: 0, focusedAsset: false,
     places: [], people: [], location: "", custodian: "", locationPage: 0, locationTotal: 0, peoplePage: 0, peopleTotal: 0,
     bins: [], binPage: 0, binTotal: 0, correctionLocation: "", correctionReason: "", correctionDecision: "",
     reversalLocation: "", reversalReason: "", reversalDecision: "",
@@ -88,6 +88,7 @@ const time = (value: Date) => [value.getHours(), value.getMinutes(), value.getSe
 export function createScrapPage(getServices: () => MiniServices) {
     const base = "/api/v1/mini/scrap-requests";
     let services: MiniServices, identity = "", selectedId = "", live = false, generation = 0, actualInstant = "";
+    let focusAssetId = "";
     let pending: Intent | null = null, prepared: Intent | null = null, pick: Pick | null = null, previewPath = "";
     const owner = () => JSON.stringify([services.sessions.identity, services.sessions.identityRevision]);
     const current = (epoch: number) => live && generation === epoch && identity === owner();
@@ -103,7 +104,7 @@ export function createScrapPage(getServices: () => MiniServices) {
     };
     const wipe = (page: Context) => {
         const preparedFile = prepared?.file?.path, pendingFile = pending?.file?.path;
-        generation++; selectedId = ""; pending = null; prepared = null; pick = null; actualInstant = "";
+        generation++; selectedId = ""; focusAssetId = ""; pending = null; prepared = null; pick = null; actualInstant = "";
         page.setData(blank()); closePreview(page); discard(page, preparedFile); discard(page, pendingFile);
     };
     const ensure = (page: Context) => {
@@ -134,6 +135,13 @@ export function createScrapPage(getServices: () => MiniServices) {
         if (!current(epoch)) return false;
         const detail = selectedId ? await services.sessions.request("GET", base + "/" + selectedId) as Scrap : null;
         if (!current(epoch)) return false;
+        if (focusAssetId && !detail) {
+            const focus = await services.sessions.request("GET", base + "/eligible?page=1&pageSize=20&assetId="
+                + encodeURIComponent(focusAssetId)) as { items: Asset[]; total: number };
+            if (!current(epoch)) return false;
+            page.setData({ assets: focus.items, assetPage: 1, assetTotal: focus.total, focusedAsset: true,
+                selectedAsset: focus.items.find(asset => asset.id === focusAssetId)?.id ?? "" });
+        }
         page.setData({ rows: rows.items, total: rows.total, detail, stale: false, retry: !!pending, pendingSummary: pending?.summary ?? "",
             canListOverdue: rows.canListOverdueDispositions === true, businessDate: rows.businessDate ?? "" });
         if (detail) await readAttachments(page, detail, epoch);
@@ -414,7 +422,10 @@ export function createScrapPage(getServices: () => MiniServices) {
     };
     return {
         data: blank(),
-        onLoad(options: { id?: string }) { selectedId = /^[1-9][0-9]{0,18}$/.test(options.id ?? "") ? options.id! : ""; },
+        onLoad(options: { id?: string; assetId?: string }) {
+            selectedId = /^[1-9][0-9]{0,18}$/.test(options.id ?? "") ? options.id! : "";
+            focusAssetId = /^[1-9][0-9]{0,18}$/.test(options.assetId ?? "") ? options.assetId! : "";
+        },
         async onShow(this: Context) {
             live = true; const next = getServices();
             if (services && identity !== JSON.stringify([next.sessions.identity, next.sessions.identityRevision])) wipe(this);
@@ -443,12 +454,14 @@ export function createScrapPage(getServices: () => MiniServices) {
         },
         async onAssets(this: Context, event?: { currentTarget: { dataset: { delta?: string } } }) {
             if (!editable(this)) return;
+            focusAssetId = "";
             const delta = Number(event?.currentTarget.dataset.delta ?? 0), next = delta ? this.data.assetPage + delta : 1;
             if (!Number.isInteger(next) || next < 1 || delta > 0 && (next - 1) * 20 >= this.data.assetTotal) return;
             const epoch = ++generation; this.setData({ busy: true });
             try {
                 const result = await services.sessions.request("GET", base + "/eligible?page=" + next + "&pageSize=20") as { items: Asset[]; total: number };
-                if (current(epoch)) this.setData({ assets: result.items, assetPage: next, assetTotal: result.total, selectedAsset: "" });
+                if (current(epoch)) this.setData({ assets: result.items, assetPage: next, assetTotal: result.total,
+                    selectedAsset: "", focusedAsset: false });
             } catch (error) { if (current(epoch)) failure(this, error); } finally { finish(this, epoch); }
         },
         onAsset(this: Context, event: { currentTarget: { dataset: { id: string } } }) {

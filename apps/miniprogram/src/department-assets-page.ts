@@ -24,7 +24,7 @@ interface Data {
     error: string;
 }
 interface Context { data: Data; setData(patch: Partial<Data>): void }
-type Click = { currentTarget: { dataset: { id?: string; scope?: string } } };
+type Click = { currentTarget: { dataset: { id?: string; scope?: string; action?: string } } };
 
 const labels: Record<string, string> = {
     IN_STOCK: "在库", IN_USE: "在用", BORROWED: "借出", UNDER_REPAIR: "维修中",
@@ -100,6 +100,13 @@ export function createDepartmentAssetsPage(services: () => MiniServices) {
             if (loadedIdentity === identity() && this.data.rows.some(row => row.id === id)) {
                 services().navigate(`/pages/repairs/index?assetId=${encodeURIComponent(id!)}`);
             }
+        },
+        onDelegate(this: Context, event: Click) {
+            const { id, action } = event.currentTarget.dataset;
+            if (!id || !this.data.departmentManager || loadedIdentity !== identity()
+                || !this.data.rows.some(row => row.id === id)) return;
+            if (action === "return") services().navigate(`/pages/loans/index?assetId=${encodeURIComponent(id)}`);
+            if (action === "scrap") services().navigate(`/pages/scrap-requests/index?assetId=${encodeURIComponent(id)}`);
         },
     };
 }

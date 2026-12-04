@@ -881,12 +881,12 @@ public class AssetScrapPort {
      * @param size page length passed straight to the SQL {@code LIMIT}
      * @return eligible page of picker rows plus the total count of matches
      */
-    public EligiblePage eligible(Current actor, int page, int size) {
-        String where = " FROM fams_asset a WHERE a.card_stage='ACTIVE' AND a.exception_status='NORMAL'"
+    public EligiblePage eligible(Current actor, Long assetId, int page, int size) {
+        String where = " FROM fams_asset a WHERE (? IS NULL OR a.id=?) AND a.card_stage='ACTIVE' AND a.exception_status='NORMAL'"
                 + " AND a.lifecycle_status IN ('IN_STOCK','IN_USE') AND (? OR (? AND a.responsible_employee_id=?)"
                 + " OR (? AND a.using_organization_id=?)) AND NOT EXISTS (SELECT 1 FROM fams_asset_business_lock b"
                 + " WHERE b.asset_id=a.id AND b.released_at IS NULL)";
-        Object[] scope = {actor.globalApplicant(), actor.has(Role.EMPLOYEE), actor.employeeId(),
+        Object[] scope = {assetId, assetId, actor.globalApplicant(), actor.has(Role.EMPLOYEE), actor.employeeId(),
                 actor.has(Role.DEPARTMENT_ASSET_MANAGER), actor.organizationId()};
         var args = new java.util.ArrayList<Object>(java.util.Arrays.asList(scope));
         args.add(size);

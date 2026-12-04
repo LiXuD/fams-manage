@@ -47,7 +47,7 @@
 | M04 | 我的申请和详情 | `pages/requests/index`，状态、分配和当前后续 |
 | M05 | 我的资产 | `pages/loans/index`，借用、退库资产及归还动作 |
 | M06 | 部门公用资产 | `pages/department-assets/index` 独立列出本部门公用资产概要，包含位置、责任人和状态。从清单进入报修时由后台重新验证资格。已通过隔离 MySQL HTTP 和小程序页面处理器验证同部门范围、跨部门隔离及指定报修资产。 |
-| M07 | 部门资产与代办 | 部门资产员可切换个人、公用和全部，并进入代办领用或从资产行发起报修。已验证普通员工请求个人范围时被拒绝，失效凭证无法再读取。退库、调拨、报废从资产行进入的代办选取仍待实施和验证。 |
+| M07 | 部门资产与代办 | 部门资产员可切换个人、公用和全部，进入代办领用，或从资产行发起报修、退库、报废。退库和报废使用当前授权下的资产资格及版本，覆盖跨部门不可选和原写入流程回归。调拨从资产行进入的代办选取与申请仍待实施和验证。 |
 | M08 | 扫码与资产概要 | `pages/asset-lookup/index` 提供编码查询；扫码入口另见 `pages/receipts/index`、`pages/inventory-collection/index` |
 | M09 | 待接收和核对结果 | `pages/receipts/index`、`pages/transfer-receipts/index`，当前接收人逐件核对 |
 | M10 | 我的盘点任务 | `pages/inventory-tasks/index`，当前任务、应盘范围与后续入口 |

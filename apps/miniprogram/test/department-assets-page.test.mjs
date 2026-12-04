@@ -25,7 +25,10 @@ test("shared list opens by default; managers filter personal assets and select a
     await f.page.onScope(event({ scope: "PERSONAL" }));
     assert.match(f.calls[2], /scope=PERSONAL&page=1$/);
     f.page.onRepair(event({ id: asset.id }));
-    assert.deepEqual(f.routes, ["/pages/repairs/index?assetId=9007199254740993"]);
+    f.page.onDelegate(event({ id: asset.id, action: "return" }));
+    f.page.onDelegate(event({ id: asset.id, action: "scrap" }));
+    assert.deepEqual(f.routes, ["/pages/repairs/index?assetId=9007199254740993",
+        "/pages/loans/index?assetId=9007199254740993", "/pages/scrap-requests/index?assetId=9007199254740993"]);
 });
 
 test("ordinary users cannot switch to personal scope, and identity changes clear the list", async () => {
@@ -42,6 +45,7 @@ test("ordinary users cannot switch to personal scope, and identity changes clear
     await pending;
     assert.deepEqual(f.page.data.rows, []);
     f.page.onRepair(event({ id: asset.id }));
+    f.page.onDelegate(event({ id: asset.id, action: "return" }));
     assert.deepEqual(f.routes, []);
 });
 

@@ -18,6 +18,7 @@ module.exports={state:function(value){return names[value]||value;},correction:fu
   </view>
   <view class="card">
     <view class="title">提交报废申请</view>
+    <view wx:if="{{focusedAsset && !busy && !assets.length}}" class="hint">所选资产当前不可报废。</view>
     <button bindtap="onAssets" disabled="{{busy || retry || confirmation || stale}}">查询可报废资产</button>
     <button wx:for="{{assets}}" wx:key="id" data-id="{{item.id}}" bindtap="onAsset" disabled="{{busy || retry || confirmation || stale}}">{{selectedAsset === item.id ? '已选：' : '选择：'}}{{item.assetCode}} · {{item.name}}</button>
     <button data-delta="-1" bindtap="onAssets" disabled="{{busy || retry || confirmation || stale || assetPage === 1}}">上一页可报废资产</button>

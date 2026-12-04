@@ -31,6 +31,8 @@
     </view>
   </view>
   <view class="title">可退库资产</view>
+  <view wx:if="{{focusedReturn && !busy && !assets.length}}" class="hint">所选资产当前不可退库。</view>
+  <button wx:if="{{focusedReturn}}" bindtap="onShowAllReturnAssets" disabled="{{busy || retryable}}">查看全部可退库资产</button>
   <view wx:for="{{assets}}" wx:key="id" class="card"><view>{{item.assetCode}} · {{item.name}}</view>
     <button data-id="{{item.id}}" bindtap="onSelectAsset" disabled="{{busy || retryable}}">选择退库资产</button></view>
   <view wx:if="{{selectedAsset}}" class="card"><view>{{selectedAsset.assetCode}} · {{selectedAsset.name}}</view>

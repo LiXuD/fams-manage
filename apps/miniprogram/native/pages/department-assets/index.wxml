@@ -18,6 +18,8 @@
     <view wx:if="{{item.locationName}}">位置 {{item.locationName}}</view>
     <view wx:if="{{item.responsibleName}}">责任人 {{item.responsibleName}}</view>
     <button size="mini" bindtap="onRepair" data-id="{{item.id}}">发起报修</button>
+    <button wx:if="{{departmentManager}}" size="mini" bindtap="onDelegate" data-action="return" data-id="{{item.id}}">代办退库</button>
+    <button wx:if="{{departmentManager}}" size="mini" bindtap="onDelegate" data-action="scrap" data-id="{{item.id}}">代办报废</button>
   </view>
   <view wx:if="{{page > 1 || more}}" class="card">
     <button size="mini" bindtap="onPrevious" disabled="{{busy || page === 1}}">上一页</button>

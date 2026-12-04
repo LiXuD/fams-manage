@@ -87,9 +87,9 @@ public class ScrapReadService {
      * @throws com.fams.auth.AuthOperationException when the actor identity is no longer valid
      */
     @Transactional
-    public AssetScrapPort.EligiblePage eligible(Actor actor, int page, int size) {
+    public AssetScrapPort.EligiblePage eligible(Actor actor, Long assetId, int page, int size) {
         LOG.debug("Listing scrap-eligible assets actor={} page={} size={}", actor.id(), page, size);
-        return assets.eligible(actors.revalidateLocked(actor), page, size);
+        return assets.eligible(actors.revalidateLocked(actor), assetId, page, size);
     }
 
     /**

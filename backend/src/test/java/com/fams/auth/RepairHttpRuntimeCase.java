@@ -641,6 +641,14 @@ class RepairHttpRuntimeCase {
         assertEquals("951022", repair.path("items").get(0).path("id").asText());
         assertEquals(0, ok(departmentMiniRead(foreignToken, eligible)).path("total").asInt());
 
+        for (String picker : List.of("/api/v1/mini/asset-returns/eligible-assets", "/api/v1/mini/scrap-requests/eligible")) {
+            String selected = picker + "?assetId=951022";
+            var choices = ok(departmentMiniRead(managerToken, selected));
+            assertEquals(1, choices.path("total").asInt());
+            assertEquals("951022", choices.path("items").get(0).path("id").asText());
+            assertEquals(0, ok(departmentMiniRead(foreignToken, selected)).path("total").asInt());
+        }
+
         db.update("UPDATE fams_mini_binding SET revoked_at=NOW(3),version=version+1 WHERE account_id=951005");
         assertTrue(List.of(401, 403).contains(departmentMiniRead(managerToken, route).statusCode()));
     }

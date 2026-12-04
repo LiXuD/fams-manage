@@ -86,15 +86,15 @@ class AssetReturnService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public LoanViews.Page<LoanViews.ReturnAssetChoice> eligible(Actor actor, int page, int size) {
+    public LoanViews.Page<LoanViews.ReturnAssetChoice> eligible(Actor actor, Long assetId, int page, int size) {
         LOG.debug("Listing eligible return assets actor={} page={} size={}", actor.id(), page, size);
         var current = actors.revalidateLocked(actor);
         boolean administrator = current.has(Role.ASSET_ADMIN);
         boolean departmentManager = current.has(Role.DEPARTMENT_ASSET_MANAGER);
         var rows = repository.eligible(administrator, current.employeeId(), departmentManager,
-                current.organizationId(), size, (page - 1) * size);
+                current.organizationId(), assetId, size, ((long) page - 1) * size);
         long total = repository.countEligible(administrator, current.employeeId(), departmentManager,
-                current.organizationId());
+                current.organizationId(), assetId);
         return new LoanViews.Page<>(rows, total, page, size);
     }
 

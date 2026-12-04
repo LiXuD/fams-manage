@@ -8,6 +8,7 @@ interface Data {
     returnProgress: (AssetReturn & { canRetryLoss?: boolean }) | null; selected: Loan | null; assets: ReturnAssetChoice[]; selectedAsset: ReturnAssetChoice | null;
     reason: string; dueDate: string; page: number; total: number; subscriptionTemplate: string; subscriptionNotice: string;
     missingDate?: string; missingTime?: string; missingLocation?: string; missingCircumstances?: string;
+    focusedReturn: boolean;
 }
 interface Context { data: Data; setData(data: Partial<Data>): void }
 interface Input { detail: { value: string } }
@@ -25,23 +26,30 @@ function message(error: unknown) {
 /** M05 native handlers retain the original key, version and payload after an uncertain response. */
 export function createLoanPage(getServices: () => MiniServices) {
     let live = false; let generation = 0; let identity = ""; let services: MiniServices | null = null;
+    let focusAssetId = "";
+    const owner = (active: MiniServices) => JSON.stringify([active.sessions.identity, active.sessions.identityRevision]);
     let pending: { path: string; key: string; version: number; body: unknown } | null = null;
     const load = async (page: Context, current: number) => {
+        const focus = focusAssetId ? `&assetId=${encodeURIComponent(focusAssetId)}` : "";
         const [loans, returns, assets] = await Promise.all([
             services!.sessions.request("GET", `/api/v1/mini/loans?page=${page.data.page}&pageSize=20`) as Promise<BusinessPage<Loan>>,
             services!.sessions.request("GET", `/api/v1/mini/asset-returns?page=${page.data.page}&pageSize=20`) as Promise<BusinessPage<AssetReturn>>,
-            services!.sessions.request("GET", `/api/v1/mini/asset-returns/eligible-assets?page=${page.data.page}&pageSize=20`) as Promise<BusinessPage<ReturnAssetChoice>>]);
-        if (live && generation === current) page.setData({ loans: loans.items, returns: returns.items, assets: assets.items,
+            services!.sessions.request("GET", `/api/v1/mini/asset-returns/eligible-assets?page=${focus ? 1 : page.data.page}&pageSize=20${focus}`) as Promise<BusinessPage<ReturnAssetChoice>>]);
+        if (live && generation === current && services && identity === owner(services)) page.setData({
+            loans: loans.items, returns: returns.items, assets: assets.items,
+            focusedReturn: !!focus,
+            ...(focus && !page.data.selected
+                ? { selectedAsset: assets.items.find(asset => asset.id === focusAssetId) ?? null } : {}),
             total: Math.max(loans.total, returns.total, assets.total) });
     };
     const mutate = async (page: Context, path: string, version: number, body: unknown) => {
-        if (!services || page.data.busy) return;
+        if (!services || !live || page.data.busy || identity !== owner(services)) return;
         if (pending && pending.path !== path) { page.setData({ error: "请先重试上次操作或刷新查询。" }); return; }
         pending ??= { path, version, body: JSON.parse(JSON.stringify(body)) as unknown, key: services.createKey() };
         page.setData({ busy: true, error: "", notice: "" }); const current = generation;
         try {
             await services.sessions.request("POST", pending.path, pending.body, pending);
-            if (!live || generation !== current) return;
+            if (!live || generation !== current || identity !== owner(services)) return;
             pending = null; page.setData({ retryable: false, notice: "操作已保存，等待管理员决定。" });
             if (page.data.selected) {
                 const selected = await services.sessions.request("GET", "/api/v1/mini/loans/" + page.data.selected.id) as Loan;
@@ -56,7 +64,7 @@ export function createLoanPage(getServices: () => MiniServices) {
     };
     const subscribe = async (page: Context, scene: SubscriptionScene) => {
         const row = page.data.selected;
-        if (!services || !live || page.data.busy || pending || identity !== JSON.stringify(services.sessions.identity)
+        if (!services || !live || page.data.busy || pending || identity !== owner(services)
             || !row || !page.data.subscriptionTemplate) return;
         const current = generation; page.setData({ busy: true, error: "", subscriptionNotice: "" });
         try {
@@ -65,14 +73,17 @@ export function createLoanPage(getServices: () => MiniServices) {
         } catch (error) { if (live && generation === current) page.setData({ error: message(error) }); }
         finally { if (live && generation === current) page.setData({ busy: false }); }
     };
-    return {
+    const handlers = {
         data: { busy: false, error: "", notice: "", retryable: false, loans: [], returns: [], selected: null,
             assets: [], selectedAsset: null, returnProgress: null, reason: "", dueDate: "", page: 1, total: 0,
-            subscriptionTemplate: "", subscriptionNotice: "" } as Data,
+            subscriptionTemplate: "", subscriptionNotice: "", focusedReturn: false } as Data,
+        onLoad(options: { assetId?: string }) {
+            if (/^[1-9][0-9]{0,18}$/.test(options.assetId ?? "")) focusAssetId = options.assetId!;
+        },
         async onShow(this: Context) {
             live = true; const current = ++generation;
-            services = getServices(); const next = JSON.stringify(services.sessions.identity);
-            if (identity !== next) { identity = next; pending = null;
+            services = getServices(); const next = owner(services);
+            if (identity !== next) { if (identity) focusAssetId = ""; identity = next; pending = null;
                 this.setData({ loans: [], returns: [], assets: [], selected: null, selectedAsset: null, returnProgress: null,
                     reason: "", dueDate: "", page: 1, retryable: false, subscriptionTemplate: "", subscriptionNotice: "" }); }
             this.setData({ busy: true, error: "" });
@@ -82,15 +93,21 @@ export function createLoanPage(getServices: () => MiniServices) {
             finally { if (live && generation === current) this.setData({ busy: false }); }
         },
         onHide(this: Context) { live = false; generation++; this.setData({ returnProgress: null }); },
-        onUnload() { live = false; generation++; pending = null; },
+        onUnload() { live = false; generation++; pending = null; focusAssetId = ""; },
+        async onShowAllReturnAssets(this: Context) {
+            if (!services || this.data.busy || pending) return;
+            focusAssetId = "";
+            this.setData({ focusedReturn: false, selectedAsset: null, page: 1 });
+            await handlers.onRefresh.call(this);
+        },
         async onReturnProgress(this: Context, event: Selection) {
-            if (!services || !live || this.data.busy || pending || identity !== JSON.stringify(services.sessions.identity)
+            if (!services || !live || this.data.busy || pending || identity !== owner(services)
                 || !this.data.returns.some(row => row.id === event.currentTarget.dataset.id)) return;
             const current = generation; this.setData({ busy: true, error: "", returnProgress: null,
                 missingDate: "", missingTime: "", missingLocation: "", missingCircumstances: "" });
             try {
                 const result = await services.sessions.request("GET", "/api/v1/mini/asset-returns/" + event.currentTarget.dataset.id) as AssetReturn;
-                if (live && generation === current && identity === JSON.stringify(services.sessions.identity)) this.setData({ returnProgress: result &&
+                if (live && generation === current && identity === owner(services)) this.setData({ returnProgress: result &&
                     { ...result, canRetryLoss: result.followups?.some(item => item.businessType === "LOST_REPORT" && item.missingLossLockVersion != null) === true } });
             } catch (error) { if (live && generation === current) this.setData({ error: message(error), returnProgress: null }); }
             finally { if (live && generation === current) this.setData({ busy: false }); }
@@ -102,7 +119,7 @@ export function createLoanPage(getServices: () => MiniServices) {
             }
         },
         async onReportMissing(this: Context) {
-            if (!services || !live || this.data.busy || pending || identity !== JSON.stringify(services.sessions.identity)) return;
+            if (!services || !live || this.data.busy || pending || identity !== owner(services)) return;
             const row = this.data.returnProgress;
             const followup = row?.followups?.find(item => item.businessType === "LOST_REPORT" && item.missingLossLockVersion != null);
             if (!row?.asset || (!row.canReportMissing && !followup)) return;
@@ -117,7 +134,7 @@ export function createLoanPage(getServices: () => MiniServices) {
             this.setData({ busy: true });
             try {
                 if (!await services.confirm("归还实物缺失", `报失 ${row.asset.assetCode}。原归还及借用责任保留。`)
-                    || !live || generation !== current || identity !== JSON.stringify(services.sessions.identity)) return;
+                    || !live || generation !== current || identity !== owner(services)) return;
             } catch {
                 if (live && generation === current) this.setData({ error: "确认未完成，请重新核对。" });
                 return;
@@ -136,12 +153,12 @@ export function createLoanPage(getServices: () => MiniServices) {
         },
         onOpenMissingLoss(this: Context, event: Selection) {
             const report = event.currentTarget.dataset.id;
-            if (!services || !live || this.data.busy || pending || identity !== JSON.stringify(services.sessions.identity)
+            if (!services || !live || this.data.busy || pending || identity !== owner(services)
                 || !/^[1-9][0-9]*$/.test(report) || !this.data.returnProgress?.followups?.some(item => item.lossReport?.reportId === report)) return;
             services.navigate("/pages/loss-reports/index?id=" + report);
         },
         async onResubmitLossReturn(this: Context) {
-            if(!services||!live||this.data.busy||pending||identity!==JSON.stringify(services.sessions.identity))return;
+            if(!services||!live||this.data.busy||pending||identity!==owner(services))return;
             const row=this.data.returnProgress;
             if(!row?.lossRecovery||row.returnStatus!=="REJECTED"||!this.data.reason.trim())return;
             if (!await services.confirm("重新送交退库", `重新送交归还单 ${row.id} 的实物退库？原驳回记录保留。是否继续？`)) return;
@@ -151,7 +168,7 @@ export function createLoanPage(getServices: () => MiniServices) {
         },
         async onDeclareUnavailable(this: Context) {
             const row = this.data.returnProgress, reason = this.data.reason.trim();
-            if (!live || !services || this.data.busy || pending || identity !== JSON.stringify(services.sessions.identity)
+            if (!live || !services || this.data.busy || pending || identity !== owner(services)
                 || !row?.canReportMissing || row.ownershipVersion == null || !reason
                 || row.processorAccountId !== services.sessions.identity?.accountId) return;
             await mutate(this, `/api/v1/mini/asset-returns/${row.id}/reassignment/unavailable`, row.version,
@@ -219,4 +236,5 @@ export function createLoanPage(getServices: () => MiniServices) {
             finally { if (live && generation === current) this.setData({ busy: false }); }
         },
     };
+    return handlers;
 }

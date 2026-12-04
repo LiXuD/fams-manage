@@ -86,9 +86,10 @@ public class ScrapController {
     }
 
     @GetMapping("/eligible")
-    AssetScrapPort.EligiblePage eligible(@RequestParam(defaultValue = "1") @Positive @Max(1000000) int page,
+    AssetScrapPort.EligiblePage eligible(@RequestParam(required = false) @Positive Long assetId,
+            @RequestParam(defaultValue = "1") @Positive @Max(1000000) int page,
             @RequestParam(defaultValue = "20") @Positive @Max(100) int pageSize) {
-        return reads.eligible(actors.capture(), page, pageSize);
+        return reads.eligible(actors.capture(), assetId, page, pageSize);
     }
 
     @GetMapping("/{id}")
