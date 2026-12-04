@@ -23,6 +23,12 @@ export interface AssetCard {
 }
 
 export interface AssetTag { enterpriseName: string; assetName: string; assetCode: string; qrToken: string; qrCode: string }
+export interface AssetTagPrintSelection { assetId: string; version: number }
+export interface AssetTagBatchPrintJob {
+  jobId: string;
+  status: "QUEUED" | "COMPLETED" | "FAILED";
+  items: { assetId: string; assetCode: string; tag?: AssetTag }[];
+}
 
 /** 整机换新关联：一条记录把旧实物卡与新入库的独立资产卡成对给出；可见范围由当前会话权限决定。 */
 export interface FactoryReplacementLink { sourceId: string; originalAssetId: string; replacementAssetId: string; originalAssetCode: string; replacementAssetCode: string; originalSerialNumber: string | null; replacementSerialNumber: string }
@@ -111,6 +117,11 @@ export function copyAsset(id: string, version: number, quantity: number): Promis
 export function cancelAsset(id: string, version: number, reason: string): Promise<AssetCard> {
   return request<AssetCard>("/assets/" + encodeURIComponent(id) + "/cancel",
     "POST", { reason }, version);
+}
+
+export function createAssetTagBatch(assets: AssetTagPrintSelection[], key: string): Promise<AssetTagBatchPrintJob> {
+  return requestJson<AssetTagBatchPrintJob, AssetApiError>("/asset-tag-print-jobs", profile,
+    { method: "POST", json: { assets }, key });
 }
 
 export function getTag(id: string): Promise<AssetTag> {

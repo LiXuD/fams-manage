@@ -277,6 +277,60 @@
   }
 }
 
+.fams-batch-label-sheet {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--fams-space-8);
+  --label-width: 70mm;
+  --label-height: 40mm;
+  --label-qr-size: 26mm;
+}
+
+.fams-batch-label-sheet[data-size="compact"] {
+  --label-width: 50mm;
+  --label-height: 30mm;
+  --label-qr-size: 20mm;
+}
+
+.fams-batch-label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2mm;
+  box-sizing: border-box;
+  inline-size: var(--label-width);
+  block-size: var(--label-height);
+  overflow: hidden;
+  border: 1px solid currentColor;
+  padding: 2mm;
+  font-size: 9pt;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+  break-inside: avoid;
+}
+
+.fams-batch-label span,
+.fams-batch-label strong,
+.fams-batch-label code {
+  display: block;
+}
+
+.fams-batch-label img {
+  inline-size: var(--label-qr-size);
+  block-size: var(--label-qr-size);
+}
+
+@media print {
+  body:has(> .fams-batch-label-sheet[data-printing="true"]) > :not(.fams-batch-label-sheet) {
+    display: none !important;
+  }
+
+  .fams-batch-label-sheet[data-printing="true"] {
+    gap: 0;
+    color: black;
+  }
+}
+
 /* 打印：只保留正文与标签样张，隐藏外壳、分页与卡片装饰。 */
 @media print {
   .fams-topbar,

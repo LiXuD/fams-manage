@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, shallowRef } from "vue";
+import { computed, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AppChrome from "@/components/AppChrome.vue";
 import FamsDropletFilter from "@/components/FamsDropletFilter.vue";
+import AssetTagBatchPrint from "@/features/asset/panels/AssetTagBatchPrint.vue";
 import { useSessionStore } from "@/auth/sessionStore";
 import { useCountUp } from "@/composables/useCountUp";
 import { usePagedResourceList } from "@/composables/usePagedResourceList";
 import { assetLedgerCsv, cardStageLabels, custodyLabel, lifecycleLabels, listAssets,
-  type AssetCard, type AssetLedgerFilters } from "@/features/asset/api";
+  type AssetCard, type AssetLedgerFilters, type AssetTagPrintSelection } from "@/features/asset/api";
 
 const session = useSessionStore();
 const route = useRoute();
@@ -23,7 +24,18 @@ const appliedFilters = shallowRef<AssetLedgerFilters & { code: string; name: str
 const exporting = shallowRef(false);
 const exportError = shallowRef("");
 
-const canWrite = session.user?.roles.includes("WAREHOUSE_OPERATOR") ?? false;
+const canWrite = computed(() => session.user?.roles.includes("WAREHOUSE_OPERATOR") ?? false);
+const printSelection = shallowRef<AssetTagPrintSelection[]>([]);
+const selectedIds = computed(() => new Set(printSelection.value.map(item => item.assetId)));
+watch(() => [session.user?.id, canWrite.value] as const, () => { printSelection.value = []; }, { flush: "sync" });
+
+function togglePrintSelection(asset: AssetCard, event: Event) {
+  if (!canWrite.value || asset.cardStage !== "ACTIVE" || !(event.target instanceof HTMLInputElement)) return;
+  const remaining = printSelection.value.filter(item => item.assetId !== asset.id);
+  printSelection.value = event.target.checked
+    ? [...remaining, { assetId: asset.id, version: asset.version }]
+    : remaining;
+}
 const canExport = computed(() => session.permissions?.fieldPermissions.includes("BULK_EXPORT") ?? false);
 const ASSET_ID = /^[1-9][0-9]*$/;
 
@@ -83,7 +95,7 @@ const nextDisabled = computed(() => page.value * 20 >= total.value);
 if (router) {
   const assetId = typeof entryQuery.assetId === "string" ? entryQuery.assetId : "";
   if (ASSET_ID.test(assetId)) void router.replace({ name: "asset-detail", params: { id: assetId } });
-  else if (canWrite && entryQuery.action === "create") void router.replace({ name: "asset-new" });
+  else if (canWrite.value && entryQuery.action === "create") void router.replace({ name: "asset-new" });
 }
 </script>
 
@@ -96,6 +108,7 @@ if (router) {
     <section v-if="error" class="fams-notice" data-state="error" role="alert"><strong>{{ error }}</strong></section>
 
     <section class="fams-panel fams-stack" aria-label="台账筛选与列表">
+      <AssetTagBatchPrint v-if="canWrite" :key="session.user?.id" :assets="printSelection" @clear="printSelection = []" />
       <div class="fams-inline">
         <FamsDropletFilter id="ledger-overdue" label="借用逾期" :options="OVERDUE_OPTIONS"
           :model-value="overdueFilter" @update:model-value="overdueFilter = $event" @change="restart()" />
@@ -130,6 +143,7 @@ if (router) {
         <table class="fams-table">
           <thead>
             <tr>
+              <th v-if="canWrite" scope="col">标签</th>
               <th scope="col" data-column-kind="identity">资产编码</th>
               <th scope="col">名称</th>
               <th scope="col">型号</th>
@@ -142,6 +156,11 @@ if (router) {
           </thead>
           <tbody>
             <tr v-for="asset in displayRows" :key="asset.id">
+              <td v-if="canWrite">
+                <input v-if="asset.cardStage === 'ACTIVE'" type="checkbox" :checked="selectedIds.has(asset.id)"
+                  :disabled="!selectedIds.has(asset.id) && printSelection.length >= 100"
+                  :aria-label="`选择 ${asset.assetCode} 打印标签`" @change="togglePrintSelection(asset, $event)" />
+              </td>
               <th scope="row" data-column-kind="identity">{{ asset.assetCode }}</th>
               <td>{{ asset.name }}</td>
               <td class="u-secondary">{{ asset.model ?? "—" }}</td>
@@ -154,7 +173,7 @@ if (router) {
               </td>
             </tr>
             <tr v-if="hasNoRows" class="fams-table-empty">
-              <td colspan="8"><strong>暂无符合条件的资产</strong>调整资产编码或名称条件后重新查询。</td>
+              <td :colspan="canWrite ? 9 : 8"><strong>暂无符合条件的资产</strong>调整资产编码或名称条件后重新查询。</td>
             </tr>
           </tbody>
         </table>
