@@ -93,9 +93,10 @@ class TransferController {
 
     @GetMapping("/eligible-assets")
     TransferViews.Page<TransferViews.EligibleAsset> eligible(
+            @RequestParam(required = false) @Min(1) Long assetId,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(200) int pageSize) {
-        return service.eligible(actors.capture(), page, pageSize);
+        return service.eligible(actors.capture(), assetId, page, pageSize);
     }
 
     @GetMapping("/catalog/{kind}")

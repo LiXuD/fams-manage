@@ -4,6 +4,7 @@
     "pages/mine/index",
     "pages/asset-lookup/index",
     "pages/department-assets/index",
+    "pages/department-transfer/index",
     "pages/request-center/index",
     "pages/requests/index",
     "pages/department-requests/index",

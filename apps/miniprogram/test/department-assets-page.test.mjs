@@ -27,8 +27,10 @@ test("shared list opens by default; managers filter personal assets and select a
     f.page.onRepair(event({ id: asset.id }));
     f.page.onDelegate(event({ id: asset.id, action: "return" }));
     f.page.onDelegate(event({ id: asset.id, action: "scrap" }));
+    f.page.onDelegate(event({ id: asset.id, action: "transfer" }));
     assert.deepEqual(f.routes, ["/pages/repairs/index?assetId=9007199254740993",
-        "/pages/loans/index?assetId=9007199254740993", "/pages/scrap-requests/index?assetId=9007199254740993"]);
+        "/pages/loans/index?assetId=9007199254740993", "/pages/scrap-requests/index?assetId=9007199254740993",
+        "/pages/department-transfer/index?assetId=9007199254740993"]);
 });
 
 test("ordinary users cannot switch to personal scope, and identity changes clear the list", async () => {

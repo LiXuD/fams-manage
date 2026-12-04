@@ -19,6 +19,7 @@ import java.util.Objects;
 class TransferReadRepository {
     private static final String ELIGIBLE_SCOPE = """
             FROM fams_asset a WHERE a.card_stage='ACTIVE' AND a.exception_status='NORMAL'
+                AND (? IS NULL OR a.id=?)
                 AND a.lifecycle_status IN ('IN_STOCK','IN_USE')
                 AND (? OR COALESCE(a.responsible_employee_id,a.department_responsible_employee_id)=?
                          OR (? AND a.using_organization_id=?))
@@ -68,7 +69,7 @@ class TransferReadRepository {
         this.db = db;
     }
 
-    Rows<Asset> eligible(Current current, int page, int size) {
+    Rows<Asset> eligible(Current current, Long assetId, int page, int size) {
         boolean global = current.globalApplicant();
         boolean department = current.has(Role.DEPARTMENT_ASSET_MANAGER);
         var rows = db.query("""
@@ -76,9 +77,10 @@ class TransferReadRepository {
                        a.using_organization_id,a.responsible_employee_id,a.department_responsible_employee_id,
                        a.storage_warehouse_id,a.current_location_id
                 """ + ELIGIBLE_SCOPE + " ORDER BY a.id LIMIT ? OFFSET ?", ASSET,
-                global, current.employeeId(), department, current.organizationId(), size, (page - 1) * size);
+                assetId, assetId, global, current.employeeId(), department, current.organizationId(),
+                size, ((long) page - 1) * size);
         long total = Objects.requireNonNull(db.queryForObject("SELECT COUNT(*) " + ELIGIBLE_SCOPE, Long.class,
-                global, current.employeeId(), department, current.organizationId()));
+                assetId, assetId, global, current.employeeId(), department, current.organizationId()));
         return new Rows<>(rows, total);
     }
 

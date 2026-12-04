@@ -1,0 +1,38 @@
+<view class="page">
+  <view class="title">部门资产调拨</view>
+  <view wx:if="{{error}}" class="error" role="alert">{{error}}</view>
+  <view wx:if="{{busy}}" class="hint">正在处理…</view>
+  <view wx:if="{{asset && !draft}}" class="card">
+    <view class="value">{{asset.assetCode}} · {{asset.name}}</view>
+    <view class="label">所属组织</view>
+    <picker range="{{ownerLabels}}" value="{{owner >= 0 ? owner : 0}}" bindchange="onOwner" disabled="{{busy || retry}}">
+      <view>{{owner >= 0 ? ownerLabels[owner] : '请重新选择所属组织'}}</view>
+    </picker>
+    <view class="label">目标保管方式</view>
+    <picker range="{{['个人使用', '部门公用']}}" value="{{custody === 'SHARED' ? 1 : 0}}" bindchange="onCustody" disabled="{{busy || retry}}">
+      <view>{{custody === 'SHARED' ? '部门公用' : '个人使用'}}</view>
+    </picker>
+    <view class="label">目标部门</view>
+    <picker range="{{organizations}}" range-key="name" value="{{organization >= 0 ? organization : 0}}" bindchange="onOrganization" disabled="{{busy || retry}}">
+      <view>{{organization >= 0 ? organizations[organization].name : '请选择目标部门'}}</view>
+    </picker>
+    <view class="label">目标责任人</view>
+    <picker range="{{people}}" range-key="name" value="{{person >= 0 ? person : 0}}" bindchange="onPerson" disabled="{{busy || retry || !people.length}}">
+      <view>{{person >= 0 ? people[person].name : '请选择有效责任人'}}</view>
+    </picker>
+    <view class="label">目标位置</view>
+    <picker range="{{places}}" range-key="name" value="{{place >= 0 ? place : 0}}" bindchange="onPlace" disabled="{{busy || retry}}">
+      <view>{{place >= 0 ? places[place].name : '请选择目标位置'}}</view>
+    </picker>
+    <view class="label">调拨原因</view>
+    <textarea value="{{reason}}" maxlength="1000" bindinput="onReason" disabled="{{busy || retry}}" />
+    <button bindtap="onCreate" disabled="{{busy || retry}}">核对并保存草稿</button>
+  </view>
+  <view wx:if="{{draft}}" class="card">
+    <view>调拨单 {{draft.id}}</view>
+    <view>{{draft.requestStatus === 'DRAFT' ? '草稿，未送审' : draft.requestStatus === 'PENDING_APPROVAL' ? '已送审，等待审批' : draft.requestStatus}}</view>
+    <button wx:if="{{draft.requestStatus === 'DRAFT'}}" bindtap="onSubmit" disabled="{{busy || retry}}">提交调拨审批</button>
+  </view>
+  <button wx:if="{{retry}}" bindtap="onRetry" disabled="{{busy}}">重试原操作</button>
+  <button wx:if="{{!retry && error}}" bindtap="onRefresh" disabled="{{busy}}">刷新核对</button>
+</view>

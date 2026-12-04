@@ -72,9 +72,9 @@ class TransferService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public TransferViews.Page<TransferViews.EligibleAsset> eligible(Actor actor, int page, int size) {
+    public TransferViews.Page<TransferViews.EligibleAsset> eligible(Actor actor, Long assetId, int page, int size) {
         var current = actors.revalidateLocked(actor);
-        var rows = reads.eligible(current, page, size);
+        var rows = reads.eligible(current, assetId, page, size);
         LOG.debug("Transfer eligible assets requested page {} size {}.", page, size);
         return new TransferViews.Page<>(
                 rows.items().stream().map(TransferViews::eligibleAsset).toList(), rows.total(), page, size);

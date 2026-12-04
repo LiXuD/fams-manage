@@ -3450,6 +3450,38 @@ class HandoverHttpTest {
     }
 
     @Test
+    void departmentNativeTransferDraftAndSubmitPreserveCustodyThroughLostReplies() throws Exception {
+        personalTransferFixture();
+        String code = "department-transfer-" + base;
+        String foreignCode = "foreign-department-transfer-" + base;
+        jdbc.update("INSERT INTO fams_mini_binding(account_id,identity_hash,created_at) VALUES (?,?,NOW(3)),(?,?,NOW(3))",
+                base + 14, miniSessions.identityHash(new MiniWechatIdentityPort.Identity("requisition-test-app", code)),
+                base + 15, miniSessions.identityHash(new MiniWechatIdentityPort.Identity("requisition-test-app", foreignCode)));
+        var script = java.nio.file.Path.of(System.getProperty("user.dir")).getParent()
+                .resolve("apps/miniprogram/test/runtime-department-transfer-http.mjs");
+        String node = System.getenv("FAMS_TEST_NODE_EXECUTABLE");
+        var builder = new ProcessBuilder("rtk", "proxy", node == null ? "node" : node, script.toString());
+        builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
+        builder.environment().put("FAMS_TEST_WECHAT_CODE", code);
+        builder.environment().put("FAMS_TEST_FOREIGN_WECHAT_CODE", foreignCode);
+        builder.environment().put("FAMS_TEST_ASSET_ID", Long.toString(base + 50));
+        builder.environment().put("FAMS_TEST_TARGET_ORGANIZATION", Long.toString(base + 1));
+        builder.environment().put("FAMS_TEST_TARGET_EMPLOYEE", Long.toString(base + 15));
+        builder.environment().put("FAMS_TEST_TARGET_LOCATION", Long.toString(base));
+        var process = builder.redirectErrorStream(true).start();
+        assertTrue(process.waitFor(45, TimeUnit.SECONDS));
+        assertEquals(0, process.exitValue(),
+                new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+
+        assertEquals(1, count("SELECT COUNT(*) FROM fams_transfer WHERE creator_account_id=? AND request_status='PENDING_APPROVAL'",
+                base + 14));
+        assertEquals(1, count("SELECT COUNT(*) FROM fams_asset_business_lock WHERE asset_id=? AND business_type='TRANSFER'"
+                + " AND released_at IS NULL", base + 50));
+        assertEquals(base + 10, jdbc.queryForObject("SELECT responsible_employee_id FROM fams_asset WHERE id=?",
+                Long.class, base + 50));
+    }
+
+    @Test
     void transferNativeReceiptHandlersReachHttpAndPersistOnceAfterLostReply() throws Exception {
         personalTransferFixture();
         var row =

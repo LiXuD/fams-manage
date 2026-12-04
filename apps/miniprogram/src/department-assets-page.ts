@@ -107,6 +107,7 @@ export function createDepartmentAssetsPage(services: () => MiniServices) {
                 || !this.data.rows.some(row => row.id === id)) return;
             if (action === "return") services().navigate(`/pages/loans/index?assetId=${encodeURIComponent(id)}`);
             if (action === "scrap") services().navigate(`/pages/scrap-requests/index?assetId=${encodeURIComponent(id)}`);
+            if (action === "transfer") services().navigate(`/pages/department-transfer/index?assetId=${encodeURIComponent(id)}`);
         },
     };
 }
