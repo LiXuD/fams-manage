@@ -13,6 +13,21 @@ function fixture() {
  const page=createRepairPage(()=>services);page.data=structuredClone(page.data);page.setData=x=>Object.assign(page.data,x);page.onLoad({id:"9"});return {page,sessions,services,calls,detail,discards};
 }
 const writes=f=>f.calls.filter(row=>row.method==="POST"&&!row.path.endsWith("download-grant"));
+test("department asset link preselects only an asset returned by current repair eligibility", async () => {
+    const f = fixture();
+    const id = "9007199254740993";
+    f.page.onLoad({ assetId: id });
+    await f.page.onShow();
+    assert.ok(f.calls.some(row => row.path.includes(`&assetId=${id}`)));
+    assert.equal(f.page.data.selectedAsset, id);
+    await f.page.onShowAllAssets();
+    assert.equal(f.page.data.assetFocused, false);
+
+    const forbidden = fixture();
+    forbidden.page.onLoad({ assetId: "9223372036854775807" });
+    await forbidden.page.onShow();
+    assert.equal(forbidden.page.data.selectedAsset, "");
+});
 test("private factory navigation requires the current server capability and no write in flight",async()=>{const f=fixture(),routes=[];f.services.navigate=p=>routes.push(p);await f.page.onShow();f.page.onFactory();assert.deepEqual(routes,[]);f.detail.actions.manageFactory=true;await f.page.onShow();f.page.onFactory();assert.deepEqual(routes,["/pages/repair-factory/index?id=9"]);f.page.data.busy=true;f.page.onFactory();assert.equal(routes.length,1);});
 async function reason(f){await f.page.onShow();f.page.onField(field("reason","核对实际故障，批准内部零费用处理"));}
 test("initial factory scope is one explicit administrator decision, with the original request frozen",async()=>{const f=fixture();await reason(f);f.page.onApprovalMethod({detail:{value:"1"}});await f.page.onAction(event({action:"approve"}));assert.equal(writes(f)[0].body.allowedMethod,"INTERNAL_OR_FACTORY");assert.equal(writes(f)[0].body.reason,"核对实际故障，批准内部零费用处理");});

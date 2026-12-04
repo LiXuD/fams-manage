@@ -103,8 +103,8 @@ public class RepairService {
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
-    public AssetRepairPort.EligiblePage eligible(Actor actor, int page, int size) {
-        return assets.eligible(actors.revalidateLocked(actor), page, size);
+    public AssetRepairPort.EligiblePage eligible(Actor actor, Long assetId, int page, int size) {
+        return assets.eligible(actors.revalidateLocked(actor), assetId, page, size);
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)

@@ -37,9 +37,10 @@ public class RepairController {
 
     @GetMapping("/eligible")
     com.fams.asset.AssetRepairPort.EligiblePage eligible(
+            @RequestParam(required = false) @Positive Long assetId,
             @RequestParam(defaultValue = "1") @Positive @Max(1000000) int page,
             @RequestParam(defaultValue = "20") @Positive @Max(100) int pageSize) {
-        return repairs.eligible(actors.capture(), page, pageSize);
+        return repairs.eligible(actors.capture(), assetId, page, pageSize);
     }
 
     @GetMapping("/return-sources")

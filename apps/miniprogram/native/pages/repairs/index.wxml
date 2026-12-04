@@ -5,6 +5,8 @@
 <view wx:for="{{rows}}" wx:key="id" class="card"><view>{{item.source.assetCode}} · {{item.source.name}} · {{labels.state(item.status)}}</view><button data-id="{{item.id}}" bindtap="onOpen" disabled="{{busy || retry}}">查看维修 {{item.id}}</button></view>
 <button wx:if="{{page > 1}}" data-delta="-1" bindtap="onPage" disabled="{{busy || retry}}">上一页维修</button><button wx:if="{{page * 20 < total}}" data-delta="1" bindtap="onPage" disabled="{{busy || retry}}">下一页维修</button>
 <view class="card"><view class="title">新报修</view><view wx:for="{{assets}}" wx:key="id"><button data-id="{{item.id}}" bindtap="onAsset" disabled="{{busy || retry}}">{{selectedAsset === item.id ? '已选：' : '选择：'}}{{item.assetCode}} · {{item.name}} · {{item.locationName}}</button></view>
+<view wx:if="{{assetFocused && !busy && !assets.length}}" class="hint">所选资产当前不可报修。</view>
+<button wx:if="{{assetFocused}}" bindtap="onShowAllAssets" disabled="{{busy || retry}}">查看全部可报修资产</button>
 <button wx:if="{{assetPage > 1}}" data-kind="assets" data-delta="-1" bindtap="onPage" disabled="{{busy || retry}}">上一页资产</button><button wx:if="{{assetPage * 20 < assetTotal}}" data-kind="assets" data-delta="1" bindtap="onPage" disabled="{{busy || retry}}">下一页资产</button>
 <view>实际故障</view><textarea value="{{fault}}" data-field="fault" bindinput="onField" maxlength="2000" disabled="{{busy || retry}}"/><view>影响程度：{{impact}}</view><picker range="{{['轻度','中度','严重']}}" bindchange="onImpact" disabled="{{busy || retry}}"><view>选择影响程度</view></picker>
 <view>实际发生时间（例如2026-10-21T09:00:00+08:00）</view><input value="{{occurredAt}}" data-field="occurredAt" bindinput="onField" disabled="{{busy || retry}}"/><button bindtap="onSubmit" disabled="{{busy || retry || !selectedAsset}}">提交报修</button></view>

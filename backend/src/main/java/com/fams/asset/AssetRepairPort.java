@@ -201,16 +201,17 @@ public class AssetRepairPort {
      * counted with the identical predicate, so the footer matches the pages.
      *
      * @param actor resolved actor supplying the employee, organization and role predicates
+     * @param assetId optional focus on an asset selected from another page
      * @param page 1-based page number; the offset is derived as {@code (page - 1) * size}
      * @param size page length passed straight to the SQL {@code LIMIT}
      * @return eligible page of snapshots joined with the current location name, plus the total
      */
-    public EligiblePage eligible(Current actor, int page, int size) {
+    public EligiblePage eligible(Current actor, Long assetId, int page, int size) {
         boolean global = actor.globalApplicant(),
                 department = actor.has(Role.DEPARTMENT_ASSET_MANAGER);
         String where =
                 " FROM fams_asset a LEFT JOIN fams_location l ON l.id=a.current_location_id WHERE"
-                    + " a.card_stage='ACTIVE' AND a.exception_status='NORMAL' AND"
+                    + " (? IS NULL OR a.id=?) AND a.card_stage='ACTIVE' AND a.exception_status='NORMAL' AND"
                     + " a.lifecycle_status IN ('IN_STOCK','IN_USE','BORROWED') AND (? OR"
                     + " COALESCE(a.responsible_employee_id,a.department_responsible_employee_id)=?"
                     + " OR (a.custody_type='SHARED' AND a.using_organization_id=?) OR (? AND"
@@ -223,6 +224,8 @@ public class AssetRepairPort {
                                 + where
                                 + " ORDER BY a.id DESC LIMIT ? OFFSET ?",
                         ASSET_ROW,
+                        assetId,
+                        assetId,
                         global,
                         actor.employeeId(),
                         actor.organizationId(),
@@ -235,6 +238,8 @@ public class AssetRepairPort {
                         db.queryForObject(
                                 "SELECT COUNT(*)" + where,
                                 Long.class,
+                                assetId,
+                                assetId,
                                 global,
                                 actor.employeeId(),
                                 actor.organizationId(),
