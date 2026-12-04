@@ -113,6 +113,9 @@ class ScrapFollowUpRepository {
         if (value instanceof Timestamp timestamp) {
             return timestamp.toInstant();
         }
-        return ((LocalDateTime) value).toInstant(ZoneOffset.UTC);
+        if (value instanceof LocalDateTime dateTime) {
+            return dateTime.toInstant(ZoneOffset.UTC);
+        }
+        throw new SQLException("Expected a non-null timestamp in column " + column);
     }
 }

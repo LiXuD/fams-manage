@@ -36,6 +36,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 /** Short repair transactions never wait for the next person or a scanner. */
@@ -703,7 +704,7 @@ public class RepairService {
                                 + " ownership_version=ownership_version+1,claimed_at=? WHERE id=?",
                         now(),
                         id);
-                todo(id, "PROCESS", "WAREHOUSE_OPERATOR", row.processorAccountId().longValue());
+                todo(id, "PROCESS", "WAREHOUSE_OPERATOR", Objects.requireNonNull(row.processorAccountId()));
                 returned.progress(origin.followupId(), id, "WAREHOUSE_PROCESSING", null);
             }
         } else {
@@ -1528,7 +1529,7 @@ public class RepairService {
                 input.handoverId());
         closeTodos(id);
         if (refuse) {
-            todo(id, "RETURN_EXCEPTION", "WAREHOUSE_OPERATOR", row.processorAccountId().longValue());
+            todo(id, "RETURN_EXCEPTION", "WAREHOUSE_OPERATOR", Objects.requireNonNull(row.processorAccountId()));
             advanceReturn(actor, current, row, version, "REPAIR_RETURN_REFUSED", input);
         } else {
             db.update(

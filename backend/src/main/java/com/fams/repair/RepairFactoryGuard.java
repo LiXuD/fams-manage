@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Objects;
 
 /** Repair-owned facts only; no dependency back to either repair application service. */
 @Component
@@ -65,9 +66,9 @@ public class RepairFactoryGuard {
                 : new RepairViews.FactoryRound(Long.toString(round.id()), round.roundNumber(), round.roundStatus(),
                         round.expectedReturnDate().toString(), RepairViews.timeValue(round.dispatchedAt()),
                         RepairViews.timeValue(round.receivedAt()), round.version());
-        long dispatches = db.queryForObject(
+        long dispatches = Objects.requireNonNull(db.queryForObject(
                 "SELECT COUNT(*) FROM fams_repair_factory_round WHERE repair_id=? AND dispatched_at IS NOT NULL",
-                Long.class, repair);
+                Long.class, repair));
         return new RepairViews.FactorySummary(scopeSummary, roundSummary, dispatches, blocked(repair));
     }
 
