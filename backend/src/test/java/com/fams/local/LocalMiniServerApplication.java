@@ -10,17 +10,24 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
 
 /** Manual operator launcher for WeChat DevTools simulator integration. The WeChat identity exchange
  * and SMS delivery are explicit local substitutes; this source set never ships in the production jar. */
 @SpringBootApplication(scanBasePackages = "com.fams")
+@Profile(LocalMiniServerApplication.LOCAL_MINI_PROFILE)
 public class LocalMiniServerApplication {
 
+    static final String LOCAL_MINI_PROFILE = "local-mini";
+
     public static void main(String[] args) {
-        SpringApplication.run(LocalMiniServerApplication.class, args);
+        SpringApplication application = new SpringApplication(LocalMiniServerApplication.class);
+        application.setAdditionalProfiles(LOCAL_MINI_PROFILE);
+        application.run(args);
     }
 
     @Configuration
+    @Profile(LOCAL_MINI_PROFILE)
     static class LocalDoubles {
         @Bean
         MiniWechatIdentityPort localMiniWechatIdentity() {

@@ -80,3 +80,7 @@ public class LocalMiniServerApplication {
 | `MiniBindingHttpTest` | 11 | `localMiniSms` 与 `testOnlySms` |
 
 原会话修复后，需同时复验微信身份和短信两个替身的装配，再运行默认完整门禁。候选日志为 `.worktrees/backend-persistence-a5efb276-post-v87-java.log`，基线日志为 `.worktrees/backend-persistence-d947f397-local-mini-baseline.log`。两套独立 MySQL 均已清理。
+
+## 9. 开发阶段接手与定向复验
+
+2026-12-04，按用户全权授权接手修复。模拟器启动器和两种联调替身受 `local-mini` profile 控制。手动启动器主动追加该 profile，常规产品测试环境只加载各自的装配。隔离 MySQL 上同时复跑 V87、上节受影响的七个测试类和 profile 装配测试，合计 183 项通过，0 失败、0 跳过，Compose 清理通过。日志为 `.worktrees/backend-persistence-local-mini-isolation.log`。完整门禁在固定提交上复跑，真机与真实渠道按开发完成后的安排执行。
