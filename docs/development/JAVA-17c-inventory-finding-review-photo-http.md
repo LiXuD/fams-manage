@@ -183,7 +183,7 @@ legacy oracle（verbatim），比对走 JSON 文本往返树（键序无关；�
 ## 5. 影响分析（GitNexus）
 
 编辑前执行 `node .gitnexus/run.cjs impact <target> -d upstream --repo fams-manage`
-（Node 24 `/Users/lixd/.nvm/versions/node/v24.18.0/bin` 前缀）：
+（运行前将 Node 24 加入当前环境的 `PATH`）：
 
 - 类级上游全部 **LOW**：`InventoryFindingService`/`InventoryReviewService`/
   `InventoryPhotoService`/`InventoryPhotoReadService`/`InventoryRepairPhotoReadService`
