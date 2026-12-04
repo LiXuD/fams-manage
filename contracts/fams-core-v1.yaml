@@ -12880,6 +12880,7 @@ paths:
       x-business-write: true
       x-actor: "Bound mini session; the source business must belong to the current employee or account."
       x-transaction: Validate the current template and ownership, then insert one AVAILABLE grant and audit in one short transaction; an idempotent replay returns the original grant.
+      x-version: "Not applicable. Each accepted subscription creates a new quota; an idempotent replay returns the original quota."
       x-audit-event: WECHAT_SUBSCRIPTION_GRANTED
       x-error-codes: [WECHAT_SUBSCRIPTION_TEMPLATE_UNCONFIGURED, WECHAT_SUBSCRIPTION_FORBIDDEN, WECHAT_SUBSCRIPTION_KEY_CONFLICT, WECHAT_SUBSCRIPTION_REQUEST_INVALID]
       x-required-error-statuses: [400, 401, 403, 409]
