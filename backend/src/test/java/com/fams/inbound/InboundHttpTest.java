@@ -59,6 +59,62 @@ class InboundHttpTest {
     }
 
     @Test
+    void sharedApprovalPoolTracksBusinessStatesAndFirstDecisionWins() throws Exception {
+        seed();
+        jdbc.update("INSERT INTO fams_account_role (account_id,role_code,granted_at)"
+                + " VALUES (2,'ASSET_ADMIN',NOW(3))");
+        Session creator = login("creator");
+        Session firstAdmin = login("admin");
+        Session secondAdmin = login("other");
+        String base = "/api/v1/workbench/approvals";
+        assertStatus(403, call("GET", base, null, creator, Map.of()));
+        assertStatus(400, call("GET", base + "?businessType=UNKNOWN", null, firstAdmin, Map.of()));
+        JsonNode asset = JSON.readTree(assertStatus(201, call("POST", "/api/v1/assets", """
+                {"name":"Desk","category":{"id":"1","version":0},
+                 "organization":{"id":"1","version":0},"model":"M1","unit":"piece"}
+                """, creator, headers(creator, 301, null))).body());
+        HttpResponse<String> created = assertStatus(201, call("POST", "/api/v1/inbound-receipts", """
+                {"businessDate":"2026-09-24","items":[{"asset":{"id":"%s","version":0},
+                 "targetWarehouse":{"id":"1","version":0},"targetLocation":{"id":"1","version":0}}]}
+                """.formatted(asset.path("id").asText()), creator, headers(creator, 302, null)));
+        JsonNode draft = JSON.readTree(created.body());
+        String id = draft.path("id").asText();
+        String receipt = "/api/v1/inbound-receipts/" + id;
+        assertEquals(0, approvals(base + "?businessType=INBOUND", firstAdmin).size());
+
+        assertStatus(200, call("POST", receipt + "/submit", null, creator, headers(creator, 303, 0L)));
+        JsonNode firstQueue = approvals(base + "?queue=PENDING&businessType=INBOUND&pageSize=1", firstAdmin);
+        assertEquals(firstQueue, approvals(base + "?queue=PENDING&businessType=INBOUND&pageSize=1", secondAdmin));
+        assertEquals(id, firstQueue.get(0).path("businessId").asText());
+        assertEquals("PENDING_ADMIN_DECISION", firstQueue.get(0).path("status").asText());
+        assertEquals(0, approvals(base + "?queue=PENDING&businessType=TRANSFER", firstAdmin).size());
+
+        assertStatus(200, call("POST", receipt + "/decision", "{\"decision\":\"APPROVED\"}", firstAdmin,
+                headers(firstAdmin, 304, 1L)));
+        assertStatus(409, call("POST", receipt + "/decision", "{\"decision\":\"REJECTED\",\"reason\":\"Second\"}",
+                secondAdmin, headers(secondAdmin, 305, 1L)));
+        assertEquals(1, count("SELECT COUNT(*) FROM fams_inbound_decision"));
+        assertEquals(0, approvals(base + "?queue=PENDING&businessType=INBOUND", secondAdmin).size());
+        assertEquals(id, approvals(base + "?queue=PROCESSING&businessType=INBOUND", secondAdmin)
+                .get(0).path("businessId").asText());
+
+        assertStatus(200, call("POST", receipt + "/claim", null, creator, headers(creator, 306, 2L)));
+        String item = draft.path("items").get(0).path("id").asText();
+        String accepted = "{\"assetVersion\":1,\"lockVersion\":0,\"observedAssetCode\":\""
+                + asset.path("assetCode").asText() + "\"}";
+        assertStatus(200, call("POST", receipt + "/items/" + item + "/accept", accepted,
+                creator, headers(creator, 307, 3L)));
+        assertEquals(id, approvals(base + "?queue=HISTORY&businessType=INBOUND", firstAdmin)
+                .get(0).path("businessId").asText());
+    }
+
+    private JsonNode approvals(String path, Session session) throws Exception {
+        var response = assertStatus(200, call("GET", path, null, session, Map.of()));
+        assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+        return JSON.readTree(response.body()).path("items");
+    }
+
+    @Test
     void inboundRequiresAdminDecisionAndExclusiveWarehouseAcceptance() throws Exception {
         seed();
         Session creator = login("creator");

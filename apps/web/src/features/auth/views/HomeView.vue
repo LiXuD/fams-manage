@@ -3,6 +3,7 @@ import { computed } from "vue";
 import AppChrome from "@/components/AppChrome.vue";
 import OperationsReports from "@/features/report/panels/OperationsReports.vue";
 import WorkbenchTodos from "@/features/report/panels/WorkbenchTodos.vue";
+import WorkbenchApprovals from "@/features/report/panels/WorkbenchApprovals.vue";
 import { useSessionStore } from "@/auth/sessionStore";
 import { useModuleFocus, type FocusModule } from "@/composables/useModuleFocus";
 
@@ -72,6 +73,7 @@ const { focusId, thumbnailModules, isVisible, focusModule, toggleModule, closeMo
             @click="toggleModule('todos')">{{ focusId === 'todos' ? "沿原路收回" : "展开" }}</button>
         </div>
         <WorkbenchTodos v-if="warehouse || administrator" />
+        <WorkbenchApprovals v-if="administrator" :key="session.user?.id" />
       </div>
     </Transition>
 

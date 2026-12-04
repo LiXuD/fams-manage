@@ -30,10 +30,13 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 class WorkbenchTodoController {
     private final RequisitionActorContext actors;
     private final WorkbenchTodoService todos;
+    private final WorkbenchApprovalService approvals;
 
-    WorkbenchTodoController(RequisitionActorContext actors, WorkbenchTodoService todos) {
+    WorkbenchTodoController(RequisitionActorContext actors, WorkbenchTodoService todos,
+            WorkbenchApprovalService approvals) {
         this.actors = actors;
         this.todos = todos;
+        this.approvals = approvals;
     }
 
     @ExceptionHandler(WorkbenchTodoService.Forbidden.class)
@@ -58,5 +61,15 @@ class WorkbenchTodoController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .body(todos.list(actors.capture(), scope, stage, before, pageSize, processorAccountId));
+    }
+
+    @GetMapping("/api/v1/workbench/approvals")
+    ResponseEntity<WorkbenchApprovalService.Page> listApprovals(
+            @RequestParam(defaultValue = "PENDING") WorkbenchApprovalService.Queue queue,
+            @RequestParam(required = false) WorkbenchApprovalService.BusinessType businessType,
+            @RequestParam(defaultValue = "1") @Min(1) @Max(1000000) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(approvals.list(actors.capture(), queue, businessType, page, pageSize));
     }
 }

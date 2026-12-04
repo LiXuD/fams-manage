@@ -6,6 +6,7 @@ import { useSessionStore } from "@/auth/sessionStore";
 import { useConfirmedSubmit } from "@/composables/useConfirmedSubmit";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import { businessMessage, businessRequest, type BusinessMutation } from "@/api/business";
+import { loadTargetChangeApproval } from "@/features/transfer/target-change-approval";
 import { buildTransferTarget, loadCatalogPages, resolveReference } from "@/features/transfer/references";
 
 type Choice = { id: string; name: string; version: number; locationType?: string; warehouseId?: string; sharedEligible?: boolean };
@@ -134,6 +135,15 @@ onMounted(async () => {
       if (liveness.isCurrent(turn)) catalogs.value[kind] = result;
     }
     await list();
+    if (admin.value && route.query.approvalId) {
+      const approvalTurn = liveness.begin();
+      const approval = await loadTargetChangeApproval<Change>("TRANSFER", route.query.businessId, route.query.approvalId);
+      if (liveness.isCurrent(approvalTurn)) {
+        selected.value = approval;
+        if (!approval) error.value = "当前账号无法打开指定目标变更。";
+      }
+      return;
+    }
     if (operator.value && route.query.businessId && route.query.itemId) {
       const contextTurn = liveness.begin();
       const context = await businessRequest<Snapshot>(`${base}/context?businessType=TRANSFER&businessId=${encodeURIComponent(String(route.query.businessId))}&itemId=${encodeURIComponent(String(route.query.itemId))}`);
