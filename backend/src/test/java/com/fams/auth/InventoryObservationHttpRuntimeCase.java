@@ -1223,6 +1223,46 @@ class InventoryObservationHttpRuntimeCase {
     }
 
     @Test
+    void miniQrSummaryRejectsOldTagsAndRevokedCustodyWithoutHistory() throws Exception {
+        db.update("""
+                UPDATE fams_asset SET lifecycle_status='IN_USE',custody_type='PERSONAL',responsible_employee_id=933002,
+                    using_organization_id=933000,storage_warehouse_id=NULL WHERE id=933010
+                """);
+        String token = "Y".repeat(43);
+        db.update("""
+                INSERT INTO fams_asset_tag (asset_id,token_ciphertext,token_hash,tag_version,issued_at)
+                VALUES (933010,X'01',?,0,'2026-11-01')
+                """, tagHash(token));
+        var identity = new MiniWechatIdentityPort.Identity("asset-qr-app", "qr-lookup-employee");
+        db.update("INSERT INTO fams_mini_binding(account_id,identity_hash,created_at) VALUES (933002,?,NOW(3))",
+                miniSessions.identityHash(identity));
+        var grant = miniSessions.start(identity, UUID.randomUUID());
+        var access = "http://127.0.0.1:" + port + "/api/v1/mini/asset-access/";
+        var lookup = HttpRequest.newBuilder(URI.create(access + token))
+                .header("X-FAMS-Mini-Session", grant.sessionToken()).build();
+        var response = http.send(lookup, HttpResponse.BodyHandlers.ofString());
+        var summary = ok(response);
+        assertEquals("INV-ASSET-933010", summary.path("assetCode").asText());
+        assertEquals("IN_USE", summary.path("lifecycle").asText());
+        assertEquals(5, summary.size());
+        assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+
+        db.update("UPDATE fams_asset SET lifecycle_status='SCRAPPED' WHERE id=933010");
+        assertEquals("SCRAPPED", ok(http.send(lookup, HttpResponse.BodyHandlers.ofString())).path("lifecycle").asText());
+        db.update("UPDATE fams_asset SET responsible_employee_id=933003 WHERE id=933010");
+        assertEquals(404, http.send(lookup, HttpResponse.BodyHandlers.ofString()).statusCode());
+
+        db.update("UPDATE fams_asset SET responsible_employee_id=933002 WHERE id=933010");
+        db.update("UPDATE fams_asset_tag SET token_hash=?,tag_version=1 WHERE asset_id=933010", tagHash("Z".repeat(43)));
+        assertEquals(404, http.send(lookup, HttpResponse.BodyHandlers.ofString()).statusCode());
+        var malformed = HttpRequest.newBuilder(URI.create(access + "damaged"))
+                .header("X-FAMS-Mini-Session", grant.sessionToken()).build();
+        assertEquals(404, http.send(malformed, HttpResponse.BodyHandlers.ofString()).statusCode());
+        var noSession = HttpRequest.newBuilder(URI.create(access + token)).build();
+        assertEquals(401, http.send(noSession, HttpResponse.BodyHandlers.ofString()).statusCode());
+    }
+
+    @Test
     void identityLookupSeparatesMalformedUnknownOutsideAndOtherExecutors() throws Exception {
         String task = prepared();
         String suffix = "/tasks/" + task + "/identification";

@@ -8151,6 +8151,30 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /mini/asset-access/{token}:
+    get:
+      tags: [Assets]
+      operationId: miniResolveAssetTag
+      summary: Resolve one opaque QR tag to the current authorized asset summary.
+      security: [{ miniSession: [] }]
+      x-actor: { required: true, roles: [EMPLOYEE, DEPARTMENT_ASSET_MANAGER, ASSET_ADMIN, WAREHOUSE_OPERATOR] }
+      x-data-scope: >-
+        Revalidates the current mini session and the same business relationship as manual lookup.
+        Old, malformed, unknown and out-of-scope tags receive the same response. Includes the scrapped status
+        when visible and omits history, asset identity keys and sensitive fields.
+      parameters:
+        - { name: token, in: path, required: true, schema: { $ref: '#/components/schemas/AssetQrToken' } }
+      responses:
+        '200':
+          description: Current asset summary only. Must not be stored by a client or proxy cache.
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: [no-store] }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssetQrAccessResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /mini/asset-lookup:
     get:
       tags: [Assets]
