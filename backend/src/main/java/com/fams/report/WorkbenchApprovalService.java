@@ -15,11 +15,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Profile("fams-product")
 class WorkbenchApprovalService {
-    private final WorkbenchApprovalMapper mapper;
+    private final WorkbenchApprovalRepository repository;
     private final RequisitionActorContext actors;
 
-    WorkbenchApprovalService(WorkbenchApprovalMapper mapper, RequisitionActorContext actors) {
-        this.mapper = mapper;
+    WorkbenchApprovalService(WorkbenchApprovalRepository repository, RequisitionActorContext actors) {
+        this.repository = repository;
         this.actors = actors;
     }
 
@@ -29,7 +29,7 @@ class WorkbenchApprovalService {
         if (!actors.revalidateLocked(actor).has(Role.ASSET_ADMIN)) {
             throw new WorkbenchTodoService.Forbidden();
         }
-        var records = mapper.list(queue.name(), businessType == null ? null : businessType.name(),
+        var records = repository.list(queue.name(), businessType == null ? null : businessType.name(),
                 (page - 1) * pageSize, pageSize + 1);
         var rows = records.stream().limit(pageSize)
                 .map(row -> new Approval(row.businessType(), row.businessId(), row.parentId(),

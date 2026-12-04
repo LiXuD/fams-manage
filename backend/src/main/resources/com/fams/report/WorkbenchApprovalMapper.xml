@@ -2,7 +2,7 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.fams.report.WorkbenchApprovalMapper">
-    <resultMap id="approvalRow" type="com.fams.report.WorkbenchApprovalMapper$Row">
+    <resultMap id="approvalRow" type="com.fams.report.WorkbenchApprovalRow">
         <constructor>
             <arg column="business_type" javaType="java.lang.String"/>
             <arg column="business_id" javaType="java.lang.String"/>
