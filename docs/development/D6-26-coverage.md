@@ -1,6 +1,6 @@
 # D6-26 联调覆盖准备
 
-页面和流程依据 [IA D0.2](../superpowers/specs/2026-09-06-fixed-asset-ia-interaction-design.md)，验收项见 [AC 追溯矩阵](traceability-matrix.csv)。本表以 `ba14e11` 的覆盖准备为起点，P24、P25 已按现役路由核对。D6-26A 正式覆盖核对尚未开始，最终候选及真实通道确定后，逐页补验动作、拒绝路径及运行证据。
+页面和流程依据 [IA D0.2](../superpowers/specs/2026-09-06-fixed-asset-ia-interaction-design.md)，验收项见 [AC 追溯矩阵](traceability-matrix.csv)。本表以 `ba14e11` 的覆盖准备为起点，P24、P25 已按现役路由核对。2026-12-04 启动 D6-26A，先补开发环境的页面动作、拒绝路径和运行证据。真实通道、真机与业务人员验证待全部功能开发完成后执行。
 
 ## PC 页面与模板
 
@@ -46,8 +46,8 @@
 | M03 | 申请中心和业务表单 | `pages/request-center/index`、`pages/repairs/index`、`pages/loss-reports/index`、`pages/scrap-requests/index` |
 | M04 | 我的申请和详情 | `pages/requests/index`，状态、分配和当前后续 |
 | M05 | 我的资产 | `pages/loans/index`，借用、退库资产及归还动作 |
-| M06 | 部门公用资产 | `pages/department-requests/index` 有公用申请变体；公用资产清单及普通员工报修入口仍需核对 |
-| M07 | 部门资产与代办 | `pages/department-requests/index`，按权限代办；部门资产查阅范围需联验 |
+| M06 | 部门公用资产 | 已有公用申请变体和报修入口。按 PRD-ASSET-007 与 AC-16，待补独立公用资产清单及从清单进入报修。开发验收覆盖普通员工仅见同部门公用概要、跨部门拒绝及从列表报修。 |
+| M07 | 部门资产与代办 | `pages/department-requests/index` 当前进入代申请表单。按 AC-39/44，待补部门资产员的个人及公用资产筛选和代办选取，验证必要字段、跨部门拒绝、撤权及禁止代个人接收。 |
 | M08 | 扫码与资产概要 | `pages/asset-lookup/index` 提供编码查询；扫码入口另见 `pages/receipts/index`、`pages/inventory-collection/index` |
 | M09 | 待接收和核对结果 | `pages/receipts/index`、`pages/transfer-receipts/index`，当前接收人逐件核对 |
 | M10 | 我的盘点任务 | `pages/inventory-tasks/index`，当前任务、应盘范围与后续入口 |
