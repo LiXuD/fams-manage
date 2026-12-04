@@ -87,6 +87,9 @@ class InboundHttpTest {
         assertEquals(firstQueue, approvals(base + "?queue=PENDING&businessType=INBOUND&pageSize=1", secondAdmin));
         assertEquals(id, firstQueue.get(0).path("businessId").asText());
         assertEquals("PENDING_ADMIN_DECISION", firstQueue.get(0).path("status").asText());
+        assertStatus(404, call("GET", receipt, null, secondAdmin, Map.of()));
+        assertStatus(200, call("GET", receipt + "?approvalView=true", null, secondAdmin, Map.of()));
+        assertStatus(403, call("GET", receipt + "?approvalView=true", null, creator, Map.of()));
         assertEquals(0, approvals(base + "?queue=PENDING&businessType=TRANSFER", firstAdmin).size());
 
         assertStatus(200, call("POST", receipt + "/decision", "{\"decision\":\"APPROVED\"}", firstAdmin,

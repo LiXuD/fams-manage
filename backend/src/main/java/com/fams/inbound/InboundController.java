@@ -53,8 +53,9 @@ class InboundController {
     }
 
     @GetMapping("/{receiptId}")
-    InboundViews.Receipt get(@PathVariable long receiptId) {
-        return service.getDetail(actors.requireReader(), receiptId);
+    InboundViews.Receipt get(@PathVariable long receiptId,
+            @RequestParam(defaultValue = "false") boolean approvalView) {
+        return service.getDetail(approvalView ? actors.requireAdmin() : actors.requireReader(), receiptId);
     }
 
     @PatchMapping("/{receiptId}")

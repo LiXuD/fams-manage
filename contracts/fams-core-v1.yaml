@@ -7330,6 +7330,11 @@ paths:
         permission. Any other warehouse operator sees only approved receipts and execution
         status. ASSET_ADMIN sees every submitted receipt and its history; AUDIT_READ_ONLY
         requires an explicit scope. SYSTEM_ADMIN has no automatic inbound business access.
+      parameters:
+        - name: approvalView
+          in: query
+          description: Open a submitted receipt under explicit asset-admin scope from the approval pool.
+          schema: { type: boolean, default: false }
       responses:
         '200':
           description: Scoped inbound-receipt detail.

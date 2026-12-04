@@ -14,7 +14,7 @@ import {
 } from "@/features/inbound/api";
 
 type Decision = "cancel" | "reject";
-const props = defineProps<{ id: string }>();
+const props = defineProps<{ id: string; approvalView?: boolean }>();
 const session = useSessionStore();
 const liveness = useRequestLiveness(() => [props.id]);
 const selected = ref<InboundReceipt | null>(null);
@@ -57,7 +57,7 @@ async function open(): Promise<void> {
   if (!/^[1-9][0-9]{0,18}$/.test(props.id)) { error.value = "详情加载失败"; return; }
   const turn = liveness.begin();
   try {
-    const receipt = await getReceipt(props.id);
+    const receipt = await (props.approvalView ? getReceipt(props.id, true) : getReceipt(props.id));
     if (!liveness.isCurrent(turn)) return;
     selected.value = receipt; error.value = "";
   }

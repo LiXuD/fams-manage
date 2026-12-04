@@ -61,7 +61,7 @@ function destination(row: Approval): RouteLocationRaw | undefined {
   const id = row.businessId;
   const parent = row.parentId;
   switch (row.businessType) {
-    case "INBOUND": return { name: "inbound-detail", params: { id } };
+    case "INBOUND": return { name: "inbound-detail", params: { id }, query: { approvalView: "true" } };
     case "REQUISITION": return { name: "requisition-detail", params: { id } };
     case "TRANSFER": return { name: "transfer-detail", params: { id } };
     case "ASSET_RETURN": return { name: "asset-return-detail", params: { id } };
