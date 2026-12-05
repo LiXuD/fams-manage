@@ -3,7 +3,7 @@ import { computed, ref, shallowRef, watch } from "vue";
 import type { RouteLocationRaw } from "vue-router";
 import { useSessionStore } from "@/auth/sessionStore";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
-import { reportRequest } from "@/features/report/api";
+import { reportRequest, resolveExecutionAssistance } from "@/features/report/api";
 
 const scopes = { ASSET_ADMIN: "资管共享待办", WAREHOUSE_OPERATOR: "库管共享待办", MINE: "我的待办" };
 type Scope = keyof typeof scopes;
@@ -11,7 +11,10 @@ interface Todo { id: string; businessType: string; businessId: string; stage: st
 interface Page { items: Todo[]; nextBefore: string | null; stageCounts: { stage: string; count: number }[] }
 interface ScopeRow { value: Scope; label: string; pressed: boolean }
 interface StageRow { stage: string; label: string; count: number; pressed: boolean }
-interface TodoRow { id: string; stageText: string; linkText: string; openedAt: string; timeText: string; dest: RouteLocationRaw }
+interface TodoRow {
+  id: string; stageText: string; linkText: string; openedAt: string; timeText: string;
+  dest: RouteLocationRaw; assistance: boolean;
+}
 
 const session = useSessionStore();
 const available = computed(() => (Object.keys(scopes) as Scope[])
@@ -27,6 +30,7 @@ const pageIndex = shallowRef(0);
 const total = computed(() => result.value?.stageCounts.reduce((sum, row) => sum + row.count, 0) ?? 0);
 const busy = shallowRef(false);
 const error = shallowRef("");
+const resolving = shallowRef<string>();
 const liveness = useRequestLiveness(() => [identity.value]);
 const allStagesPressed = computed(() => !stage.value);
 const showProcessorFilter = computed(() => scope.value === "ASSET_ADMIN");
@@ -46,17 +50,27 @@ const todoRows = computed<TodoRow[]>(() => (result.value?.items ?? []).map((todo
   linkText: `${todo.businessType} ${todo.businessId}`,
   timeText: new Date(todo.openedAt).toLocaleString(),
   dest: destination(todo),
+  assistance: todo.stage === "EXECUTION_ASSISTANCE",
 })));
 
 const stages: Record<string, string> = {
   APPROVAL: "待管理员确认", ADMIN_DECISION: "待管理员确认", CLAIM: "待库管领取",
   WAREHOUSE_CLAIM: "待库管领取", FIRST_EXECUTION: "待首次执行", PROCESS: "待处理",
   RECEIPT: "待实物接收", REASSIGNMENT_REQUIRED: "需要转派", DISPOSITION: "待处置",
+  EXECUTION_ASSISTANCE: "库管执行求助",
   INVENTORY_CONFLICT: "盘点冲突待复核", INVENTORY_DIFFERENCE: "盘点差异待复核",
 };
 
 function destination(todo: Todo) {
   const id = todo.businessId;
+  if (todo.stage === "EXECUTION_ASSISTANCE") {
+    switch (todo.businessType) {
+      case "INBOUND": return { name: "inbound-detail", params: { id }, query: { approvalView: "true" } };
+      case "REQUISITION": return { name: "requisition-detail", params: { id } };
+      case "TRANSFER": return { name: "transfer-detail", params: { id } };
+      case "ASSET_RETURN": return { name: "asset-return-detail", params: { id } };
+    }
+  }
   switch (todo.businessType) {
     case "INBOUND": return { name: "inbound", query: { receiptId: id } };
     case "INVENTORY_TASK": return { name: "inventory-tasks", query: { taskId: id } };
@@ -68,6 +82,20 @@ function destination(todo: Todo) {
     case "SCRAP": return { name: "scrap-requests", params: { id } };
     case "PROXY_CONFIRMATION": return { name: "proxy-confirmations", query: { id } };
     default: return { name: "messages" };
+  }
+}
+
+async function resolveAssistance(id: string) {
+  if (resolving.value) return;
+  const owner = identity.value;
+  resolving.value = id;
+  try {
+    await resolveExecutionAssistance(id);
+    if (identity.value === owner) await load(currentCursor.value);
+  } catch {
+    if (identity.value === owner) error.value = "未能确认协助处理结果，请重试。";
+  } finally {
+    if (identity.value === owner) resolving.value = undefined;
   }
 }
 
@@ -122,7 +150,10 @@ function previousPage() {
   void load(cursors.value[pageIndex.value]);
 }
 
-watch(identity, () => choose(available.value[0] ?? "MINE"), { immediate: true, flush: "sync" });
+watch(identity, () => {
+  resolving.value = undefined;
+  choose(available.value[0] ?? "MINE");
+}, { immediate: true, flush: "sync" });
 </script>
 
 <template>
@@ -157,6 +188,8 @@ watch(identity, () => choose(available.value[0] ?? "MINE"), { immediate: true, f
         <li v-for="todo in todoRows" :key="todo.id">
           <router-link class="fams-button" data-kind="link" data-size="sm" :to="todo.dest">{{ todo.stageText }} · {{ todo.linkText }}</router-link>
           <time :datetime="todo.openedAt">{{ todo.timeText }}</time>
+          <button v-if="scope === 'ASSET_ADMIN' && todo.assistance" class="fams-button" data-kind="secondary"
+            type="button" :disabled="!!resolving" @click="resolveAssistance(todo.id)">协助已处理</button>
         </li>
       </ul>
       <div class="fams-pagination-actions">

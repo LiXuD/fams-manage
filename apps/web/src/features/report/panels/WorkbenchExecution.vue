@@ -3,7 +3,7 @@ import { computed, shallowRef, watch } from "vue";
 import type { RouteLocationRaw } from "vue-router";
 import { useSessionStore } from "@/auth/sessionStore";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
-import { reportRequest } from "@/features/report/api";
+import { ReportApiError, reportRequest, requestExecutionAssistance } from "@/features/report/api";
 
 const queues = [
   { value: "UNCLAIMED", label: "待领取" },
@@ -30,6 +30,7 @@ interface Execution {
   status: string;
   stage: keyof typeof stageLabels;
   action: keyof typeof actionLabels;
+  processorAccountId: string | null;
   processorName: string | null;
 }
 interface ExecutionPage { page: number; more: boolean; items: Execution[] }
@@ -44,9 +45,33 @@ const queue = shallowRef<Queue>("UNCLAIMED");
 const businessType = shallowRef<BusinessType | "">("");
 const page = shallowRef(1);
 const result = shallowRef<ExecutionPage>();
+const assistance = shallowRef<{ key: string; pending: boolean; text: string; failed: boolean }>();
 const rows = computed(() => (result.value?.items ?? []).map(item => ({
   ...item, key: item.businessType + "-" + item.businessId, route: destination(item),
 })));
+
+async function askForAssistance(row: typeof rows.value[number]) {
+  if (assistance.value?.pending || !row.processorAccountId) return;
+  const current = { key: row.key, pending: true, text: "", failed: false };
+  assistance.value = current;
+  try {
+    await requestExecutionAssistance(row.businessType, row.businessId, row.processorAccountId);
+    if (assistance.value === current) {
+      assistance.value = { ...current, pending: false, text: "已通知资产管理员。" };
+    }
+  } catch (failure) {
+    if (assistance.value === current) {
+      const text = failure instanceof ReportApiError && failure.status === 409
+        ? "处理状态已变化，求助未保存。请刷新执行池。"
+        : "未能确认求助结果，请重试。";
+      assistance.value = { ...current, pending: false, text, failed: true };
+    }
+  }
+}
+
+const assistableStages: ReadonlySet<Execution["stage"]> = new Set([
+  "EXECUTION", "HANDOVER", "RECEIPT", "DISPOSITION", "PROXY_RECEIPT",
+]);
 
 function destination(item: Execution): RouteLocationRaw | undefined {
   const id = item.businessId;
@@ -91,6 +116,7 @@ function toggle(event: Event) {
 watch([queue, businessType], () => { if (opened.value) void load(); });
 watch(identity, () => {
   liveness.invalidate();
+  assistance.value = undefined;
   result.value = undefined;
   page.value = 1;
   busy.value = false;
@@ -127,7 +153,15 @@ watch(identity, () => {
           <td>{{ businessTypes[row.businessType] }}</td><th scope="row">{{ row.reference }}</th>
           <td>{{ stageLabels[row.stage] }}</td>
           <td>{{ row.stage === "TERMINAL" ? "—" : row.processorName ?? "—" }}</td>
-          <td><router-link v-if="row.route" class="fams-button" data-kind="link" :to="row.route">{{ actionLabels[row.action] }}</router-link></td>
+          <td>
+            <router-link v-if="row.route" class="fams-button" data-kind="link" :to="row.route">{{ actionLabels[row.action] }}</router-link>
+            <button v-if="row.action === 'VIEW' && row.processorAccountId && assistableStages.has(row.stage)"
+              class="fams-button" data-kind="secondary" type="button" :disabled="assistance?.pending"
+              @click="askForAssistance(row)">请求管理员协助</button>
+            <p v-if="assistance?.key === row.key && assistance.text" :role="assistance.failed ? 'alert' : 'status'">
+              {{ assistance.text }}
+            </p>
+          </td>
         </tr></tbody>
       </table>
     </div>

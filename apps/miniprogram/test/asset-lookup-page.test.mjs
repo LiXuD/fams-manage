@@ -6,6 +6,23 @@ import { MiniRequestError } from "../src/session.ts";
 const token = "T".repeat(43);
 const summary = { assetCode: "FA-012", assetName: "电脑", lifecycle: "SCRAPPED", exception: "NORMAL" };
 
+test("资产占用求助只提交编码，离开页面后丢弃晚到确认", async () => {
+    let pending;
+    const { page } = fixture(undefined, (method, path, body) => {
+        assert.equal(method, "POST");
+        assert.equal(path, "/api/v1/mini/asset-lookup/assistance");
+        assert.deepEqual(body, { assetCode: "电脑/01" });
+        return new Promise(resolve => { pending = resolve; });
+    });
+    page.onCode({ detail: { value: " 电脑/01 " } });
+    const request = page.onAssistance();
+    page.onHide();
+    pending(undefined);
+    await request;
+    assert.equal(page.data.assistance, "");
+    assert.equal(page.data.busy, false);
+});
+
 function fixture(scan, request) {
     const sessions = { identity: { accountId: "1", bindingId: "3" }, request };
     const page = createAssetLookupPage(() => ({ sessions, scan }));

@@ -9,4 +9,16 @@ import org.apache.ibatis.annotations.Param;
 interface WorkbenchExecutionMapper {
     List<WorkbenchExecutionRow> list(@Param("accountId") long accountId, @Param("queue") String queue,
             @Param("businessType") String businessType, @Param("offset") int offset, @Param("limit") int limit);
+
+    int openAssistance(WorkbenchExecutionAssistance command);
+
+    boolean hasActiveAssistance(WorkbenchExecutionAssistance command);
+
+    int openAssetAssistance(AssetExecutionAssistance command);
+
+    boolean hasActiveAssetAssistance(AssetExecutionAssistance command);
+
+    int resolveAssistance(long todoId);
+
+    boolean isResolvedAssistance(long todoId);
 }

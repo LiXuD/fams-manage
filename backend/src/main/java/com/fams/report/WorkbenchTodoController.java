@@ -5,10 +5,13 @@ import com.fams.product.contract.model.ErrorResponse;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
 import org.springframework.context.annotation.Profile;
 import java.util.Map;
@@ -20,6 +23,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -83,5 +90,41 @@ class WorkbenchTodoController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .body(execution.list(actors.capture(), queue, businessType, page, pageSize));
+    }
+
+    @PostMapping("/api/v1/workbench/execution/{businessType}/{businessId}/assistance")
+    ResponseEntity<Void> requestExecutionAssistance(@PathVariable WorkbenchExecutionService.BusinessType businessType,
+            @PathVariable @Positive long businessId, @RequestParam @Positive long processorAccountId) {
+        execution.requestAssistance(actors.capture(), businessType, businessId, processorAccountId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @ExceptionHandler(WorkbenchExecutionService.AssistanceUnavailable.class)
+    ResponseEntity<ErrorResponse> assistanceUnavailable(HttpServletRequest request) {
+        UUID id = request.getAttribute("fams.request.id") instanceof UUID value ? value : UUID.randomUUID();
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(new ErrorResponse("EXECUTION_ASSISTANCE_UNAVAILABLE",
+                        "The request was not saved because the execution is no longer eligible.", id, Map.of()));
+    }
+
+    @PostMapping({"/api/v1/asset-lookup/assistance", "/api/v1/mini/asset-lookup/assistance"})
+    ResponseEntity<Void> requestAssetAssistance(@Valid @RequestBody AssetAssistanceRequest request) {
+        execution.requestAssetAssistance(actors.capture(), request.assetCode().strip());
+        return ResponseEntity.noContent().build();
+    }
+
+    record AssetAssistanceRequest(@NotBlank @Size(max = 128) String assetCode) {}
+
+    @PutMapping("/api/v1/workbench/execution-assistance/{todoId}/resolved")
+    ResponseEntity<Void> resolveAssistance(@PathVariable @Positive long todoId) {
+        execution.resolveAssistance(actors.capture(), todoId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @ExceptionHandler(WorkbenchExecutionService.AssetAssistanceUnavailable.class)
+    ResponseEntity<ErrorResponse> assetAssistanceUnavailable(HttpServletRequest request) {
+        UUID id = request.getAttribute("fams.request.id") instanceof UUID value ? value : UUID.randomUUID();
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(new ErrorResponse("ASSET_ASSISTANCE_UNAVAILABLE", "No eligible assistance request.", id, Map.of()));
     }
 }

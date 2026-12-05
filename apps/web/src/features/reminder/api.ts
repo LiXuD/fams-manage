@@ -30,7 +30,8 @@ export const messageTodoLabels: Record<string, string> = { APPROVAL: "待管理�
   HANDOVER_EXCEPTION: "交接异常待处理", RETURN_EXCEPTION: "返还异常待处理", OVERDUE: "逾期跟进",
   FACTORY_DISPATCH: "待寄出返厂", FACTORY_SCOPE_APPROVAL: "待返厂范围确认", RESTORE_REQUIRED: "待恢复保管",
   DISPOSITION: "待实际处置", LOST_FOLLOW_UP: "待遗失跟进", REASSIGNMENT_REQUIRED: "需要转派",
-  INVENTORY_CONFLICT: "盘点冲突待复核", INVENTORY_DIFFERENCE: "盘点差异待复核" };
+  INVENTORY_CONFLICT: "盘点冲突待复核", INVENTORY_DIFFERENCE: "盘点差异待复核",
+  EXECUTION_ASSISTANCE: "库管执行求助" };
 export const messageBusinessLabels: Record<string, string> = { INBOUND: "入库单", REQUISITION: "领用申请",
   REQUISITION_ALLOCATION: "领用分配", LOAN: "借用", LOAN_EXTENSION: "借用延期", ASSET_RETURN: "退还",
   TRANSFER: "调拨", TRANSFER_ITEM: "调拨明细", REQUISITION_HANDOVER: "领用交接",

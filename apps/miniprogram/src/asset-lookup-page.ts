@@ -29,7 +29,10 @@ interface Result {
     more: boolean;
     timeline: { id: string; occurredAt: string; eventType: string; summary?: string }[];
 }
-interface Data { code: string; busy: boolean; error: string; result: Result | null; scanned: ScanResult | null; links: ScanLink[]; status: string }
+interface Data {
+    code: string; busy: boolean; error: string; result: Result | null; scanned: ScanResult | null;
+    links: ScanLink[]; status: string; assistance: string
+}
 interface Context { data: Data; setData(patch: Partial<Data>): void }
 
 function statusOf(asset: AssetStatus) {
@@ -46,7 +49,7 @@ export function createAssetLookupPage(services: () => MiniServices) {
         const identity = JSON.stringify([api.identity, api.identityRevision]);
         const current = ++generation;
         const valid = () => generation === current && JSON.stringify([api.identity, api.identityRevision]) === identity;
-        page.setData({ busy: true, result: null, scanned: null, links: [], error: "", status: "" });
+        page.setData({ busy: true, result: null, scanned: null, links: [], error: "", status: "", assistance: "" });
         try {
             const result = await api.request("GET",
                 `/api/v1/mini/asset-lookup?assetCode=${encodeURIComponent(code)}&page=${number}`) as Result;
@@ -65,7 +68,7 @@ export function createAssetLookupPage(services: () => MiniServices) {
         const identity = JSON.stringify([api.identity, api.identityRevision]);
         const current = ++generation;
         const valid = () => generation === current && JSON.stringify([api.identity, api.identityRevision]) === identity;
-        page.setData({ busy: true, result: null, scanned: null, links: [], error: "", status: "" });
+        page.setData({ busy: true, result: null, scanned: null, links: [], error: "", status: "", assistance: "" });
         try {
             if (!servicesForPage.scan) throw new Error("Scanner unavailable");
             const token = (await servicesForPage.scan()).trim();
@@ -89,19 +92,38 @@ export function createAssetLookupPage(services: () => MiniServices) {
         }
     }
 
+    async function requestAssistance(page: Context) {
+        const assetCode = page.data.code.trim();
+        if (!assetCode || page.data.busy) return;
+        const api = services().sessions;
+        const revision = api.identityRevision;
+        const current = ++generation;
+        const valid = () => generation === current && api.identityRevision === revision;
+        page.setData({ busy: true, assistance: "", error: "" });
+        try {
+            await api.request("POST", "/api/v1/mini/asset-lookup/assistance", { assetCode });
+            if (valid()) page.setData({ assistance: "已通知资产管理员。" });
+        } catch (cause) {
+            if (valid()) page.setData({ error: cause instanceof MiniRequestError && cause.status === 404
+                ? "当前没有可提交的协助请求，请核对资产编码。" : "未能确认求助结果，请重试。" });
+        } finally {
+            if (generation === current) page.setData({ busy: false });
+        }
+    }
+
     function clear(page: Context) {
         generation++;
-        page.setData({ code: "", busy: false, error: "", result: null, scanned: null, links: [], status: "" });
+        page.setData({ code: "", busy: false, error: "", result: null, scanned: null, links: [], status: "", assistance: "" });
     }
     return {
-        data: { code: "", busy: false, error: "", result: null, scanned: null, links: [], status: "" } as Data,
+        data: { code: "", busy: false, error: "", result: null, scanned: null, links: [], status: "", assistance: "" } as Data,
         onShow(this: Context) {
             if (!services().sessions.identity) services().navigate("/pages/login/index");
         },
         onHide(this: Context) { clear(this); },
         onUnload(this: Context) { clear(this); },
         onCode(this: Context, event: { detail: { value: string } }) {
-            this.setData({ code: event.detail.value, result: null, scanned: null, links: [], status: "", error: "" });
+            this.setData({ code: event.detail.value, result: null, scanned: null, links: [], status: "", error: "", assistance: "" });
         },
         onScan(this: Context) { return scan(this); },
         onAction(this: Context, event: { currentTarget: { dataset: { key?: string } } }) {
@@ -111,6 +133,7 @@ export function createAssetLookupPage(services: () => MiniServices) {
             if (link) current.navigate(link.url);
         },
         onSearch(this: Context) { return query(this, 1); },
+        onAssistance(this: Context) { return requestAssistance(this); },
         onPrevious(this: Context) { return query(this, (this.data.result?.page ?? 2) - 1); },
         onNext(this: Context) { return query(this, (this.data.result?.page ?? 1) + 1); },
     };

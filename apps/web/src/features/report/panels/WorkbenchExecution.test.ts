@@ -5,13 +5,16 @@ import { useSessionStore } from "@/auth/sessionStore";
 import WorkbenchExecution from "./WorkbenchExecution.vue";
 
 const request = vi.hoisted(() => vi.fn());
-vi.mock("@/features/report/api", () => ({ reportRequest: request }));
-afterEach(() => request.mockReset());
+const assistance = vi.hoisted(() => vi.fn());
+vi.mock("@/features/report/api", () => ({
+  reportRequest: request, requestExecutionAssistance: assistance,
+}));
+afterEach(() => { request.mockReset(); assistance.mockReset(); });
 
 it("shows another warehouse operator's ownership as read-only and filters on the server", async () => {
   request.mockResolvedValue({ page: 1, more: false, items: [{
     businessType: "INBOUND", businessId: "21", parentId: null, reference: "IN-21", status: "WAREHOUSE_PROCESSING",
-    stage: "EXECUTION", action: "VIEW", processorName: "另一名库管",
+    stage: "EXECUTION", action: "VIEW", processorName: "另一名库管", processorAccountId: "9",
   }] });
   const pinia = createPinia();
   const session = useSessionStore(pinia);
@@ -33,6 +36,11 @@ it("shows another warehouse operator's ownership as read-only and filters on the
   expect(JSON.parse(panel.get("a").attributes("data-route") ?? "")).toEqual({
     name: "inbound-detail", params: { id: "21" },
   });
+  assistance.mockResolvedValue(undefined);
+  await panel.findAll("button").find(button => button.text() === "请求管理员协助")!.trigger("click");
+  await flushPromises();
+  expect(assistance).toHaveBeenCalledWith("INBOUND", "21", "9");
+  expect(panel.text()).toContain("已通知资产管理员。");
   request.mockResolvedValue({ page: 1, more: false, items: [] });
   await panel.get("select").setValue("TRANSFER");
   await flushPromises();

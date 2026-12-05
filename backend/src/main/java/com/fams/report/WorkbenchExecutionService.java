@@ -39,6 +39,45 @@ class WorkbenchExecutionService {
         return new Page(page, records.size() > pageSize, items);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void requestAssistance(RequisitionActorContext.Actor actor, BusinessType type, long businessId,
+            long processorAccountId) {
+        var current = actors.revalidateLocked(actor);
+        if (!current.has(Role.WAREHOUSE_OPERATOR)) {
+            throw new WorkbenchTodoService.Forbidden();
+        }
+        if (!repository.requestAssistance(new WorkbenchExecutionAssistance(
+                type.name(), businessId, current.id(), processorAccountId))) {
+            throw new AssistanceUnavailable();
+        }
+    }
+
+    static final class AssistanceUnavailable extends RuntimeException {}
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void requestAssetAssistance(RequisitionActorContext.Actor actor, String assetCode) {
+        var current = actors.revalidateLocked(actor);
+        boolean managesDepartment = current.has(Role.DEPARTMENT_ASSET_MANAGER);
+        if ((!current.has(Role.EMPLOYEE) && !managesDepartment)
+                || !repository.requestAssetAssistance(new AssetExecutionAssistance(
+                        assetCode, current.employeeId(), current.organizationId(), managesDepartment))) {
+            throw new AssetAssistanceUnavailable();
+        }
+    }
+
+    static final class AssetAssistanceUnavailable extends RuntimeException {}
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void resolveAssistance(RequisitionActorContext.Actor actor, long todoId) {
+        var current = actors.revalidateLocked(actor);
+        if (!current.has(Role.ASSET_ADMIN)) {
+            throw new WorkbenchTodoService.Forbidden();
+        }
+        if (!repository.resolveAssistance(todoId)) {
+            throw new AssetAssistanceUnavailable();
+        }
+    }
+
     enum Queue { UNCLAIMED, MINE, ALL }
 
     enum BusinessType {

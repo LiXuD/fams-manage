@@ -121,6 +121,25 @@ class InboundHttpTest {
         var elsewhere = approvals(execution + "&queue=ALL", secondAdmin).get(0);
         assertEquals("VIEW", elsewhere.path("action").asText());
         assertEquals("EXECUTION", elsewhere.path("stage").asText());
+        String assistance = "/api/v1/workbench/execution/INBOUND/" + id + "/assistance?processorAccountId=1";
+        assertStatus(403, call("POST", assistance, null, firstAdmin, headers(firstAdmin, 310, null)));
+        assertStatus(403, call("POST", assistance, null, secondAdmin, Map.of()));
+        assertStatus(409, call("POST", assistance, null, creator, headers(creator, 311, null)));
+        assertStatus(409, call("POST", assistance.replace("Id=1", "Id=2"), null,
+                secondAdmin, headers(secondAdmin, 312, null)));
+        assertStatus(204, call("POST", assistance, null, secondAdmin, headers(secondAdmin, 313, null)));
+        assertStatus(204, call("POST", assistance, null, secondAdmin, headers(secondAdmin, 314, null)));
+        String assistanceTodos = "/api/v1/workbench/todos?stage=EXECUTION_ASSISTANCE&scope=";
+        var todo = approvals(assistanceTodos + "ASSET_ADMIN", firstAdmin).get(0);
+        assertEquals(id, todo.path("businessId").asText());
+        assertEquals(0, approvals(assistanceTodos + "WAREHOUSE_OPERATOR", creator).size());
+        assertEquals(1, count("SELECT COUNT(*) FROM fams_todo WHERE todo_type='EXECUTION_ASSISTANCE'"));
+        String resolve = "/api/v1/workbench/execution-assistance/" + todo.path("id").asText() + "/resolved";
+        assertStatus(403, call("PUT", resolve, null, creator, headers(creator, 316, null)));
+        assertStatus(204, call("PUT", resolve, null, firstAdmin, headers(firstAdmin, 317, null)));
+        assertStatus(204, call("PUT", resolve, null, firstAdmin, headers(firstAdmin, 318, null)));
+        assertEquals(0, approvals(assistanceTodos + "ASSET_ADMIN", firstAdmin).size());
+        assertEquals(1, count("SELECT COUNT(*) FROM fams_inbound_processing_ownership"));
         assertStatus(409, call("POST", receipt + "/claim", null, secondAdmin, headers(secondAdmin, 308, 2L)));
         String item = draft.path("items").get(0).path("id").asText();
         String accepted = "{\"assetVersion\":1,\"lockVersion\":0,\"observedAssetCode\":\""
@@ -133,6 +152,7 @@ class InboundHttpTest {
         var terminal = approvals(execution + "&queue=ALL", creator).get(0);
         assertEquals("TERMINAL", terminal.path("stage").asText());
         assertEquals("VIEW", terminal.path("action").asText());
+        assertStatus(409, call("POST", assistance, null, secondAdmin, headers(secondAdmin, 315, null)));
     }
 
     private JsonNode approvals(String path, Session session) throws Exception {

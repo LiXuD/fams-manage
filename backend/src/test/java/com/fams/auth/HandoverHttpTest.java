@@ -592,6 +592,50 @@ class HandoverHttpTest {
         assertEquals(Long.toString(base + 11), readonly.path("processorAccountId").asText());
     }
 
+    @Test
+    void occupiedAssetAssistanceAcceptsAffectedEmployeeAndMiniRecipientWithoutExposingTheOrder() throws Exception {
+        personalTransferFixture();
+        String body = "{\"assetCode\":\"RQ-ASSET-" + base + "\"}";
+        var recipient = login(base + 15);
+        String assetPath = "/api/v1/asset-lookup/assistance";
+        assertEquals(404, http.send(assistanceRequest(assetPath, body, recipient), HttpResponse.BodyHandlers.ofString())
+                .statusCode());
+        var row = claimedTransfer(transferDraft(false, false, base + 15, base + 1, base, 0), employee);
+        long id = row.path("id").asLong();
+        assertEquals(404, http.send(assistanceRequest(assetPath, body, recipient), HttpResponse.BodyHandlers.ofString())
+                .statusCode());
+        row = transferAction(warehouse, row, transferItemPath(row, "deliver"), transferPhysical(row, null, false));
+        assertEquals("DELIVERED", row.path("items").get(0).path("itemStatus").asText());
+        assertEquals(404, transferCall(recipient, "GET", "/" + id, null, null, null).statusCode());
+
+        var identity = new MiniWechatIdentityPort.Identity("requisition-test-app", "help-" + id);
+        jdbc.update("INSERT INTO fams_mini_binding (account_id,identity_hash,created_at) VALUES (?,?,NOW(3))",
+                base + 15, miniSessions.identityHash(identity));
+        var grant = miniSessions.start(identity, UUID.randomUUID());
+        var mini = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/mini/asset-lookup/assistance"))
+                .header("Content-Type", "application/json").header("X-FAMS-Mini-Session", grant.sessionToken())
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        var pcResult = http.sendAsync(assistanceRequest(assetPath, body, employee), HttpResponse.BodyHandlers.ofString());
+        var miniResult = http.sendAsync(mini, HttpResponse.BodyHandlers.ofString());
+        for (var result : List.of(pcResult, miniResult)) {
+            var response = result.get(15, TimeUnit.SECONDS);
+            assertEquals(204, response.statusCode(), response.body());
+            assertEquals("", response.body());
+        }
+        assertEquals(1, count("SELECT COUNT(*) FROM fams_todo WHERE business_type='TRANSFER' AND business_id=?"
+                + " AND todo_type='EXECUTION_ASSISTANCE' AND active_guard=1 AND pool_type='ASSET_ADMIN'", id));
+        assertEquals(1, count("SELECT COUNT(*) FROM fams_asset_business_lock WHERE business_type='TRANSFER'"
+                + " AND business_id=? AND active_guard=1", id));
+        assertEquals(base + 10, jdbc.queryForObject("SELECT responsible_employee_id FROM fams_asset WHERE id=?",
+                Long.class, base + 50));
+    }
+
+    private HttpRequest assistanceRequest(String path, String body, Session session) {
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .header("Cookie", session.cookie()).header("X-CSRF-Token", session.csrf())
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build();
+    }
+
     private JsonNode executionRow(Session session, long id, String queue) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
                         + "/api/v1/workbench/execution?businessType=TRANSFER&queue=" + queue))

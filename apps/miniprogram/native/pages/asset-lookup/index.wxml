@@ -5,8 +5,10 @@
   <view class="label">资产编码</view>
   <input value="{{code}}" bindinput="onCode" maxlength="128" disabled="{{busy}}" aria-label="资产编码" />
   <button bindtap="onSearch" disabled="{{busy || !code}}">查询资产</button>
+  <button bindtap="onAssistance" disabled="{{busy || !code}}">资产受占用，求助管理员</button>
   <view wx:if="{{error}}" class="error">{{error}}</view>
-  <view wx:if="{{busy}}" class="hint">正在查询</view>
+  <view wx:if="{{assistance}}" class="hint">{{assistance}}</view>
+  <view wx:if="{{busy}}" class="hint">正在处理</view>
   <view wx:if="{{scanned}}" class="card">
     <view class="value">{{scanned.assetCode}} · {{scanned.assetName}}</view>
     <view>当前状态 {{status}}</view>

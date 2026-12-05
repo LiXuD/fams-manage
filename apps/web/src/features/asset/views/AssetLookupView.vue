@@ -4,6 +4,7 @@ import AppChrome from "@/components/AppChrome.vue";
 import { useSessionStore } from "@/auth/sessionStore";
 import { BusinessApiError, businessRequest } from "@/api/business";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
+import { ReportApiError, requestAssetExecutionAssistance } from "@/features/report/api";
 
 interface Result {
   asset: { id: string; assetCode: string; name: string; lifecycle: string; exception: string };
@@ -22,6 +23,29 @@ const result = ref<Result>();
 const busy = shallowRef(false);
 const error = shallowRef("");
 const liveness = useRequestLiveness(() => [identity.value]);
+const showAssistance = computed(() => session.user?.roles.some(role =>
+  role === "EMPLOYEE" || role === "DEPARTMENT_ASSET_MANAGER"));
+const assistance = shallowRef<{ pending: boolean; text: string; failed: boolean }>();
+
+async function askForAssistance() {
+  const assetCode = code.value.trim();
+  if (!assetCode || assistance.value?.pending) return;
+  const current = { pending: true, text: "", failed: false };
+  assistance.value = current;
+  try {
+    await requestAssetExecutionAssistance(assetCode);
+    if (assistance.value === current) {
+      assistance.value = { pending: false, text: "已通知资产管理员。", failed: false };
+    }
+  } catch (failure) {
+    if (assistance.value === current) {
+      const text = failure instanceof ReportApiError && failure.status === 404
+        ? "当前没有可提交的协助请求，请核对资产编码。" : "未能确认求助结果，请重试。";
+      assistance.value = { pending: false, text, failed: true };
+    }
+  }
+}
+watch([identity, code], () => { assistance.value = undefined; }, { flush: "sync" });
 
 async function query(page: number) {
   const assetCode = page === 1 ? code.value.trim() : result.value?.asset.assetCode;
@@ -62,9 +86,12 @@ watch(identity, () => { liveness.invalidate(); result.value = undefined; busy.va
       <label class="fams-field"><span class="fams-field-label">资产编码</span>
         <input class="fams-control" v-model="code" required maxlength="128" :disabled="busy" @input="result = undefined"></label>
       <button class="fams-button" data-kind="secondary" type="submit" :disabled="busy">查询资产</button>
+      <button v-if="showAssistance && code.trim()" class="fams-button" data-kind="secondary" type="button"
+        :disabled="assistance?.pending" @click="askForAssistance">资产受占用，求助管理员</button>
     </form>
     <p v-if="busy" role="status">正在查询</p>
     <p v-if="error" class="fams-notice" data-state="error" role="alert"><strong>{{ error }}</strong></p>
+    <p v-if="assistance?.text" :role="assistance.failed ? 'alert' : 'status'">{{ assistance.text }}</p>
     <section v-if="result" class="fams-panel fams-stack" aria-label="资产状态与履历">
       <h2 class="fams-panel-title">{{ result.asset.assetCode }} · {{ result.asset.name }}</h2>
       <p>当前状态 {{ lifecycle[result.asset.lifecycle] ?? result.asset.lifecycle }}

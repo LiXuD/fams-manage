@@ -17,7 +17,7 @@
         </constructor>
     </resultMap>
 
-    <select id="list" resultMap="executionRow">
+    <sql id="executionFacts">
         WITH approved AS (
             SELECT 'INBOUND' business_type, r.id business_id, NULL parent_id, r.receipt_no display_reference,
                    r.receipt_status status, o.processor_account_id, r.updated_at changed_at
@@ -109,7 +109,11 @@
               FROM fams_proxy_confirmation p
               LEFT JOIN approved parent ON parent.business_type=p.business_type AND parent.business_id=p.business_id
              WHERE p.confirmation_status IN ('APPROVED','EXECUTED')
-        ), queue_rows AS (
+        )
+    </sql>
+
+    <select id="list" resultMap="executionRow">
+        <include refid="executionFacts"/>, queue_rows AS (
             SELECT r.*,
                    CASE WHEN stage='CLAIM' THEN 'CLAIM'
                         WHEN stage IN ('EXECUTION','HANDOVER','RECEIPT','DISPOSITION','PROXY_RECEIPT')
@@ -129,5 +133,102 @@
         </if>
          ORDER BY r.changed_at DESC, r.business_type ASC, r.business_id DESC
          LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <sql id="assistanceTarget">
+        FROM execution_rows r
+        WHERE r.business_type=#{businessType} AND r.business_id=#{businessId}
+          AND r.processor_account_id=#{processorAccountId} AND r.processor_account_id&lt;&gt;#{accountId}
+          AND r.stage IN ('EXECUTION','HANDOVER','RECEIPT','DISPOSITION','PROXY_RECEIPT')
+    </sql>
+
+    <sql id="assistanceBusinessType">
+        CASE r.business_type WHEN 'LOSS_RECOVERY' THEN 'LOST_REPORT'
+            WHEN 'SCRAP_CORRECTION' THEN 'SCRAP' WHEN 'SCRAP_REVERSAL' THEN 'SCRAP' WHEN 'SCRAP_RECOVERY' THEN 'SCRAP'
+            ELSE r.business_type END
+    </sql>
+
+    <sql id="assistanceBusinessId">
+        CASE WHEN r.business_type IN ('LOSS_RECOVERY','SCRAP_CORRECTION','SCRAP_REVERSAL','SCRAP_RECOVERY')
+            THEN r.parent_id ELSE r.business_id END
+    </sql>
+
+    <insert id="openAssistance">
+        INSERT INTO fams_todo (pool_type,business_type,business_id,todo_type,todo_status,opened_at)
+        <include refid="executionFacts"/>
+        SELECT 'ASSET_ADMIN',<include refid="assistanceBusinessType"/>,<include refid="assistanceBusinessId"/>,
+               'EXECUTION_ASSISTANCE','OPEN',UTC_TIMESTAMP(3)
+        <include refid="assistanceTarget"/>
+        ON DUPLICATE KEY UPDATE id=fams_todo.id
+    </insert>
+
+    <select id="hasActiveAssistance" resultType="boolean">
+        <include refid="executionFacts"/>
+        SELECT EXISTS (
+            SELECT 1 <include refid="assistanceTarget"/>
+              AND EXISTS (
+                  SELECT 1 FROM fams_todo t WHERE t.business_type=(<include refid="assistanceBusinessType"/>)
+                    AND t.business_id=(<include refid="assistanceBusinessId"/>)
+                    AND t.todo_type='EXECUTION_ASSISTANCE' AND t.active_guard=1 AND t.todo_status='OPEN'
+              )
+        )
+    </select>
+
+    <sql id="assetAssistanceTarget">
+        WITH eligible_lock AS (
+            SELECT held.business_type, held.business_id
+              FROM fams_asset a
+              JOIN fams_asset_business_lock held ON held.asset_id=a.id AND held.active_guard=1
+             WHERE a.asset_code=#{assetCode} AND a.card_stage='ACTIVE'
+               AND (a.responsible_employee_id=#{employeeId} OR a.department_responsible_employee_id=#{employeeId}
+                 OR (#{departmentManager} AND a.using_organization_id=#{organizationId})
+                 OR EXISTS (
+                    SELECT 1 FROM fams_loan l WHERE l.open_asset_id=a.id AND l.borrower_employee_id=#{employeeId}
+                 ) OR EXISTS (
+                    SELECT 1 FROM fams_transfer_item item
+                     WHERE held.business_type='TRANSFER' AND item.id=held.business_item_id
+                       AND item.request_id=held.business_id AND item.asset_id=a.id AND item.item_status='DELIVERED'
+                       AND item.receiver_employee_id=#{employeeId}
+                 ) OR EXISTS (
+                    SELECT 1 FROM fams_requisition_allocation item
+                    JOIN fams_requisition_demand demand ON demand.id=item.demand_id
+                     WHERE held.business_type='REQUISITION' AND item.id=held.business_item_id
+                       AND item.request_id=held.business_id AND item.asset_id=a.id
+                       AND item.allocation_status='DELIVERED_WAITING_RECEIPT'
+                       AND COALESCE(item.receipt_target_employee_id,demand.target_employee_id,
+                                    demand.target_department_employee_id)=#{employeeId}
+                 ))
+        )
+    </sql>
+
+    <insert id="openAssetAssistance">
+        INSERT INTO fams_todo (pool_type,business_type,business_id,todo_type,todo_status,opened_at)
+        <include refid="assetAssistanceTarget"/>
+        SELECT 'ASSET_ADMIN',business_type,business_id,'EXECUTION_ASSISTANCE','OPEN',UTC_TIMESTAMP(3)
+          FROM eligible_lock
+        ON DUPLICATE KEY UPDATE id=fams_todo.id
+    </insert>
+
+    <select id="hasActiveAssetAssistance" resultType="boolean">
+        <include refid="assetAssistanceTarget"/>
+        SELECT EXISTS (
+            SELECT 1 FROM eligible_lock r JOIN fams_todo t
+              ON t.business_type=r.business_type AND t.business_id=r.business_id
+             AND t.todo_type='EXECUTION_ASSISTANCE' AND t.active_guard=1 AND t.todo_status='OPEN'
+        )
+    </select>
+
+    <sql id="assistanceById">
+        id=#{todoId} AND pool_type='ASSET_ADMIN' AND assignee_account_id IS NULL AND todo_type='EXECUTION_ASSISTANCE'
+    </sql>
+
+    <update id="resolveAssistance">
+        UPDATE fams_todo SET todo_status='CLOSED',closed_at=UTC_TIMESTAMP(3)
+         WHERE <include refid="assistanceById"/> AND todo_status='OPEN' AND closed_at IS NULL
+    </update>
+
+    <select id="isResolvedAssistance" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM fams_todo WHERE <include refid="assistanceById"/>
+                        AND todo_status='CLOSED' AND closed_at IS NOT NULL)
     </select>
 </mapper>

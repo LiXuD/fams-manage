@@ -51,6 +51,10 @@ x-non-business-mutations:
 - IdentifyInventoryPhysicalAsset
 - miniCalibrateInventoryClock
 - miniIdentifyInventoryPhysicalAsset
+- requestWorkbenchExecutionAssistance
+- requestAssetExecutionAssistance
+- requestMiniAssetExecutionAssistance
+- resolveWorkbenchExecutionAssistance
 - PreviewInventoryRange
 - miniPreviewInventoryRange
 - denyPcInventorySynchronizationDeclaration
@@ -9478,6 +9482,99 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+
+  /workbench/execution/{businessType}/{businessId}/assistance:
+    post:
+      tags: [Reports]
+      operationId: requestWorkbenchExecutionAssistance
+      summary: Notify asset administrators about work held by another warehouse operator.
+      x-actor: { required: true, roles: [WAREHOUSE_OPERATOR] }
+      security: [{ sessionCookie: [] }]
+      x-business-write: false
+      x-exception-rationale: Opens one active administrator inbox item per business record without changing execution ownership or business state.
+      parameters:
+        - { $ref: '#/components/parameters/CsrfToken' }
+        - name: businessType
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [INBOUND, REQUISITION, TRANSFER, ASSET_RETURN, REPAIR, LOST_REPORT, LOSS_RECOVERY, SCRAP,
+              SCRAP_CORRECTION, SCRAP_REVERSAL, SCRAP_RECOVERY, PROXY_CONFIRMATION]
+        - name: businessId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: processorAccountId
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+      responses:
+        '204': { description: An administrator assistance item is open. Repeating the request keeps the same active item. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /asset-lookup/assistance:
+    post:
+      tags: [Assets]
+      operationId: requestAssetExecutionAssistance
+      summary: Notify asset administrators of occupied work affecting the current employee.
+      x-actor: { required: true, roles: [EMPLOYEE, DEPARTMENT_ASSET_MANAGER] }
+      security: [{ sessionCookie: [] }]
+      x-business-write: false
+      x-exception-rationale: Opens an administrator inbox item and returns no business, ownership or contact details.
+      parameters:
+        - { $ref: '#/components/parameters/CsrfToken' }
+      requestBody: &assetExecutionAssistanceBody
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assetCode]
+              properties:
+                assetCode: { type: string, minLength: 1, maxLength: 128 }
+      responses: &assetExecutionAssistanceResponses
+        '204': { description: The administrator assistance item is open for the affected employee's work. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /mini/asset-lookup/assistance:
+    post:
+      tags: [Assets]
+      operationId: requestMiniAssetExecutionAssistance
+      summary: Notify asset administrators using the affected employee's current mini session.
+      x-actor: { required: true, roles: [EMPLOYEE, DEPARTMENT_ASSET_MANAGER] }
+      security: [{ miniSession: [] }]
+      x-business-write: false
+      x-exception-rationale: Opens an administrator inbox item and returns no business, ownership or contact details.
+      requestBody: *assetExecutionAssistanceBody
+      responses: *assetExecutionAssistanceResponses
+
+  /workbench/execution-assistance/{todoId}/resolved:
+    put:
+      tags: [Reports]
+      operationId: resolveWorkbenchExecutionAssistance
+      summary: Close a handled assistance item in the asset administrator inbox.
+      x-actor: { required: true, roles: [ASSET_ADMIN] }
+      security: [{ sessionCookie: [] }]
+      x-business-write: false
+      x-exception-rationale: Resolves only the assistance item. Execution responsibility and business state are unchanged.
+      parameters:
+        - { $ref: '#/components/parameters/CsrfToken' }
+        - name: todoId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+      responses:
+        '204': { description: The assistance item is resolved. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /workbench/todos:
     get:
