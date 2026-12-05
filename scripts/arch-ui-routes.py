@@ -17,6 +17,7 @@ from pathlib import Path
 
 # 路由名 -> 建行时使用的记录键；None 表示该域本轮没有单据，回退占位 id
 DOMAIN_BY_ROUTE = {
+    "asset-detail": "asset",
     "repair": "repair",
     "repair-detail": "repair",
     "repair-assistance": "repair",

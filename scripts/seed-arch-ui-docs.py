@@ -160,12 +160,14 @@ def main() -> int:
             if line:
                 asset = step("inbound active asset version", warehouse, "GET", f"/assets/{line['asset']['id']}")
                 if asset:
-                    step("inbound accept A", warehouse, "POST",
-                         f"/inbound-receipts/{receipt_id}/items/{item_id}/accept",
-                         {"assetVersion": asset["version"],
-                          "lockVersion": line["businessLock"]["lockVersion"],
-                          "observedAssetCode": line["assetSnapshot"]["assetCode"]},
-                         version_of(current))
+                    accepted = step("inbound accept A", warehouse, "POST",
+                                    f"/inbound-receipts/{receipt_id}/items/{item_id}/accept",
+                                    {"assetVersion": asset["version"],
+                                     "lockVersion": line["businessLock"]["lockVersion"],
+                                     "observedAssetCode": line["assetSnapshot"]["assetCode"]},
+                                    version_of(current))
+                    if accepted:
+                        created["asset"] = str(line["asset"]["id"])
         created["inboundA"] = receipt_id
 
     receipt_b = step("inbound draft B (waiting decision)", warehouse, "POST", "/inbound-receipts", {
