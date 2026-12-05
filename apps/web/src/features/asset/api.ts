@@ -10,6 +10,13 @@ export interface AssetCard {
   name: string;
   model?: string | null;
   unit?: string | null;
+  brand?: AssetReference | null;
+  manufacturer?: AssetReference | null;
+  serialNumber?: string | null;
+  acquisitionDate?: string | null;
+  warrantyExpiryDate?: string | null;
+  notes?: string | null;
+  attachments?: { id: string; version: number }[] | null;
   lifecycle: string;
   exception: string;
   cardStage: string;
@@ -95,6 +102,18 @@ export async function assetLedgerCsv(code: string, name: string, filters: AssetL
 
 export function getAsset(id: string): Promise<AssetCard> {
   return request<AssetCard>("/assets/" + encodeURIComponent(id));
+}
+
+export interface AssetTimelineEntry {
+  id: string;
+  eventType: string;
+  occurredAt: string;
+  summary: string;
+}
+
+export function listAssetTimeline(id: string, page = 1): Promise<Page<AssetTimelineEntry>> {
+  const query = new URLSearchParams({ page: String(page), pageSize: "20" });
+  return request<Page<AssetTimelineEntry>>(`/assets/${encodeURIComponent(id)}/timeline?${query}`);
 }
 
 export function listFactoryReplacements(id: string): Promise<{ items: FactoryReplacementLink[] }> {

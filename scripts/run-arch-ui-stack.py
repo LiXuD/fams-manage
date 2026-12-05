@@ -187,7 +187,7 @@ def main() -> int:
     if args.sql:
         info = json.loads((args.from_info or args.info_file).read_text())
         result = subprocess.run(
-            ["rtk", "docker", "exec", "-i", info["container"], "mysql", "-uroot",
+            ["rtk", "docker", "exec", "-i", info["container"], "mysql", "--default-character-set=utf8mb4", "-uroot",
              f"-p{info['rootPassword']}", "--table", info["database"]],
             text=True, capture_output=True, input=sys.stdin.read(), check=False)
         print(result.stdout or result.stderr)
@@ -262,7 +262,7 @@ def main() -> int:
             """One statement per call so a rejected row (check constraint, unknown column) only costs that block."""
             failure = ""
             for piece in [part.strip() for part in statement.split(";") if part.strip()]:
-                outcome = subprocess.run(["rtk", "docker", "exec", "-i", container, "mysql", "-uroot",
+                outcome = subprocess.run(["rtk", "docker", "exec", "-i", container, "mysql", "--default-character-set=utf8mb4", "-uroot",
                                           f"-p{root_password}", database],
                                          input=piece + ";", text=True, capture_output=True, check=False)
                 if outcome.returncode:
