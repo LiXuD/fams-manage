@@ -7,6 +7,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { MiniSessionClient } from "../src/session.ts";
 import { createWxRuntime } from "../src/wx-runtime.ts";
 import { createScrapPage } from "../src/scrap-pages.ts";
+import { createLoanPage } from "../src/loan-pages.ts";
 
 const port = process.env.FAMS_TEST_API_PORT;
 assert.match(port ?? "", /^[0-9]{1,5}$/);
@@ -18,7 +19,8 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const writes = [], uploads = [], completions = [], correctionWrites = [], reversalWrites = [], clients = new Map();
 let drop = true, dropUpload = true, dropCompletion = true, dropCorrection = true, dropReversal = true;
 function target(url) {
-    assert.ok(url.startsWith(origin + "/api/v1/mini/scrap-requests"));
+    assert.equal(new URL(url).origin, origin);
+    assert.match(new URL(url).pathname, /^\/api\/v1\/mini\/(?:scrap-requests(?:\/|$)|loans$|asset-returns(?:\/eligible-assets)?$)/);
     return "http://127.0.0.1:" + port + url.slice(origin.length);
 }
 const event = dataset => ({ currentTarget: { dataset } });
@@ -98,10 +100,10 @@ function services(role) {
         chooseEvidence: async () => { fs.writeFileSync(source, png); return { path: source, name: "报废原件.png", size: png.length }; } };
     clients.set(role, service); return service;
 }
-async function page(role, id) {
+async function page(role, id, assetId) {
     const service = services(role), value = createScrapPage(() => service);
     value.data = structuredClone(value.data); value.setData = update => Object.assign(value.data, update);
-    value.onLoad({ id }); await value.onShow(); okay(value); return value;
+    value.onLoad({ id, assetId }); await value.onShow(); okay(value); return value;
 }
 function okay(value) { assert.equal(value.data.error, ""); assert.equal(value.data.retry, false); }
 async function act(value, action) {
@@ -135,10 +137,20 @@ async function inspect(value, kind, close) {
     close(); assert.equal(value.data.previewPath, ""); assert.equal(fs.existsSync(original), false);
 }
 try {
-    const employee = await page("employee");
+    const service = services("employee");
+    let next = "";
+    const assets = createLoanPage(() => ({ ...service, navigate: destination => { next = destination; } }));
+    assets.data = structuredClone(assets.data);
+    assets.setData = update => Object.assign(assets.data, update);
+    assets.onLoad({ assetId: "951020" });
+    await assets.onShow();
+    assert.equal(assets.data.selectedAsset?.id, "951020");
+    assert.equal(assets.data.scrapEligible, true, assets.data.error || assets.data.scrapNotice);
+    assets.onOpenScrap();
+    assert.equal(next, "/pages/scrap-requests/index?assetId=951020");
+    const employee = await page("employee", undefined, "951020");
     assert.equal(employee.data.canListOverdue, false);
-    await employee.onAssets(); okay(employee);
-    employee.onAsset(event({ id: "951020" }));
+    assert.equal(employee.data.selectedAsset, "951020");
     for (const [name, value] of Object.entries({ reason: "已核对原机无法继续使用", condition: "同一原机实际损坏", proposed: "核对后待处置" })) employee.onField(field(name, value));
     await act(employee, "submit"); okay(employee);
     const id = employee.data.detail.id;

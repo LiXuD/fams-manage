@@ -34,6 +34,31 @@ test("department return uses the eligible asset retrieved for the selected id", 
     assert.equal(f.page.data.selectedAsset, null);
 });
 
+test("my asset opens scrap only for the current in-use asset approved by the eligibility query", async () => {
+    const f = fixture();
+    const asset = { id: "9007199254740993", assetCode: "A-21", name: "资产", lifecycleStatus: "IN_USE", version: 8 };
+    const borrowed = { ...asset, id: "52", lifecycleStatus: "BORROWED" };
+    let checked = 0;
+    const request = f.sessions.request;
+    f.sessions.request = async (method, path, ...args) => {
+        if (path.includes("eligible-assets")) return { items: [asset, borrowed], total: 2 };
+        if (path.includes("scrap-requests/eligible")) {
+            assert.ok(path.endsWith(`&assetId=${asset.id}`));
+            return { items: ++checked === 1 ? [asset] : [], total: 1 };
+        }
+        return request(method, path, ...args);
+    };
+    await f.page.onShow();
+    await f.page.onSelectAsset({ currentTarget: { dataset: { id: asset.id } } });
+    assert.equal(f.page.data.scrapEligible, true);
+    await f.page.onRefresh();
+    assert.equal(f.page.data.scrapEligible, false);
+    await f.page.onSelectAsset({ currentTarget: { dataset: { id: borrowed.id } } });
+    assert.equal(f.page.data.scrapEligible, false);
+    assert.equal(checked, 2);
+    assert.equal(f.writes.length, 0);
+});
+
 test("native extension retries the immutable date, reason, version and key after an uncertain response", async () => {
     const f = fixture(); await f.page.onShow(); await f.page.onSelect({ currentTarget: { dataset: { id: "41" } } });
     f.page.data.dueDate = "2099-02-01"; f.page.data.reason = "continued use";

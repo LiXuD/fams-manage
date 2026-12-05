@@ -20,6 +20,7 @@
       <view wx:if="{{item.overdueFrom}}">历史逾期 {{item.overdueFrom}} 至 {{item.overdueThrough}}</view>
     </view>
     <view wx:if="{{selected.relationStatus === 'OPEN'}}">
+      <view wx:if="{{!selected.lostLiability}}" class="hint">借用实物仍在时，请先归还，再办理报废。</view>
       <picker mode="date" value="{{dueDate}}" bindchange="onDueDate" disabled="{{busy || retryable}}"><view class="input">新的归还日期：{{dueDate || '请选择'}}</view></picker>
       <textarea value="{{reason}}" bindinput="onReason" maxlength="1000" placeholder="填写延期或归还原因" disabled="{{busy || retryable}}" />
       <button bindtap="onExtend" disabled="{{busy || retryable}}">提请延期</button><button bindtap="onReturn" disabled="{{busy || retryable}}">申请归还</button>
@@ -36,6 +37,9 @@
   <view wx:for="{{assets}}" wx:key="id" class="card"><view>{{item.assetCode}} · {{item.name}}</view>
     <button data-id="{{item.id}}" bindtap="onSelectAsset" disabled="{{busy || retryable}}">选择退库资产</button></view>
   <view wx:if="{{selectedAsset}}" class="card"><view>{{selectedAsset.assetCode}} · {{selectedAsset.name}}</view>
+    <view wx:if="{{selectedAsset.lifecycleStatus === 'BORROWED'}}" class="hint">借出资产须先归还，再办理报废。</view>
+    <button wx:if="{{scrapEligible}}" bindtap="onOpenScrap" disabled="{{busy || retryable}}">发起报废申请</button>
+    <view wx:if="{{scrapNotice}}" class="hint">{{scrapNotice}}</view>
     <textarea value="{{reason}}" bindinput="onReason" maxlength="1000" placeholder="填写退库原因" disabled="{{busy || retryable}}" />
     <button bindtap="onReturn" disabled="{{busy || retryable}}">提请退库</button></view>
   <view class="title">退还进度</view>

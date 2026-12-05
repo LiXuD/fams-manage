@@ -8,7 +8,7 @@ interface Data {
     returnProgress: (AssetReturn & { canRetryLoss?: boolean }) | null; selected: Loan | null; assets: ReturnAssetChoice[]; selectedAsset: ReturnAssetChoice | null;
     reason: string; dueDate: string; page: number; total: number; subscriptionTemplate: string; subscriptionNotice: string;
     missingDate?: string; missingTime?: string; missingLocation?: string; missingCircumstances?: string;
-    focusedReturn: boolean;
+    focusedReturn: boolean; scrapEligible: boolean; scrapNotice: string;
 }
 interface Context { data: Data; setData(data: Partial<Data>): void }
 interface Input { detail: { value: string } }
@@ -29,18 +29,34 @@ export function createLoanPage(getServices: () => MiniServices) {
     let focusAssetId = "";
     const owner = (active: MiniServices) => JSON.stringify([active.sessions.identity, active.sessions.identityRevision]);
     let pending: { path: string; key: string; version: number; body: unknown } | null = null;
+    const loadScrapEligibility = async (page: Context, asset: ReturnAssetChoice | null, current: number) => {
+        const active = services;
+        if (!active || asset?.lifecycleStatus !== "IN_USE" || !/^[1-9][0-9]{0,18}$/.test(asset.id)) return;
+        const stillSelected = () => live && generation === current && owner(active) === identity
+            && page.data.selectedAsset?.id === asset.id;
+        try {
+            const eligible = await active.sessions.request("GET",
+                `/api/v1/mini/scrap-requests/eligible?page=1&pageSize=20&assetId=${asset.id}`) as BusinessPage<ReturnAssetChoice>;
+            if (stillSelected()) page.setData({ scrapEligible: eligible.items.some(row => row.id === asset.id) });
+        } catch {
+            if (stillSelected()) page.setData({ scrapNotice: "暂时无法核对报废资格，请刷新后重试。" });
+        }
+    };
     const load = async (page: Context, current: number) => {
+        page.setData({ scrapEligible: false, scrapNotice: "" });
         const focus = focusAssetId ? `&assetId=${encodeURIComponent(focusAssetId)}` : "";
         const [loans, returns, assets] = await Promise.all([
             services!.sessions.request("GET", `/api/v1/mini/loans?page=${page.data.page}&pageSize=20`) as Promise<BusinessPage<Loan>>,
             services!.sessions.request("GET", `/api/v1/mini/asset-returns?page=${page.data.page}&pageSize=20`) as Promise<BusinessPage<AssetReturn>>,
             services!.sessions.request("GET", `/api/v1/mini/asset-returns/eligible-assets?page=${focus ? 1 : page.data.page}&pageSize=20${focus}`) as Promise<BusinessPage<ReturnAssetChoice>>]);
-        if (live && generation === current && services && identity === owner(services)) page.setData({
+        if (!live || generation !== current || !services || identity !== owner(services)) return;
+        const selectedAsset = focus && !page.data.selected
+            ? assets.items.find(asset => asset.id === focusAssetId) ?? null : page.data.selectedAsset;
+        page.setData({
             loans: loans.items, returns: returns.items, assets: assets.items,
-            focusedReturn: !!focus,
-            ...(focus && !page.data.selected
-                ? { selectedAsset: assets.items.find(asset => asset.id === focusAssetId) ?? null } : {}),
+            focusedReturn: !!focus, selectedAsset,
             total: Math.max(loans.total, returns.total, assets.total) });
+        await loadScrapEligibility(page, selectedAsset, current);
     };
     const mutate = async (page: Context, path: string, version: number, body: unknown) => {
         if (!services || !live || page.data.busy || identity !== owner(services)) return;
@@ -76,7 +92,8 @@ export function createLoanPage(getServices: () => MiniServices) {
     const handlers = {
         data: { busy: false, error: "", notice: "", retryable: false, loans: [], returns: [], selected: null,
             assets: [], selectedAsset: null, returnProgress: null, reason: "", dueDate: "", page: 1, total: 0,
-            subscriptionTemplate: "", subscriptionNotice: "", focusedReturn: false } as Data,
+            subscriptionTemplate: "", subscriptionNotice: "", focusedReturn: false,
+            scrapEligible: false, scrapNotice: "" } as Data,
         onLoad(options: { assetId?: string }) {
             if (/^[1-9][0-9]{0,18}$/.test(options.assetId ?? "")) focusAssetId = options.assetId!;
         },
@@ -85,7 +102,8 @@ export function createLoanPage(getServices: () => MiniServices) {
             services = getServices(); const next = owner(services);
             if (identity !== next) { if (identity) focusAssetId = ""; identity = next; pending = null;
                 this.setData({ loans: [], returns: [], assets: [], selected: null, selectedAsset: null, returnProgress: null,
-                    reason: "", dueDate: "", page: 1, retryable: false, subscriptionTemplate: "", subscriptionNotice: "" }); }
+                    reason: "", dueDate: "", page: 1, retryable: false, subscriptionTemplate: "", subscriptionNotice: "",
+                    scrapEligible: false, scrapNotice: "" }); }
             this.setData({ busy: true, error: "" });
             try { await load(this, current); }
             catch (error) { if (live && generation === current) this.setData({ error: message(error) });
@@ -176,10 +194,20 @@ export function createLoanPage(getServices: () => MiniServices) {
         },
         onReason(this: Context, event: Input) { if (!this.data.busy && !pending) this.setData({ reason: event.detail.value }); },
         onDueDate(this: Context, event: Input) { if (!this.data.busy && !pending) this.setData({ dueDate: event.detail.value }); },
-        onSelectAsset(this: Context, event: Selection) {
-            if (this.data.busy || pending) return;
+        async onSelectAsset(this: Context, event: Selection) {
+            if (!services || !live || identity !== owner(services) || this.data.busy || pending) return;
             const asset = this.data.assets.find(row => row.id === event.currentTarget.dataset.id);
-            if (asset) this.setData({ selectedAsset: asset, selected: null, reason: "" });
+            if (!asset) return;
+            const current = generation;
+            this.setData({ selectedAsset: asset, selected: null, reason: "", scrapEligible: false, scrapNotice: "", busy: true });
+            try { await loadScrapEligibility(this, asset, current); }
+            finally { if (live && generation === current) this.setData({ busy: false }); }
+        },
+        onOpenScrap(this: Context) {
+            const asset = this.data.selectedAsset;
+            if (!services || !live || identity !== owner(services) || this.data.busy || pending
+                || !this.data.scrapEligible || asset?.lifecycleStatus !== "IN_USE") return;
+            services.navigate(`/pages/scrap-requests/index?assetId=${encodeURIComponent(asset.id)}`);
         },
         async onSelect(this: Context, event: Selection) {
             if (!services || this.data.busy || pending) return;
@@ -188,6 +216,7 @@ export function createLoanPage(getServices: () => MiniServices) {
                 const selected = await services.sessions.request("GET", "/api/v1/mini/loans/" + event.currentTarget.dataset.id) as Loan;
                 const template = await subscriptionTemplate(services);
                 if (live && generation === current) this.setData({ selected, selectedAsset: null, dueDate: "", reason: "",
+                    scrapEligible: false, scrapNotice: "",
                     subscriptionTemplate: template, subscriptionNotice: "" });
             } catch (error) { if (live && generation === current) this.setData({ error: message(error) }); }
             finally { if (live && generation === current) this.setData({ busy: false }); }
