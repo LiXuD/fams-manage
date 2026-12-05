@@ -9522,6 +9522,45 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /workbench/execution/proxy-confirmations/{confirmationId}:
+    get:
+      tags: [Reports]
+      operationId: readWorkbenchProxyExecution
+      summary: Read approved or executed proxy confirmation progress from the warehouse workbench.
+      x-actor: { required: true, roles: [WAREHOUSE_OPERATOR] }
+      x-data-scope: Approved or executed proxy confirmation and its business reference. Private evidence and signer details are excluded.
+      parameters:
+        - name: confirmationId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+      responses:
+        '200':
+          description: Restricted read-only proxy confirmation summary.
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: [no-store] }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [confirmationId, businessType, businessId, itemId, assetCode, status,
+                  processorName, recordedReceiptAt, executedAt]
+                properties:
+                  confirmationId: { $ref: '#/components/schemas/Id' }
+                  businessType: { type: string, enum: [REQUISITION, TRANSFER, REPAIR] }
+                  businessId: { $ref: '#/components/schemas/Id' }
+                  itemId: { $ref: '#/components/schemas/Id' }
+                  assetCode: { type: string }
+                  status: { type: string, enum: [APPROVED, EXECUTED] }
+                  processorName: { type: string, nullable: true }
+                  recordedReceiptAt: { type: string, format: date-time }
+                  executedAt: { type: string, format: date-time, nullable: true }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /workbench/execution/{businessType}/{businessId}/assistance:
     post:
       tags: [Reports]

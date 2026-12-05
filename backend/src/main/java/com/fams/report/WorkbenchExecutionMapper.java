@@ -12,6 +12,8 @@ interface WorkbenchExecutionMapper {
 
     WorkbenchScrapCorrectionRow scrapCorrection(long correctionId);
 
+    WorkbenchProxyExecutionRow proxyExecution(long confirmationId);
+
     int openAssistance(WorkbenchExecutionAssistance command);
 
     boolean hasActiveAssistance(WorkbenchExecutionAssistance command);

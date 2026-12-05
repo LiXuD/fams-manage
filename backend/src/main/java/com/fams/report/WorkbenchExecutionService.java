@@ -50,6 +50,17 @@ class WorkbenchExecutionService {
                 row.changedAt().toInstant(ZoneOffset.UTC));
     }
 
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public ProxyExecution proxyExecution(RequisitionActorContext.Actor actor, long confirmationId) {
+        if (!actors.revalidateLocked(actor).has(Role.WAREHOUSE_OPERATOR)) {
+            throw new WorkbenchTodoService.Forbidden();
+        }
+        var row = repository.proxyExecution(confirmationId).orElseThrow(ProxyExecutionUnavailable::new);
+        return new ProxyExecution(row.confirmationId(), row.businessType(), row.businessId(), row.itemId(),
+                row.assetCode(), row.status(), row.processorName(), row.recordedReceiptAt().toInstant(ZoneOffset.UTC),
+                row.executedAt() == null ? null : row.executedAt().toInstant(ZoneOffset.UTC));
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void requestAssistance(RequisitionActorContext.Actor actor, BusinessType type, long businessId,
             long processorAccountId) {
@@ -107,4 +118,10 @@ class WorkbenchExecutionService {
                            Instant changedAt) {}
 
     static final class CorrectionUnavailable extends RuntimeException {}
+
+    record ProxyExecution(String confirmationId, String businessType, String businessId, String itemId,
+                          String assetCode, String status, String processorName, Instant recordedReceiptAt,
+                          Instant executedAt) {}
+
+    static final class ProxyExecutionUnavailable extends RuntimeException {}
 }

@@ -23,6 +23,10 @@ class WorkbenchExecutionRepository {
         return Optional.ofNullable(mapper.scrapCorrection(correctionId));
     }
 
+    Optional<WorkbenchProxyExecutionRow> proxyExecution(long confirmationId) {
+        return Optional.ofNullable(mapper.proxyExecution(confirmationId));
+    }
+
     boolean requestAssistance(WorkbenchExecutionAssistance command) {
         return mapper.openAssistance(command) > 0 || mapper.hasActiveAssistance(command);
     }

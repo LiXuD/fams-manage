@@ -3968,6 +3968,7 @@ class HandoverHttpTest {
         assertEquals(200, created.statusCode(), created.body());
         var draft = JSON.readTree(created.body());
         String id = draft.path("id").asText();
+        assertEquals(404, workbenchProxy(other, id).statusCode());
         assertEquals(
                 409,
                 proxyCall(warehouse, "POST", "/" + id + "/submit", null, key(), 0L).statusCode());
@@ -3975,6 +3976,7 @@ class HandoverHttpTest {
         assertEquals(201, uploaded.statusCode(), uploaded.body());
         var submitted = proxyCall(warehouse, "POST", "/" + id + "/submit", null, key(), 1L);
         assertEquals(200, submitted.statusCode(), submitted.body());
+        assertEquals(404, workbenchProxy(other, id).statusCode());
         assertEquals(409, proxyUpload(id, 2).statusCode());
         assertEquals(
                 403,
@@ -3983,6 +3985,27 @@ class HandoverHttpTest {
         var approved =
                 proxyCall(admin, "POST", "/" + id + "/decision", proxyDecision(true), key(), 2L);
         assertEquals(200, approved.statusCode(), approved.body());
+        assertEquals("CONTINUE", executionRow(warehouse, "PROXY_CONFIRMATION", Long.parseLong(id), "MINE")
+                .path("action").asText());
+        assertEquals("VIEW", executionRow(other, "PROXY_CONFIRMATION", Long.parseLong(id), "ALL")
+                .path("action").asText());
+        assertEquals(404, proxyCall(other, "GET", "/" + id, null, null, null).statusCode());
+        assertEquals(403, workbenchProxy(employee, id).statusCode());
+        assertEquals(403, workbenchProxy(admin, id).statusCode());
+        var readOnly = workbenchProxy(other, id);
+        assertEquals(200, readOnly.statusCode(), readOnly.body());
+        assertEquals("no-store", readOnly.headers().firstValue("Cache-Control").orElseThrow());
+        var summary = JSON.readTree(readOnly.body());
+        assertEquals(9, summary.size());
+        assertEquals("APPROVED", summary.path("status").asText());
+        assertEquals(id, summary.path("confirmationId").asText());
+        assertEquals("REQUISITION", summary.path("businessType").asText());
+        assertEquals(snapshot.path("itemId").asText(), summary.path("itemId").asText());
+        assertEquals(snapshot.path("businessId").asText(), summary.path("businessId").asText());
+        assertEquals(snapshot.path("assetCode").asText(), summary.path("assetCode").asText());
+        assertTrue(summary.path("processorName").isString());
+        assertTrue(summary.path("recordedReceiptAt").isString());
+        assertTrue(summary.path("executedAt").isNull());
         assertEquals(
                 "IN_STOCK",
                 jdbc.queryForObject(
@@ -3997,6 +4020,10 @@ class HandoverHttpTest {
         String identity = key();
         var executed = proxyCall(warehouse, "POST", "/" + id + "/execute", null, identity, 3L);
         assertEquals(200, executed.statusCode(), executed.body());
+        var after = workbenchProxy(other, id);
+        assertEquals(200, after.statusCode(), after.body());
+        assertEquals("EXECUTED", JSON.readTree(after.body()).path("status").asText());
+        assertTrue(JSON.readTree(after.body()).path("executedAt").isString());
         assertEquals(
                 executed.body(),
                 proxyCall(warehouse, "POST", "/" + id + "/execute", null, identity, 3L).body());
@@ -4076,6 +4103,13 @@ class HandoverHttpTest {
         assertEquals(id, review.path("executionId").asText());
         assertEquals("IN_USE", jdbc.queryForObject("SELECT lifecycle_status FROM fams_asset WHERE id=?",
                 String.class, base + 50));
+    }
+
+    private HttpResponse<String> workbenchProxy(Session actor, String id) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/workbench/execution/proxy-confirmations/" + id))
+                .header("Cookie", actor.cookie()).GET().build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
     @Test
@@ -4189,6 +4223,11 @@ class HandoverHttpTest {
         assertEquals(200, submitted.statusCode(), submitted.body());
         var approved = proxyCall(admin, "POST", "/" + id + "/decision", proxyDecision(true), key(), 2L);
         assertEquals(200, approved.statusCode(), approved.body());
+        var transferSummary = workbenchProxy(other, id);
+        assertEquals(200, transferSummary.statusCode(), transferSummary.body());
+        assertEquals("TRANSFER", JSON.readTree(transferSummary.body()).path("businessType").asText());
+        assertEquals("CONTINUE", executionRow(warehouse, "PROXY_CONFIRMATION", Long.parseLong(id), "MINE")
+                .path("action").asText());
         assertEquals(base + 10, jdbc.queryForObject("SELECT responsible_employee_id FROM fams_asset WHERE id=?", Long.class, base + 50));
         assertEquals(0, count("SELECT COUNT(*) FROM fams_business_result_notice WHERE execution_id=?", id));
         jdbc.update("UPDATE fams_employee SET status='DISABLED' WHERE id=?", base + 15);

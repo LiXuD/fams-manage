@@ -50,6 +50,49 @@
          WHERE c.id=#{correctionId} AND <include refid="approvedCorrection"/>
     </select>
 
+    <resultMap id="proxyExecutionRow" type="com.fams.report.WorkbenchProxyExecutionRow">
+        <constructor>
+            <arg column="confirmation_id" javaType="java.lang.String"/>
+            <arg column="business_type" javaType="java.lang.String"/>
+            <arg column="business_id" javaType="java.lang.String"/>
+            <arg column="item_id" javaType="java.lang.String"/>
+            <arg column="asset_code" javaType="java.lang.String"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="processor_name" javaType="java.lang.String"/>
+            <arg column="recorded_receipt_at" javaType="java.time.LocalDateTime"/>
+            <arg column="executed_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="approvedProxy">
+        p.business_type IN ('REQUISITION','TRANSFER','REPAIR')
+        AND p.confirmation_status IN ('APPROVED','EXECUTED')
+    </sql>
+
+    <sql id="proxyOwner">
+        COALESCE(p.executor_account_id, q.processor_account_id, tr.processor_account_id, rp.processor_account_id)
+    </sql>
+
+    <sql id="proxyExecutionSource">
+        FROM fams_proxy_confirmation p
+        LEFT JOIN fams_requisition_ownership q ON p.business_type='REQUISITION'
+            AND q.request_id=p.business_id AND q.active_guard=1
+        LEFT JOIN fams_transfer tr ON p.business_type='TRANSFER' AND tr.id=p.business_id
+            AND tr.request_status IN ('PROCESSING','WAITING_HANDOVER')
+        LEFT JOIN fams_repair_request rp ON p.business_type='REPAIR' AND rp.id=p.business_id
+            AND rp.repair_status='WAREHOUSE_PROCESSING'
+    </sql>
+
+    <select id="proxyExecution" resultMap="proxyExecutionRow">
+        SELECT p.id confirmation_id, p.business_type, p.business_id, p.item_id,
+               p.observed_asset_code asset_code, p.confirmation_status status, e.name processor_name,
+               p.actual_received_at recorded_receipt_at, p.executed_at
+        <include refid="proxyExecutionSource"/>
+        LEFT JOIN fams_system_account acct ON acct.id=<include refid="proxyOwner"/>
+        LEFT JOIN fams_employee e ON e.id=acct.employee_id
+        WHERE p.id=#{confirmationId} AND <include refid="approvedProxy"/>
+    </select>
+
     <sql id="executionFacts">
         WITH approved AS (
             SELECT 'INBOUND' business_type, r.id business_id, NULL parent_id, r.receipt_no display_reference,
@@ -133,11 +176,10 @@
               FROM approved a
             UNION ALL
             SELECT 'PROXY_CONFIRMATION', p.id, p.business_id, CAST(p.id AS CHAR), p.confirmation_status,
-                   COALESCE(p.executor_account_id, parent.processor_account_id), p.updated_at,
+                   <include refid="proxyOwner"/>, p.updated_at,
                    CASE WHEN p.confirmation_status='APPROVED' THEN 'PROXY_RECEIPT' ELSE 'TERMINAL' END
-              FROM fams_proxy_confirmation p
-              LEFT JOIN approved parent ON parent.business_type=p.business_type AND parent.business_id=p.business_id
-             WHERE p.confirmation_status IN ('APPROVED','EXECUTED')
+              <include refid="proxyExecutionSource"/>
+             WHERE <include refid="approvedProxy"/>
         )
     </sql>
 

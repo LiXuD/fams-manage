@@ -106,6 +106,20 @@ class WorkbenchTodoController {
                 .body(new ErrorResponse("EXECUTION_CORRECTION_UNAVAILABLE", "No approved scrap correction.", id, Map.of()));
     }
 
+    @GetMapping("/api/v1/workbench/execution/proxy-confirmations/{confirmationId}")
+    ResponseEntity<WorkbenchExecutionService.ProxyExecution> readProxyExecution(
+            @PathVariable @Positive long confirmationId) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(execution.proxyExecution(actors.capture(), confirmationId));
+    }
+
+    @ExceptionHandler(WorkbenchExecutionService.ProxyExecutionUnavailable.class)
+    ResponseEntity<ErrorResponse> proxyExecutionUnavailable(HttpServletRequest request) {
+        UUID id = request.getAttribute("fams.request.id") instanceof UUID value ? value : UUID.randomUUID();
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ErrorResponse(
+                "EXECUTION_PROXY_UNAVAILABLE", "No approved proxy confirmation.", id, Map.of()));
+    }
+
     @PostMapping("/api/v1/workbench/execution/{businessType}/{businessId}/assistance")
     ResponseEntity<Void> requestExecutionAssistance(@PathVariable WorkbenchExecutionService.BusinessType businessType,
             @PathVariable @Positive long businessId, @RequestParam @Positive long processorAccountId) {
