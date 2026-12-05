@@ -10,6 +10,8 @@ interface WorkbenchExecutionMapper {
     List<WorkbenchExecutionRow> list(@Param("accountId") long accountId, @Param("queue") String queue,
             @Param("businessType") String businessType, @Param("offset") int offset, @Param("limit") int limit);
 
+    WorkbenchScrapCorrectionRow scrapCorrection(long correctionId);
+
     int openAssistance(WorkbenchExecutionAssistance command);
 
     boolean hasActiveAssistance(WorkbenchExecutionAssistance command);

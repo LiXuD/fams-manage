@@ -92,6 +92,20 @@ class WorkbenchTodoController {
                 .body(execution.list(actors.capture(), queue, businessType, page, pageSize));
     }
 
+    @GetMapping("/api/v1/workbench/execution/scrap-corrections/{correctionId}")
+    ResponseEntity<WorkbenchExecutionService.ScrapCorrection> readScrapCorrection(
+            @PathVariable @Positive long correctionId) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(execution.scrapCorrection(actors.capture(), correctionId));
+    }
+
+    @ExceptionHandler(WorkbenchExecutionService.CorrectionUnavailable.class)
+    ResponseEntity<ErrorResponse> correctionUnavailable(HttpServletRequest request) {
+        UUID id = request.getAttribute("fams.request.id") instanceof UUID value ? value : UUID.randomUUID();
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(new ErrorResponse("EXECUTION_CORRECTION_UNAVAILABLE", "No approved scrap correction.", id, Map.of()));
+    }
+
     @PostMapping("/api/v1/workbench/execution/{businessType}/{businessId}/assistance")
     ResponseEntity<Void> requestExecutionAssistance(@PathVariable WorkbenchExecutionService.BusinessType businessType,
             @PathVariable @Positive long businessId, @RequestParam @Positive long processorAccountId) {

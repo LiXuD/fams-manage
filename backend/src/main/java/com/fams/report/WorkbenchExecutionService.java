@@ -39,6 +39,17 @@ class WorkbenchExecutionService {
         return new Page(page, records.size() > pageSize, items);
     }
 
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public ScrapCorrection scrapCorrection(RequisitionActorContext.Actor actor, long correctionId) {
+        if (!actors.revalidateLocked(actor).has(Role.WAREHOUSE_OPERATOR)) {
+            throw new WorkbenchTodoService.Forbidden();
+        }
+        var row = repository.scrapCorrection(correctionId).orElseThrow(CorrectionUnavailable::new);
+        return new ScrapCorrection(row.correctionId(), row.scrapRequestId(), row.assetCode(), row.assetName(),
+                row.targetCode(), row.targetName(), row.status(), row.processorName(),
+                row.changedAt().toInstant(ZoneOffset.UTC));
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void requestAssistance(RequisitionActorContext.Actor actor, BusinessType type, long businessId,
             long processorAccountId) {
@@ -90,4 +101,10 @@ class WorkbenchExecutionService {
                      Instant changedAt) {}
 
     record Page(int page, boolean more, List<Execution> items) {}
+
+    record ScrapCorrection(String correctionId, String scrapRequestId, String assetCode, String assetName,
+                           String targetCode, String targetName, String status, String processorName,
+                           Instant changedAt) {}
+
+    static final class CorrectionUnavailable extends RuntimeException {}
 }

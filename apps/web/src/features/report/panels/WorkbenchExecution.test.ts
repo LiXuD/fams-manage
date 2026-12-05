@@ -52,3 +52,39 @@ it("shows another warehouse operator's ownership as read-only and filters on the
   expect(request).toHaveBeenLastCalledWith("/workbench/execution?queue=ALL&page=1");
   panel.unmount();
 });
+
+it("reads only the approved correction summary for another operator", async () => {
+  const row = { businessType: "SCRAP_CORRECTION", businessId: "39", parentId: "19", reference: "39",
+    status: "PROCESSING", stage: "EXECUTION", action: "VIEW", processorName: "另一名库管", processorAccountId: "9" };
+  request.mockResolvedValue({ page: 1, more: false, items: [row] });
+  const pinia = createPinia();
+  const session = useSessionStore(pinia);
+  session.user = { id: "7", username: "warehouse", roles: ["WAREHOUSE_OPERATOR"], status: "ENABLED",
+    requiresInitialPasswordChange: false };
+  const panel = mount(WorkbenchExecution, { global: { plugins: [pinia], stubs: {
+    RouterLink: { props: ["to"], template: "<a :data-route='JSON.stringify(to)'><slot /></a>" },
+  } } });
+  const details = panel.get("details");
+  details.element.open = true;
+  await details.trigger("toggle");
+  await flushPromises();
+  expect(panel.find("a").exists()).toBe(false);
+  request.mockResolvedValueOnce({ correctionId: "39", scrapRequestId: "19", assetCode: "FA-73",
+    assetName: "设备", targetCode: "BIN-2", targetName: "二号仓位", status: "PROCESSING",
+    processorName: "另一名库管", changedAt: "2026-12-05T01:50:00Z" });
+  await panel.get("button[aria-controls=workbench-correction]").trigger("click");
+  await flushPromises();
+  expect(request).toHaveBeenLastCalledWith("/workbench/execution/scrap-corrections/39");
+  expect(panel.get("#workbench-correction").text()).toContain("FA-73");
+  expect(panel.get("#workbench-correction").text()).toContain("BIN-2");
+  expect(panel.get("#workbench-correction").findAll("button")).toHaveLength(0);
+
+  request.mockResolvedValue({ page: 1, more: false, items: [{ ...row, action: "CONTINUE" }] });
+  await panel.findAll("button").find(button => button.text() === "我处理中")!.trigger("click");
+  await flushPromises();
+  expect(panel.find("#workbench-correction").exists()).toBe(false);
+  expect(JSON.parse(panel.get("a").attributes("data-route") ?? "")).toEqual({
+    name: "scrap-requests", params: { id: "19" },
+  });
+  panel.unmount();
+});

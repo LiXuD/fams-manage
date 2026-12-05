@@ -359,6 +359,10 @@ class ScrapSubmitHttpRuntimeCase {
         assertEquals(200, frozen.statusCode(), frozen.body());
         assertEquals("RESTORE_REQUIRED", json.readTree(frozen.body()).path("status").asText());
         assertEquals(404, get(fixture.warehouse, "/" + id).statusCode());
+        var scrapPool = getWorkbench(fixture.warehouse, "/execution?queue=ALL&businessType=SCRAP");
+        assertEquals(200, scrapPool.statusCode());
+        assertTrue(json.readTree(scrapPool.body()).path("items").valueStream()
+                .noneMatch(item -> id.equals(item.path("businessId").asText())));
         String open = "{\"assetVersion\":1,\"lockVersion\":0,\"locationId\":\"951000\",\"locationVersion\":0,"
                 + "\"reason\":\"原保管人已停用，指定有效仓位重新入库\"}";
         assertEquals(403, write(fixture.other, id, "corrections", 1, UUID.randomUUID().toString(), open).statusCode());
@@ -374,6 +378,7 @@ class ScrapSubmitHttpRuntimeCase {
         assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM fams_scrap_correction WHERE request_id=?"
                 + " AND active_guard=1", Long.class, Long.parseLong(id)));
         String cid = json.readTree(get(fixture.admin, "/" + id).body()).path("correction").path("id").asText();
+        assertEquals(404, getWorkbench(fixture.otherWarehouse, "/execution/scrap-corrections/" + cid).statusCode());
         assertEquals(List.of("CORRECTION_DECIDE"), db.queryForList("SELECT todo_type FROM fams_todo"
                 + " WHERE business_type='SCRAP' AND business_id=? AND todo_status='OPEN'", String.class, id));
         String decide = "{\"assetVersion\":1,\"lockVersion\":0,\"result\":\"APPROVE\","
@@ -386,6 +391,7 @@ class ScrapSubmitHttpRuntimeCase {
                 decide.replace("\"APPROVE\"", "\"REJECT\"").replace("批准按有效仓位受控纠正恢复在库", "仓位需重新核实"));
         assertEquals(200, bounced.statusCode(), bounced.body());
         assertEquals("REJECTED", json.readTree(bounced.body()).path("status").asText());
+        assertEquals(404, getWorkbench(fixture.otherWarehouse, "/execution/scrap-corrections/" + cid).statusCode());
         assertEquals(List.of("RESTORE_REQUIRED"), db.queryForList("SELECT todo_type FROM fams_todo"
                 + " WHERE business_type='SCRAP' AND business_id=? AND todo_status='OPEN'", String.class, id));
         var retried = write(fixture.admin, id, "corrections", 1, UUID.randomUUID().toString(), open);
@@ -399,6 +405,13 @@ class ScrapSubmitHttpRuntimeCase {
         assertEquals(200, shared.statusCode(), shared.body());
         assertEquals(true, json.readTree(shared.body()).path("actions").path("claimCorrection").asBoolean());
         assertEquals(200, get(fixture.otherWarehouse, "/" + id).statusCode());
+        String readonly = "/execution/scrap-corrections/" + cid;
+        var awaitingClaim = getWorkbench(fixture.otherWarehouse, readonly);
+        assertEquals(200, awaitingClaim.statusCode(), awaitingClaim.body());
+        assertTrue(json.readTree(awaitingClaim.body()).path("processorName").isNull());
+        assertEquals("WAITING_WAREHOUSE_CLAIM", json.readTree(awaitingClaim.body()).path("status").asText());
+        assertEquals(403, getWorkbench(fixture.other, readonly).statusCode());
+        assertEquals(403, getWorkbench(fixture.admin, readonly).statusCode());
         assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM fams_todo WHERE business_type='SCRAP'"
                 + " AND business_id=? AND todo_type='CORRECTION_CLAIM' AND todo_status='OPEN'", Long.class, id));
         String claim = "{\"assetVersion\":1,\"lockVersion\":0}";
@@ -409,6 +422,20 @@ class ScrapSubmitHttpRuntimeCase {
         assertEquals(200, claimed.statusCode(), claimed.body());
         assertEquals(claimed.body(), write(fixture.warehouse, "corrections/" + cid, "claim", 1, claimKey, claim).body());
         assertEquals(404, get(fixture.otherWarehouse, "/" + id).statusCode());
+        var summary = getWorkbench(fixture.otherWarehouse, readonly);
+        assertEquals(200, summary.statusCode(), summary.body());
+        assertEquals("no-store", summary.headers().firstValue("Cache-Control").orElseThrow());
+        var data = json.readTree(summary.body());
+        assertEquals(9, data.size());
+        assertEquals(id, data.path("scrapRequestId").asText());
+        assertEquals(cid, data.path("correctionId").asText());
+        assertEquals("REP-ASSET-951020", data.path("assetCode").asText());
+        assertEquals("PROCESSING", data.path("status").asText());
+        assertTrue(data.path("processorName").isString());
+        assertTrue(data.path("assetName").isString());
+        assertTrue(data.path("targetCode").isString());
+        assertTrue(data.path("targetName").isString());
+        assertTrue(data.path("changedAt").isString());
         assertEquals(409, write(fixture.otherWarehouse, "corrections/" + cid, "claim", 1,
                 UUID.randomUUID().toString(), claim).statusCode());
         var execution = json.createObjectNode().put("assetVersion", 1).put("lockVersion", 0)
@@ -458,6 +485,9 @@ class ScrapSubmitHttpRuntimeCase {
         var corrected = json.readTree(get(fixture.warehouse, "/" + id).body());
         assertEquals(cid, corrected.path("correction").path("id").asText());
         assertEquals("COMPLETED", corrected.path("correction").path("status").asText());
+        var archived = getWorkbench(fixture.otherWarehouse, readonly);
+        assertEquals(200, archived.statusCode(), archived.body());
+        assertEquals("COMPLETED", json.readTree(archived.body()).path("status").asText());
         assertEquals(false, corrected.path("actions").path("executeCorrection").asBoolean());
         assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM fams_asset_business_lock"
                 + " WHERE asset_id=951020 AND released_at IS NULL", Long.class));
@@ -467,6 +497,12 @@ class ScrapSubmitHttpRuntimeCase {
                 + " AND business_id=? AND todo_status='OPEN'", Long.class, id));
         assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM fams_asset_timeline_event WHERE asset_id=951020"
                 + " AND event_type='SCRAP_CORRECTED_RESTORED'", Long.class));
+    }
+
+    private HttpResponse<String> getWorkbench(Session session, String path) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/workbench" + path))
+                .header("Cookie", session.cookie()).GET().build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
     @Test

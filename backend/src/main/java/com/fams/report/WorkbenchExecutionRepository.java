@@ -1,6 +1,7 @@
 package com.fams.report;
 
 import java.util.List;
+import java.util.Optional;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Repository;
@@ -16,6 +17,10 @@ class WorkbenchExecutionRepository {
 
     List<WorkbenchExecutionRow> list(long accountId, String queue, String businessType, int offset, int limit) {
         return mapper.list(accountId, queue, businessType, offset, limit);
+    }
+
+    Optional<WorkbenchScrapCorrectionRow> scrapCorrection(long correctionId) {
+        return Optional.ofNullable(mapper.scrapCorrection(correctionId));
     }
 
     boolean requestAssistance(WorkbenchExecutionAssistance command) {

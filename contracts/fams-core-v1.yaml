@@ -9483,6 +9483,45 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /workbench/execution/scrap-corrections/{correctionId}:
+    get:
+      tags: [Reports]
+      operationId: readWorkbenchScrapCorrection
+      summary: Read the approved correction's physical execution summary from the warehouse workbench.
+      x-actor: { required: true, roles: [WAREHOUSE_OPERATOR] }
+      x-data-scope: Approved correction only. Returns the asset, approved bin, execution status and processor display name.
+      parameters:
+        - name: correctionId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+      responses:
+        '200':
+          description: Restricted read-only correction summary. Approval snapshots, attachments and contact details are excluded.
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: [no-store] }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [correctionId, scrapRequestId, assetCode, assetName, targetCode, targetName,
+                  status, processorName, changedAt]
+                properties:
+                  correctionId: { $ref: '#/components/schemas/Id' }
+                  scrapRequestId: { $ref: '#/components/schemas/Id' }
+                  assetCode: { type: string }
+                  assetName: { type: string }
+                  targetCode: { type: string }
+                  targetName: { type: string }
+                  status: { type: string, enum: [WAITING_WAREHOUSE_CLAIM, PROCESSING, COMPLETED] }
+                  processorName: { type: string, nullable: true }
+                  changedAt: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /workbench/execution/{businessType}/{businessId}/assistance:
     post:
       tags: [Reports]

@@ -36,6 +36,20 @@ interface Execution {
   processorName: string | null;
 }
 interface ExecutionPage { page: number; more: boolean; items: Execution[] }
+interface ScrapCorrection {
+  correctionId: string;
+  scrapRequestId: string;
+  assetCode: string;
+  assetName: string;
+  targetCode: string;
+  targetName: string;
+  status: "WAITING_WAREHOUSE_CLAIM" | "PROCESSING" | "COMPLETED";
+  processorName: string | null;
+  changedAt: string;
+}
+const correctionStates: Record<ScrapCorrection["status"], string> = {
+  WAITING_WAREHOUSE_CLAIM: "待领取", PROCESSING: "待纠正入库", COMPLETED: "已完成",
+};
 
 const session = useSessionStore();
 const identity = computed(() => JSON.stringify([session.user?.id, session.permissions?.authorizationVersion]));
@@ -48,9 +62,26 @@ const businessType = shallowRef<BusinessType | "">("");
 const page = shallowRef(1);
 const result = shallowRef<ExecutionPage>();
 const assistance = shallowRef<{ key: string; pending: boolean; text: string; failed: boolean }>();
+const correction = shallowRef<{ id: string; detail?: ScrapCorrection; error?: string }>();
 const rows = computed(() => (result.value?.items ?? []).map(item => ({
   ...item, key: item.businessType + "-" + item.businessId, route: destination(item),
+  readOnlyCorrection: item.businessType === "SCRAP_CORRECTION" && item.action === "VIEW",
 })));
+
+async function toggleCorrection(id: string) {
+  if (correction.value?.id === id && !correction.value.error) {
+    correction.value = undefined;
+    return;
+  }
+  const current = { id };
+  correction.value = current;
+  try {
+    const detail = await reportRequest<ScrapCorrection>(`/workbench/execution/scrap-corrections/${id}`);
+    if (correction.value === current) correction.value = { id, detail };
+  } catch {
+    if (correction.value === current) correction.value = { id, error: "无法读取报废纠正，请刷新执行池后重试。" };
+  }
+}
 
 async function askForAssistance(row: typeof rows.value[number]) {
   if (assistance.value?.pending || !row.processorAccountId) return;
@@ -100,6 +131,7 @@ async function load(next = 1) {
   const query = new URLSearchParams({ queue: queue.value, page: String(next) });
   if (businessType.value) query.set("businessType", businessType.value);
   page.value = next;
+  correction.value = undefined;
   result.value = undefined;
   error.value = "";
   busy.value = true;
@@ -120,6 +152,7 @@ watch([queue, businessType], () => { if (opened.value) void load(); });
 watch(identity, () => {
   liveness.invalidate();
   assistance.value = undefined;
+  correction.value = undefined;
   result.value = undefined;
   page.value = 1;
   busy.value = false;
@@ -157,7 +190,10 @@ watch(identity, () => {
           <td>{{ stageLabels[row.stage] }}</td>
           <td>{{ row.stage === "TERMINAL" ? "—" : row.processorName ?? "—" }}</td>
           <td>
-            <router-link v-if="row.route" class="fams-button" data-kind="link" :to="row.route">{{ actionLabels[row.action] }}</router-link>
+            <button v-if="row.readOnlyCorrection" class="fams-button" data-kind="secondary" type="button"
+              aria-controls="workbench-correction" :aria-expanded="correction?.id === row.businessId"
+              @click="toggleCorrection(row.businessId)">只读查看报废纠正</button>
+            <router-link v-else-if="row.route" class="fams-button" data-kind="link" :to="row.route">{{ actionLabels[row.action] }}</router-link>
             <button v-if="row.action === 'VIEW' && row.processorAccountId && assistableStages.has(row.stage)"
               class="fams-button" data-kind="secondary" type="button" :disabled="assistance?.pending"
               @click="askForAssistance(row)">请求管理员协助</button>
@@ -168,6 +204,22 @@ watch(identity, () => {
         </tr></tbody>
       </table>
     </div>
+    <section v-if="correction" id="workbench-correction" class="fams-panel fams-stack"
+      aria-labelledby="workbench-correction-heading">
+      <h3 id="workbench-correction-heading" class="fams-panel-title">报废纠正 {{ correction.id }}</h3>
+      <p v-if="correction.error" role="alert">{{ correction.error }}</p>
+      <template v-else-if="correction.detail">
+        <dl>
+          <dt>原报废单</dt><dd>{{ correction.detail.scrapRequestId }}</dd>
+          <dt>资产</dt><dd>{{ correction.detail.assetCode }} · {{ correction.detail.assetName }}</dd>
+          <dt>批准仓位</dt><dd>{{ correction.detail.targetCode }} · {{ correction.detail.targetName }}</dd>
+          <dt>办理状态</dt><dd>{{ correctionStates[correction.detail.status] }}</dd>
+          <dt>当前处理人</dt><dd>{{ correction.detail.processorName ?? "—" }}</dd>
+          <dt>最近变更</dt><dd>{{ new Date(correction.detail.changedAt).toLocaleString() }}</dd>
+        </dl>
+      </template>
+      <p v-else role="status">正在读取报废纠正</p>
+    </section>
     <div v-if="result" class="fams-pagination">
       <span>第 {{ result.page }} 页</span>
       <button class="fams-button" data-kind="secondary" type="button" :disabled="result.page <= 1"
