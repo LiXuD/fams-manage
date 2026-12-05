@@ -575,6 +575,34 @@ class HandoverHttpTest {
     }
 
     @Test
+    void warehouseExecutionPoolTracksTransferReceiptWithoutGivingOtherOperatorControl() throws Exception {
+        personalTransferFixture();
+        var row = claimedTransfer(transferDraft(false, false, base + 15, base + 1, base, 0), employee);
+        long id = row.path("id").asLong();
+        var processing = executionRow(warehouse, id, "MINE");
+        assertEquals("CONTINUE", processing.path("action").asText());
+        assertEquals(Long.toString(base + 11), processing.path("processorAccountId").asText());
+
+        row = transferAction(warehouse, row, transferItemPath(row, "deliver"), transferPhysical(row, null, false));
+        assertEquals("DELIVERED", row.path("items").get(0).path("itemStatus").asText());
+        assertEquals("RECEIPT", executionRow(warehouse, id, "MINE").path("stage").asText());
+        var readonly = executionRow(other, id, "ALL");
+        assertEquals("RECEIPT", readonly.path("stage").asText());
+        assertEquals("VIEW", readonly.path("action").asText());
+        assertEquals(Long.toString(base + 11), readonly.path("processorAccountId").asText());
+    }
+
+    private JsonNode executionRow(Session session, long id, String queue) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/workbench/execution?businessType=TRANSFER&queue=" + queue))
+                .header("Cookie", session.cookie()).build();
+        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), response.body());
+        return JSON.readTree(response.body()).path("items").valueStream()
+                .filter(item -> item.path("businessId").asLong() == id).findFirst().orElseThrow();
+    }
+
+    @Test
     void firstExecutionTimeoutForReturnClosesOnControlledTransfer() throws Exception {
         receivedBorrow();
         var value = approvedReturn(employee);

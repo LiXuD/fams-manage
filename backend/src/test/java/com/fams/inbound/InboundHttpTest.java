@@ -67,6 +67,8 @@ class InboundHttpTest {
         Session firstAdmin = login("admin");
         Session secondAdmin = login("other");
         String base = "/api/v1/workbench/approvals";
+        String execution = "/api/v1/workbench/execution?businessType=INBOUND";
+        assertStatus(403, call("GET", execution, null, firstAdmin, Map.of()));
         assertStatus(403, call("GET", base, null, creator, Map.of()));
         assertStatus(400, call("GET", base + "?businessType=UNKNOWN", null, firstAdmin, Map.of()));
         JsonNode asset = JSON.readTree(assertStatus(201, call("POST", "/api/v1/assets", """
@@ -81,6 +83,7 @@ class InboundHttpTest {
         String id = draft.path("id").asText();
         String receipt = "/api/v1/inbound-receipts/" + id;
         assertEquals(0, approvals(base + "?businessType=INBOUND", firstAdmin).size());
+        assertEquals(0, approvals(execution + "&queue=ALL", creator).size());
 
         assertStatus(200, call("POST", receipt + "/submit", null, creator, headers(creator, 303, 0L)));
         JsonNode firstQueue = approvals(base + "?queue=PENDING&businessType=INBOUND&pageSize=1", firstAdmin);
@@ -101,7 +104,24 @@ class InboundHttpTest {
         assertEquals(id, approvals(base + "?queue=PROCESSING&businessType=INBOUND", secondAdmin)
                 .get(0).path("businessId").asText());
 
+        var waiting = approvals(execution + "&queue=UNCLAIMED", creator).get(0);
+        assertEquals(id, waiting.path("businessId").asText());
+        assertEquals("CLAIM", waiting.path("action").asText());
+        assertTrue(waiting.path("processorAccountId").isNull());
+        assertEquals(waiting, approvals(execution + "&queue=UNCLAIMED", secondAdmin).get(0));
+        assertStatus(200, call("GET", receipt, null, secondAdmin, Map.of()));
+        assertEquals(0, count("SELECT COUNT(*) FROM fams_inbound_processing_ownership"));
         assertStatus(200, call("POST", receipt + "/claim", null, creator, headers(creator, 306, 2L)));
+        var mine = approvals(execution + "&queue=MINE", creator).get(0);
+        assertEquals("CONTINUE", mine.path("action").asText());
+        assertEquals("1", mine.path("processorAccountId").asText());
+        assertEquals("creator", mine.path("processorName").asText());
+        assertEquals(0, approvals(execution + "&queue=UNCLAIMED", creator).size());
+        assertEquals(0, approvals(execution + "&queue=MINE", secondAdmin).size());
+        var elsewhere = approvals(execution + "&queue=ALL", secondAdmin).get(0);
+        assertEquals("VIEW", elsewhere.path("action").asText());
+        assertEquals("EXECUTION", elsewhere.path("stage").asText());
+        assertStatus(409, call("POST", receipt + "/claim", null, secondAdmin, headers(secondAdmin, 308, 2L)));
         String item = draft.path("items").get(0).path("id").asText();
         String accepted = "{\"assetVersion\":1,\"lockVersion\":0,\"observedAssetCode\":\""
                 + asset.path("assetCode").asText() + "\"}";
@@ -109,6 +129,10 @@ class InboundHttpTest {
                 creator, headers(creator, 307, 3L)));
         assertEquals(id, approvals(base + "?queue=HISTORY&businessType=INBOUND", firstAdmin)
                 .get(0).path("businessId").asText());
+        assertEquals(0, approvals(execution + "&queue=MINE", creator).size());
+        var terminal = approvals(execution + "&queue=ALL", creator).get(0);
+        assertEquals("TERMINAL", terminal.path("stage").asText());
+        assertEquals("VIEW", terminal.path("action").asText());
     }
 
     private JsonNode approvals(String path, Session session) throws Exception {

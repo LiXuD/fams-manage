@@ -31,12 +31,14 @@ class WorkbenchTodoController {
     private final RequisitionActorContext actors;
     private final WorkbenchTodoService todos;
     private final WorkbenchApprovalService approvals;
+    private final WorkbenchExecutionService execution;
 
     WorkbenchTodoController(RequisitionActorContext actors, WorkbenchTodoService todos,
-            WorkbenchApprovalService approvals) {
+            WorkbenchApprovalService approvals, WorkbenchExecutionService execution) {
         this.actors = actors;
         this.todos = todos;
         this.approvals = approvals;
+        this.execution = execution;
     }
 
     @ExceptionHandler(WorkbenchTodoService.Forbidden.class)
@@ -71,5 +73,15 @@ class WorkbenchTodoController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .body(approvals.list(actors.capture(), queue, businessType, page, pageSize));
+    }
+
+    @GetMapping("/api/v1/workbench/execution")
+    ResponseEntity<WorkbenchExecutionService.Page> listExecution(
+            @RequestParam(defaultValue = "UNCLAIMED") WorkbenchExecutionService.Queue queue,
+            @RequestParam(required = false) WorkbenchExecutionService.BusinessType businessType,
+            @RequestParam(defaultValue = "1") @Min(1) @Max(1000000) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(execution.list(actors.capture(), queue, businessType, page, pageSize));
     }
 }

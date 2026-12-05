@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.fams.report.WorkbenchExecutionMapper">
+    <resultMap id="executionRow" type="com.fams.report.WorkbenchExecutionRow">
+        <constructor>
+            <arg column="business_type" javaType="java.lang.String"/>
+            <arg column="business_id" javaType="java.lang.String"/>
+            <arg column="parent_id" javaType="java.lang.String"/>
+            <arg column="display_reference" javaType="java.lang.String"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="stage" javaType="java.lang.String"/>
+            <arg column="row_action" javaType="java.lang.String"/>
+            <arg column="processor_account_id" javaType="java.lang.String"/>
+            <arg column="processor_name" javaType="java.lang.String"/>
+            <arg column="changed_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <select id="list" resultMap="executionRow">
+        WITH approved AS (
+            SELECT 'INBOUND' business_type, r.id business_id, NULL parent_id, r.receipt_no display_reference,
+                   r.receipt_status status, o.processor_account_id, r.updated_at changed_at
+              FROM fams_inbound_receipt r
+              LEFT JOIN fams_inbound_processing_ownership o ON o.receipt_id=r.id AND o.active_guard=1
+             WHERE r.receipt_status IN ('WAITING_WAREHOUSE_CLAIM','WAREHOUSE_PROCESSING','COMPLETED')
+            UNION ALL
+            SELECT 'REQUISITION', r.id, NULL, r.request_no, r.request_status, o.processor_account_id, r.updated_at
+              FROM fams_requisition r
+              LEFT JOIN fams_requisition_ownership o ON o.request_id=r.id AND o.active_guard=1
+             WHERE r.request_status IN ('WAITING_WAREHOUSE_CLAIM','WAREHOUSE_PROCESSING','WAITING_HANDOVER',
+                                        'PARTIALLY_COMPLETED','COMPLETED','UNFULFILLABLE')
+                OR (r.request_status='CANCELLED' AND EXISTS (
+                    SELECT 1 FROM fams_requisition_decision d WHERE d.request_id=r.id AND d.decision_result='APPROVED'))
+            UNION ALL
+            SELECT 'TRANSFER', id, NULL, CAST(id AS CHAR), request_status, processor_account_id, updated_at
+              FROM fams_transfer
+             WHERE approved_version IS NOT NULL
+                OR request_status IN ('WAITING_WAREHOUSE_CLAIM','PROCESSING','WAITING_HANDOVER',
+                                      'COMPLETED','PARTIALLY_COMPLETED')
+            UNION ALL
+            SELECT 'ASSET_RETURN', id, NULL, CAST(id AS CHAR), return_status, processor_account_id,
+                   COALESCE(completed_at, decided_at, created_at)
+              FROM fams_asset_return
+             WHERE return_status IN ('WAITING_WAREHOUSE_CLAIM','WAREHOUSE_PROCESSING','COMPLETED','TRANSFERRED')
+            UNION ALL
+            SELECT 'REPAIR', id, NULL, CAST(id AS CHAR), repair_status, processor_account_id, updated_at
+              FROM fams_repair_request
+             WHERE repair_status IN ('WAITING_WAREHOUSE_CLAIM','WAREHOUSE_PROCESSING','COMPLETED')
+                OR (repair_status='CANCELLED' AND approval_snapshot_json IS NOT NULL)
+            UNION ALL
+            SELECT 'LOST_REPORT', id, NULL, CAST(id AS CHAR), report_status, processor_account_id, updated_at
+              FROM fams_loss_report
+             WHERE report_status IN ('WAITING_WAREHOUSE_CLAIM','VERIFYING','SEARCHING','CONFIRMED_LOST','RECOVERED')
+                OR (report_status='CANCELLED' AND approval_snapshot_json IS NOT NULL)
+            UNION ALL
+            SELECT 'LOSS_RECOVERY', id, report_id, CAST(id AS CHAR), recovery_status, processor_account_id, updated_at
+              FROM fams_loss_recovery
+             WHERE recovery_status IN ('WAITING_WAREHOUSE_CLAIM','VERIFYING','COMPLETED')
+                OR (recovery_status='CANCELLED' AND approval_snapshot_json IS NOT NULL)
+            UNION ALL
+            SELECT 'SCRAP', r.id, NULL, CAST(r.id AS CHAR), r.request_status,
+                   CASE WHEN d.disposition_status='PENDING_DISPOSITION' THEN d.processor_account_id
+                        ELSE r.processor_account_id END,
+                   GREATEST(r.updated_at, COALESCE(d.updated_at,r.updated_at))
+              FROM fams_scrap_request r LEFT JOIN fams_scrap_disposition d ON d.request_id=r.id
+             WHERE r.request_status IN ('WAITING_WAREHOUSE_CLAIM','PROCESSING','RESTORE_REQUIRED',
+                                        'EXECUTED','CORRECTED')
+            UNION ALL
+            SELECT 'SCRAP_CORRECTION', id, request_id, CAST(id AS CHAR), correction_status,
+                   processor_account_id, updated_at
+              FROM fams_scrap_correction
+             WHERE correction_status IN ('WAITING_WAREHOUSE_CLAIM','PROCESSING','COMPLETED')
+            UNION ALL
+            SELECT 'SCRAP_REVERSAL', id, request_id, CAST(id AS CHAR), reversal_status,
+                   processor_account_id, updated_at
+              FROM fams_scrap_reversal
+             WHERE reversal_status IN ('WAITING_WAREHOUSE_CLAIM','PROCESSING','COMPLETED')
+            UNION ALL
+            SELECT 'SCRAP_RECOVERY', id, request_id, CAST(id AS CHAR), recovery_status,
+                   processor_account_id, updated_at
+              FROM fams_scrap_recovery
+             WHERE recovery_status IN ('WAITING_WAREHOUSE_CLAIM','PROCESSING','COMPLETED')
+        ), execution_rows AS (
+            SELECT a.*,
+                   CASE
+                       WHEN a.status='WAITING_WAREHOUSE_CLAIM' THEN 'CLAIM'
+                       WHEN a.status IN ('WAREHOUSE_PROCESSING','PROCESSING','VERIFYING','SEARCHING') THEN 'EXECUTION'
+                       WHEN a.status='WAITING_HANDOVER' THEN
+                           CASE WHEN (a.business_type='REQUISITION' AND EXISTS (
+                                   SELECT 1 FROM fams_requisition_allocation i
+                                    WHERE i.request_id=a.business_id AND i.allocation_status='DELIVERED_WAITING_RECEIPT'))
+                                  OR (a.business_type='TRANSFER' AND EXISTS (
+                                   SELECT 1 FROM fams_transfer_item i
+                                    WHERE i.request_id=a.business_id AND i.item_status='DELIVERED'))
+                                THEN 'RECEIPT' ELSE 'HANDOVER' END
+                       WHEN a.business_type='SCRAP' AND a.status='EXECUTED' AND EXISTS (
+                           SELECT 1 FROM fams_scrap_disposition d WHERE d.request_id=a.business_id
+                             AND d.disposition_status='PENDING_DISPOSITION')
+                           THEN 'DISPOSITION'
+                       WHEN a.status='RESTORE_REQUIRED' THEN 'CORRECTION'
+                       ELSE 'TERMINAL'
+                   END stage
+              FROM approved a
+            UNION ALL
+            SELECT 'PROXY_CONFIRMATION', p.id, p.business_id, CAST(p.id AS CHAR), p.confirmation_status,
+                   COALESCE(p.executor_account_id, parent.processor_account_id), p.updated_at,
+                   CASE WHEN p.confirmation_status='APPROVED' THEN 'PROXY_RECEIPT' ELSE 'TERMINAL' END
+              FROM fams_proxy_confirmation p
+              LEFT JOIN approved parent ON parent.business_type=p.business_type AND parent.business_id=p.business_id
+             WHERE p.confirmation_status IN ('APPROVED','EXECUTED')
+        ), queue_rows AS (
+            SELECT r.*,
+                   CASE WHEN stage='CLAIM' THEN 'CLAIM'
+                        WHEN stage IN ('EXECUTION','HANDOVER','RECEIPT','DISPOSITION','PROXY_RECEIPT')
+                             AND processor_account_id=#{accountId} THEN 'CONTINUE'
+                        ELSE 'VIEW' END row_action
+              FROM execution_rows r
+        )
+        SELECT r.business_type, r.business_id, r.parent_id, r.display_reference, r.status, r.stage,
+               r.row_action, r.processor_account_id, e.name processor_name, r.changed_at
+          FROM queue_rows r
+          LEFT JOIN fams_system_account a ON a.id=r.processor_account_id
+          LEFT JOIN fams_employee e ON e.id=a.employee_id
+         WHERE (#{queue}='ALL' OR (#{queue}='UNCLAIMED' AND r.row_action='CLAIM')
+                              OR (#{queue}='MINE' AND r.row_action='CONTINUE'))
+        <if test="businessType != null">
+           AND r.business_type=#{businessType}
+        </if>
+         ORDER BY r.changed_at DESC, r.business_type ASC, r.business_id DESC
+         LIMIT #{limit} OFFSET #{offset}
+    </select>
+</mapper>

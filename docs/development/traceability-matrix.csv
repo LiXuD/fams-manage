@@ -27,7 +27,7 @@ AC-25,"PRD §19 AC-25 迟到盘点证据",F07,M12/P16,NOT_DEFINED,盘点,D6-17B;
 AC-26,"PRD §19 AC-26 报废处置、冲正与报废后找回",F09,P20,NOT_DEFINED,专项业务,D6-21;D6-22,NOT_DEFINED,NOT_RUN,NOT_STARTED,"设计覆盖；不可逆处置和找回纳管待实现"
 AC-27,"PRD §19 AC-27 多轮返厂与整机换新",F08,P17,NOT_DEFINED,专项业务,D6-19;D6-20,NOT_DEFINED,NOT_RUN,NOT_STARTED,"设计覆盖；新旧卡与多轮事实待实现"
 AC-28,"PRD §19 AC-28 人员组织变更",F05/F10,P24/P22,NOT_DEFINED,身份与基础资料/申请与执行,D6-05;D6-14;D6-15,NOT_DEFINED,NOT_RUN,NOT_STARTED,"设计覆盖；责任变更不得静默改写"
-AC-29,"PRD §19 AC-29 库管独占编辑与执行",F01,P10/P11,NOT_DEFINED,申请与执行/资产,D6-07;D6-15,L-07-01;L-07-02;L-15-01;L-15-02,NOT_RUN,NOT_STARTED,"已定义业务锁恢复编号；独占写权和换设备续办待实现"
+AC-29,"PRD §19 AC-29 库管独占编辑与执行",F01,P10/P11,listWorkbenchExecution;claimInboundReceipt;acceptInboundReceiptItem,申请与执行/资产,D6-07;D6-15,InboundHttpTest#sharedApprovalPoolTracksBusinessStatesAndFirstDecisionWins,docs/development/D6-26-coverage.md#pc-页面与模板,NOT_STARTED,"开发环境入库已验证浏览不占用、整单独占、他人只读及终态；其余跨域及换设备联验待执行"
 AC-30,"PRD §19 AC-30 受控转派与角色组合",F10,P22/P25,NOT_DEFINED,申请与执行/身份与基础资料,D6-04;D6-15,L-07-01;L-07-02;L-15-01;L-15-02,NOT_RUN,NOT_STARTED,"已定义转派/恢复编号；角色组合不降低两阶段记录要求"
 AC-31,"PRD §19 AC-31 普通员工报废入口",横向,M03/M05,NOT_DEFINED,申请与执行/专项业务,D6-13;D6-21;D6-22,NOT_DEFINED,NOT_RUN,NOT_STARTED,"设计覆盖；服务端与菜单权限须一致"
 AC-32,"PRD §19 AC-32 盘点差异的后续责任",F06,P16,NOT_DEFINED,盘点/专项业务,D6-18C;D6-21,NOT_DEFINED,NOT_RUN,NOT_STARTED,"跨任务依赖；盘亏和盘盈后续待实现"

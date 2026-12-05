@@ -3,6 +3,7 @@ import { computed } from "vue";
 import AppChrome from "@/components/AppChrome.vue";
 import OperationsReports from "@/features/report/panels/OperationsReports.vue";
 import WorkbenchTodos from "@/features/report/panels/WorkbenchTodos.vue";
+import WorkbenchExecution from "@/features/report/panels/WorkbenchExecution.vue";
 import WorkbenchApprovals from "@/features/report/panels/WorkbenchApprovals.vue";
 import { useSessionStore } from "@/auth/sessionStore";
 import { useModuleFocus, type FocusModule } from "@/composables/useModuleFocus";
@@ -74,6 +75,7 @@ const { focusId, thumbnailModules, isVisible, focusModule, toggleModule, closeMo
         </div>
         <WorkbenchTodos v-if="warehouse || administrator" />
         <WorkbenchApprovals v-if="administrator" :key="session.user?.id" />
+        <WorkbenchExecution v-if="warehouse" :key="session.user?.id" />
       </div>
     </Transition>
 

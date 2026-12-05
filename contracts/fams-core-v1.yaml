@@ -9424,6 +9424,61 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /workbench/execution:
+    get:
+      tags: [Reports]
+      operationId: listWorkbenchExecution
+      summary: List approved physical work, waiting claims or the warehouse operator's own active work.
+      x-actor: { required: true, roles: [WAREHOUSE_OPERATOR] }
+      x-data-scope: Enterprise-wide approved work. Reading the queue never claims a record.
+      parameters:
+        - name: queue
+          in: query
+          schema: { type: string, enum: [UNCLAIMED, MINE, ALL], default: UNCLAIMED }
+        - name: businessType
+          in: query
+          schema:
+            type: string
+            enum: [INBOUND, REQUISITION, TRANSFER, ASSET_RETURN, REPAIR, LOST_REPORT, LOSS_RECOVERY, SCRAP,
+              SCRAP_CORRECTION, SCRAP_REVERSAL, SCRAP_RECOVERY, PROXY_CONFIRMATION]
+        - { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 1000000, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: Approved execution and ownership summaries in descending change-time order.
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: [no-store] }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [page, more, items]
+                properties:
+                  page: { type: integer, minimum: 1 }
+                  more: { type: boolean }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [businessType, businessId, parentId, reference, status, stage, action,
+                        processorAccountId, processorName, changedAt]
+                      properties:
+                        businessType: { type: string }
+                        businessId: { $ref: '#/components/schemas/Id' }
+                        parentId: { type: string, nullable: true, pattern: '^[1-9][0-9]*$' }
+                        reference: { type: string }
+                        status: { type: string }
+                        stage: { type: string, enum: [CLAIM, EXECUTION, HANDOVER, RECEIPT, DISPOSITION,
+                          CORRECTION, PROXY_RECEIPT, TERMINAL] }
+                        action: { type: string, enum: [CLAIM, CONTINUE, VIEW] }
+                        processorAccountId: { type: string, nullable: true, pattern: '^[1-9][0-9]*$' }
+                        processorName: { type: string, nullable: true }
+                        changedAt: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   /workbench/todos:
     get:
       tags: [Reports]
