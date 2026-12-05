@@ -205,10 +205,63 @@ def main() -> int:
         step("requisition decision", admin, "POST", f"/requisitions/{requisition['id']}/decision",
              {"result": "APPROVED", "comment": "Approved for the new joiner"},
              version_of(submitted) or 1)
-    step("borrow draft", employee, "POST", "/requisitions", {
-        "requestType": "BORROW", "expectedReturnDate": (business_date + timedelta(days=14)).isoformat(),
-        "demands": [dict(demand, quantity=2, purpose="Two-week field trial")]},
-        record="borrow")
+    def seed_borrow_receipt() -> None:
+        borrow = step("borrow draft", employee, "POST", "/requisitions", {
+            "requestType": "BORROW", "expectedReturnDate": (business_date + timedelta(days=14)).isoformat(),
+            "demands": [dict(demand, purpose="Two-week field trial")]}, record="borrow")
+        if not borrow:
+            return
+        request_path = f"/requisitions/{borrow['id']}"
+        submitted = step("borrow submit", employee, "POST", request_path + "/submit", None, version_of(borrow))
+        if not submitted:
+            return
+        approved = step("borrow approve", admin, "POST", request_path + "/decision",
+                        {"result": "APPROVED", "comment": "Approved for the field trial"}, version_of(submitted))
+        if not approved:
+            return
+        claimed = step("borrow claim", warehouse, "POST", request_path + "/claim", None, version_of(approved))
+        if not claimed:
+            return
+        demand_path = f"{request_path}/demands/{claimed['demands'][0]['id']}"
+        inventory = step("borrow eligible stock", warehouse, "GET", demand_path + "/inventory?page=1&pageSize=20")
+        asset = next((row for row in (inventory or {}).get("items", []) if row["assetCode"] == "FA-DRAFT"), None)
+        if not asset:
+            failures.append("borrow eligible stock did not include the accepted inbound fixture")
+            return
+        assigned = step("borrow allocate", warehouse, "POST", demand_path + "/allocations",
+                        {"asset": {"id": asset["id"], "version": asset["version"]}}, version_of(claimed))
+        if not assigned:
+            return
+        allocation = assigned["allocations"][0]
+        allocation_path = f"{request_path}/allocations/{allocation['id']}"
+        delivered = step("borrow deliver", warehouse, "POST", allocation_path + "/deliver",
+                         {"allocationVersion": allocation["version"], "lockVersion": allocation["lockVersion"],
+                          "assetVersion": asset["version"], "observedAssetCode": asset["assetCode"],
+                          "destination": "Department office", "evidence": "Asset code checked at handover"},
+                         version_of(assigned))
+        if not delivered:
+            return
+        grant = step("borrow receipt grant", employee, "POST", allocation_path + "/grant")
+        if not grant:
+            return
+        received = step("borrow receive", employee, "POST", allocation_path + "/receive",
+                        {"grant": grant["grant"], "observedAssetCode": asset["assetCode"], "physicalChecked": True},
+                        version_of(delivered))
+        if not received:
+            return
+        loans = step("borrow loan list", employee, "GET", "/loans?page=1&pageSize=20")
+        loan = next((row for row in (loans or {}).get("items", [])
+                     if str(row["sourceAllocationId"]) == str(allocation["id"])), None)
+        if not loan:
+            failures.append("borrow receipt did not produce a loan for the allocation")
+            return
+        detail = step("borrow loan detail", employee, "GET", f"/loans/{loan['id']}")
+        if detail and detail["lifecycleStatus"] == "BORROWED":
+            created["loan"] = str(loan["id"])
+        elif detail:
+            failures.append("borrow loan detail does not show a borrowed asset")
+
+    seed_borrow_receipt()
 
     # 盘点任务草稿
     step("inventory task draft", admin, "POST", "/inventory-tasks", {
