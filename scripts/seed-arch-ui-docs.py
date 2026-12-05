@@ -18,6 +18,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 BASE = "http://127.0.0.1:8080/api/v1"
 # 1x1 真实 PNG：报失批准要求至少一张扫描 CLEAN 的原件，用它能走通产品自己的上传通道。
@@ -109,6 +110,7 @@ def main() -> int:
     employee = Session("employee", password)
     created: dict[str, str] = {}
     failures: list[str] = []
+    business_date = datetime.now(ZoneInfo("Asia/Shanghai")).date()
 
     def step(label: str, session: Session, method: str, path: str,
              payload: object = None, version: int | None = None,
@@ -135,7 +137,7 @@ def main() -> int:
 
     # 入库单：草稿 → 提交 → 管理员批准 → 库管领取 → 逐项验收（覆盖入库列表/详情四种状态）
     receipt_a = step("inbound draft A", warehouse, "POST", "/inbound-receipts", {
-        "businessDate": "2026-11-02",
+        "businessDate": business_date.isoformat(),
         "items": [{"asset": {"id": "10", "version": 0},
                    "targetWarehouse": {"id": "1", "version": 0},
                    "targetLocation": {"id": "1", "version": 0}}]},
@@ -155,16 +157,19 @@ def main() -> int:
             current = step("inbound reload A", warehouse, "GET", f"/inbound-receipts/{receipt_id}")
             line = next((row for row in (current or {}).get("items", [])
                          if str(row.get("id")) == str(item_id)), {})
-            step("inbound accept A", warehouse, "POST",
-                 f"/inbound-receipts/{receipt_id}/items/{item_id}/accept",
-                 {"assetVersion": ((line.get("asset") or {}).get("version", 0)),
-                  "lockVersion": (line.get("businessLock") or {}).get("lockVersion", 0),
-                  "observedAssetCode": (line.get("assetSnapshot") or {}).get("assetCode", "FA-DRAFT")},
-                 version_of(claimed))
+            if line:
+                asset = step("inbound active asset version", warehouse, "GET", f"/assets/{line['asset']['id']}")
+                if asset:
+                    step("inbound accept A", warehouse, "POST",
+                         f"/inbound-receipts/{receipt_id}/items/{item_id}/accept",
+                         {"assetVersion": asset["version"],
+                          "lockVersion": line["businessLock"]["lockVersion"],
+                          "observedAssetCode": line["assetSnapshot"]["assetCode"]},
+                         version_of(current))
         created["inboundA"] = receipt_id
 
     receipt_b = step("inbound draft B (waiting decision)", warehouse, "POST", "/inbound-receipts", {
-        "businessDate": "2026-11-02",
+        "businessDate": business_date.isoformat(),
         "items": [{"asset": {"id": "11", "version": 0},
                    "targetWarehouse": {"id": "1", "version": 0},
                    "targetLocation": {"id": "2", "version": 0}}]}, record="inboundB")
@@ -187,7 +192,7 @@ def main() -> int:
     demand = {
         "category": {"id": "1", "version": 0},
         "specification": "Standard desk, 1400mm", "purpose": "New joiner workstation",
-        "quantity": 1, "expectedDate": "2026-11-10", "custodyType": "PERSONAL",
+        "quantity": 1, "expectedDate": (business_date + timedelta(days=7)).isoformat(), "custodyType": "PERSONAL",
         "organization": {"id": "2", "version": 0}, "employee": {"id": "3", "version": 0},
         "location": {"id": "2", "version": 0},
     }
@@ -201,7 +206,7 @@ def main() -> int:
              {"result": "APPROVED", "comment": "Approved for the new joiner"},
              version_of(submitted) or 1)
     step("borrow draft", employee, "POST", "/requisitions", {
-        "requestType": "BORROW", "expectedReturnDate": "2026-12-01",
+        "requestType": "BORROW", "expectedReturnDate": (business_date + timedelta(days=14)).isoformat(),
         "demands": [dict(demand, quantity=2, purpose="Two-week field trial")]},
         record="borrow")
 
