@@ -122,6 +122,11 @@ public class LossService {
         return assets.eligible(actors.revalidateLocked(actor), page, size);
     }
 
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public AssetLossPort.EligiblePage eligibleAsset(Actor actor, long id, int page, int size) {
+        return assets.eligibleAsset(actors.revalidateLocked(actor), id, page, size);
+    }
+
     /**
      * Pages the loss reports visible to the caller: asset admins see all reports; other callers
      * see reports they created or that name their employee as (shared) responsible; department

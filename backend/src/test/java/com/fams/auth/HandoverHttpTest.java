@@ -1879,6 +1879,56 @@ class HandoverHttpTest {
     }
 
     @Test
+    void scannedRequisitionOpensPendingReceiptWithoutMovingCustodyOrIssuingGrant() throws Exception {
+        var row = allocated(1);
+        row = warehouseWrite(row, 0, "deliver", delivery(row, 0));
+        var summary = scanReceiptTag(base + 10);
+        assertEquals("REQUISITION_RECEIPT", summary.path("actions").get(0).path("kind").asText());
+        assertEquals(row.path("allocations").get(0).path("id").asText(),
+                summary.path("actions").get(0).path("referenceId").asText());
+        assertEquals("IN_STOCK", jdbc.queryForObject("SELECT lifecycle_status FROM fams_asset WHERE id=?",
+                String.class, base + 50));
+        assertEquals(0, count("SELECT COUNT(*) FROM fams_requisition_receipt_grant WHERE allocation_id=?",
+                row.path("allocations").get(0).path("id").asText()));
+    }
+
+    @Test
+    void scannedTransferOpensOnlyPendingPersonalReceiptWithoutMovingCustody() throws Exception {
+        personalTransferFixture();
+        var row = claimedTransfer(transferDraft(false, false, base + 15, base + 1, base, base), employee);
+        row = transferAction(warehouse, row, transferItemPath(row, "deliver"), transferPhysical(row, null, false));
+        var summary = scanReceiptTag(base + 15);
+        assertEquals("TRANSFER_RECEIPT", summary.path("actions").get(0).path("kind").asText());
+        assertEquals(row.path("items").get(0).path("id").asText(),
+                summary.path("actions").get(0).path("referenceId").asText());
+        assertEquals(base + 10, jdbc.queryForObject("SELECT responsible_employee_id FROM fams_asset WHERE id=?",
+                Long.class, base + 50));
+        assertEquals(0, count("SELECT COUNT(*) FROM fams_transfer_receipt_grant WHERE item_id=?",
+                row.path("items").get(0).path("id").asText()));
+    }
+
+    private JsonNode scanReceiptTag(long account) throws Exception {
+        String token = "X".repeat(43);
+        var mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        var encoding = java.nio.charset.StandardCharsets.UTF_8;
+        mac.init(new javax.crypto.spec.SecretKeySpec(
+                "test-idempotency-hmac-key-0123456789abcdef".getBytes(encoding), "HmacSHA256"));
+        jdbc.update("""
+                INSERT INTO fams_asset_tag (asset_id,token_ciphertext,token_hash,tag_version,issued_at)
+                VALUES (?,X'01',?,0,NOW(3))
+                """, base + 50, java.util.HexFormat.of().formatHex(mac.doFinal(token.getBytes(encoding))));
+        var identity = new MiniWechatIdentityPort.Identity("requisition-test-app", "scan-" + account);
+        jdbc.update("INSERT INTO fams_mini_binding (account_id,identity_hash,created_at) VALUES (?,?,NOW(3))",
+                account, miniSessions.identityHash(identity));
+        var grant = miniSessions.start(identity, UUID.randomUUID());
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/mini/asset-access/" + token))
+                .header("X-FAMS-Mini-Session", grant.sessionToken()).build();
+        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), response.body());
+        return JSON.readTree(response.body());
+    }
+
+    @Test
     void nativeReceiptHandlersReachActualHttpAndPersistOneReceiptAfterLostResponse()
             throws Exception {
         var value = allocated(1);

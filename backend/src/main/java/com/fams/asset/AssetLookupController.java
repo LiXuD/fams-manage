@@ -1,7 +1,6 @@
 package com.fams.asset;
 
 import com.fams.auth.RequisitionActorContext;
-import com.fams.product.contract.model.AssetQrAccessResult;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -35,7 +34,7 @@ class AssetLookupController {
     }
 
     @GetMapping("/api/v1/mini/asset-access/{token}")
-    ResponseEntity<AssetQrAccessResult> scan(@PathVariable String token) {
+    ResponseEntity<AssetLookupService.ScanResult> scan(@PathVariable String token) {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .body(service.scan(actors.capture(), token));
     }

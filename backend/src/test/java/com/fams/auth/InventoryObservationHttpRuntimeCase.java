@@ -25,6 +25,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @SpringBootTest(
@@ -1244,11 +1245,19 @@ class InventoryObservationHttpRuntimeCase {
         var summary = ok(response);
         assertEquals("INV-ASSET-933010", summary.path("assetCode").asText());
         assertEquals("IN_USE", summary.path("lifecycle").asText());
-        assertEquals(5, summary.size());
+        assertEquals(6, summary.size());
+        assertEquals(List.of("REPAIR", "LOSS"), summary.path("actions").valueStream()
+                .map(action -> action.path("kind").asText()).toList());
+        var lossScope = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/mini/loss-reports/eligible?assetId=933010"))
+                .header("X-FAMS-Mini-Session", grant.sessionToken()).build();
+        assertEquals(1, ok(http.send(lossScope, HttpResponse.BodyHandlers.ofString())).path("total").asInt());
         assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
 
         db.update("UPDATE fams_asset SET lifecycle_status='SCRAPPED' WHERE id=933010");
-        assertEquals("SCRAPPED", ok(http.send(lookup, HttpResponse.BodyHandlers.ofString())).path("lifecycle").asText());
+        var scrapped = ok(http.send(lookup, HttpResponse.BodyHandlers.ofString()));
+        assertEquals("SCRAPPED", scrapped.path("lifecycle").asText());
+        assertTrue(scrapped.path("actions").isEmpty());
         db.update("UPDATE fams_asset SET responsible_employee_id=933003 WHERE id=933010");
         assertEquals(404, http.send(lookup, HttpResponse.BodyHandlers.ofString()).statusCode());
 
@@ -1260,6 +1269,32 @@ class InventoryObservationHttpRuntimeCase {
         assertEquals(404, http.send(malformed, HttpResponse.BodyHandlers.ofString()).statusCode());
         var noSession = HttpRequest.newBuilder(URI.create(access + token)).build();
         assertEquals(401, http.send(noSession, HttpResponse.BodyHandlers.ofString()).statusCode());
+    }
+
+    @Test
+    void miniQrOpensOnlyItsAssignedInventoryTaskWithoutRecordingRecognition() throws Exception {
+        String task = prepared();
+        String token = "L".repeat(43);
+        db.update("""
+                INSERT INTO fams_asset_tag (asset_id,token_ciphertext,token_hash,tag_version,issued_at)
+                VALUES (933010,X'01',?,0,'2026-11-01')
+                """, tagHash(token));
+        var identity = new MiniWechatIdentityPort.Identity("asset-qr-app", "qr-task-employee");
+        db.update("INSERT INTO fams_mini_binding(account_id,identity_hash,created_at) VALUES (933002,?,NOW(3))",
+                miniSessions.identityHash(identity));
+        var grant = miniSessions.start(identity, UUID.randomUUID());
+        var lookup = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/mini/asset-access/" + token))
+                .header("X-FAMS-Mini-Session", grant.sessionToken()).build();
+        var actions = ok(http.send(lookup, HttpResponse.BodyHandlers.ofString())).path("actions");
+        assertEquals(1, actions.size());
+        assertEquals("INVENTORY", actions.get(0).path("kind").asText());
+        assertEquals(task, actions.get(0).path("referenceId").asText());
+        assertEquals(db.queryForObject("SELECT id FROM fams_inventory_item WHERE task_id=? AND asset_id=933010",
+                String.class, task), actions.get(0).path("itemId").asText());
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM fams_inventory_tag_recognition", Integer.class));
+        db.update("UPDATE fams_inventory_participant SET revoked_at=NOW(3) WHERE task_id=? AND account_id=933002", task);
+        assertEquals(404, http.send(lookup, HttpResponse.BodyHandlers.ofString()).statusCode());
     }
 
     @Test

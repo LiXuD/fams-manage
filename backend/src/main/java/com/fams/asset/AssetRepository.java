@@ -129,6 +129,10 @@ class AssetRepository {
         return mapper.tag(assetId);
     }
 
+    List<AssetScanAction> scanActions(long assetId, long accountId, long employeeId, boolean assetAdmin) {
+        return mapper.scanActions(assetId, accountId, employeeId, assetAdmin);
+    }
+
     Long assetIdByTokenHash(String hash) {
         return mapper.assetIdByTokenHash(hash);
     }

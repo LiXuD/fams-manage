@@ -27,7 +27,7 @@ const authorizationDenied = (error: unknown) => error instanceof MiniRequestErro
     || error.status === 403 && /^(AUTH_|INVENTORY_PARTICIPATION|INVENTORY_CALIBRATION_IDENTITY)/.test(error.code));
 
 export function createInventoryCollectionPage(getServices: () => MiniServices) {
-    let services: MiniServices; let taskId = ""; let identity = ""; let live = false; let generation = 0;
+    let services: MiniServices; let taskId = ""; let focusItem = ""; let identity = ""; let live = false; let generation = 0;
     let eventId = ""; let source: InventoryObservation["source"] = "CODE";
     let scannedAt: string | null = null;
     let taskItems: InventoryCachedItem[] = [];
@@ -99,7 +99,10 @@ export function createInventoryCollectionPage(getServices: () => MiniServices) {
     };
     return {
         data: blank(),
-        onLoad(options: { taskId?: string }) { taskId = options.taskId || ""; },
+        onLoad(options: { taskId?: string; itemId?: string }) {
+            taskId = options.taskId || "";
+            focusItem = /^[1-9][0-9]{0,18}$/.test(options.itemId ?? "") ? options.itemId! : "";
+        },
         async onShow(this: Context) {
             live = true; const epoch = ++generation; services = getServices(); identity = JSON.stringify(services.sessions.identity);
             if (!/^[1-9][0-9]*$/.test(taskId) || !services.sessions.identity) { this.setData({ error: "请先登录并从授权任务进入。" }); return; }
@@ -122,6 +125,9 @@ export function createInventoryCollectionPage(getServices: () => MiniServices) {
                         if (!response.items.length) throw new Error("Task snapshot pagination incomplete");
                     }
                     task!.items = items; savingSnapshot = true; local.queue.cache(task!); savingSnapshot = false; catalog(this, task!);
+                    const focused = items.find(item => item.id === focusItem);
+                    if (focused) this.setData({ query: String(focused.snapshot_json.assetCode ?? ""),
+                        message: "已定位本任务资产。请在任务内扫码，或核对编码后记录观察。" });
                     const clientTime = new Date().toISOString();
                     try {
                         const calibration = await services.sessions.request("POST", `${base}/calibrations`, { deviceId: local.deviceId, clientTime }) as { calibrationId: string; clientTime: string; serverTime: string };

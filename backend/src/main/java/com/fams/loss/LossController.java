@@ -50,9 +50,12 @@ public class LossController {
 
     @GetMapping("/eligible")
     com.fams.asset.AssetLossPort.EligiblePage eligible(
+            @RequestParam(required = false) @Positive Long assetId,
             @RequestParam(defaultValue = "1") @Positive @Max(1000000) int page,
             @RequestParam(defaultValue = "20") @Positive @Max(100) int pageSize) {
-        return reports.eligible(actors.capture(), page, pageSize);
+        var actor = actors.capture();
+        return assetId == null ? reports.eligible(actor, page, pageSize)
+                : reports.eligibleAsset(actor, assetId, page, pageSize);
     }
 
     @GetMapping

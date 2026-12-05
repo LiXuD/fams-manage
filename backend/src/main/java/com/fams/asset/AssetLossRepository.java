@@ -44,6 +44,11 @@ class AssetLossRepository {
                 Long.class, global, employee, employee, manager, organization));
     }
 
+    AssetState eligibleAsset(long id, boolean global, long employee, boolean manager, long organization) {
+        return db.query("SELECT " + ASSET_COLUMNS + ELIGIBLE + "AND a.id=?", ASSET,
+                global, employee, employee, manager, organization, id).stream().findFirst().orElse(null);
+    }
+
     AssetState findLocked(long id) {
         return db.query("SELECT " + ASSET_COLUMNS + " FROM fams_asset a WHERE a.id=? FOR UPDATE", ASSET, id)
                 .stream().findFirst().orElse(null);

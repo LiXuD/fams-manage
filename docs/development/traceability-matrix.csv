@@ -8,7 +8,7 @@ AC-06,"PRD §19 AC-06 弱网、重分配与期间流转",F07,M12/P16,NOT_DEFINED
 AC-07,"PRD §19 AC-07 内部维修与返还",F08,P17/P18/M09,NOT_DEFINED,专项业务/申请与执行,D6-19;D6-12,NOT_DEFINED,NOT_RUN,NOT_STARTED,"设计覆盖；原地修复与返还确认待实现"
 AC-08,"PRD §19 AC-08 返厂基础链路",F08,P17,NOT_DEFINED,专项业务,D6-19;D6-20,NOT_DEFINED,NOT_RUN,NOT_STARTED,"设计覆盖；返厂轮次与收回边界待实现"
 AC-09,"PRD §19 AC-09 报废审批与执行",F09,P20,NOT_DEFINED,专项业务,D6-22,NOT_DEFINED,NOT_RUN,NOT_STARTED,"设计覆盖；审批、执行和处置须分离"
-AC-10,"PRD §19 AC-10 权限隔离",§2.3,P09/P10/P25/M08,miniLookupAssetByCode;miniResolveAssetTag,身份与基础资料/支撑能力,D6-04;D6-05;D6-09A;D6-10A,InventoryObservationHttpRuntimeCase#assetLookupRechecksRelationshipAndRedactsLocalHistory;InventoryObservationHttpRuntimeCase#miniQrSummaryRejectsOldTagsAndRevokedCustodyWithoutHistory,docs/development/D6-26-coverage.md#小程序页面与模板,NOT_STARTED,"已补开发环境 M08 资产关系范围和标签轮换的证据；跨页面权限与正式 QA 待验"
+AC-10,"PRD §19 AC-10 权限隔离",§2.3,P09/P10/P25/M08,miniLookupAssetByCode;miniResolveAssetTag,身份与基础资料/支撑能力,D6-04;D6-05;D6-09A;D6-10A,InventoryObservationHttpRuntimeCase#assetLookupRechecksRelationshipAndRedactsLocalHistory;InventoryObservationHttpRuntimeCase#miniQrSummaryRejectsOldTagsAndRevokedCustodyWithoutHistory,docs/development/D6-26-coverage.md#小程序页面与模板,NOT_STARTED,"M08 已开发验证保管关系、标签轮换、当前待接收和本人盘点分派，含撤权拒绝；其他页面权限与正式 QA 依剩余覆盖核对"
 AC-11,"PRD §19 AC-11 资产锁与关联例外",F04/F10,P04/P11,NOT_DEFINED,资产/申请与执行,D6-06;D6-12;D6-15,NOT_DEFINED,NOT_RUN,NOT_STARTED,"设计覆盖；活动锁与合法关联转换需跨任务验证"
 AC-12,"PRD §19 AC-12 未交出取消与已交出收回",F10,P12/P21,NOT_DEFINED,申请与执行,D6-12;D6-15,NOT_DEFINED,NOT_RUN,NOT_STARTED,"设计覆盖；交出后只能走受控收回/关联退库"
 AC-13,"PRD §19 AC-13 期初未结业务承接",F02,P07,NOT_DEFINED,期初与批量任务/专项业务,D6-08B;D6-08C;D6-13;D6-20;D6-22;D6-23,NOT_DEFINED,NOT_RUN,NOT_STARTED,"设计覆盖；各状态承接依赖对应后续模块"

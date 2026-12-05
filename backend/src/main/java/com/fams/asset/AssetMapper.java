@@ -18,6 +18,9 @@ interface AssetMapper {
     @Select("SELECT COUNT(*) FROM fams_asset_factory_replacement_origin WHERE asset_id=#{id}")
     long factoryReplacement(@Param("id") long id);
 
+    List<AssetScanAction> scanActions(@Param("assetId") long assetId, @Param("accountId") long accountId,
+            @Param("employeeId") long employeeId, @Param("assetAdmin") boolean assetAdmin);
+
     AssetLedgerRow find(@Param("id") long id);
 
     AssetLedgerRow lock(@Param("id") long id);

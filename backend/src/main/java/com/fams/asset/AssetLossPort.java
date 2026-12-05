@@ -174,6 +174,13 @@ public class AssetLossPort {
         return new EligiblePage(rows.stream().map(AssetLossPort::toSnapshot).toList(), total, page, size);
     }
 
+    public EligiblePage eligibleAsset(Current actor, long assetId, int page, int size) {
+        var row = repository.eligibleAsset(assetId, actor.globalApplicant(), actor.employeeId(),
+                actor.has(Role.DEPARTMENT_ASSET_MANAGER), actor.organizationId());
+        return new EligiblePage(row != null && page == 1 ? List.of(toSnapshot(row)) : List.of(),
+                row == null ? 0 : 1, page, size);
+    }
+
     /**
      * Freezes the loss source snapshot for a standalone report. The row is locked at the expected
      * version with a NORMAL exception and a handable lifecycle before eligibility is judged, and the

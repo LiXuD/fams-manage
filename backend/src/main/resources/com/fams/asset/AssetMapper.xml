@@ -430,4 +430,36 @@
                updated_at = #{correction.now}, updated_by = #{correction.actorId}
          WHERE id = #{correction.id} AND version = #{correction.version}
     </update>
+    <resultMap id="scanActionRow" type="com.fams.asset.AssetScanAction">
+        <constructor>
+            <arg column="action_kind" javaType="java.lang.String"/>
+            <arg column="reference_id" javaType="java.lang.String"/>
+            <arg column="item_id" javaType="java.lang.String"/>
+            <arg column="action_label" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <select id="scanActions" resultMap="scanActionRow">
+        SELECT 'REQUISITION_RECEIPT' action_kind, a.id reference_id, NULL item_id, r.request_no action_label
+        FROM fams_requisition_allocation a
+        JOIN fams_requisition_demand d ON d.id=a.demand_id
+        JOIN fams_requisition r ON r.id=a.request_id
+        JOIN fams_requisition_handover h ON h.allocation_id=a.id
+        WHERE a.asset_id=#{assetId}
+          AND COALESCE(a.receipt_target_employee_id,d.target_employee_id,d.target_department_employee_id)=#{employeeId}
+          AND a.allocation_status='DELIVERED_WAITING_RECEIPT' AND r.request_status='WAITING_HANDOVER'
+        UNION ALL
+        SELECT 'TRANSFER_RECEIPT', i.id, NULL, CAST(i.request_id AS CHAR)
+        FROM fams_transfer_item i JOIN fams_transfer t ON t.id=i.request_id
+        WHERE i.asset_id=#{assetId} AND i.receiver_employee_id=#{employeeId} AND i.item_status='DELIVERED'
+        UNION ALL
+        SELECT 'INVENTORY', t.id, i.id, t.name
+        FROM fams_inventory_item i
+        JOIN fams_inventory_task t ON t.id=i.task_id
+        LEFT JOIN fams_inventory_participant p ON p.task_id=t.id AND p.account_id=#{accountId}
+        WHERE i.asset_id=#{assetId} AND i.executor_account_id=#{accountId}
+          AND ((p.account_id IS NOT NULL AND p.revoked_at IS NULL)
+               OR (p.account_id IS NULL AND #{assetAdmin}))
+          AND t.task_status IN ('IN_PROGRESS','WAITING_REVIEW')
+    </select>
 </mapper>

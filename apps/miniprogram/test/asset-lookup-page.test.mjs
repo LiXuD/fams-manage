@@ -56,3 +56,35 @@ test("身份切换或页面退出后丢弃迟到的扫码结果", async () => {
     assert.equal(page.data.code, "");
     assert.equal(page.data.busy, false);
 });
+
+test("only supported destinations navigate, and a new session invalidates old scan actions", async () => {
+    const urls = [];
+    const requests = [];
+    const sessions = { identity: { accountId: "1", bindingId: "3" }, identityRevision: 2,
+        request: async (method, path) => {
+            requests.push([method, path]);
+            return { ...summary, lifecycle: "IN_USE", actions: [
+                { kind: "REQUISITION_RECEIPT", referenceId: "21", label: "REQ-01" },
+                { kind: "TRANSFER_RECEIPT", referenceId: "22" },
+                { kind: "INVENTORY", referenceId: "31", itemId: "42", label: "季度盘点" },
+                { kind: "REPAIR", referenceId: "11" },
+                { kind: "LOSS", referenceId: "11" },
+                { kind: "INVENTORY", referenceId: "32", itemId: "invalid" },
+                { kind: "UNKNOWN", referenceId: "1" },
+            ] };
+        } };
+    const page = createAssetLookupPage(() => ({ sessions, scan: async () => token, navigate: url => urls.push(url) }));
+    page.data = structuredClone(page.data);
+    page.setData = patch => Object.assign(page.data, patch);
+    await page.onScan();
+    assert.deepEqual(requests, [["GET", "/api/v1/mini/asset-access/" + token]]);
+    assert.equal(page.data.links.length, 5);
+    for (const link of page.data.links) page.onAction({ currentTarget: { dataset: { key: link.key } } });
+    assert.deepEqual(urls, ["/pages/receipts/index?allocationId=21", "/pages/transfer-receipts/index?itemId=22",
+        "/pages/inventory-collection/index?taskId=31&itemId=42", "/pages/repairs/index?assetId=11",
+        "/pages/loss-reports/index?assetId=11"]);
+    sessions.identityRevision = 3;
+    page.onAction({ currentTarget: { dataset: { key: "LOSS:11" } } });
+    assert.equal(urls.length, 5);
+    assert.ok(!JSON.stringify(page.data).includes(token));
+});
