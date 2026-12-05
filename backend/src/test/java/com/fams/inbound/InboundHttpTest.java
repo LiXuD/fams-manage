@@ -58,11 +58,10 @@ class InboundHttpTest {
         registry.add("spring.datasource.password", () -> required("D6_07_TEST_DATASOURCE_PASSWORD"));
     }
 
-    @Test
-    void sharedApprovalPoolTracksBusinessStatesAndFirstDecisionWins() throws Exception {
-        seed();
+    private void sharedApprovalPoolTracksBusinessStatesAndFirstDecisionWins() throws Exception {
         jdbc.update("INSERT INTO fams_account_role (account_id,role_code,granted_at)"
-                + " VALUES (2,'ASSET_ADMIN',NOW(3))");
+                + " VALUES (2,'WAREHOUSE_OPERATOR',NOW(3))");
+        jdbc.update("UPDATE fams_system_account SET authorization_version=authorization_version+1 WHERE id=2");
         Session creator = login("creator");
         Session firstAdmin = login("admin");
         Session secondAdmin = login("other");
@@ -82,14 +81,14 @@ class InboundHttpTest {
         JsonNode draft = JSON.readTree(created.body());
         String id = draft.path("id").asText();
         String receipt = "/api/v1/inbound-receipts/" + id;
-        assertEquals(0, approvals(base + "?businessType=INBOUND", firstAdmin).size());
-        assertEquals(0, approvals(execution + "&queue=ALL", creator).size());
+        assertTrue(queueEntry(base + "?businessType=INBOUND", firstAdmin, id).isEmpty());
+        assertTrue(queueEntry(execution + "&queue=ALL", creator, id).isEmpty());
 
         assertStatus(200, call("POST", receipt + "/submit", null, creator, headers(creator, 303, 0L)));
-        JsonNode firstQueue = approvals(base + "?queue=PENDING&businessType=INBOUND&pageSize=1", firstAdmin);
-        assertEquals(firstQueue, approvals(base + "?queue=PENDING&businessType=INBOUND&pageSize=1", secondAdmin));
-        assertEquals(id, firstQueue.get(0).path("businessId").asText());
-        assertEquals("PENDING_ADMIN_DECISION", firstQueue.get(0).path("status").asText());
+        String pending = base + "?queue=PENDING&businessType=INBOUND";
+        var first = queueEntry(pending, firstAdmin, id).orElseThrow();
+        assertEquals(first, queueEntry(pending, secondAdmin, id).orElseThrow());
+        assertEquals("PENDING_ADMIN_DECISION", first.path("status").asText());
         assertStatus(404, call("GET", receipt, null, secondAdmin, Map.of()));
         assertStatus(200, call("GET", receipt + "?approvalView=true", null, secondAdmin, Map.of()));
         assertStatus(403, call("GET", receipt + "?approvalView=true", null, creator, Map.of()));
@@ -99,26 +98,25 @@ class InboundHttpTest {
                 headers(firstAdmin, 304, 1L)));
         assertStatus(409, call("POST", receipt + "/decision", "{\"decision\":\"REJECTED\",\"reason\":\"Second\"}",
                 secondAdmin, headers(secondAdmin, 305, 1L)));
-        assertEquals(1, count("SELECT COUNT(*) FROM fams_inbound_decision"));
-        assertEquals(0, approvals(base + "?queue=PENDING&businessType=INBOUND", secondAdmin).size());
-        assertEquals(id, approvals(base + "?queue=PROCESSING&businessType=INBOUND", secondAdmin)
-                .get(0).path("businessId").asText());
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM fams_inbound_decision WHERE receipt_id=?", Integer.class, id));
+        assertTrue(queueEntry(pending, secondAdmin, id).isEmpty());
+        assertTrue(queueEntry(base + "?queue=PROCESSING&businessType=INBOUND", secondAdmin, id).isPresent());
 
-        var waiting = approvals(execution + "&queue=UNCLAIMED", creator).get(0);
+        var waiting = queueEntry(execution + "&queue=UNCLAIMED", creator, id).orElseThrow();
         assertEquals(id, waiting.path("businessId").asText());
         assertEquals("CLAIM", waiting.path("action").asText());
         assertTrue(waiting.path("processorAccountId").isNull());
-        assertEquals(waiting, approvals(execution + "&queue=UNCLAIMED", secondAdmin).get(0));
+        assertEquals(waiting, queueEntry(execution + "&queue=UNCLAIMED", secondAdmin, id).orElseThrow());
         assertStatus(200, call("GET", receipt, null, secondAdmin, Map.of()));
-        assertEquals(0, count("SELECT COUNT(*) FROM fams_inbound_processing_ownership"));
+        assertEquals(0, ownershipCount(id));
         assertStatus(200, call("POST", receipt + "/claim", null, creator, headers(creator, 306, 2L)));
-        var mine = approvals(execution + "&queue=MINE", creator).get(0);
+        var mine = queueEntry(execution + "&queue=MINE", creator, id).orElseThrow();
         assertEquals("CONTINUE", mine.path("action").asText());
         assertEquals("1", mine.path("processorAccountId").asText());
         assertEquals("creator", mine.path("processorName").asText());
-        assertEquals(0, approvals(execution + "&queue=UNCLAIMED", creator).size());
-        assertEquals(0, approvals(execution + "&queue=MINE", secondAdmin).size());
-        var elsewhere = approvals(execution + "&queue=ALL", secondAdmin).get(0);
+        assertTrue(queueEntry(execution + "&queue=UNCLAIMED", creator, id).isEmpty());
+        assertTrue(queueEntry(execution + "&queue=MINE", secondAdmin, id).isEmpty());
+        var elsewhere = queueEntry(execution + "&queue=ALL", secondAdmin, id).orElseThrow();
         assertEquals("VIEW", elsewhere.path("action").asText());
         assertEquals("EXECUTION", elsewhere.path("stage").asText());
         String assistance = "/api/v1/workbench/execution/INBOUND/" + id + "/assistance?processorAccountId=1";
@@ -139,17 +137,16 @@ class InboundHttpTest {
         assertStatus(204, call("PUT", resolve, null, firstAdmin, headers(firstAdmin, 317, null)));
         assertStatus(204, call("PUT", resolve, null, firstAdmin, headers(firstAdmin, 318, null)));
         assertEquals(0, approvals(assistanceTodos + "ASSET_ADMIN", firstAdmin).size());
-        assertEquals(1, count("SELECT COUNT(*) FROM fams_inbound_processing_ownership"));
+        assertEquals(1, ownershipCount(id));
         assertStatus(409, call("POST", receipt + "/claim", null, secondAdmin, headers(secondAdmin, 308, 2L)));
         String item = draft.path("items").get(0).path("id").asText();
         String accepted = "{\"assetVersion\":1,\"lockVersion\":0,\"observedAssetCode\":\""
                 + asset.path("assetCode").asText() + "\"}";
         assertStatus(200, call("POST", receipt + "/items/" + item + "/accept", accepted,
                 creator, headers(creator, 307, 3L)));
-        assertEquals(id, approvals(base + "?queue=HISTORY&businessType=INBOUND", firstAdmin)
-                .get(0).path("businessId").asText());
-        assertEquals(0, approvals(execution + "&queue=MINE", creator).size());
-        var terminal = approvals(execution + "&queue=ALL", creator).get(0);
+        assertTrue(queueEntry(base + "?queue=HISTORY&businessType=INBOUND", firstAdmin, id).isPresent());
+        assertTrue(queueEntry(execution + "&queue=MINE", creator, id).isEmpty());
+        var terminal = queueEntry(execution + "&queue=ALL", creator, id).orElseThrow();
         assertEquals("TERMINAL", terminal.path("stage").asText());
         assertEquals("VIEW", terminal.path("action").asText());
         assertStatus(409, call("POST", assistance, null, secondAdmin, headers(secondAdmin, 315, null)));
@@ -159,6 +156,16 @@ class InboundHttpTest {
         var response = assertStatus(200, call("GET", path, null, session, Map.of()));
         assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
         return JSON.readTree(response.body()).path("items");
+    }
+
+    private java.util.Optional<JsonNode> queueEntry(String path, Session caller, String receiptId) throws Exception {
+        return approvals(path + "&pageSize=100", caller).valueStream()
+                .filter(row -> receiptId.equals(row.path("businessId").asText())).findFirst();
+    }
+
+    private int ownershipCount(String receiptId) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM fams_inbound_processing_ownership WHERE receipt_id=?",
+                Integer.class, receiptId);
     }
 
     @Test
@@ -375,7 +382,7 @@ class InboundHttpTest {
         exerciseConcurrentClaim(assetBody, creator, other, admin);
         exerciseConcurrentReplay(assetBody, creator);
         exerciseConcurrentDecision(assetBody, creator, admin);
-
+        sharedApprovalPoolTracksBusinessStatesAndFirstDecisionWins();
 
     }
 
