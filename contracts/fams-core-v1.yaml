@@ -9473,8 +9473,8 @@ paths:
                         parentId: { type: string, nullable: true, pattern: '^[1-9][0-9]*$' }
                         reference: { type: string }
                         status: { type: string }
-                        stage: { type: string, enum: [CLAIM, EXECUTION, HANDOVER, RECEIPT, DISPOSITION,
-                          CORRECTION, PROXY_RECEIPT, TERMINAL] }
+                        stage: { type: string, enum: [CLAIM, EXECUTION, HANDOVER, RECEIPT, HANDOVER_EXCEPTION,
+                          RECOVERY, FACTORY_DISPATCH, FACTORY_RETURN, DISPOSITION, CORRECTION, PROXY_RECEIPT, TERMINAL] }
                         action: { type: string, enum: [CLAIM, CONTINUE, VIEW] }
                         processorAccountId: { type: string, nullable: true, pattern: '^[1-9][0-9]*$' }
                         processorName: { type: string, nullable: true }

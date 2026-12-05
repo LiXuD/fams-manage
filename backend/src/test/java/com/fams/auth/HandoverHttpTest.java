@@ -637,13 +637,26 @@ class HandoverHttpTest {
     }
 
     private JsonNode executionRow(Session session, long id, String queue) throws Exception {
+        return executionRow(session, "TRANSFER", id, queue);
+    }
+
+    private JsonNode executionRow(Session session, String type, long id, String queue) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
-                        + "/api/v1/workbench/execution?businessType=TRANSFER&queue=" + queue))
+                        + "/api/v1/workbench/execution?businessType=" + type + "&queue=" + queue))
                 .header("Cookie", session.cookie()).build();
         var response = http.send(request, HttpResponse.BodyHandlers.ofString());
         assertEquals(200, response.statusCode(), response.body());
         return JSON.readTree(response.body()).path("items").valueStream()
                 .filter(item -> item.path("businessId").asLong() == id).findFirst().orElseThrow();
+    }
+
+    private void assertPhysicalExecutionStage(String type, long id, String stage) throws Exception {
+        var owned = executionRow(warehouse, type, id, "MINE");
+        assertEquals(stage, owned.path("stage").asText());
+        assertEquals("CONTINUE", owned.path("action").asText());
+        var readOnly = executionRow(other, type, id, "ALL");
+        assertEquals(stage, readOnly.path("stage").asText());
+        assertEquals("VIEW", readOnly.path("action").asText());
     }
 
     @Test
@@ -1686,6 +1699,7 @@ class HandoverHttpTest {
         assertEquals(200, cancelled.statusCode(), cancelled.body());
         value = JSON.readTree(cancelled.body());
         value = warehouseWrite(value, 1, "deliver", delivery(value, 1));
+        assertPhysicalExecutionStage("REQUISITION", Long.parseLong(id), "RECEIPT");
         assertEquals(
                 409,
                 call(
@@ -1708,6 +1722,7 @@ class HandoverHttpTest {
                         value.path("version").asLong());
         assertEquals(200, refused.statusCode(), refused.body());
         value = get(employee, id);
+        assertPhysicalExecutionStage("REQUISITION", Long.parseLong(id), "HANDOVER_EXCEPTION");
         assertEquals(2, value.path("demands").get(0).path("pendingHandoverQuantity").asInt());
         assertEquals(
                 2,
@@ -1716,6 +1731,7 @@ class HandoverHttpTest {
                                 + " released_at IS NULL",
                         id));
         value = warehouseWrite(value, 1, "recovery", warehouseBody(value, 1, false));
+        assertPhysicalExecutionStage("REQUISITION", Long.parseLong(id), "RECOVERY");
         assertEquals(
                 409,
                 call(employee, "POST", path(value, 1, "grant"), null, key(), null).statusCode());
@@ -3071,6 +3087,8 @@ class HandoverHttpTest {
                         transferItemPath(row, "deliver"),
                         transferPhysical(row, null, false));
         String item = row.path("items").get(0).path("id").asText();
+        long requestId = row.path("id").asLong();
+        assertPhysicalExecutionStage("TRANSFER", requestId, "RECEIPT");
         var response =
                 transferCall(
                         target,
@@ -3091,6 +3109,7 @@ class HandoverHttpTest {
                                         null)
                                 .body());
         assertEquals("REFUSED", row.path("items").get(0).path("itemStatus").asText());
+        assertPhysicalExecutionStage("TRANSFER", requestId, "HANDOVER_EXCEPTION");
         assertEquals(
                 409,
                 transferCall(
@@ -3107,6 +3126,7 @@ class HandoverHttpTest {
                         row,
                         transferItemPath(row, "recovery"),
                         transferPhysical(row, null, false));
+        assertPhysicalExecutionStage("TRANSFER", requestId, "RECOVERY");
         assertEquals(
                 400,
                 transferCall(
@@ -3130,6 +3150,7 @@ class HandoverHttpTest {
                         transferItemPath(row, "recover"),
                         transferPhysical(row, null, true));
         assertEquals("CANCELLED", row.path("requestStatus").asText());
+        assertEquals("TERMINAL", executionRow(other, requestId, "ALL").path("stage").asText());
         assertEquals(
                 base + 10,
                 jdbc.queryForObject(

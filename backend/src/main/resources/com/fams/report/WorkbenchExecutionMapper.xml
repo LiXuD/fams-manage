@@ -85,15 +85,10 @@
             SELECT a.*,
                    CASE
                        WHEN a.status='WAITING_WAREHOUSE_CLAIM' THEN 'CLAIM'
+                       WHEN a.business_type='REPAIR' AND a.status='WAREHOUSE_PROCESSING'
+                           THEN <include refid="repairStage"/>
                        WHEN a.status IN ('WAREHOUSE_PROCESSING','PROCESSING','VERIFYING','SEARCHING') THEN 'EXECUTION'
-                       WHEN a.status='WAITING_HANDOVER' THEN
-                           CASE WHEN (a.business_type='REQUISITION' AND EXISTS (
-                                   SELECT 1 FROM fams_requisition_allocation i
-                                    WHERE i.request_id=a.business_id AND i.allocation_status='DELIVERED_WAITING_RECEIPT'))
-                                  OR (a.business_type='TRANSFER' AND EXISTS (
-                                   SELECT 1 FROM fams_transfer_item i
-                                    WHERE i.request_id=a.business_id AND i.item_status='DELIVERED'))
-                                THEN 'RECEIPT' ELSE 'HANDOVER' END
+                       WHEN a.status='WAITING_HANDOVER' THEN <include refid="handoverStage"/>
                        WHEN a.business_type='SCRAP' AND a.status='EXECUTED' AND EXISTS (
                            SELECT 1 FROM fams_scrap_disposition d WHERE d.request_id=a.business_id
                              AND d.disposition_status='PENDING_DISPOSITION')
@@ -112,11 +107,54 @@
         )
     </sql>
 
+    <sql id="handoverStage">
+        CASE
+            WHEN (a.business_type='REQUISITION' AND EXISTS (
+                SELECT 1 FROM fams_requisition_allocation i
+                 WHERE i.request_id=a.business_id AND i.allocation_status='RECOVERY_PENDING_CANCEL'))
+              OR (a.business_type='TRANSFER' AND EXISTS (
+                SELECT 1 FROM fams_transfer_item i
+                 WHERE i.request_id=a.business_id AND i.item_status='RECOVERY_PENDING'))
+            THEN 'RECOVERY'
+            WHEN (a.business_type='REQUISITION' AND EXISTS (
+                SELECT 1 FROM fams_requisition_allocation i
+                JOIN fams_todo t ON t.business_type='REQUISITION_ALLOCATION' AND t.business_id=i.id
+                    AND t.todo_type='HANDOVER_EXCEPTION' AND t.todo_status='OPEN' AND t.active_guard=1
+                 WHERE i.request_id=a.business_id AND i.allocation_status='DELIVERED_WAITING_RECEIPT'))
+              OR (a.business_type='TRANSFER' AND EXISTS (
+                SELECT 1 FROM fams_transfer_item i
+                 WHERE i.request_id=a.business_id AND i.item_status='REFUSED'))
+            THEN 'HANDOVER_EXCEPTION'
+            WHEN (a.business_type='REQUISITION' AND EXISTS (
+                SELECT 1 FROM fams_requisition_allocation i
+                 WHERE i.request_id=a.business_id AND i.allocation_status='DELIVERED_WAITING_RECEIPT'))
+              OR (a.business_type='TRANSFER' AND EXISTS (
+                SELECT 1 FROM fams_transfer_item i
+                 WHERE i.request_id=a.business_id AND i.item_status='DELIVERED'))
+            THEN 'RECEIPT'
+            ELSE 'HANDOVER'
+        END
+    </sql>
+
+    <sql id="repairStage">
+        COALESCE((
+            SELECT CASE r.round_status WHEN 'PENDING_DISPATCH' THEN 'FACTORY_DISPATCH' ELSE 'FACTORY_RETURN' END
+              FROM fams_repair_factory_round r
+             WHERE r.repair_id=a.business_id AND r.round_status IN ('PENDING_DISPATCH','DISPATCHED')
+             ORDER BY r.id DESC LIMIT 1
+        ), 'EXECUTION')
+    </sql>
+
+    <sql id="ownerExecutionStages">
+        ('EXECUTION','HANDOVER','RECEIPT','HANDOVER_EXCEPTION','RECOVERY','FACTORY_DISPATCH','FACTORY_RETURN',
+         'DISPOSITION','PROXY_RECEIPT')
+    </sql>
+
     <select id="list" resultMap="executionRow">
         <include refid="executionFacts"/>, queue_rows AS (
             SELECT r.*,
                    CASE WHEN stage='CLAIM' THEN 'CLAIM'
-                        WHEN stage IN ('EXECUTION','HANDOVER','RECEIPT','DISPOSITION','PROXY_RECEIPT')
+                        WHEN stage IN <include refid="ownerExecutionStages"/>
                              AND processor_account_id=#{accountId} THEN 'CONTINUE'
                         ELSE 'VIEW' END row_action
               FROM execution_rows r
@@ -139,7 +177,7 @@
         FROM execution_rows r
         WHERE r.business_type=#{businessType} AND r.business_id=#{businessId}
           AND r.processor_account_id=#{processorAccountId} AND r.processor_account_id&lt;&gt;#{accountId}
-          AND r.stage IN ('EXECUTION','HANDOVER','RECEIPT','DISPOSITION','PROXY_RECEIPT')
+          AND r.stage IN <include refid="ownerExecutionStages"/>
     </sql>
 
     <sql id="assistanceBusinessType">
@@ -187,14 +225,15 @@
                  ) OR EXISTS (
                     SELECT 1 FROM fams_transfer_item item
                      WHERE held.business_type='TRANSFER' AND item.id=held.business_item_id
-                       AND item.request_id=held.business_id AND item.asset_id=a.id AND item.item_status='DELIVERED'
+                       AND item.request_id=held.business_id AND item.asset_id=a.id
+                       AND item.item_status IN ('DELIVERED','REFUSED','RECOVERY_PENDING')
                        AND item.receiver_employee_id=#{employeeId}
                  ) OR EXISTS (
                     SELECT 1 FROM fams_requisition_allocation item
                     JOIN fams_requisition_demand demand ON demand.id=item.demand_id
                      WHERE held.business_type='REQUISITION' AND item.id=held.business_item_id
                        AND item.request_id=held.business_id AND item.asset_id=a.id
-                       AND item.allocation_status='DELIVERED_WAITING_RECEIPT'
+                       AND item.allocation_status IN ('DELIVERED_WAITING_RECEIPT','RECOVERY_PENDING_CANCEL')
                        AND COALESCE(item.receipt_target_employee_id,demand.target_employee_id,
                                     demand.target_department_employee_id)=#{employeeId}
                  ))

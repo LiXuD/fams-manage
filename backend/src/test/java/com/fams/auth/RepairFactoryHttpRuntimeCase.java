@@ -1138,11 +1138,15 @@ class RepairFactoryHttpRuntimeCase {
         expenseScope(id, "LIMITED", "100.00");
         approve(id);
         String first = create(id, fixture.warehouse);
+        assertFactoryExecutionStage(id, "FACTORY_DISPATCH");
         money(id, first, "quotes", "40.10", "QUOTE");
         dispatch(id, first, fixture.warehouse);
+        assertFactoryExecutionStage(id, "FACTORY_RETURN");
         money(id, first, "cost", "39.99", "COST_RECEIPT");
         paidReceipt(id, first, "39.99", "STILL_FAULTY");
+        assertFactoryExecutionStage(id, "EXECUTION");
         String second = create(id, fixture.warehouse);
+        assertFactoryExecutionStage(id, "FACTORY_DISPATCH");
         money(id, second, "quotes", "60.01", "QUOTE");
         dispatch(id, second, fixture.warehouse);
         money(id, second, "cost", "65.02", "COST_RECEIPT");
@@ -1184,6 +1188,23 @@ class RepairFactoryHttpRuntimeCase {
                         inbound(row, now())));
         assertEquals("COMPLETED", root(fixture.employee, id).path("status").asText());
         assertEquals(0, activeLocks());
+    }
+
+    private void assertFactoryExecutionStage(String id, String stage) throws Exception {
+        assertEquals(stage, factoryExecutionRow(fixture.warehouse, "MINE", id).path("stage").asText());
+        var readOnly = factoryExecutionRow(fixture.otherWarehouse, "ALL", id);
+        assertEquals(stage, readOnly.path("stage").asText());
+        assertEquals("VIEW", readOnly.path("action").asText());
+        assertFalse(readOnly.has("providerName"));
+        assertFalse(readOnly.has("servicePhone"));
+    }
+
+    private JsonNode factoryExecutionRow(Session actor, String queue, String id) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/workbench/execution?businessType=REPAIR&queue=" + queue))
+                .header("Cookie", actor.cookie()).GET().build();
+        return ok(http.send(request, HttpResponse.BodyHandlers.ofString())).path("items").valueStream()
+                .filter(row -> id.equals(row.path("businessId").asText())).findFirst().orElseThrow();
     }
 
     @Test

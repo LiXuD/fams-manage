@@ -19,6 +19,8 @@ const businessTypes = {
 };
 type BusinessType = keyof typeof businessTypes;
 const stageLabels = { CLAIM: "待领取", EXECUTION: "实物执行中", HANDOVER: "待交出", RECEIPT: "待实物接收",
+  HANDOVER_EXCEPTION: "交接异常待处理", RECOVERY: "待实物收回",
+  FACTORY_DISPATCH: "待寄出返厂", FACTORY_RETURN: "待收回返厂原机",
   DISPOSITION: "待处置", CORRECTION: "待责任纠正", PROXY_RECEIPT: "待代确认执行", TERMINAL: "已结束" };
 const actionLabels = { CLAIM: "查看待领取单", CONTINUE: "继续处理", VIEW: "只读查看" };
 
@@ -70,7 +72,8 @@ async function askForAssistance(row: typeof rows.value[number]) {
 }
 
 const assistableStages: ReadonlySet<Execution["stage"]> = new Set([
-  "EXECUTION", "HANDOVER", "RECEIPT", "DISPOSITION", "PROXY_RECEIPT",
+  "EXECUTION", "HANDOVER", "RECEIPT", "HANDOVER_EXCEPTION", "RECOVERY", "FACTORY_DISPATCH", "FACTORY_RETURN",
+  "DISPOSITION", "PROXY_RECEIPT",
 ]);
 
 function destination(item: Execution): RouteLocationRaw | undefined {
