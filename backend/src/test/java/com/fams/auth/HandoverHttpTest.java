@@ -987,13 +987,38 @@ class HandoverHttpTest {
     @Test
     void disabledBorrowerCanBeReturnedByCurrentDepartmentManagerWithOwnIdentity() throws Exception {
         receivedBorrow();
-        jdbc.update("UPDATE fams_employee SET status='DISABLED' WHERE id=?", base + 10);
+        long borrower = base + 10;
+        long loan = jdbc.queryForObject("SELECT id FROM fams_loan WHERE asset_id=?", Long.class, base + 50);
+        var system = login(base + 16);
+        var disable = HttpRequest.newBuilder(
+                        URI.create("http://127.0.0.1:" + port + "/api/v1/employees/" + borrower + "/disable"))
+                .header("Content-Type", "application/json")
+                .header("Cookie", system.cookie())
+                .header("X-CSRF-Token", system.csrf())
+                .header("Idempotency-Key", key())
+                .header("If-Match-Version", "0")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"reason\":\"Employment ended\"}"))
+                .build();
+        var disabled = http.send(disable, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, disabled.statusCode(), disabled.body());
+        assertEquals("DISABLED", JSON.readTree(disabled.body()).path("status").asText());
+        assertEquals(401, loanCall(employee, "GET", "/" + loan, null, null, null).statusCode());
+        var relogin = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/auth/login"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(
+                        java.util.Map.of("username", "rq" + borrower, "password", PASSWORD))))
+                .build();
+        var refused = http.send(relogin, HttpResponse.BodyHandlers.ofString());
+        assertEquals(401, refused.statusCode(), refused.body());
+
         var value = approvedReturn(department);
         assertEquals(Long.toString(base + 14), value.path("proposedBy").asText());
         assertEquals(Long.toString(base + 10), value.path("responsibleEmployeeId").asText());
         var response = returnCall(warehouse, "/" + value.path("id").asText() + "/inspect",
                 returnInspection("NORMAL", "RQ-ASSET-" + base), key(), 2L);
         assertEquals(200, response.statusCode(), response.body());
+        assertEquals("RETURNED", jdbc.queryForObject(
+                "SELECT relation_status FROM fams_loan WHERE id=?", String.class, loan));
     }
 
     private JsonNode receivedBorrow() throws Exception {
