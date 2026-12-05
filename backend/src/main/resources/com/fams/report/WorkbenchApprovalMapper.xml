@@ -49,6 +49,9 @@
             SELECT 'LOST_REPORT', id, NULL, CAST(id AS CHAR), report_status, updated_at
               FROM fams_loss_report
             UNION ALL
+            SELECT 'LOSS_RECOVERY', id, report_id, CAST(id AS CHAR), recovery_status, updated_at
+              FROM fams_loss_recovery
+            UNION ALL
             SELECT 'SCRAP', id, NULL, CAST(id AS CHAR), request_status, updated_at
               FROM fams_scrap_request
             UNION ALL

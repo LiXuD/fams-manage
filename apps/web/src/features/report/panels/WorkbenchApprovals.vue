@@ -14,7 +14,7 @@ type Queue = typeof queues[number]["value"];
 const labels = {
   INBOUND: "入库", REQUISITION: "领用与借用", TRANSFER: "调拨", LOAN_EXTENSION: "借用延期",
   REQUISITION_EXTENSION: "申请延期", ASSET_RETURN: "归还与退库", REPAIR: "报修",
-  REPAIR_FACTORY_SCOPE: "返厂维修范围", LOST_REPORT: "报失", SCRAP: "报废",
+  REPAIR_FACTORY_SCOPE: "返厂维修范围", LOST_REPORT: "报失", LOSS_RECOVERY: "遗失后找回", SCRAP: "报废",
   SCRAP_CORRECTION: "报废纠正", SCRAP_REVERSAL: "报废冲正", SCRAP_RECOVERY: "报废后找回",
   PROXY_CONFIRMATION: "异常代确认", REQUISITION_TARGET_CHANGE: "领用与借用目标变更",
   TRANSFER_TARGET_CHANGE: "调拨目标变更", REPAIR_TARGET_CHANGE: "维修返还目标变更",
@@ -71,6 +71,7 @@ function destination(row: Approval): RouteLocationRaw | undefined {
     case "REPAIR_FACTORY_SCOPE":
     case "REPAIR_TARGET_CHANGE": return parent ? { name: "repair-detail", params: { id: parent } } : undefined;
     case "LOST_REPORT": return { name: "loss-reports", params: { id } };
+    case "LOSS_RECOVERY": return parent ? { name: "loss-reports", params: { id: parent } } : undefined;
     case "SCRAP": return { name: "scrap-requests", params: { id } };
     case "SCRAP_CORRECTION":
     case "SCRAP_REVERSAL":

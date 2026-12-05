@@ -2093,7 +2093,11 @@ class LossHttpRuntimeCase {
             long version = row.path("version").asLong();
             var result =
                     ok(post(employee, "/" + id + "/recovery-requests", body, version, request));
-            String path = "/recoveries/" + result.path("recoveryId").asText() + "/" + action;
+            String recoveryId = result.path("recoveryId").asText();
+            String path = "/recoveries/" + recoveryId + "/" + action;
+            var pending = recoveryApproval("PENDING", recoveryId);
+            assertEquals("PENDING_ADMIN_DECISION", pending.path("status").asText());
+            assertEquals(id, pending.path("parentId").asText());
             ok(
                     post(
                             action.equals("decision") ? admin : employee,
@@ -2103,6 +2107,8 @@ class LossHttpRuntimeCase {
                                     : "{\"reason\":\"发现信息需重新核对\"}",
                             0,
                             key()));
+            assertEquals(action.equals("decision") ? "REJECTED" : "CANCELLED",
+                    recoveryApproval("HISTORY", recoveryId).path("status").asText());
             assertEquals(
                     result,
                     ok(post(employee, "/" + id + "/recovery-requests", body, version, request)));
@@ -2126,6 +2132,14 @@ class LossHttpRuntimeCase {
                             Long.class,
                             id));
         }
+    }
+
+    private JsonNode recoveryApproval(String queue, String recoveryId) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/workbench/approvals?businessType=LOSS_RECOVERY&queue=" + queue))
+                .header("Cookie", admin.cookie()).GET().build();
+        return ok(http.send(request, HttpResponse.BodyHandlers.ofString())).path("items").valueStream()
+                .filter(item -> item.path("businessId").asText().equals(recoveryId)).findFirst().orElseThrow();
     }
 
     @Test

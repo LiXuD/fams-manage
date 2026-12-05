@@ -13,6 +13,9 @@ it("filters the server approval queue and opens the exact original record", asyn
   report.mockResolvedValue({ page: 1, more: true, items: [{
     businessType: "TRANSFER_TARGET_CHANGE", businessId: "31", parentId: "41", reference: "31",
     status: "PENDING", changedAt: "2026-12-04T09:00:00Z",
+  }, {
+    businessType: "LOSS_RECOVERY", businessId: "32", parentId: "42", reference: "32",
+    status: "PENDING_ADMIN_DECISION", changedAt: "2026-12-04T08:00:00Z",
   }] });
   const pinia = createPinia();
   const session = useSessionStore(pinia);
@@ -28,9 +31,11 @@ it("filters the server approval queue and opens the exact original record", asyn
   await flushPromises();
   expect(report).toHaveBeenLastCalledWith("/workbench/approvals?queue=PENDING&page=1");
   expect(panel.text()).toContain("调拨目标变更");
-  expect(JSON.parse(panel.get("a").attributes("data-route") ?? "")).toEqual({
-    name: "transfer-target-changes", query: { approvalId: "31", businessId: "41" },
-  });
+  expect(panel.text()).toContain("遗失后找回");
+  expect(panel.findAll("a").map(link => JSON.parse(link.attributes("data-route") ?? ""))).toEqual([
+    { name: "transfer-target-changes", query: { approvalId: "31", businessId: "41" } },
+    { name: "loss-reports", params: { id: "42" } },
+  ]);
   report.mockResolvedValue({ page: 1, more: false, items: [] });
   await panel.findAll("button").find(button => button.text() === "历史")!.trigger("click");
   await flushPromises();
