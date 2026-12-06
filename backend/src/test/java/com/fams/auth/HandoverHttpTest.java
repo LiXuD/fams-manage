@@ -577,8 +577,35 @@ class HandoverHttpTest {
     @Test
     void warehouseExecutionPoolTracksTransferReceiptWithoutGivingOtherOperatorControl() throws Exception {
         personalTransferFixture();
-        var row = claimedTransfer(transferDraft(false, false, base + 15, base + 1, base, 0), employee);
+        jdbc.update("INSERT INTO fams_account_role (account_id,role_code,granted_at)"
+                + " VALUES (?,'ASSET_ADMIN',NOW(3))", base + 14);
+        var secondAdmin = login(base + 14);
+        var draft = transferCall(employee, "POST", "", transferDraft(false, false, base + 15, base + 1, base, 0),
+                key(), null);
+        assertEquals(200, draft.statusCode(), draft.body());
+        var row = JSON.readTree(draft.body());
         long id = row.path("id").asLong();
+        String path = "/" + id;
+        var pendingView = transferApprovalPool(admin, "PENDING");
+        assertTrue(pendingView.valueStream().noneMatch(item -> item.path("businessId").asLong() == id));
+
+        row = transferAction(employee, row, "/submit", null);
+        long submittedVersion = row.path("version").asLong();
+        var pending = transferApprovalRow(transferApprovalPool(admin, "PENDING"), id);
+        assertEquals("PENDING_APPROVAL", pending.path("status").asText());
+        assertEquals(pending, transferApprovalRow(transferApprovalPool(secondAdmin, "PENDING"), id));
+        assertEquals(200, transferCall(secondAdmin, "GET", path, null, null, null).statusCode());
+        String approval = "{\"approved\":true,\"reason\":\"已核对整单调拨范围\"}";
+        row = transferAction(admin, row, "/decision", approval);
+        assertEquals(409, transferCall(secondAdmin, "POST", path + "/decision",
+                "{\"approved\":false,\"reason\":\"陈旧审核结果\"}", key(), submittedVersion).statusCode());
+        assertTrue(transferApprovalPool(secondAdmin, "PENDING").valueStream()
+                .noneMatch(item -> item.path("businessId").asLong() == id));
+        assertEquals("WAITING_WAREHOUSE_CLAIM",
+                transferApprovalRow(transferApprovalPool(secondAdmin, "PROCESSING"), id).path("status").asText());
+        assertEquals("CLAIM", executionRow(warehouse, id, "UNCLAIMED").path("action").asText());
+
+        row = transferAction(warehouse, row, "/claim", null);
         var processing = executionRow(warehouse, id, "MINE");
         assertEquals("CONTINUE", processing.path("action").asText());
         assertEquals(Long.toString(base + 11), processing.path("processorAccountId").asText());
@@ -590,6 +617,33 @@ class HandoverHttpTest {
         assertEquals("RECEIPT", readonly.path("stage").asText());
         assertEquals("VIEW", readonly.path("action").asText());
         assertEquals(Long.toString(base + 11), readonly.path("processorAccountId").asText());
+        assertEquals("WAITING_HANDOVER",
+                transferApprovalRow(transferApprovalPool(secondAdmin, "PROCESSING"), id).path("status").asText());
+
+        var receiver = login(base + 15);
+        String receiptPath = "/receipts/" + row.path("items").get(0).path("id").asText() + "/receive";
+        var received = transferCall(receiver, "POST", receiptPath, transferReceipt(receiver, row, "RQ-ASSET-" + base),
+                key(), row.path("version").asLong());
+        assertEquals(200, received.statusCode(), received.body());
+        assertEquals("COMPLETED",
+                transferApprovalRow(transferApprovalPool(secondAdmin, "HISTORY"), id).path("status").asText());
+        assertEquals("VIEW", executionRow(other, id, "ALL").path("action").asText());
+        assertEquals(base + 15, jdbc.queryForObject("SELECT responsible_employee_id FROM fams_asset WHERE id=?",
+                Long.class, base + 50));
+    }
+
+    private JsonNode transferApprovalPool(Session admin, String queue) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/workbench/approvals?businessType=TRANSFER&queue=" + queue))
+                .header("Cookie", admin.cookie()).build();
+        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), response.body());
+        return JSON.readTree(response.body()).path("items");
+    }
+
+    private static JsonNode transferApprovalRow(JsonNode items, long requestId) {
+        return items.valueStream().filter(item -> item.path("businessId").asLong() == requestId)
+                .findFirst().orElseThrow();
     }
 
     @Test
