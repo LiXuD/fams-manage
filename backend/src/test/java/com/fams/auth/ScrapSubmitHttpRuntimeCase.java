@@ -227,8 +227,19 @@ class ScrapSubmitHttpRuntimeCase {
     @Test
     void approvalKeepsFrozenStateAndOnlyOneWarehouseCanClaim() throws Exception {
         var json = new tools.jackson.databind.ObjectMapper();
-        var submitted = json.readTree(submit(fixture.employee, UUID.randomUUID().toString(), INPUT).body());
+        var submission = submit(fixture.employee, UUID.randomUUID().toString(), INPUT);
+        assertEquals(200, submission.statusCode(), submission.body());
+        var submitted = json.readTree(submission.body());
         String id = submitted.path("id").asText();
+        var secondAdmin = secondAssetAdmin();
+        var pending = scrapWorkbenchItem(fixture.admin, "approvals", "PENDING", id).orElseThrow();
+        assertEquals("PENDING_ADMIN_DECISION", pending.path("status").asText());
+        assertEquals(pending, scrapWorkbenchItem(secondAdmin, "approvals", "PENDING", id).orElseThrow());
+        assertEquals(200, get(secondAdmin, "/" + id).statusCode());
+        assertEquals(403, scrapWorkbench(fixture.warehouse, "approvals", "PENDING").statusCode());
+        assertEquals(403, scrapWorkbench(fixture.admin, "execution", "ALL").statusCode());
+        assertTrue(scrapWorkbenchItem(fixture.warehouse, "execution", "ALL", id).isEmpty());
+
         String decision = "{\"assetVersion\":1,\"lockVersion\":0,\"result\":\"APPROVE\","
                 + "\"reason\":\"已核对实物状态与报废依据\",\"approvedDisposition\":\"待处置保管\"}";
         String key = UUID.randomUUID().toString();
@@ -236,6 +247,14 @@ class ScrapSubmitHttpRuntimeCase {
         var approved = write(fixture.admin, id, "decision", 0, key, decision);
         assertEquals(200, approved.statusCode(), approved.body());
         assertEquals(approved.body(), write(fixture.admin, id, "decision", 0, key, decision).body());
+        assertEquals(409, write(secondAdmin, id, "decision", 0, UUID.randomUUID().toString(), decision).statusCode());
+        assertTrue(scrapWorkbenchItem(secondAdmin, "approvals", "PENDING", id).isEmpty());
+        assertEquals("WAITING_WAREHOUSE_CLAIM", scrapWorkbenchItem(secondAdmin, "approvals", "PROCESSING", id)
+                .orElseThrow().path("status").asText());
+        var unclaimed = scrapWorkbenchItem(fixture.warehouse, "execution", "UNCLAIMED", id).orElseThrow();
+        assertEquals("CLAIM", unclaimed.path("action").asText());
+        assertTrue(unclaimed.path("processorAccountId").isNull());
+        assertEquals(unclaimed, scrapWorkbenchItem(fixture.otherWarehouse, "execution", "UNCLAIMED", id).orElseThrow());
         assertEquals("PENDING_SCRAP", db.queryForObject(
                 "SELECT lifecycle_status FROM fams_asset WHERE id=951020", String.class));
         assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM fams_scrap_disposition", Long.class));
@@ -248,6 +267,14 @@ class ScrapSubmitHttpRuntimeCase {
                 UUID.randomUUID().toString(), claim).statusCode());
         assertEquals(1L, db.queryForObject("SELECT ownership_version FROM fams_scrap_request"
                 + " WHERE id=?", Long.class, Long.parseLong(id)));
+        assertTrue(scrapWorkbenchItem(fixture.otherWarehouse, "execution", "UNCLAIMED", id).isEmpty());
+        assertTrue(scrapWorkbenchItem(fixture.otherWarehouse, "execution", "MINE", id).isEmpty());
+        var owner = scrapWorkbenchItem(fixture.warehouse, "execution", "MINE", id).orElseThrow();
+        assertEquals("CONTINUE", owner.path("action").asText());
+        assertEquals("951003", owner.path("processorAccountId").asText());
+        var observer = scrapWorkbenchItem(fixture.otherWarehouse, "execution", "ALL", id).orElseThrow();
+        assertEquals("VIEW", observer.path("action").asText());
+        assertEquals(owner.path("processorAccountId"), observer.path("processorAccountId"));
 
         var execution = json.createObjectNode().put("assetVersion", 1).put("lockVersion", 0)
                 .put("ownershipVersion", 1).put("observedCode", "REP-ASSET-951020")
@@ -283,6 +310,39 @@ class ScrapSubmitHttpRuntimeCase {
                 + " WHERE asset_id=951020 AND released_at IS NULL", Long.class));
         assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM fams_todo WHERE business_type='SCRAP'"
                 + " AND business_id=? AND todo_type='DISPOSITION' AND todo_status='OPEN'", Long.class, Long.parseLong(id)));
+        assertEquals("EXECUTED", scrapWorkbenchItem(secondAdmin, "approvals", "HISTORY", id)
+                .orElseThrow().path("status").asText());
+        var disposition = scrapWorkbenchItem(fixture.warehouse, "execution", "MINE", id).orElseThrow();
+        assertEquals("DISPOSITION", disposition.path("stage").asText());
+        assertEquals("VIEW", scrapWorkbenchItem(fixture.otherWarehouse, "execution", "ALL", id)
+                .orElseThrow().path("action").asText());
+    }
+
+    private Session secondAssetAdmin() throws Exception {
+        var json = new tools.jackson.databind.ObjectMapper();
+        String body = json.writeValueAsString(java.util.Map.of("username", "rep10", "password",
+                RepairHttpRuntimeCase.PASSWORD));
+        var response = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/auth/login"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), response.body());
+        return new Session(response.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0],
+                json.readTree(response.body()).path("csrfToken").asText());
+    }
+
+    private HttpResponse<String> scrapWorkbench(Session session, String pool, String queue) throws Exception {
+        var uri = URI.create("http://127.0.0.1:" + port + "/api/v1/workbench/" + pool + "?businessType=SCRAP&queue="
+                + queue);
+        return http.send(HttpRequest.newBuilder(uri).header("Cookie", session.cookie()).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private java.util.Optional<tools.jackson.databind.JsonNode> scrapWorkbenchItem(
+            Session session, String pool, String queue, String id) throws Exception {
+        var response = scrapWorkbench(session, pool, queue);
+        assertEquals(200, response.statusCode(), response.body());
+        return new tools.jackson.databind.ObjectMapper().readTree(response.body()).path("items").valueStream()
+                .filter(row -> id.equals(row.path("businessId").asText())).findFirst();
     }
 
     @Test
