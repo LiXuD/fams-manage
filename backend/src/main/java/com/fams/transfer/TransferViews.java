@@ -10,8 +10,10 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Function;
 
 /**
  * Typed wire shapes of the transfer domain, mirroring contracts/fams-core-v1.yaml.
@@ -116,12 +118,20 @@ public final class TransferViews {
             long cancelledQuantity,
             long pendingQuantity,
             long sourceGroups,
-            long targetGroups) implements Reply {
+            long targetGroups,
+            @JsonInclude(JsonInclude.Include.NON_NULL) List<LocationGroup> sourceLocationGroups,
+            @JsonInclude(JsonInclude.Include.NON_NULL) List<LocationGroup> targetLocationGroups) implements Reply {
         public Detail {
             items = items == null ? null : List.copyOf(items);
             events = events == null ? null : List.copyOf(events);
+            sourceLocationGroups = sourceLocationGroups == null ? null : List.copyOf(sourceLocationGroups);
+            targetLocationGroups = targetLocationGroups == null ? null : List.copyOf(targetLocationGroups);
         }
     }
+
+    public record LocationGroup(String warehouseId, String locationId, long quantity) {}
+
+    private record LocationKey(String warehouseId, String locationId) {}
 
     public record Item(
             String id,
@@ -326,7 +336,24 @@ public final class TransferViews {
                         .filter(i -> !List.of("COMPLETED", "CANCELLED").contains(i.itemStatus()))
                         .count(),
                 sourceGroups,
-                targetGroups);
+                targetGroups,
+                locationGroups(items, item -> new LocationKey(
+                        item.sourceSnapshot().path("storage_warehouse_id").asText(null),
+                        item.sourceSnapshot().path("current_location_id").asText(null))),
+                locationGroups(items, item -> new LocationKey(
+                        item.targetSnapshot().path("warehouseId").asText(null),
+                        item.targetSnapshot().path("locationId").asText(null))));
+    }
+
+    private static List<LocationGroup> locationGroups(List<Item> items, Function<Item, LocationKey> location) {
+        var quantities = new LinkedHashMap<LocationKey, Long>();
+        for (Item item : items) {
+            quantities.merge(location.apply(item), 1L, Long::sum);
+        }
+        return quantities.entrySet().stream()
+                .map(entry -> new LocationGroup(entry.getKey().warehouseId(), entry.getKey().locationId(),
+                        entry.getValue()))
+                .toList();
     }
 
     static Item item(ObjectMapper json, TransferReadRepository.Item row) {

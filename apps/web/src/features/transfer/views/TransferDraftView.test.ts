@@ -12,18 +12,28 @@ const organizations = [{ id: "o1", name: "使用部", version: 4 }, { id: "o2", 
 const locations = [{ id: "l1", name: "301", version: 6, locationType: "ROOM", warehouseId: "w1" }];
 const employees = [{ id: "e1", name: "张三", version: 2, sharedEligible: false }];
 
-async function fixture(lose = false) {
+async function fixture(lose = false, grouped = false) {
   const writes: unknown[] = [];
   let lost = lose;
+  const groupLocations = Array.from({ length: 5 }, (_, i) => ({
+    ...locations[0], id: `p${i + 1}`, name: `办公室 ${i + 1}`,
+  }));
+  const choices = grouped ? Array.from({ length: 50 }, (_, i) => ({
+    ...asset, id: `asset-${i + 1}`, assetCode: `A${i + 1}`,
+    currentLocationId: groupLocations[Math.floor(i / 10)]!.id,
+  })) : [asset];
   api.request.mockImplementation(async (path: string, mutation?: unknown) => {
     if (mutation) {
       writes.push(structuredClone(mutation));
       if (lost) { lost = false; throw new Error("lost response"); }
       return { id: "88" };
     }
-    if (path.startsWith("/transfers/eligible-assets")) return { items: [asset], total: 1 };
+    if (path.startsWith("/transfers/eligible-assets")) {
+      const page = Number(new URL(path, "http://localhost").searchParams.get("page"));
+      return { items: choices.slice((page - 1) * 20, page * 20), total: choices.length };
+    }
     if (path.startsWith("/transfers/catalog/organization")) return { items: organizations };
-    if (path.startsWith("/transfers/catalog/location")) return { items: locations };
+    if (path.startsWith("/transfers/catalog/location")) return { items: grouped ? groupLocations : locations };
     if (path.startsWith("/transfers/catalog/employee")) return { items: employees };
     if (path.startsWith("/transfers/catalog/warehouse")) return { items: [{ id: "w1", name: "中心仓", version: 3 }] };
     throw new Error("unexpected read " + path);
@@ -89,6 +99,32 @@ describe("新建调拨建单", () => {
     expect(f.writes).toHaveLength(2);
     expect(f.writes[1]).toEqual(f.writes[0]);
     expect(api.push).toHaveBeenCalledWith("/transfers/88?saved=1");
+    f.wrapper.unmount();
+  });
+
+  it("跨三页添加五十张资产，逐处显示数量并保存为一张草稿", async () => {
+    const f = await fixture(false, true);
+    for (let i = 1; i <= 50; i++) {
+      if (i === 21 || i === 41) {
+        await f.button("下一页可调拨资产").trigger("click");
+        await flushPromises();
+      }
+      await f.wrapper.findAll("select")[0]!.setValue(`asset-${i}`);
+      await flushPromises();
+      await f.button("添加调拨明细").trigger("click");
+    }
+    expect(f.button("下一页可调拨资产").attributes("disabled")).toBeDefined();
+    for (const direction of ["来源分组", "目标分组"]) {
+      expect(f.wrapper.get(`[aria-label="${direction}"]`).findAll("li").map(row => row.text()))
+        .toEqual(Array.from({ length: 5 }, (_, i) => `办公室 ${i + 1} · 10 项`));
+    }
+    await f.wrapper.get("textarea").setValue("按五处核对");
+    await f.button("保存调拨草稿").trigger("click");
+    await flushPromises();
+    expect(f.writes).toHaveLength(1);
+    expect(f.writes[0]).toMatchObject({ body: {
+      items: Array.from({ length: 50 }, (_, i) => ({ assetId: `asset-${i + 1}` })),
+    } });
     f.wrapper.unmount();
   });
 });

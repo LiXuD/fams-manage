@@ -21,7 +21,7 @@
 | P11 | 统一业务详情 | `/inbound`、`/requisitions`、`/loans`、`/transfers` 等域内详情；逐域核对后续与履历 |
 | P12 | 分配与交出 | `/requisitions`，分配、无法满足、逐项交出与收回 |
 | P13 | 入库、退库和归还验收 | `/inbound`、`/loans`，实物验收及异常后续。已用隔离 MySQL 经借用送审、审批、分配、交出和员工核对接收生成实际借用，再在 Chrome 核对资管、库管、员工可读取同一资产，系统管理员读取被拒。证据见开发计划 2026-12-05 执行记录。 |
-| P14 | 调拨与目标变更 | `/transfers`、`/transfer-target-changes`、`/requisition-target-changes`。调拨草稿当前仅加载首批 20 张可选资产，详情仅显示分组总数。AC-45 的 50 项、五处分组及逐组数量需在草稿和待审批详情补齐验证。 |
+| P14 | 调拨与目标变更 | `/transfers`、`/transfer-target-changes`、`/requisition-target-changes`。AC-45 建单可翻页选取资产并保留明细，编辑草稿和审批详情显示来源与目标逐组数量。隔离 HTTP/MySQL 已以 50 项、五处位置验证整单审批、独占领取、逐项签收、责任更新及无自动拆单。 Chrome 已复走 50 项分页选取、保存一张草稿和从共享审批池查看每组 10 项。 |
 | P15 | 盘点任务 | `/inventory-tasks`，任务范围、发布、分配、终止与封存 |
 | P16 | 差异与证据复核 | `/inventory-tasks` 的复核、封存及迟到分区 |
 | P17 | 报修与返厂 | `/repairs/:id?`，修理过程、返厂轮次、返还与入库 |

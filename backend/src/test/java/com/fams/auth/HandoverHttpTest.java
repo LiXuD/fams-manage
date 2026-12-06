@@ -376,13 +376,14 @@ class HandoverHttpTest {
                     id);
             jdbc.update("DELETE FROM fams_requisition WHERE id=?", id);
         }
+        long lastAsset = base + (batchTransferFixture ? 99 : 53);
         jdbc.update(
                 "DELETE FROM fams_asset_timeline_event WHERE asset_id BETWEEN ? AND ?",
                 base + 50,
-                base + 53);
+                lastAsset);
         jdbc.update(
-                "DELETE FROM fams_asset_tag WHERE asset_id BETWEEN ? AND ?", base + 50, base + 53);
-        jdbc.update("DELETE FROM fams_asset WHERE id BETWEEN ? AND ?", base + 50, base + 53);
+                "DELETE FROM fams_asset_tag WHERE asset_id BETWEEN ? AND ?", base + 50, lastAsset);
+        jdbc.update("DELETE FROM fams_asset WHERE id BETWEEN ? AND ?", base + 50, lastAsset);
         jdbc.update(
                 "DELETE FROM fams_mini_session WHERE account_id BETWEEN ? AND ?",
                 base + 10,
@@ -416,6 +417,9 @@ class HandoverHttpTest {
                 "DELETE FROM fams_system_account WHERE id BETWEEN ? AND ?", base + 10, base + 17);
         jdbc.update("DELETE FROM fams_employee WHERE id BETWEEN ? AND ?", base + 10, base + 17);
         if (extraTargetEmployee != null) { jdbc.update("DELETE FROM fams_employee WHERE id=?", extraTargetEmployee); }
+        if (batchTransferFixture) {
+            jdbc.update("DELETE FROM fams_location WHERE id BETWEEN ? AND ?", base + 20, base + 24);
+        }
         jdbc.update("DELETE FROM fams_location WHERE id IN (?,?)", base, base+1);
         jdbc.update("DELETE FROM fams_warehouse WHERE id IN (?,?)", base, base+1);
         jdbc.update("DELETE FROM fams_asset_category WHERE id=?", base);
@@ -572,6 +576,113 @@ class HandoverHttpTest {
         assertEquals(0, count(active, id));
         assertEquals(1, count("SELECT COUNT(*) FROM fams_asset_business_lock WHERE business_type='TRANSFER'"
                 + " AND business_id=? AND released_at IS NULL", id));
+    }
+
+    private boolean batchTransferFixture;
+
+    @Test
+    void fiftyAssetsAcrossFiveLocationsStayOnOneTransferThroughEveryReceipt() throws Exception {
+        batchTransferFixture = true;
+        for (int group = 0; group < 5; group++) {
+            String placeCode = "BATCH-" + (base + group);
+            jdbc.update("""
+                    INSERT INTO fams_location (id,code,code_normalized,name,location_type,warehouse_id,status,
+                        created_at,updated_at)
+                    VALUES (?,?,?,'Transfer room','ROOM',?,'ACTIVE',NOW(3),NOW(3))
+                    """, base + 20 + group, placeCode, placeCode, base);
+        }
+        var draft = JSON.createObjectNode().put("reason", "跨五处单据按原位置分组并整单签收");
+        var proposedItems = draft.putArray("items");
+        for (int index = 0; index < 50; index++) {
+            long asset = base + 50 + index;
+            int group = index / 10;
+            long source = base + 20 + group;
+            long target = base + 20 + (group + 1) % 5;
+            if (index >= 4) {
+                jdbc.update("""
+                        INSERT INTO fams_asset (id,asset_code,name,category_id,lifecycle_status,exception_status,
+                            card_stage,custody_type,storage_warehouse_id,current_location_id,created_business_date,
+                            parameter_version_id,creator_account_id,creator_username_snapshot,created_at,updated_at,
+                            created_by,updated_by)
+                        SELECT ?,?,name,category_id,'IN_STOCK',exception_status,card_stage,'STORAGE',?,?,
+                            created_business_date,parameter_version_id,creator_account_id,
+                            creator_username_snapshot,created_at,updated_at,created_by,updated_by
+                        FROM fams_asset WHERE id=?
+                        """, asset, "RQ-ASSET-" + (base + index), base, base, base + 53);
+            }
+            jdbc.update("""
+                    UPDATE fams_asset SET lifecycle_status='IN_USE',custody_type='PERSONAL',
+                        storage_warehouse_id=NULL,owning_organization_id=?,using_organization_id=?,
+                        responsible_employee_id=?,current_location_id=? WHERE id=?
+                    """, base, base, base + 10, source, asset);
+            var item = proposedItems.addObject().put("assetId", Long.toString(asset)).put("assetVersion", 0);
+            item.putObject("target").put("custodyType", "PERSONAL").put("employeeId", Long.toString(base + 15))
+                    .put("owningOrganizationId", Long.toString(base)).put("usingOrganizationId", Long.toString(base + 1))
+                    .put("locationId", Long.toString(target)).putObject("referenceVersions")
+                    .put("owningOrganization", 0).put("usingOrganization", 0).put("employee", 0).put("location", 0);
+        }
+        var eligible = transferCall(employee, "GET", "/eligible-assets?page=3&pageSize=20", null, null, null);
+        assertEquals(200, eligible.statusCode(), eligible.body());
+        var page = JSON.readTree(eligible.body());
+        assertEquals(50L, page.path("total").asLong());
+        assertEquals(10, page.path("items").size());
+
+        var created = transferCall(employee, "POST", "", draft.toString(), key(), null);
+        assertEquals(200, created.statusCode(), created.body());
+        var row = JSON.readTree(created.body());
+        assertFiveTransferGroups(row);
+        row = transferAction(employee, row, "/submit", null);
+        long id = row.path("id").asLong();
+        String path = "/" + id;
+        var approval = transferCall(admin, "GET", path, null, null, null);
+        assertEquals(200, approval.statusCode(), approval.body());
+        assertFiveTransferGroups(JSON.readTree(approval.body()));
+        row = transferAction(admin, row, "/decision", "{\"approved\":true,\"reason\":\"核对五处整单\"}");
+        row = transferAction(warehouse, row, "/claim", null);
+        assertEquals(409, transferCall(other, "POST", path + "/claim", null, key(), row.path("version").asLong())
+                .statusCode());
+        assertEquals(50, count("SELECT COUNT(*) FROM fams_asset_business_lock WHERE business_type='TRANSFER'"
+                + " AND business_id=? AND active_guard=1", id));
+        var receiver = login(base + 15);
+        for (int index = 0; index < 50; index++) {
+            var item = row.path("items").get(index);
+            String itemId = item.path("id").asText();
+            String code = item.path("sourceSnapshot").path("asset_code").asText();
+            String delivery = JSON.createObjectNode().put("itemVersion", item.path("version").asLong())
+                    .put("observedCode", code).put("destination", "约定交接点")
+                    .put("evidence", "现场核对资产与该处交接凭证").toString();
+            row = transferAction(warehouse, row, "/items/" + itemId + "/deliver", delivery);
+            String receipt = "/receipts/" + itemId;
+            var grant = transferCall(receiver, "POST", receipt + "/grant", null, key(), null);
+            assertEquals(200, grant.statusCode(), grant.body());
+            String confirmation = JSON.createObjectNode().put("grant", JSON.readTree(grant.body()).path("grant").asText())
+                    .put("physicalChecked", true).put("observedCode", code).put("reason", "按原单逐项核对签收").toString();
+            var received = transferCall(receiver, "POST", receipt + "/receive", confirmation, key(),
+                    row.path("version").asLong());
+            assertEquals(200, received.statusCode(), received.body());
+            var refreshed = transferCall(warehouse, "GET", path, null, null, null);
+            assertEquals(200, refreshed.statusCode(), refreshed.body());
+            row = JSON.readTree(refreshed.body());
+        }
+        assertEquals("COMPLETED", row.path("requestStatus").asText());
+        assertEquals(50L, row.path("completedQuantity").asLong());
+        assertEquals(1, count("SELECT COUNT(*) FROM fams_transfer WHERE creator_account_id=?"
+                + " OR id IN (SELECT request_id FROM fams_transfer_item WHERE asset_id BETWEEN ? AND ?)",
+                base + 10, base + 50, base + 99));
+        assertEquals(50, count("SELECT COUNT(*) FROM fams_asset WHERE id BETWEEN ? AND ?"
+                + " AND responsible_employee_id=?", base + 50, base + 99, base + 15));
+        assertEquals(0, count("SELECT COUNT(*) FROM fams_asset_business_lock WHERE asset_id BETWEEN ? AND ?"
+                + " AND active_guard=1", base + 50, base + 99));
+    }
+
+    private void assertFiveTransferGroups(JsonNode detail) {
+        assertEquals(50L, detail.path("totalQuantity").asLong());
+        for (String field : List.of("sourceLocationGroups", "targetLocationGroups")) {
+            var groups = detail.path(field);
+            assertEquals(5, groups.size());
+            assertTrue(groups.valueStream().allMatch(group -> group.path("quantity").asLong() == 10));
+            assertEquals(5, groups.valueStream().map(group -> group.path("locationId").asLong()).distinct().count());
+        }
     }
 
     @Test

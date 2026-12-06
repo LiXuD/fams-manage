@@ -2,14 +2,16 @@
 import { computed, onMounted, ref, shallowRef } from "vue";
 import { useRouter } from "vue-router";
 import AppChrome from "@/components/AppChrome.vue";
+import TransferLocationGroups from "@/features/transfer/panels/TransferLocationGroups.vue";
 import { useConfirmedSubmit } from "@/composables/useConfirmedSubmit";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import { businessMessage, businessRequest } from "@/api/business";
 import type { BusinessMutation } from "@/api/business";
-import type { TransferAsset, TransferChoice, TransferTarget } from "@fams/api-types/transfer";
+import type { TransferAsset, TransferChoice, TransferLocationGroup, TransferTarget } from "@fams/api-types/transfer";
 
 const router = useRouter();
 const assets = ref<TransferAsset[]>([]);
+const assetPageSize = 20, assetPage = ref(1), eligibleTotal = ref(0);
 const organizations = ref<TransferChoice[]>([]), employees = ref<TransferChoice[]>([]), warehouses = ref<TransferChoice[]>([]), locations = ref<TransferChoice[]>([]);
 const draftItems = ref<{ asset: TransferAsset; target: TransferTarget }[]>([]);
 const assetId = shallowRef(""), owning = shallowRef(""), using = shallowRef(""), custody = ref("PERSONAL"), employee = shallowRef(""), warehouse = shallowRef(""), location = shallowRef("");
@@ -24,6 +26,23 @@ const previewOrganization = computed(() => organization(currentAsset.value?.usin
 const previewPlace = computed(() => place(currentAsset.value?.currentLocationId));
 const draftRows = computed(() => draftItems.value.map(item => ({ ...item,
   line: `${item.asset.assetCode}：${place(item.asset.currentLocationId)} → ${place(item.target.locationId)}；${custodyName(item.asset.custodyType)} → ${custodyName(item.target.custodyType)}；${organization(item.target.usingOrganizationId)}` })));
+const sourceGroups = computed(() => groupLocations(draftItems.value.map(item => ({
+  warehouseId: item.asset.storageWarehouseId, locationId: item.asset.currentLocationId,
+}))));
+const targetGroups = computed(() => groupLocations(draftItems.value.map(item => ({
+  warehouseId: item.target.warehouseId, locationId: item.target.locationId,
+}))));
+
+function groupLocations(locations: Omit<TransferLocationGroup, "quantity">[]) {
+  const groups = new Map<string, TransferLocationGroup>();
+  for (const location of locations) {
+    const key = JSON.stringify([location.warehouseId, location.locationId]);
+    const group = groups.get(key);
+    if (group) group.quantity += 1;
+    else groups.set(key, { ...location, quantity: 1 });
+  }
+  return Array.from(groups.values());
+}
 /** 确认式幂等提交：在途意图槽与幂等键簿记归底座；busy/retryable、URL 与文案留在本视图。 */
 const { pending, prepare: draft, confirm: adopt, settle, reset } = useConfirmedSubmit<Omit<BusinessMutation, "key">>();
 const liveness = useRequestLiveness(() => [using.value]);
@@ -33,10 +52,23 @@ async function catalog(kind: string, org?: string) {
   while (part.length === 200);
   return result;
 }
-async function load() {
+async function load(page = 1) {
   const turn = liveness.begin();
-  const result = await businessRequest<{ items: TransferAsset[] }>("/transfers/eligible-assets?page=1&pageSize=20");
-  if (liveness.isCurrent(turn)) assets.value = result.items;
+  const result = await businessRequest<{ items: TransferAsset[]; total: number }>(
+    `/transfers/eligible-assets?page=${page}&pageSize=${assetPageSize}`);
+  if (!liveness.isCurrent(turn)) return;
+  assets.value = result.items;
+  assetPage.value = page;
+  eligibleTotal.value = result.total;
+  if (!currentAsset.value) assetId.value = "";
+}
+async function changeAssetPage(page: number) {
+  if (busy.value || retryable.value) return;
+  busy.value = true;
+  error.value = "";
+  try { await load(page); }
+  catch (e) { error.value = businessMessage(e); }
+  finally { busy.value = false; }
 }
 async function refresh() {
   if (busy.value) return; busy.value = true; error.value = "";
@@ -133,6 +165,14 @@ onMounted(refresh);
       <div class="fams-field-grid">
         <label class="fams-field"><span class="fams-field-label">来源资产</span>
           <select class="fams-control" v-model="assetId" :disabled="busy || retryable" @change="chooseAsset"><option value="">请选择当前有操作权的资产</option><option v-for="asset in assets" :key="asset.id" :value="asset.id">{{ asset.assetCode }} · {{ asset.name }}</option></select></label>
+        <div class="fams-pagination-actions" aria-label="可调拨资产分页">
+          <button class="fams-button" data-kind="secondary" data-size="sm" type="button"
+            :disabled="busy || retryable || assetPage === 1" @click="changeAssetPage(assetPage - 1)">上一页可调拨资产</button>
+          <span>第 {{ assetPage }} 页，共 {{ eligibleTotal }} 项</span>
+          <button class="fams-button" data-kind="secondary" data-size="sm" type="button"
+            :disabled="busy || retryable || assetPage * assetPageSize >= eligibleTotal"
+            @click="changeAssetPage(assetPage + 1)">下一页可调拨资产</button>
+        </div>
         <label class="fams-field"><span class="fams-field-label">目标所属组织</span>
           <select class="fams-control" v-model="owning" :disabled="busy || retryable"><option value="">未指定</option><option v-for="org in organizations" :key="org.id" :value="org.id">{{ org.name }}</option></select></label>
         <template v-if="!stock">
@@ -156,6 +196,8 @@ onMounted(refresh);
         <button class="fams-button" data-kind="danger" data-size="sm" type="button" :disabled="busy || retryable" @click="draftItems.splice(index, 1)">移除此明细</button>
       </article>
       <p v-if="draftItems.length" class="fams-panel-subtitle">本单 {{ draftItems.length }} 项，由一名库管记录全部执行；需要多名库管分别负责时，建议按来源/目标位置分组分别提交。</p>
+      <TransferLocationGroups v-if="draftItems.length" :source="sourceGroups" :target="targetGroups"
+        :locations="locations" :warehouses="warehouses" />
 
       <div class="fams-form-actions">
         <button class="fams-button" data-kind="primary" type="button" :disabled="busy || retryable || !draftItems.length" @click="create">保存调拨草稿</button>

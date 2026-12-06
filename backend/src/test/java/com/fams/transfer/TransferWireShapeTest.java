@@ -49,8 +49,26 @@ class TransferWireShapeTest {
         legacy.put("pendingQuantity", 1);
         legacy.put("sourceGroups", 1);
         legacy.put("targetGroups", 1);
+        legacy.put("sourceLocationGroups", JSON.readTree("[{\"warehouseId\":null,\"locationId\":\"9\",\"quantity\":1}]"));
+        legacy.put("targetLocationGroups", JSON.readTree("[{\"warehouseId\":\"2\",\"locationId\":\"9\",\"quantity\":1}]"));
         var typed = TransferViews.detail(toSummary(requestRow), List.of(item), List.of(event), 1, 1);
         assertWireEquals(legacy, typed);
+    }
+
+    @Test
+    void groupsKeepAdjacentLargeSnapshotIdentifiersDistinct() {
+        var first = new LinkedHashMap<>(itemRow);
+        first.put("source_snapshot_json",
+                "{\"storage_warehouse_id\":2,\"current_location_id\":9007199254740992}");
+        var second = new LinkedHashMap<>(itemRow);
+        second.put("source_snapshot_json",
+                "{\"storage_warehouse_id\":2,\"current_location_id\":9007199254740993}");
+        var a = TransferViews.item(JSON, toItem(first));
+        var b = TransferViews.item(JSON, toItem(second));
+        var detail = TransferViews.detail(toSummary(requestRow), List.of(a, b, a), List.of(), 2, 1);
+        assertEquals(List.of(new TransferViews.LocationGroup("2", "9007199254740992", 2),
+                new TransferViews.LocationGroup("2", "9007199254740993", 1)), detail.sourceLocationGroups());
+        assertEquals(List.of(new TransferViews.LocationGroup("2", "9", 3)), detail.targetLocationGroups());
     }
 
     @Test
