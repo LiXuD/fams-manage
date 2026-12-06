@@ -4,7 +4,7 @@
 
 第 1～5 阶段已完成，第 6 阶段正在收口。当前开发使用 `.worktrees/backend-persistence-refactor` 中的 `codex/backend-persistence-refactor`。原 77 个提交及本轮实查的远端 `main` 均已包含。状态以[开发台账 §四.5](docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md)为准。
 
-固定候选 `e766145` 的完整产品开发门禁已通过。继续完成 P04、D6-24/25 候选回归，并逐项补齐 [D6-26 联调矩阵](docs/development/D6-26-coverage.md)。D6-26 关闭后固定 SHA 并准备 D6-27。开发阶段按用户授权由开发负责人自行实施和验证。全部功能开发完成后安排业务验证、真机、真实微信与短信。
+包含 P04 资产详情与附件的固定候选 `e55ef4d` 已通过完整产品开发门禁。继续完成 D6-24/25 候选回归，并逐项补齐 [D6-26 联调矩阵](docs/development/D6-26-coverage.md)。D6-26 关闭后固定 SHA 并准备 D6-27。开发阶段按用户授权由开发负责人自行实施和验证。全部功能开发完成后安排业务验证、真机、真实微信与短信。
 
 > 2026-11-18 分支统一：全部本地及 origin 分支历史已整合到根工作树 `main`，后续从本工作树接续。旧分支名、工作树及下文候选为历史证据定位，不再是现役开发入口。完整来源及取舍见[分支整合记录](docs/development/2026-11-18-branch-consolidation.md)。功能基线为 `f204c8e`（含 `05216ed` 与 ARCH-01～21），根归档的代码已由现役历史吸收，保留其独有文档和忽略规则。任务状态及后续设置页面、D6-24/25、依赖门禁、D6-26/27 按现役计划和[11月18日功能交接](docs/development/2026-11-18-current-progress-handoff.md)继续；本次整合不扩大历史验收范围。
 
