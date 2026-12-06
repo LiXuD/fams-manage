@@ -1461,6 +1461,30 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/AssetTimelineEvent'
+    AssetRelatedRecord:
+      type: object
+      additionalProperties: false
+      required: [kind, id, status, occurredAt]
+      properties:
+        kind:
+          type: string
+          enum: [REQUISITION, LOAN, ASSET_RETURN, TRANSFER, INVENTORY_TASK, REPAIR, LOSS, SCRAP]
+        id:
+          $ref: '#/components/schemas/Id'
+        status:
+          type: string
+        occurredAt:
+          $ref: '#/components/schemas/Instant'
+    PageAssetRelatedRecord:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/AssetRelatedRecord'
     AssetLedgerCsv:
       type: string
       description: UTF-8 CSV with a byte order mark and one header row.
@@ -8519,6 +8543,41 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PageAssetTimelineEvent'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /assets/{assetId}/related-records:
+    parameters:
+      - $ref: '#/components/parameters/AssetId'
+    get:
+      tags: [Assets]
+      operationId: listAssetRelatedRecords
+      summary: List asset-scoped business record summaries for a detail tab.
+      x-actor:
+        required: true
+        roles: [ASSET_ADMIN, WAREHOUSE_OPERATOR]
+      x-data-scope: The asset must be visible to the current account. Each section applies
+        its business role and relationship scope to the returned summaries.
+      x-history-navigation: The original business endpoint revalidates authorization.
+        Summaries exclude sensitive fields and attachment content.
+      parameters:
+        - name: section
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [CUSTODY, INVENTORY, REPAIR, LOSS, SCRAP]
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Visible business records in reverse chronological order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageAssetRelatedRecord'
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }

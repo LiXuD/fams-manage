@@ -1487,6 +1487,27 @@ class HandoverHttpTest {
                 .path("completedQuantity").asInt());
         assertEquals(1, count("SELECT COUNT(*) FROM fams_asset_timeline_event WHERE asset_id=?"
                 + " AND event_type='BORROW_RECEIVED'", base + 50));
+
+        String requestId = value.path("id").asText();
+        var related = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/assets/" + (base + 50) + "/related-records?section=CUSTODY"))
+                .header("Cookie", other.cookie()).GET().build();
+        var businessRecords = http.send(related, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, businessRecords.statusCode(), businessRecords.body());
+        assertEquals(2, JSON.readTree(businessRecords.body()).path("total").asInt());
+
+        // Model a historical cancellation for the read-scope check after the receipt assertions.
+        jdbc.update("UPDATE fams_requisition SET request_status='CANCELLED' WHERE id=?", requestId);
+        try {
+            assertEquals(404, call(other, "GET", "/" + requestId, null, null, null).statusCode());
+            var filtered = http.send(related, HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, filtered.statusCode(), filtered.body());
+            var assetHistory = JSON.readTree(filtered.body());
+            assertEquals(1, assetHistory.path("total").asInt());
+            assertEquals("LOAN", assetHistory.path("items").get(0).path("kind").asText());
+        } finally {
+            jdbc.update("UPDATE fams_requisition SET request_status='COMPLETED' WHERE id=?", requestId);
+        }
     }
 
     @Test

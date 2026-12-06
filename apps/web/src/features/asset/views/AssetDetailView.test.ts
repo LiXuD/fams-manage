@@ -7,11 +7,11 @@ import { AssetApiError } from "@/features/asset/api";
 import AssetDetailView from "./AssetDetailView.vue";
 
 const api = vi.hoisted(() => ({ asset: vi.fn(), tag: vi.fn(), update: vi.fn(), copy: vi.fn(), cancel: vi.fn(),
-  reprint: vi.fn(), timeline: vi.fn(), qr: vi.fn(), query: {} as Record<string, string>, roles: ["WAREHOUSE_OPERATOR"] as Role[] }));
+  reprint: vi.fn(), timeline: vi.fn(), records: vi.fn(), qr: vi.fn(), query: {} as Record<string, string>, roles: ["WAREHOUSE_OPERATOR"] as Role[] }));
 vi.mock("@/features/asset/api", async importOriginal => ({
   ...await importOriginal<typeof import("@/features/asset/api")>(),
   getAsset: api.asset, getTag: api.tag, updateAsset: api.update, copyAsset: api.copy,
-  cancelAsset: api.cancel, reprintTag: api.reprint, listAssetTimeline: api.timeline }));
+  cancelAsset: api.cancel, reprintTag: api.reprint, listAssetTimeline: api.timeline, listAssetRelatedRecords: api.records }));
 vi.mock("qrcode", () => ({ default: { toDataURL: api.qr } }));
 vi.mock("vue-router", () => ({ useRoute: () => ({ query: api.query }), useRouter: () => ({ push: vi.fn() }) }));
 
@@ -95,6 +95,26 @@ describe("资产详情", () => {
     await f.wrapper.get("#asset-tab-history").trigger("keydown", { key: "Home" });
     expect(f.wrapper.get("#asset-tab-basic").attributes("aria-selected")).toBe("true");
     expect(f.wrapper.get("#asset-panel-history").isVisible()).toBe(false);
+    f.wrapper.unmount();
+  });
+
+  it("各业务页签只查询本资产与所选类型，原单入口由用户主动打开", async () => {
+    api.records.mockResolvedValue({ page: 1, pageSize: 20, total: 1,
+      items: [{ kind: "LOAN", id: "9007199254740993", occurredAt: "2026-10-01T02:00:00Z", status: "OPEN" }] });
+    const f = await fixture();
+    expect(f.wrapper.findAll('[role="tab"]')).toHaveLength(9);
+    expect(api.records).not.toHaveBeenCalled();
+    await f.button("领用、借还与调拨").trigger("click");
+    await flushPromises();
+    expect(api.records).toHaveBeenCalledWith("21", "CUSTODY", 1);
+    const original = f.wrapper.get('#asset-panel-transactions [data-destination]');
+    expect(original.attributes("data-destination")).toBe("/loans/9007199254740993");
+    expect(f.wrapper.get("#asset-panel-transactions").text()).toContain("借用中");
+    api.records.mockResolvedValue({ page: 1, pageSize: 20, total: 0, items: [] });
+    await f.button("盘点记录").trigger("click");
+    await flushPromises();
+    expect(api.records).toHaveBeenLastCalledWith("21", "INVENTORY", 1);
+    expect(f.wrapper.get("#asset-panel-inventory").text()).toContain("暂无该资产的可见记录");
     f.wrapper.unmount();
   });
 

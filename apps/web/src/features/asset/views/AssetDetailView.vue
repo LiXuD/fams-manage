@@ -25,6 +25,11 @@ const tabs = [
   { key: "basic", label: "基本信息" },
   { key: "custody", label: "当前保管" },
   { key: "tag", label: "标签与附件" },
+  { key: "transactions", label: "领用、借还与调拨", section: "CUSTODY" },
+  { key: "inventory", label: "盘点记录", section: "INVENTORY" },
+  { key: "repair", label: "报修与返厂", section: "REPAIR" },
+  { key: "loss", label: "报失与找回", section: "LOSS" },
+  { key: "scrap", label: "报废信息", section: "SCRAP" },
   { key: "history", label: "操作日志" },
 ] as const;
 type DetailTab = typeof tabs[number]["key"];
@@ -289,7 +294,8 @@ watch(identity, async () => {
           </ul>
           <p v-else>暂无可见的资产附件。</p>
         </template>
-        <AssetDetailHistory v-else-if="activeTab === 'history'" :key="identity" :asset-id="selected.id" />
+        <AssetDetailHistory v-else-if="activeTab === tab.key" :key="identity"
+          :asset-id="selected.id" :section="'section' in tab ? tab.section : undefined" />
       </section>
     </section>
   </AppChrome>

@@ -11,6 +11,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -87,6 +88,16 @@ class AssetHttpTest {
                 warehouse, Map.of()).statusCode());
         assertEquals(403, request("GET", "/api/v1/assets/" + id, null,
                 admin, Map.of()).statusCode());
+
+        String related = "/api/v1/assets/" + id + "/related-records?section=";
+        for (String section : List.of("CUSTODY", "INVENTORY", "REPAIR", "LOSS", "SCRAP")) {
+            var empty = request("GET", related + section, null, warehouse, Map.of());
+            assertEquals(200, empty.statusCode(), empty.body());
+            assertEquals(0, JSON.readTree(empty.body()).path("total").asInt());
+        }
+        assertEquals(404, request("GET", related + "CUSTODY", null, other, Map.of()).statusCode());
+        assertEquals(403, request("GET", related + "CUSTODY", null, admin, Map.of()).statusCode());
+        assertEquals(400, request("GET", related + "UNKNOWN", null, warehouse, Map.of()).statusCode());
 
         JsonNode tag = JSON.readTree(request("GET", "/api/v1/assets/" + id + "/tag",
                 null, warehouse, Map.of()).body());

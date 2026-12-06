@@ -116,6 +116,22 @@ export function listAssetTimeline(id: string, page = 1): Promise<Page<AssetTimel
   return request<Page<AssetTimelineEntry>>(`/assets/${encodeURIComponent(id)}/timeline?${query}`);
 }
 
+export type AssetRelatedSection = "CUSTODY" | "INVENTORY" | "REPAIR" | "LOSS" | "SCRAP";
+export type AssetRecordKind = "REQUISITION" | "LOAN" | "ASSET_RETURN" | "TRANSFER"
+  | "INVENTORY_TASK" | "REPAIR" | "LOSS" | "SCRAP";
+
+export interface AssetRelatedRecord {
+  kind: AssetRecordKind;
+  id: string;
+  status: string;
+  occurredAt: string;
+}
+
+export function listAssetRelatedRecords(id: string, section: AssetRelatedSection, page: number): Promise<Page<AssetRelatedRecord>> {
+  const query = new URLSearchParams({ section, page: String(page), pageSize: "20" });
+  return request<Page<AssetRelatedRecord>>(`/assets/${encodeURIComponent(id)}/related-records?${query}`);
+}
+
 export function listFactoryReplacements(id: string): Promise<{ items: FactoryReplacementLink[] }> {
   return request<{ items: FactoryReplacementLink[] }>("/assets/" + encodeURIComponent(id) + "/factory-replacements");
 }

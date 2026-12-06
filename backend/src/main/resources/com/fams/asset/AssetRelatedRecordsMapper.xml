@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.fams.asset.AssetRelatedRecordsMapper">
+    <resultMap id="relatedRecord" type="com.fams.asset.AssetRelatedRecordsMapper$Row">
+        <constructor>
+            <arg column="kind" javaType="java.lang.String"/>
+            <arg column="id" javaType="_long"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="occurred_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="records">
+        <choose>
+            <when test="scope.section.name() == 'CUSTODY'">
+                SELECT 'REQUISITION' AS kind, h.id, h.request_status AS status, MAX(a.allocated_at) AS occurred_at
+                FROM fams_requisition_allocation a JOIN fams_requisition h ON h.id = a.request_id
+                WHERE a.asset_id = #{scope.assetId} AND (h.creator_account_id = #{scope.accountId}
+                <choose>
+                    <when test="scope.administrator">OR h.submitted_at IS NOT NULL</when>
+                    <otherwise>
+                        OR h.request_status IN ('WAITING_WAREHOUSE_CLAIM', 'WAREHOUSE_PROCESSING',
+                            'WAITING_HANDOVER', 'PARTIALLY_COMPLETED', 'COMPLETED', 'UNFULFILLABLE')
+                        OR (h.request_status = 'PENDING_ADMIN_DECISION' AND EXISTS (
+                            SELECT 1 FROM fams_requisition_change_proposal p
+                            WHERE p.request_id = h.id AND p.proposal_status = 'PENDING'
+                        ))
+                        OR (h.request_status = 'CANCELLED' AND EXISTS (
+                            SELECT 1 FROM fams_requisition_ownership o
+                            WHERE o.request_id = h.id AND o.processor_account_id = #{scope.accountId}
+                        ))
+                    </otherwise>
+                </choose>
+                )
+                GROUP BY h.id, h.request_status
+                UNION ALL
+                SELECT 'LOAN', id, relation_status, created_at
+                FROM fams_loan WHERE asset_id = #{scope.assetId}
+                UNION ALL
+                SELECT 'ASSET_RETURN', id, return_status, created_at
+                FROM fams_asset_return WHERE asset_id = #{scope.assetId}
+                UNION ALL
+                SELECT 'TRANSFER', h.id, h.request_status, COALESCE(i.delivered_at, h.created_at)
+                FROM fams_transfer_item i JOIN fams_transfer h ON h.id = i.request_id
+                WHERE i.asset_id = #{scope.assetId}
+            </when>
+            <when test="scope.section.name() == 'INVENTORY'">
+                SELECT 'INVENTORY_TASK' AS kind, t.id, t.task_status AS status,
+                       COALESCE(t.published_at, t.created_at) AS occurred_at
+                FROM fams_inventory_item i JOIN fams_inventory_task t ON t.id = i.task_id
+                WHERE i.asset_id = #{scope.assetId} AND t.task_status &lt;&gt; 'DELETED'
+                AND (#{scope.administrator} OR (i.executor_account_id = #{scope.accountId} AND EXISTS (
+                    SELECT 1 FROM fams_inventory_participant p
+                    WHERE p.task_id = t.id AND p.account_id = #{scope.accountId} AND p.revoked_at IS NULL
+                )))
+            </when>
+            <when test="scope.section.name() == 'REPAIR'">
+                SELECT 'REPAIR' AS kind, id, repair_status AS status, occurred_at
+                FROM fams_repair_request WHERE asset_id = #{scope.assetId}
+                AND (#{scope.administrator} OR approval_snapshot_json IS NOT NULL
+                    OR creator_account_id = #{scope.accountId} OR responsible_employee_id = #{scope.employeeId}
+                    OR shared_responsible_employee_id = #{scope.employeeId}
+                    OR (#{scope.departmentManager} AND using_organization_id = #{scope.organizationId})
+                    OR EXISTS (
+                        SELECT 1 FROM fams_repair_approved_return_target t
+                        WHERE t.repair_id = fams_repair_request.id
+                        AND t.receiver_account_id = #{scope.accountId} AND t.employee_id = #{scope.employeeId}
+                        AND t.organization_id = #{scope.organizationId}
+                        AND (t.custody_type = 'PERSONAL' OR #{scope.departmentManager})
+                        AND t.id = (SELECT MAX(latest.id) FROM fams_repair_approved_return_target latest
+                                    WHERE latest.repair_id = t.repair_id)
+                    ))
+            </when>
+            <when test="scope.section.name() == 'LOSS'">
+                SELECT 'LOSS' AS kind, id, report_status AS status, created_at AS occurred_at
+                FROM fams_loss_report WHERE asset_id = #{scope.assetId}
+                AND (#{scope.administrator} OR approval_snapshot_json IS NOT NULL
+                    OR creator_account_id = #{scope.accountId} OR responsible_employee_id = #{scope.employeeId}
+                    OR shared_responsible_employee_id = #{scope.employeeId}
+                    OR (#{scope.departmentManager} AND using_organization_id = #{scope.organizationId}))
+            </when>
+            <otherwise>
+                SELECT 'SCRAP' AS kind, r.id, r.request_status AS status, r.created_at AS occurred_at
+                FROM fams_scrap_request r WHERE r.asset_id = #{scope.assetId}
+                AND (#{scope.administrator} OR r.creator_account_id = #{scope.accountId}
+                    OR (#{scope.employeeRole} AND CAST(JSON_UNQUOTE(JSON_EXTRACT(
+                        r.source_snapshot_json, '$.responsible_employee_id')) AS UNSIGNED) = #{scope.employeeId})
+                    OR (#{scope.departmentManager} AND CAST(JSON_UNQUOTE(JSON_EXTRACT(
+                        r.source_snapshot_json, '$.using_organization_id')) AS UNSIGNED) = #{scope.organizationId})
+                    OR JSON_UNQUOTE(JSON_EXTRACT(r.decision_snapshot_json, '$.decision.result')) = 'APPROVE'
+                    OR EXISTS (
+                        SELECT 1 FROM fams_scrap_correction c WHERE c.request_id = r.id
+                        AND (c.correction_status = 'WAITING_WAREHOUSE_CLAIM' OR (
+                            c.processor_account_id = #{scope.accountId}
+                            AND c.correction_status IN ('PROCESSING', 'COMPLETED')
+                        ))
+                    ))
+            </otherwise>
+        </choose>
+    </sql>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(*) FROM (<include refid="records"/>) records
+    </select>
+
+    <select id="list" resultMap="relatedRecord">
+        SELECT kind, id, status, occurred_at FROM (<include refid="records"/>) records
+        ORDER BY occurred_at DESC, kind, id DESC LIMIT #{limit} OFFSET #{offset}
+    </select>
+</mapper>
