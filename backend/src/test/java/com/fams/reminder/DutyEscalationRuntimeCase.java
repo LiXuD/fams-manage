@@ -164,6 +164,50 @@ class DutyEscalationRuntimeCase {
         scan("2026-11-12T19:00:00Z");
         assertEquals(List.of(ADMIN, BACKUP, OTHER_ADMIN), resumedRecipients());
         verifyReceiptEscalationUsesTheCurrentReceiverNotice();
+        verifySingleAdministratorAndEmptyPoolPreserveOriginalWork();
+    }
+
+    private void verifySingleAdministratorAndEmptyPoolPreserveOriginalWork() {
+        long onlyRecipient = 941300;
+        long noRecipient = 941301;
+        String receiptSql = """
+                SELECT receipt_status,version,submitted_at,admin_decision_due_at,parameter_version_id
+                FROM fams_inbound_receipt WHERE id=?
+                """;
+        String todoSql = """
+                SELECT id,todo_status,assignee_account_id,opened_at,closed_at
+                FROM fams_todo WHERE business_type='INBOUND' AND todo_type='ADMIN_DECISION' AND business_id=?
+                """;
+        for (long id : List.of(onlyRecipient, noRecipient)) {
+            inbound(id, PARAMETER, "PENDING_ADMIN_DECISION", "ADMIN_DECISION");
+            db.update("""
+                    INSERT INTO fams_todo (pool_type,business_type,business_id,todo_type,todo_status,opened_at)
+                    VALUES ('ASSET_ADMIN','INBOUND',?,'ADMIN_DECISION','OPEN','2026-11-09 01:00:00')
+                    """, id);
+        }
+        var originalReceipt = db.queryForMap(receiptSql, onlyRecipient);
+        var originalTodo = db.queryForMap(todoSql, onlyRecipient);
+        var unstaffedReceipt = db.queryForMap(receiptSql, noRecipient);
+        var unstaffedTodo = db.queryForMap(todoSql, noRecipient);
+        db.update("UPDATE fams_employee SET status='DISABLED' WHERE id IN (?,?,?)", ADMIN, BACKUP, OTHER_ADMIN);
+        scan("2026-11-10T16:01:00Z");
+        assertEquals(List.of(), recipients(noRecipient, UNREAD));
+        assertEquals(List.of(), recipients(noRecipient, GROUP));
+        assertEquals(unstaffedReceipt, db.queryForMap(receiptSql, noRecipient));
+        assertEquals(unstaffedTodo, db.queryForMap(todoSql, noRecipient));
+
+        db.update("UPDATE fams_employee SET status='ACTIVE' WHERE id=?", ADMIN);
+        markRead(ADMIN, onlyRecipient);
+        scan("2026-11-10T16:01:00Z");
+        scan("2026-11-10T16:02:00Z");
+        assertEquals(List.of(), recipients(onlyRecipient, UNREAD));
+        assertEquals(List.of(ADMIN), recipients(onlyRecipient, GROUP));
+        assertEquals(1L, db.queryForObject("""
+                SELECT COUNT(*) FROM fams_business_reminder WHERE business_type='INBOUND'
+                    AND business_id=? AND reminder_type=?
+                """, Long.class, onlyRecipient, GROUP));
+        assertEquals(originalReceipt, db.queryForMap(receiptSql, onlyRecipient));
+        assertEquals(originalTodo, db.queryForMap(todoSql, onlyRecipient));
     }
 
     private List<Long> resumedRecipients() {
