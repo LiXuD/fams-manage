@@ -109,6 +109,7 @@ class AttachmentHttpTest {
             scanner.entered = null;
             scanner.release = null;
             exerciseCorrections(login("attachment-creator"), JSON.readTree(one.body()).path("objectId").asText());
+            exerciseAssetAttachment(login("attachment-creator"));
         } finally {
             scanner.barrier = null;
             if (scanner.release != null) { scanner.release.countDown(); }
@@ -157,6 +158,38 @@ class AttachmentHttpTest {
             try (var files = Files.list(ROOT)) { for (Path file : files.toList()) { Files.delete(file); } }
             Files.delete(ROOT);
         }
+    }
+
+    private void exerciseAssetAttachment(Session creator) throws Exception {
+        db.update("""
+                INSERT INTO fams_asset (id,asset_code,name,lifecycle_status,exception_status,card_stage,
+                    owning_organization_id,created_business_date,parameter_version_id,creator_account_id,
+                    creator_username_snapshot,created_at,updated_at,created_by,updated_by)
+                VALUES (101,'ATT-CARD','Asset evidence','WAITING_INBOUND','NORMAL','DRAFT',
+                    101,CURRENT_DATE,101,101,'attachment-creator',NOW(3),NOW(3),101,101)
+                """);
+        String path = "/api/v1/assets/101/attachments";
+        String key = "asset-attachment-key";
+        var admin = login("attachment-admin");
+        var other = login("attachment-other");
+        assertStatus(404, access(other, "GET", path));
+        assertStatus(404, uploadTo(path, other, key, 0, "%PDF-1.7", true));
+        assertStatus(403, uploadTo(path, admin, key, 0, "%PDF-1.7", true));
+        var uploaded = JSON.readTree(assertStatus(201, uploadTo(path, creator, key, 0, "%PDF-1.7", true)).body());
+        assertEquals(1, uploaded.path("assetVersion").asLong());
+        assertEquals(uploaded, JSON.readTree(
+                assertStatus(201, uploadTo(path, creator, key, 0, "%PDF-1.7", true)).body()));
+        assertStatus(409, uploadTo(path, creator, "asset-stale-version", 0, "%PDF-1.7", true));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM fams_attachment WHERE business_type='ASSET'"
+                + " AND business_id=101", Integer.class));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM fams_audit_event WHERE resource_type='ASSET'"
+                + " AND resource_id=101 AND action='ATTACHMENT_UPLOADED'", Integer.class));
+        String grantPath = "/api/v1/attachments/" + uploaded.path("objectId").asText() + "/download-grant";
+        assertStatus(404, access(admin, "POST", grantPath));
+        db.update("UPDATE fams_asset SET card_stage='ACTIVE' WHERE id=101");
+        var grant = JSON.readTree(assertStatus(200, access(admin, "POST", grantPath)).body()).path("url").asText();
+        assertEquals("%PDF-1.7", assertStatus(200, access(admin, "GET", grant)).body());
+        assertStatus(403, access(other, "GET", grant));
     }
 
     private void exerciseCorrections(Session session, String original) throws Exception {
@@ -337,10 +370,15 @@ class AttachmentHttpTest {
 
     private HttpResponse<String> upload(Session session, String key, long version, String content, boolean csrf)
             throws Exception {
+        return uploadTo("/api/v1/inbound-receipts/101/attachments", session, key, version, content, csrf);
+    }
+
+    private HttpResponse<String> uploadTo(String path, Session session, String key, long version, String content,
+            boolean csrf) throws Exception {
         String boundary = "fams-attachment-test-boundary";
         String body = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"doc.pdf\""
                 + "\r\nContent-Type: application/pdf\r\n\r\n" + content + "\r\n--" + boundary + "--\r\n";
-        var request = HttpRequest.newBuilder(uri("/api/v1/inbound-receipts/101/attachments"))
+        var request = HttpRequest.newBuilder(uri(path))
                 .header("Content-Type", "multipart/form-data; boundary=" + boundary)
                 .header("Idempotency-Key", key).header("If-Match-Version", Long.toString(version));
         if (session != null) {

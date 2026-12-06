@@ -1,3 +1,4 @@
+import type { Attachment } from "@/api/attachment";
 import { requestJson, type HttpMethod, type Page, type Profile } from "@/api/http";
 
 /** 分页形状统一由共享底座定义；此处仅重导出，保持既有 `import type { Page } from "@/features/asset/api"` 口径。 */
@@ -98,6 +99,24 @@ export async function assetLedgerCsv(code: string, name: string, filters: AssetL
   if (response.status === 422) throw new AssetApiError(422, "ASSET_EXPORT_LIMIT", "最多导出 10000 项，请缩小查询范围。");
   if (!response.ok) throw new AssetApiError(response.status, "ASSET_EXPORT_FAILED", "资产台账导出失败。");
   return await response.blob();
+}
+
+export interface AssetAttachmentReceipt {
+  objectId: string;
+  scanStatus: Attachment["scanStatus"];
+  assetVersion: number;
+}
+
+export function listAssetAttachments(id: string): Promise<{ items: Attachment[] }> {
+  return request<{ items: Attachment[] }>(`/assets/${encodeURIComponent(id)}/attachments`);
+}
+
+export function uploadAssetAttachment(id: string, version: number, file: File, key: string): Promise<AssetAttachmentReceipt> {
+  const form = new FormData();
+  form.append("file", file);
+  return requestJson<AssetAttachmentReceipt, AssetApiError>(
+    `/assets/${encodeURIComponent(id)}/attachments`, profile, { method: "POST", form, key, version },
+  );
 }
 
 export function getAsset(id: string): Promise<AssetCard> {

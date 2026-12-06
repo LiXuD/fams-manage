@@ -8547,6 +8547,97 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /assets/{assetId}/attachments:
+    parameters:
+      - $ref: '#/components/parameters/AssetId'
+    get:
+      tags: [Assets, Attachment]
+      operationId: listAssetAttachments
+      summary: List attachment metadata for a visible asset card.
+      x-actor: { required: true, roles: [ASSET_ADMIN, WAREHOUSE_OPERATOR] }
+      x-data-scope: Draft and cancelled card evidence is limited to the card creator.
+        Attachment bytes require a separate current session and download grant.
+      responses:
+        '200':
+          description: Attachment metadata without download grants.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        objectId: { type: string, format: uuid }
+                        filename: { type: string }
+                        contentType: { type: string }
+                        sizeBytes: { type: integer, format: int64 }
+                        scanStatus: { type: string, enum: [CLEAN, INFECTED, UNAVAILABLE] }
+                        businessVersion: { type: integer, format: int64 }
+                        createdAt: { type: string, format: date-time }
+                        revisionNumber: { type: integer, minimum: 1 }
+                        previousObjectId: { type: string, format: uuid, nullable: true }
+                        nextObjectId: { type: string, format: uuid, nullable: true }
+                        correctionReason: { type: string, nullable: true }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Assets, Attachment]
+      operationId: uploadAssetAttachment
+      x-error-codes: [INVALID_ATTACHMENT, ATTACHMENT_IDEMPOTENCY_CONFLICT,
+        ATTACHMENT_NOT_FOUND, ASSET_ATTACHMENT_READ_ONLY, ASSET_VERSION_CONFLICT, ATTACHMENT_TOO_LARGE]
+      x-required-error-statuses: [400, 401, 403, 404, 409, 413]
+      summary: Register quarantined attachment evidence on a draft or active asset.
+      x-business-write: true
+      x-audit-event: { event: ATTACHMENT_UPLOADED }
+      x-actor: { required: true, roles: [WAREHOUSE_OPERATOR] }
+      x-version:
+        required: true
+        precondition: Current asset version. A replay uses the original request version.
+      x-transaction:
+        boundary: Reserve attachment quota, register metadata, advance the asset version,
+          and record the audit and replay in the same transaction.
+      x-invariants: >-
+        Only the draft creator may append before submission. Active cards accept authorized
+        warehouse uploads. The current authorization and asset version are rechecked
+        after scanning. Non-clean bytes never receive a download grant.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '201':
+          description: Registered attachment and resulting asset version, or original idempotent result.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [objectId, scanStatus, assetVersion]
+                properties:
+                  objectId: { type: string, format: uuid }
+                  scanStatus: { type: string, enum: [CLEAN, INFECTED, UNAVAILABLE] }
+                  assetVersion: { type: integer, format: int64 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { description: Attachment exceeds the upload limit. }
+
   /assets/{assetId}/related-records:
     parameters:
       - $ref: '#/components/parameters/AssetId'

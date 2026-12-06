@@ -3,6 +3,7 @@ import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AppChrome from "@/components/AppChrome.vue";
 import AssetFactoryReplacementTrace from "@/components/AssetFactoryReplacementTrace.vue";
+import AssetAttachmentPanel from "@/features/asset/panels/AssetAttachmentPanel.vue";
 import AssetDetailHistory from "@/features/asset/panels/AssetDetailHistory.vue";
 import AssetTagPlacement from "@/features/asset/panels/AssetTagPlacement.vue";
 import QRCode from "qrcode";
@@ -34,6 +35,10 @@ const tabs = [
 ] as const;
 type DetailTab = typeof tabs[number]["key"];
 const activeTab = shallowRef<DetailTab>("basic");
+const attachmentTabOpened = shallowRef(false);
+watch(activeTab, (tab) => {
+  if (tab === "tag") attachmentTabOpened.value = true;
+});
 
 async function moveTab(event: KeyboardEvent, index: number): Promise<void> {
   const targets: Record<string, number> = {
@@ -192,6 +197,7 @@ watch(identity, async () => {
   selected.value = null;
   pending.value = null;
   activeTab.value = "basic";
+  attachmentTabOpened.value = false;
   notice.value = "";
   error.value = "";
   if (!/^[1-9][0-9]{0,18}$/.test(props.id)) { error.value = "资产详情加载失败"; return; }
@@ -288,11 +294,9 @@ watch(identity, async () => {
             <img v-if="qrImage" :src="qrImage" alt="资产二维码" width="160" height="160" />
             <small>扫码标识仅用于定位，权限由当前会话决定</small>
           </div>
-          <h3>资产附件</h3>
-          <ul v-if="selected.attachments?.length">
-            <li v-for="attachment in selected.attachments" :key="attachment.id">附件 {{ attachment.id }}</li>
-          </ul>
-          <p v-else>暂无可见的资产附件。</p>
+          <AssetAttachmentPanel v-if="attachmentTabOpened" :key="identity" :asset-id="selected.id"
+            :version="selected.version" :can-upload="canWrite && ['DRAFT', 'ACTIVE'].includes(selected.cardStage)"
+            :disabled="locked" @updated="selected = { ...selected, version: $event }" />
         </template>
         <AssetDetailHistory v-else-if="activeTab === tab.key" :key="identity"
           :asset-id="selected.id" :section="'section' in tab ? tab.section : undefined" />
