@@ -1,5 +1,6 @@
 package com.fams.assetimport;
 
+import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -97,6 +98,32 @@ class AssetImportIntakeRepository {
         return db.queryForList("""
                 SELECT review_status FROM fams_asset_import_review WHERE batch_id=?
                 """, String.class, batchId.toString()).stream().findFirst().orElse(null);
+    }
+
+    String currentCalendarSnapshot() {
+        return db.queryForList("""
+                SELECT parameter.snapshot_json FROM fams_business_parameter_state state
+                JOIN fams_business_parameter_version parameter ON parameter.id=state.current_version_id
+                WHERE state.singleton_id=1
+                """, String.class).stream().findFirst().orElse("{}");
+    }
+
+    void reconcileInitialIssues(UUID batchId, Timestamp observed, String calendar, Timestamp dueAt) {
+        db.update("""
+                UPDATE fams_initial_import_issue issue
+                LEFT JOIN fams_asset_import_row row_result ON row_result.batch_id=issue.batch_id
+                    AND row_result.sheet_row=issue.sheet_row AND row_result.row_status='ERROR'
+                SET issue.resolved_at=GREATEST(?,issue.first_seen_at)
+                WHERE issue.batch_id=? AND issue.active_guard=1 AND row_result.batch_id IS NULL
+                """, observed, batchId.toString());
+        db.update("""
+                INSERT INTO fams_initial_import_issue (batch_id,sheet_row,first_seen_at,calendar_snapshot_json,due_at)
+                SELECT row_result.batch_id,row_result.sheet_row,?,?,?
+                FROM fams_asset_import_row row_result
+                LEFT JOIN fams_initial_import_issue issue ON issue.batch_id=row_result.batch_id
+                    AND issue.sheet_row=row_result.sheet_row AND issue.active_guard=1
+                WHERE row_result.batch_id=? AND row_result.row_status='ERROR' AND issue.id IS NULL
+                """, observed, calendar, dueAt, batchId.toString());
     }
 
     ReportSource findReportSource(long actorId, UUID batchId) {

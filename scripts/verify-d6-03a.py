@@ -37,6 +37,7 @@ NPM_VERSION = "11.16.0"
 MAVEN_VERSION = "3.9.16"
 PYTHON_MINOR_VERSION = "3.12"
 PY_YAML_VERSION = "6.0.2"
+INITIAL_ISSUE_SCHEMA_COMPONENT = "d6-08-issues"
 MINIMUM_JAVA_TESTS = 27
 MINIMUM_LINE_COVERAGE = 0.75
 MINIMUM_BRANCH_COVERAGE = 0.75
@@ -1070,6 +1071,7 @@ def provision_auth_database(context: RuntimeContext) -> None:
     inbound_schema = inbound_database(context)
     attachment_schema = auth_database(context).replace("d6-04", "d6-09")
     job_schema = auth_database(context).replace("d6-04", "d6-08")
+    initial_issue_schema = database.replace("d6-04", INITIAL_ISSUE_SCHEMA_COMPONENT)
     reminder_schema = reminder_database(context)
     message_schema = message_database(context)
     duty_schema = duty_database(context)
@@ -1084,6 +1086,8 @@ def provision_auth_database(context: RuntimeContext) -> None:
         f"CREATE DATABASE IF NOT EXISTS `{attachment_schema}` "
         "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; "
         f"CREATE DATABASE IF NOT EXISTS `{job_schema}` "
+        "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; "
+        f"CREATE DATABASE IF NOT EXISTS `{initial_issue_schema}` "
         "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; "
         f"CREATE DATABASE IF NOT EXISTS `{reminder_schema}` "
         "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; "
@@ -1101,6 +1105,7 @@ def provision_auth_database(context: RuntimeContext) -> None:
         f"GRANT ALL PRIVILEGES ON `{inbound_schema}`.* TO 'd6_04_runtime'@'%';"
         f"GRANT ALL PRIVILEGES ON `{attachment_schema}`.* TO 'd6_04_runtime'@'%';"
         f"GRANT ALL PRIVILEGES ON `{job_schema}`.* TO 'd6_04_runtime'@'%';"
+        f"GRANT ALL PRIVILEGES ON `{initial_issue_schema}`.* TO 'd6_04_runtime'@'%';"
         f"GRANT ALL PRIVILEGES ON `{reminder_schema}`.* TO 'd6_04_runtime'@'%';"
         f"GRANT ALL PRIVILEGES ON `{message_schema}`.* TO 'd6_04_runtime'@'%';"
         f"GRANT ALL PRIVILEGES ON `{duty_schema}`.* TO 'd6_04_runtime'@'%';"
@@ -1154,6 +1159,9 @@ def runtime_environment(context: RuntimeContext) -> dict[str, str]:
             "D6_08_TEST_DATASOURCE_URL": auth_jdbc_url(context).replace("d6-04", "d6-08"),
             "D6_08_TEST_DATASOURCE_USERNAME": "d6_04_runtime",
             "D6_08_TEST_DATASOURCE_PASSWORD": context.password,
+            "D6_08_INITIAL_ISSUE_DATASOURCE_URL": auth_jdbc_url(context).replace("d6-04", INITIAL_ISSUE_SCHEMA_COMPONENT),
+            "D6_08_INITIAL_ISSUE_DATASOURCE_USERNAME": "d6_04_runtime",
+            "D6_08_INITIAL_ISSUE_DATASOURCE_PASSWORD": context.password,
             "D6_24_TEST_DATASOURCE_URL": reminder_jdbc_url(context),
             "D6_24_TEST_DATASOURCE_USERNAME": "d6_04_runtime",
             "D6_24_TEST_DATASOURCE_PASSWORD": context.password,
@@ -1334,6 +1342,8 @@ def verify_java_quality(context: RuntimeContext) -> None:
              "-Dd6.24.repair.first.execution.upgrade.runtime=true", "RepairFirstExecutionUpgradeRuntimeCase"),
             ("notification channel configuration V86 populated upgrade and repeat",
              "-Dd6.p25.settings.upgrade.runtime=true", "NotificationChannelConfigUpgradeRuntimeCase"),
+            ("initial import issues V88 populated upgrade and repeat",
+             "-Dd6.08.initial.issue.upgrade.runtime=true", "InitialImportIssueUpgradeRuntimeCase"),
             ("cross-domain reminder ladder V65 occurrence dedupe",
              "-Dd6.24.reminder.runtime=true", "BusinessReminderRuntimeCase"),
             ("message centre addressivity and per-person read V66",

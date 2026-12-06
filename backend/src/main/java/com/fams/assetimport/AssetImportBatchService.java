@@ -203,20 +203,24 @@ public class AssetImportBatchService {
         Map<String, String> mapping = AssetImportPreflight.columns(parsed, selectedColumns);
         Set<String> assetCodes = identifiers(parsed, mapping.get("assetCode"));
         Set<String> serials = identifiers(parsed, mapping.get("serialNumber"));
+        var observed = clock.instant();
         var result = AssetImportPreflight.check(parsed, selectedColumns, catalog.snapshot(assetCodes, serials),
-                clock.instant());
+                observed);
         persistRows(batchId, parsed, result);
+        var calendar = InitialImportCalendar.read(json, intake.currentCalendarSnapshot());
+        intake.reconcileInitialIssues(batchId, Timestamp.from(observed), calendar.snapshot().toString(),
+                Timestamp.from(calendar.dueAt(observed)));
         long version = batch.previewVersion() + 1;
         int total = parsed.rows().size();
         int ready = result.ready().size();
         int error = total - ready;
         db.update("UPDATE fams_asset_import_batch SET batch_status='PREVIEWED',mapping_json=?,"
                 + "preview_version=?,total_rows=?,ready_rows=?,error_rows=?,updated_at=? WHERE id=?",
-                toJson(mapping), version, total, ready, error, Timestamp.from(clock.instant()), batchId.toString());
+                toJson(mapping), version, total, ready, error, Timestamp.from(observed), batchId.toString());
         db.update("INSERT INTO fams_asset_import_event (batch_id,actor_account_id,action,detail_json,occurred_at) "
                 + "VALUES (?,?,'ASSET_IMPORT_PREVIEWED',?,?)", batchId.toString(), actorId,
                 toJson(Map.of("version", version, "totalRows", total, "readyRows", ready,
-                        "errorRows", error)), Timestamp.from(clock.instant()));
+                        "errorRows", error)), Timestamp.from(observed));
         return new Preview(batchId, version, total, ready, error,
                 result.errors().stream().limit(100).toList(), result.errors().size() > 100);
     }
