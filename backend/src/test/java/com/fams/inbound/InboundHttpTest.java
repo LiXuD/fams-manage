@@ -1,6 +1,7 @@
 package com.fams.inbound;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fams.reminder.BusinessReminderService;
@@ -383,7 +384,118 @@ class InboundHttpTest {
         exerciseConcurrentReplay(assetBody, creator);
         exerciseConcurrentDecision(assetBody, creator, admin);
         sharedApprovalPoolTracksBusinessStatesAndFirstDecisionWins();
+        verifyAdministratorRoleRestoresOriginalApprovalAndLeavesExecutionIntact(assetBody, creator);
+    }
 
+    private void verifyAdministratorRoleRestoresOriginalApprovalAndLeavesExecutionIntact(
+            String assetBody, Session creator) throws Exception {
+        jdbc.update("INSERT INTO fams_account_role (account_id,role_code,granted_at)"
+                + " VALUES (4,'SYSTEM_ADMIN',NOW(3))");
+        jdbc.update("UPDATE fams_system_account SET authorization_version=authorization_version+1 WHERE id=4");
+        Session system = login("employee");
+        Session admin = login("admin");
+        Session other = login("other");
+        String approvalBody = "{\"decision\":\"APPROVED\"}";
+        var processing = submitForRoleRecovery(creator, assetBody, 401);
+        String executingId = processing.path("id").asText();
+        String executingPath = "/api/v1/inbound-receipts/" + executingId;
+        var approved = JSON.readTree(assertStatus(200, call("POST", executingPath + "/decision",
+                approvalBody, admin, headers(admin, 404, processing.path("version").asLong()))).body());
+        assertStatus(200, call("POST", executingPath + "/claim", null, creator,
+                headers(creator, 405, approved.path("version").asLong())));
+
+        var pending = submitForRoleRecovery(creator, assetBody, 406);
+        String pendingId = pending.path("id").asText();
+        String pendingPath = "/api/v1/inbound-receipts/" + pendingId;
+        jdbc.update("UPDATE fams_inbound_receipt SET admin_decision_due_at=NOW(3)-INTERVAL 8 DAY WHERE id=?", pendingId);
+        reminders.scan();
+        String pool = "/api/v1/workbench/approvals?queue=PENDING&businessType=INBOUND";
+        var beforeApproval = queueEntry(pool, admin, pendingId).orElseThrow();
+        var previousTodos = jdbc.queryForList("""
+                SELECT id,business_id,todo_status,opened_at,closed_at,assignee_account_id
+                FROM fams_todo WHERE business_type='INBOUND' AND business_id IN (?,?) ORDER BY id
+                """, pendingId, executingId);
+        var previousReminders = jdbc.queryForList("""
+                SELECT id,reminder_type,reminder_business_date,created_at FROM fams_business_reminder
+                WHERE business_type='INBOUND' AND business_id=? ORDER BY id
+                """, pendingId);
+        assertFalse(previousReminders.isEmpty());
+        var previousLocks = jdbc.queryForList("""
+                SELECT id,asset_id,business_id,lock_version,released_at FROM fams_asset_business_lock
+                WHERE business_type='INBOUND' AND business_id IN (?,?) ORDER BY id
+                """, pendingId, executingId);
+        assertEquals(2, previousLocks.size());
+        var previousOwner = jdbc.queryForMap("""
+                SELECT id,processor_account_id,ownership_version FROM fams_inbound_processing_ownership
+                WHERE receipt_id=? AND archived_at IS NULL
+                """, executingId);
+        var receiptFacts = jdbc.queryForList("""
+                SELECT id,receipt_status,version,admin_decision_due_at FROM fams_inbound_receipt
+                WHERE id IN (?,?) ORDER BY id
+                """, pendingId, executingId);
+
+        String role = "{\"role\":\"ASSET_ADMIN\",\"reason\":\"Development role recovery\"}";
+        String accounts = "/api/v1/system-accounts/";
+        long otherVersion = jdbc.queryForObject("SELECT version FROM fams_system_account WHERE id=2", Long.class);
+        long adminVersion = jdbc.queryForObject("SELECT version FROM fams_system_account WHERE id=3", Long.class);
+        assertStatus(200, call("POST", accounts + "2/roles/revoke", role, system,
+                headers(system, 409, otherVersion)));
+        assertStatus(200, call("POST", accounts + "3/roles/revoke", role, system,
+                headers(system, 410, adminVersion)));
+        assertStatus(401, call("GET", pool, null, admin, Map.of()));
+        assertStatus(401, call("GET", pool, null, other, Map.of()));
+        assertStatus(403, call("GET", pool, null, system, Map.of()));
+        assertStatus(403, call("POST", pendingPath + "/decision", approvalBody, system,
+                headers(system, 411, pending.path("version").asLong())));
+
+        String anomalies = "/api/v1/configuration-anomalies";
+        var open = JSON.readTree(assertStatus(200, call("GET", anomalies, null, system, Map.of())).body())
+                .path("items").valueStream().filter(row -> "NO_ASSET_ADMIN".equals(row.path("type").asText())
+                        && "OPEN".equals(row.path("status").asText())).findFirst().orElseThrow();
+        String anomaly = anomalies + "/" + open.path("id").asText();
+        Instant grantedAt = Instant.now();
+        var grantHeaders = headers(system, 412, otherVersion + 1);
+        var restoredGrant = assertStatus(200, call("POST", accounts + "2/roles", role, system, grantHeaders));
+        assertEquals(restoredGrant.body(),
+                assertStatus(200, call("POST", accounts + "2/roles", role, system, grantHeaders)).body());
+        Session restored = login("other");
+        assertEquals(beforeApproval, queueEntry(pool, restored, pendingId).orElseThrow());
+        assertTrue(Instant.now().isBefore(grantedAt.plusSeconds(300)));
+        var resolved = JSON.readTree(assertStatus(200, call("GET", anomaly, null, system, Map.of())).body());
+        assertEquals("RESOLVED", resolved.path("status").asText());
+        assertEquals(open.path("relatedTodos"), resolved.path("relatedTodos"));
+        assertEquals(previousTodos, jdbc.queryForList("""
+                SELECT id,business_id,todo_status,opened_at,closed_at,assignee_account_id
+                FROM fams_todo WHERE business_type='INBOUND' AND business_id IN (?,?) ORDER BY id
+                """, pendingId, executingId));
+        assertEquals(previousReminders, jdbc.queryForList("""
+                SELECT id,reminder_type,reminder_business_date,created_at FROM fams_business_reminder
+                WHERE business_type='INBOUND' AND business_id=? ORDER BY id
+                """, pendingId));
+        assertEquals(previousLocks, jdbc.queryForList("""
+                SELECT id,asset_id,business_id,lock_version,released_at FROM fams_asset_business_lock
+                WHERE business_type='INBOUND' AND business_id IN (?,?) ORDER BY id
+                """, pendingId, executingId));
+        assertEquals(previousOwner, jdbc.queryForMap("""
+                SELECT id,processor_account_id,ownership_version FROM fams_inbound_processing_ownership
+                WHERE receipt_id=? AND archived_at IS NULL
+                """, executingId));
+        assertEquals(receiptFacts, jdbc.queryForList("""
+                SELECT id,receipt_status,version,admin_decision_due_at FROM fams_inbound_receipt
+                WHERE id IN (?,?) ORDER BY id
+                """, pendingId, executingId));
+    }
+
+    private JsonNode submitForRoleRecovery(Session creator, String assetBody, int serial) throws Exception {
+        var asset = JSON.readTree(assertStatus(201, call("POST", "/api/v1/assets", assetBody,
+                creator, headers(creator, serial, null))).body());
+        var draft = JSON.readTree(assertStatus(201, call("POST", "/api/v1/inbound-receipts", """
+                {"businessDate":"2026-09-24","items":[{"asset":{"id":"%s","version":0},
+                  "targetWarehouse":{"id":"1","version":0},"targetLocation":{"id":"1","version":0}}]}
+                """.formatted(asset.path("id").asText()), creator, headers(creator, serial + 1, null))).body());
+        return JSON.readTree(assertStatus(200, call("POST",
+                "/api/v1/inbound-receipts/" + draft.path("id").asText() + "/submit", null,
+                creator, headers(creator, serial + 2, draft.path("version").asLong()))).body());
     }
 
     private void exerciseMultiExecution(JsonNode initial, Session creator,
