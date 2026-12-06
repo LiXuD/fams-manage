@@ -4427,6 +4427,110 @@ class HandoverHttpTest {
     }
 
     @Test
+    void roleRegrantKeepsDisabledRecipientCorrectionPendingUntilExplicitDecision() throws Exception {
+        var value = allocated(1);
+        value = warehouseWrite(value, 0, "deliver", delivery(value, 0));
+        long requestId = value.path("id").asLong();
+        long allocationId = value.path("allocations").get(0).path("id").asLong();
+        long assetId = base + 50;
+        String lockSql = "SELECT * FROM fams_asset_business_lock WHERE asset_id=? AND released_at IS NULL";
+        String ownershipSql = "SELECT * FROM fams_requisition_ownership WHERE request_id=? AND active_guard=1";
+        var originalLock = jdbc.queryForMap(lockSql, assetId);
+        var originalOwnership = jdbc.queryForMap(ownershipSql, requestId);
+
+        var system = login(base + 16);
+        var disabled = postIdentityChange(system, "/employees/" + (base + 10) + "/disable",
+                "{\"reason\":\"Employment ended\"}", 0);
+        assertEquals(200, disabled.statusCode(), disabled.body());
+        assertEquals("DISABLED", JSON.readTree(disabled.body()).path("status").asText());
+        assertEquals(401, call(employee, "GET", "/receipts/pending", null, null, null).statusCode());
+
+        var contextReply = targetCall(warehouse, "GET", "/context?businessId=" + requestId + "&itemId=" + allocationId,
+                null, null, null);
+        assertEquals(200, contextReply.statusCode(), contextReply.body());
+        var context = JSON.readTree(contextReply.body());
+        var proposal = targetCall(warehouse, "POST", "", targetProposal(context, base + 14), key(),
+                context.path("version").asLong());
+        assertEquals(200, proposal.statusCode(), proposal.body());
+        var pending = JSON.readTree(proposal.body());
+        String changeId = pending.path("id").asText();
+        long changeVersion = pending.path("version").asLong();
+        String changeSql = "SELECT * FROM fams_item_target_change WHERE id=?";
+        var originalChange = jdbc.queryForMap(changeSql, changeId);
+        assertEquals("PENDING", originalChange.get("change_status"));
+        String todoSql = "SELECT * FROM fams_todo WHERE business_type='ITEM_TARGET_CHANGE' AND business_id=?"
+                + " AND todo_type='TARGET_CHANGE_APPROVAL'";
+        var originalTodo = jdbc.queryForMap(todoSql, changeId);
+        assertEquals("OPEN", originalTodo.get("todo_status"));
+
+        String accountRoles = "/system-accounts/" + (base + 13) + "/roles";
+        String role = "{\"role\":\"ASSET_ADMIN\",\"reason\":\"Development role recovery\"}";
+        long accountVersion = jdbc.queryForObject("SELECT version FROM fams_system_account WHERE id=?", Long.class,
+                base + 13);
+        var revoked = postIdentityChange(system, accountRoles + "/revoke", role, accountVersion);
+        assertEquals(200, revoked.statusCode(), revoked.body());
+        assertEquals(401, targetCall(admin, "GET", "", null, null, null).statusCode());
+
+        var granted = postIdentityChange(system, accountRoles, role, accountVersion + 1);
+        assertEquals(200, granted.statusCode(), granted.body());
+        var restored = login(base + 13);
+        var list = targetCall(restored, "GET", "", null, null, null);
+        assertEquals(200, list.statusCode(), list.body());
+        var visible = JSON.readTree(list.body());
+        assertTrue(visible.path("canApprove").asBoolean(), list.body());
+        assertTrue(visible.path("items").valueStream().anyMatch(pending::equals), list.body());
+        String decision = "{\"result\":\"APPROVED\",\"reason\":\"Verified replacement recipient\"}";
+        assertEquals(403, targetCall(system, "POST", "/" + changeId + "/decision", decision, key(), changeVersion)
+                .statusCode());
+        assertEquals(404, call(department, "POST", path(value, 0, "grant"), null, key(), null).statusCode());
+        assertEquals(originalChange, jdbc.queryForMap(changeSql, changeId));
+        assertEquals(originalTodo, jdbc.queryForMap(todoSql, changeId));
+        assertEquals(originalOwnership, jdbc.queryForMap(ownershipSql, requestId));
+        assertEquals(originalLock, jdbc.queryForMap(lockSql, assetId));
+
+        var approved = targetCall(restored, "POST", "/" + changeId + "/decision", decision, key(), changeVersion);
+        assertEquals(200, approved.statusCode(), approved.body());
+        var closedTodo = jdbc.queryForMap(todoSql, changeId);
+        assertEquals(originalTodo.get("id"), closedTodo.get("id"));
+        assertEquals("CLOSED", closedTodo.get("todo_status"));
+        assertEquals(originalOwnership, jdbc.queryForMap(ownershipSql, requestId));
+        assertEquals(originalLock, jdbc.queryForMap(lockSql, assetId));
+        assertEquals("IN_STOCK", jdbc.queryForObject("SELECT lifecycle_status FROM fams_asset WHERE id=?", String.class,
+                assetId));
+
+        var grant = call(department, "POST", path(value, 0, "grant"), null, key(), null);
+        assertEquals(200, grant.statusCode(), grant.body());
+        var header = get(warehouse, Long.toString(requestId));
+        String receipt = JSON.writeValueAsString(java.util.Map.of(
+                "grant", JSON.readTree(grant.body()).path("grant").asText(),
+                "observedAssetCode", "RQ-ASSET-" + base,
+                "physicalChecked", true));
+        String receiptKey = key();
+        long version = header.path("version").asLong();
+        var received = call(department, "POST", path(value, 0, "receive"), receipt, receiptKey, version);
+        assertEquals(200, received.statusCode(), received.body());
+        assertEquals(received.body(), call(department, "POST", path(value, 0, "receive"), receipt, receiptKey, version)
+                .body());
+        assertEquals(base + 14, jdbc.queryForObject("SELECT responsible_employee_id FROM fams_asset WHERE id=?",
+                Long.class, assetId));
+        assertEquals(0, count("SELECT COUNT(*) FROM fams_asset_business_lock WHERE asset_id=? AND released_at IS NULL",
+                assetId));
+    }
+
+    private HttpResponse<String> postIdentityChange(Session system, String path, String body, long version)
+            throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1" + path))
+                .header("Content-Type", "application/json")
+                .header("Cookie", system.cookie())
+                .header("X-CSRF-Token", system.csrf())
+                .header("Idempotency-Key", key())
+                .header("If-Match-Version", Long.toString(version))
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
     void approvedItemTargetChangeValidatesNewReferencesAndStaleSnapshotWithoutChangingCustody() throws Exception {
         var value = allocated(1);
         value = warehouseWrite(value,0,"deliver",delivery(value,0));
