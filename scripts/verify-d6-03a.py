@@ -1392,7 +1392,8 @@ def verify_java_quality(context: RuntimeContext) -> None:
             ("asset import batch coverage", "-Dd6.08.import.runtime=true",
              "AssetImportBatchRuntimeCase"),
             ("asset import HTTP coverage", "-Dd6.08.import.http.runtime=true",
-             "AssetImportHttpRuntimeCase#warehouseUploadPreviewAndErrorRowsUseRealSessionAndMysql"),
+             "AssetImportHttpRuntimeCase#warehouseUploadPreviewAndErrorRowsUseRealSessionAndMysql"
+             "+initialIssuesTrackAllErrorRowsAndAdminFollowUp"),
         ):
             require_command(label, ["./mvnw", "-pl", "backend", "-Pquality", flag,
                                     f"-Dtest={selected}", "test"],

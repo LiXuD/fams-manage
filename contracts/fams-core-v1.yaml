@@ -2096,6 +2096,40 @@ components:
       properties:
         id: { type: string, pattern: '^[1-9][0-9]*$' }
         username: { type: string }
+    InitialImportIssuePage:
+      type: object
+      required: [items, total, page, pageSize]
+      properties:
+        total: { type: integer, format: int64, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1 }
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, batchId, sheetRow, operatorId, operatorName, firstSeenAt, ageDays, overdue, problems, version]
+            properties:
+              id: { type: string, pattern: '^[1-9][0-9]*$' }
+              batchId: { type: string, format: uuid }
+              sheetRow: { type: integer, minimum: 2 }
+              operatorId: { type: string, pattern: '^[1-9][0-9]*$' }
+              operatorName: { type: string }
+              firstSeenAt: { type: string, format: date-time }
+              ageDays: { type: integer, format: int64, minimum: 0 }
+              dueAt: { type: string, format: date-time, nullable: true }
+              overdue: { type: boolean }
+              problems:
+                type: array
+                items:
+                  type: object
+                  required: [column, reason]
+                  properties:
+                    column: { type: string }
+                    reason: { type: string }
+              version: { type: integer, format: int64, minimum: 0 }
+              reason: { type: string, nullable: true }
+              nextDate: { type: string, format: date, nullable: true }
+              nextDueAt: { type: string, format: date-time, nullable: true }
     AssetImportTicket:
       type: object
       additionalProperties: false
@@ -6589,6 +6623,126 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AssetInitializationWindow' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /asset-import-issues:
+    get:
+      tags: [AssetImport]
+      operationId: listInitialImportIssues
+      summary: List unresolved preflight issues across initialization batches.
+      x-actor: { required: true, roles: [ASSET_ADMIN] }
+      parameters:
+        - &initialIssueBatch
+          name: batchId
+          in: query
+          schema: { type: string, format: uuid }
+        - &initialIssueRow
+          name: sheetRow
+          in: query
+          schema: { type: integer, minimum: 2, maximum: 20001 }
+        - &initialIssueMissingColumn
+          name: missingColumn
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 512 }
+        - name: operatorId
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+        - &initialIssueFirstSeenFrom
+          name: firstSeenFrom
+          in: query
+          schema: { type: string, format: date-time }
+        - &initialIssueFirstSeenBefore
+          name: firstSeenBefore
+          in: query
+          schema: { type: string, format: date-time }
+        - &initialIssueMinimumAge
+          name: minimumAgeDays
+          in: query
+          schema: { type: integer, minimum: 0, maximum: 365000 }
+        - &initialIssueOverdue
+          name: overdue
+          in: query
+          schema: { type: boolean, default: false }
+        - &initialIssuePage
+          name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+      responses: &initialIssueListResponses
+        '200':
+          description: Unresolved issues with their current deadlines and latest follow-up.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InitialImportIssuePage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /asset-import-issues/mine:
+    get:
+      tags: [AssetImport]
+      operationId: listOwnedInitialImportIssues
+      summary: List unresolved issues of the authenticated warehouse operator.
+      x-actor: { required: true, roles: [WAREHOUSE_OPERATOR] }
+      parameters:
+        - *initialIssueBatch
+        - *initialIssueRow
+        - *initialIssueMissingColumn
+        - *initialIssueFirstSeenFrom
+        - *initialIssueFirstSeenBefore
+        - *initialIssueMinimumAge
+        - *initialIssueOverdue
+        - *initialIssuePage
+      responses: *initialIssueListResponses
+  /asset-import-issues/{issueId}/follow-ups:
+    post:
+      tags: [AssetImport]
+      operationId: recordInitialImportIssueFollowUp
+      summary: Append a reason and next check date to an unresolved issue.
+      x-business-write: true
+      x-actor: { required: true, roles: [ASSET_ADMIN] }
+      x-version:
+        required: true
+        precondition: The expected version must equal the latest follow-up version or zero for the first record.
+      x-non-applicable: [idempotency]
+      x-exception-rationale: The expected version prevents a duplicate append. After a lost response, read the current issue to recover its saved follow-up.
+      x-transaction:
+        boundary: Revalidate the administrator, lock the open issue, and append the next version.
+      x-audit-event: { event: INITIAL_IMPORT_FOLLOW_UP_RECORDED }
+      x-error-codes: [ASSET_IMPORT_FOLLOW_UP_INVALID, ASSET_IMPORT_FOLLOW_UP_DATE_INVALID, ASSET_IMPORT_ISSUE_NOT_FOUND, ASSET_IMPORT_ISSUE_VERSION_CONFLICT]
+      x-required-error-statuses: [400, 401, 403, 404, 409]
+      parameters:
+        - name: issueId
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, nextDate]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 1000 }
+                nextDate: { type: string, format: date }
+      responses:
+        '200':
+          description: Recorded follow-up version and next deadline in UTC.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [issueId, version, nextDate, nextDueAt]
+                properties:
+                  issueId: { type: string, pattern: '^[1-9][0-9]*$' }
+                  version: { type: integer, format: int64 }
+                  nextDate: { type: string, format: date }
+                  nextDueAt: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }

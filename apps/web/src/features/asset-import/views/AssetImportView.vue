@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, shallowRef } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AppChrome from "@/components/AppChrome.vue";
+import InitialImportIssues from "@/features/asset-import/views/InitialImportIssues.vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import {
   downloadImportResult, downloadImportTemplate, downloadPreflightReport,
@@ -357,5 +358,6 @@ onMounted(async () => {
         </div>
       </div>
     </section>
+    <InitialImportIssues scope="mine" />
   </AppChrome>
 </template>

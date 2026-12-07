@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from "vue";
+import { useRoute } from "vue-router";
 import AppChrome from "@/components/AppChrome.vue";
+import InitialImportIssues from "@/features/asset-import/views/InitialImportIssues.vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import {
   decideImportReview, decideImportRollback, pendingImportReviews, pendingImportRollbacks,
@@ -23,6 +25,7 @@ const error = shallowRef("");
 const notice = shallowRef("");
 const busy = shallowRef(false);
 const liveness = useRequestLiveness();
+const route = useRoute();
 
 const REVIEW_PAGE_SIZE = 50;
 
@@ -112,6 +115,8 @@ onMounted(async () => {
 
     <p v-if="error" class="fams-notice" data-state="error" role="alert"><strong>{{ error }}</strong></p>
     <p v-if="notice" class="fams-notice" data-state="success" role="status"><strong>{{ notice }}</strong></p>
+
+    <InitialImportIssues scope="admin" :initial-overdue="route.query.overdue === 'true'" />
 
     <section class="fams-panel fams-stack" aria-label="待核验导入">
       <div class="fams-panel-head">

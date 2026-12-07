@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import AppChrome from "@/components/AppChrome.vue";
+import InitialImportIssueReminder from "@/features/asset-import/views/InitialImportIssueReminder.vue";
 import OperationsReports from "@/features/report/panels/OperationsReports.vue";
 import WorkbenchTodos from "@/features/report/panels/WorkbenchTodos.vue";
 import WorkbenchExecution from "@/features/report/panels/WorkbenchExecution.vue";
@@ -75,6 +76,7 @@ const { focusId, thumbnailModules, isVisible, focusModule, toggleModule, closeMo
         </div>
         <WorkbenchTodos v-if="warehouse || administrator" />
         <WorkbenchApprovals v-if="administrator" :key="session.user?.id" />
+        <InitialImportIssueReminder v-if="administrator" :key="`initial-issues-${session.user?.id}`" />
         <WorkbenchExecution v-if="warehouse" :key="session.user?.id" />
       </div>
     </Transition>

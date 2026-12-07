@@ -37,6 +37,15 @@ export interface InitializationWindow {
   id: string; status: "OPEN" | "CLOSED"; assignedOperatorId: string; expiresAt: string
 }
 export interface EligibleOperator { id: string; username: string }
+export interface InitialImportIssue {
+  id: string; batchId: string; sheetRow: number; operatorId: string; operatorName: string;
+  firstSeenAt: string; ageDays: number; dueAt: string | null; overdue: boolean;
+  problems: { column: string; reason: string }[];
+  version: number; reason: string | null; nextDate: string | null; nextDueAt: string | null;
+}
+export interface InitialImportIssuePage {
+  items: InitialImportIssue[]; total: number; page: number; pageSize: number;
+}
 
 export const importReviewLabels: Record<string, string> = { PENDING: "待管理员核验", APPROVED: "已批准发布", REJECTED: "已驳回核验" };
 export const importRollbackLabels: Record<string, string> = { PENDING: "待管理员批准", APPROVED: "已批准，待执行",
@@ -59,6 +68,11 @@ const messages: Record<string, string> = {
   ASSET_IMPORT_WINDOW_NOT_FOUND: "当前没有开放的期初窗口。",
   ASSET_IMPORT_WINDOW_CLOSED: "期初窗口已关闭或过期。",
   ASSET_IMPORT_DECISION_INVALID: "请核对正确行、错误行数量并确认抽样核验。",
+  ASSET_IMPORT_ISSUE_FILTER_INVALID: "请检查待核验筛选条件。",
+  ASSET_IMPORT_ISSUE_NOT_FOUND: "该缺项已解决或不存在，请刷新清单。",
+  ASSET_IMPORT_ISSUE_VERSION_CONFLICT: "跟进记录已更新，请刷新清单后重试。",
+  ASSET_IMPORT_FOLLOW_UP_INVALID: "请填写核实原因和下次核实日。",
+  ASSET_IMPORT_FOLLOW_UP_DATE_INVALID: "下次核实日须晚于当前企业日期。",
 };
 
 // 本域错误类是 auth 的 AuthApiError，其第四参 requestId 必须由响应体直接取；底座的 Failure 三元组不承载
@@ -97,6 +111,16 @@ async function postJson<T>(path: string, body?: unknown, version?: number): Prom
 }
 
 const batchPath = (id: string): string => `/asset-import-batches/${encodeURIComponent(id)}`;
+
+export function listInitialImportIssues(scope: "admin" | "mine", filters: URLSearchParams) {
+  const path = scope === "mine" ? "/asset-import-issues/mine" : "/asset-import-issues";
+  return getJson<InitialImportIssuePage>(`${path}?${filters}`);
+}
+
+export function saveInitialImportFollowUp(issue: InitialImportIssue, reason: string, nextDate: string) {
+  return postJson<{ version: number }>(`/asset-import-issues/${issue.id}/follow-ups`,
+    { reason, nextDate }, issue.version);
+}
 
 async function downloadBlob(path: string, filename: string): Promise<void> {
   const response = await fetch(apiUrl(path), { credentials: "include" });

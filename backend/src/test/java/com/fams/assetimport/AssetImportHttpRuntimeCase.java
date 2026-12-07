@@ -1,6 +1,7 @@
 package com.fams.assetimport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -59,6 +60,7 @@ class AssetImportHttpRuntimeCase {
     @Autowired AssetImportReviewService reviews;
     @Autowired AssetImportPublicationService publication;
     @Autowired AssetImportRollbackService rollbacks;
+    @Autowired InitialImportIssueService importIssues;
     @Autowired ApplicationContext context;
 
     @DynamicPropertySource
@@ -67,6 +69,126 @@ class AssetImportHttpRuntimeCase {
         registry.add("spring.datasource.username", () -> required("D6_08_TEST_DATASOURCE_USERNAME"));
         registry.add("spring.datasource.password", () -> required("D6_08_TEST_DATASOURCE_PASSWORD"));
         registry.add("fams.attachments.quarantine-root", () -> quarantine.toString());
+    }
+
+    @Test
+    void initialIssuesTrackAllErrorRowsAndAdminFollowUp() throws Exception {
+        seedIssueAccounts();
+        var warehouse = login("ac36-warehouse");
+        var viewer = login("ac36-viewer");
+        var template = request("GET", "/asset-import-batches/template", null, warehouse, null, null);
+        assertEquals(200, template.statusCode(), body(template));
+        byte[] invalidWorkbook;
+        try (var book = new XSSFWorkbook(new ByteArrayInputStream(workbook(template.body(), "AC36-1")));
+                var output = new ByteArrayOutputStream()) {
+            var sheet = book.getSheet("资产");
+            sheet.getRow(1).getCell(1).setBlank();
+            sheet.getRow(2).getCell(1).setBlank();
+            book.write(output);
+            invalidWorkbook = output.toByteArray();
+        }
+        var uploaded = request("POST", "/asset-import-batches", multipart(invalidWorkbook), warehouse,
+                "multipart/form-data; boundary=fams-test-boundary", "ac36-issue-http-001");
+        assertEquals(201, uploaded.statusCode(), body(uploaded));
+        String batchId = JSON.readTree(body(uploaded)).get("id").asText();
+        String batchPath = "/asset-import-batches/" + batchId;
+        byte[] emptyMapping = "{}".getBytes(StandardCharsets.UTF_8);
+        var preview = request("POST", batchPath + "/preview", emptyMapping,
+                warehouse, "application/json", null, 0L);
+        assertEquals(200, preview.statusCode(), body(preview));
+        assertEquals(2, JSON.readTree(body(preview)).path("errorRows").asInt());
+        assertEquals(0, JSON.readTree(body(preview)).path("readyRows").asInt());
+        String issuePath = "/asset-import-issues";
+        String filter = "?batchId=" + batchId + "&sheetRow=2";
+        var owned = request("GET", issuePath + "/mine" + filter, null, warehouse, null, null);
+        assertEquals(200, owned.statusCode(), body(owned));
+        var issue = JSON.readTree(body(owned)).path("items").get(0);
+        long issueId = issue.path("id").asLong();
+        assertTrue(issueId > 0);
+        assertEquals(2, issue.path("sheetRow").asInt());
+        assertEquals("REQUIRED", issue.path("problems").get(0).path("reason").asText());
+        assertEquals(403, request("GET", issuePath + filter, null, warehouse, null, null).statusCode());
+        assertEquals(403, request("GET", issuePath + "/mine" + filter, null, viewer, null, null).statusCode());
+
+        db.update("""
+                INSERT INTO fams_account_role (account_id,role_code,granted_at)
+                VALUES (362,'WAREHOUSE_OPERATOR',NOW())
+                """);
+        var otherWarehouse = login("ac36-viewer");
+        var other = request("GET", issuePath + "/mine" + filter, null, otherWarehouse, null, null);
+        assertEquals(200, other.statusCode(), body(other));
+        assertEquals(0, JSON.readTree(body(other)).path("total").asInt());
+        db.update("INSERT INTO fams_account_role (account_id,role_code,granted_at) VALUES (362,'ASSET_ADMIN',NOW())");
+        var administrator = login("ac36-viewer");
+        String column = java.net.URLEncoder.encode(issue.path("problems").get(0).path("column").asText(),
+                StandardCharsets.UTF_8);
+        String overdue = issuePath + filter + "&overdue=true&operatorId=361&minimumAgeDays=1&missingColumn=" + column;
+        db.update("UPDATE fams_initial_import_issue SET first_seen_at=UTC_TIMESTAMP()-INTERVAL 15 DAY,"
+                + "due_at=NULL WHERE id=?", issueId);
+        importIssues.backfillIssueDeadlines();
+        var frozenDeadline = db.queryForObject("SELECT due_at FROM fams_initial_import_issue WHERE id=?",
+                java.time.LocalDateTime.class, issueId);
+        assertNotNull(frozenDeadline);
+        importIssues.backfillIssueDeadlines();
+        assertEquals(frozenDeadline, db.queryForObject("SELECT due_at FROM fams_initial_import_issue WHERE id=?",
+                java.time.LocalDateTime.class, issueId));
+        var due = request("GET", overdue, null, administrator, null, null);
+        assertEquals(200, due.statusCode(), body(due));
+        assertEquals(1, JSON.readTree(body(due)).path("total").asInt());
+        assertTrue(JSON.readTree(body(due)).path("items").get(0).path("overdue").asBoolean());
+        String change = issuePath + "/" + issueId + "/follow-ups";
+        byte[] reason = JSON.createObjectNode().put("reason", "复核资产名称")
+                .put("nextDate", java.time.LocalDate.now().plusDays(3).toString()).toString()
+                .getBytes(StandardCharsets.UTF_8);
+        assertEquals(403, request("POST", change, reason, warehouse, "application/json", null, 0L).statusCode());
+        var saved = request("POST", change, reason, administrator, "application/json", null, 0L);
+        assertEquals(200, saved.statusCode(), body(saved));
+        assertEquals(1, JSON.readTree(body(saved)).path("version").asLong());
+        assertEquals(409, request("POST", change, reason, administrator, "application/json", null, 0L).statusCode());
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM fams_initial_import_follow_up WHERE issue_id=?",
+                Integer.class, issueId));
+        assertEquals(0, JSON.readTree(body(request("GET", overdue, null, administrator, null, null)))
+                .path("total").asInt());
+        var repeated = request("POST", batchPath + "/preview", emptyMapping,
+                warehouse, "application/json", null, 1L);
+        assertEquals(200, repeated.statusCode(), body(repeated));
+        var same = request("GET", issuePath + filter, null, administrator, null, null);
+        var pending = JSON.readTree(body(same)).path("items").get(0);
+        assertEquals(issueId, pending.path("id").asLong());
+        assertEquals("复核资产名称", pending.path("reason").asText());
+        db.update("""
+                UPDATE fams_initial_import_follow_up
+                SET recorded_at=UTC_TIMESTAMP()-INTERVAL 2 DAY,next_due_at=UTC_TIMESTAMP()-INTERVAL 1 DAY
+                WHERE issue_id=?
+                """, issueId);
+        assertEquals(1, JSON.readTree(body(request("GET", overdue, null, administrator, null, null)))
+                .path("total").asInt());
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM fams_asset WHERE asset_code='AC36-1'",
+                Integer.class));
+    }
+
+    private void seedIssueAccounts() {
+        db.update("""
+                INSERT INTO fams_organization (id,code,code_normalized,name,status,created_at,updated_at)
+                VALUES (361,'AC36-ORG','AC36-ORG','期初核实组织','ACTIVE',NOW(),NOW())
+                """);
+        db.update("""
+                INSERT INTO fams_employee
+                    (id,employee_no,employee_no_normalized,name,organization_id,status,created_at,updated_at)
+                VALUES (361,'AC36-W','AC36-W','期初库管',361,'ACTIVE',NOW(),NOW()),
+                       (362,'AC36-A','AC36-A','期初核实人',361,'ACTIVE',NOW(),NOW())
+                """);
+        String hash = new BCryptPasswordEncoder(4).encode(PASSWORD);
+        db.update("""
+                INSERT INTO fams_system_account (id,employee_id,username,username_normalized,password_hash,
+                    status,initial_password_required,created_at,updated_at)
+                VALUES (361,361,'ac36-warehouse','AC36-WAREHOUSE',?,'ENABLED',FALSE,NOW(),NOW()),
+                       (362,362,'ac36-viewer','AC36-VIEWER',?,'ENABLED',FALSE,NOW(),NOW())
+                """, hash, hash);
+        db.update("""
+                INSERT INTO fams_account_role (account_id,role_code,granted_at)
+                VALUES (361,'WAREHOUSE_OPERATOR',NOW()),(362,'EMPLOYEE',NOW())
+                """);
     }
 
     @Test
