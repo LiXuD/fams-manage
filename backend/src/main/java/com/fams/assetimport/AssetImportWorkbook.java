@@ -118,17 +118,27 @@ public final class AssetImportWorkbook {
      *         the workbook to memory fails
      */
     public static byte[] template() {
+        return template(AssetImportMode.INITIAL);
+    }
+
+    static byte[] template(AssetImportMode mode) {
         try (var workbook = new XSSFWorkbook(); var output = new ByteArrayOutputStream()) {
             var sheet = workbook.createSheet("资产");
             var header = sheet.createRow(0);
-            for (int index = 0; index < TEMPLATE_COLUMNS.size(); index++) {
-                header.createCell(index).setCellValue(TEMPLATE_COLUMNS.get(index));
+            var columns = mode == AssetImportMode.DAILY ? TEMPLATE_COLUMNS.subList(0, 10) : TEMPLATE_COLUMNS;
+            for (int index = 0; index < columns.size(); index++) {
+                header.createCell(index).setCellValue(columns.get(index));
             }
             var help = workbook.createSheet("填写说明");
             help.createRow(0).createCell(0).setCellValue("请在资产页表头下填写数据，不依赖隐藏列。");
             help.createRow(1).createCell(0).setCellValue("分类、组织、仓库、位置和人员优先填写唯一编码。");
             help.createRow(2).createCell(0).setCellValue("示例：A-001 / 办公桌 / CAT-01 / ORG-01 / M1 / 台。");
             help.createRow(3).createCell(0).setCellValue("单文件最多 20,000 行、20 MB；公式单元格不能导入。");
+            if (mode == AssetImportMode.DAILY) {
+                help.createRow(4).createCell(0).setCellValue("日常建卡仅允许待入库，仓库和库位必填。");
+                workbook.write(output);
+                return output.toByteArray();
+            }
             help.createRow(4).createCell(0).setCellValue("资产状态：在库、在用个人、在用公用、借出、维修中、返厂维修或待报废；预检将逐行报告错误。");
             help.createRow(5).createCell(0).setCellValue("借出须填写使用人、当前位置、借出日期、预计归还日（YYYY-MM-DD）；历史逾期允许导入。");
             help.createRow(6).createCell(0).setCellValue(

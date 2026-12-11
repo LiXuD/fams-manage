@@ -133,6 +133,11 @@ public final class AssetImportPreflight {
      */
     public static Result check(AssetImportWorkbook.Parsed parsed, Map<String, String> selectedColumns,
             Catalog catalog, Instant now) {
+        return check(parsed, selectedColumns, catalog, now, AssetImportMode.INITIAL);
+    }
+
+    static Result check(AssetImportWorkbook.Parsed parsed, Map<String, String> selectedColumns,
+            Catalog catalog, Instant now, AssetImportMode mode) {
         if (catalog == null) { throw new IllegalArgumentException("ASSET_IMPORT_CATALOG_MISSING"); }
         Map<String, String> mapping = columns(parsed, selectedColumns);
         List<ReadyRow> ready = new ArrayList<>();
@@ -159,7 +164,8 @@ public final class AssetImportPreflight {
             limit(row, mapping, "serialNumber", serial, 128, errors);
             Long category = reference(row, mapping, "category", catalog.categories(), null, errors);
             Long organization = reference(row, mapping, "organization", catalog.organizations(), null, errors);
-            String state = required(row, mapping, "state", errors);
+            String state = mode == AssetImportMode.DAILY
+                    ? value(row, mapping, "state") : required(row, mapping, "state", errors);
             if (!code.isBlank() && (!seenCodes.add(normalize(code))
                     || existingCodes.contains(normalize(code)))) {
                 errors.add(error(row, mapping, "assetCode", code, "DUPLICATE_ASSET_CODE"));
@@ -167,6 +173,19 @@ public final class AssetImportPreflight {
             if (!serial.isBlank() && (!seenSerials.add(normalize(serial))
                     || existingSerials.contains(normalize(serial)))) {
                 errors.add(error(row, mapping, "serialNumber", serial, "DUPLICATE_SERIAL_NUMBER"));
+            }
+            if (mode == AssetImportMode.DAILY) {
+                if (!state.isBlank() && !"待入库".equals(state)) {
+                    errors.add(error(row, mapping, "state", state, "UNSUPPORTED_DAILY_STATE"));
+                }
+                Long warehouse = reference(row, mapping, "warehouse", catalog.warehouses(), null, errors);
+                Long location = reference(row, mapping, "location", catalog.locations(), warehouse, errors);
+                if (errors.size() == before && !invalidRows.contains(row.sheetRow())) {
+                    ready.add(new ReadyRow(row.sheetRow(), code, name, category, organization, model, unit,
+                            serial, "待入库", warehouse, location, null, null,
+                            null, null, null, null, null, null, null, null, null, null));
+                }
+                continue;
             }
             Long warehouse = null;
             Long location = null;

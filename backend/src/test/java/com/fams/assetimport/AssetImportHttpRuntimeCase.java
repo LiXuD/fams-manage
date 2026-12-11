@@ -238,6 +238,7 @@ class AssetImportHttpRuntimeCase {
         var template = request("GET", "/asset-import-batches/template", null, warehouse, null, null);
         assertEquals(200, template.statusCode());
         assertTrue(template.body().length > 100);
+        verifyDailyPreviewOutsideInitialization(warehouse, viewer);
         byte[] file = workbook(template.body());
         var uploaded = request("POST", "/asset-import-batches", multipart(file), warehouse,
                 "multipart/form-data; boundary=fams-test-boundary", "http-import-key-0001");
@@ -1572,6 +1573,66 @@ class AssetImportHttpRuntimeCase {
         output.write(file);
         output.write("\r\n--fams-test-boundary--\r\n".getBytes(StandardCharsets.UTF_8));
         return output.toByteArray();
+    }
+
+    private void verifyDailyPreviewOutsideInitialization(Session warehouse, Session viewer) throws Exception {
+        db.update("""
+                INSERT INTO fams_asset_category (code,code_normalized,name,status,created_at,updated_at)
+                VALUES ('CAT-DAILY-OTHER','CAT-DAILY-OTHER','Office','ACTIVE',NOW(3),NOW(3)),
+                       ('CAT-DAILY-UNIQUE','CAT-DAILY-UNIQUE','日常唯一分类','ACTIVE',NOW(3),NOW(3))
+                """);
+        String root = "/asset-import-batches";
+        var template = request("GET", root + "/template?mode=DAILY", null, warehouse, null, null);
+        assertEquals(200, template.statusCode(), body(template));
+        byte[] workbook;
+        try (var book = new XSSFWorkbook(new ByteArrayInputStream(template.body()));
+                var output = new ByteArrayOutputStream()) {
+            var sheet = book.getSheet("资产");
+            assertEquals(10, sheet.getRow(0).getLastCellNum());
+            String[][] data = {
+                {"DAILY-01", "Desk one", "CAT-1", "ROOT", "M1", "台", "", "待入库", "WH-1", "LOC-1"},
+                {"DAILY-02", "Desk two", "日常唯一分类", "ROOT", "M1", "台", "", "", "Main", "Shelf"},
+                {"DAILY-03", "Desk three", "Office", "ROOT", "M1", "台", "", "待入库", "WH-1", "LOC-1"},
+                {"DAILY-04", "Desk four", "CAT-1", "ROOT", "M1", "台", "", "在库", "WH-1", "LOC-1"},
+                {"DAILY-05", "Desk five", "CAT-1", "ROOT", "M1", "台", "", "待入库", "", "LOC-1"}
+            };
+            for (int index = 0; index < data.length; index++) {
+                var row = sheet.createRow(index + 1);
+                for (int column = 0; column < data[index].length; column++) {
+                    row.createCell(column).setCellValue(data[index][column]);
+                }
+            }
+            book.write(output);
+            workbook = output.toByteArray();
+        }
+        String multipartType = "multipart/form-data; boundary=fams-test-boundary";
+        String key = "http-daily-mode-0001";
+        var uploaded = request("POST", root + "?mode=DAILY", multipart(workbook), warehouse, multipartType, key);
+        assertEquals(201, uploaded.statusCode(), body(uploaded));
+        var ticket = JSON.readTree(body(uploaded));
+        String batchId = ticket.path("id").asText();
+        assertEquals("DAILY", ticket.path("importMode").asText());
+        assertEquals(409, request("POST", root, multipart(workbook), warehouse, multipartType, key).statusCode());
+        assertEquals(403, request("GET", root + "/" + batchId, null, viewer, null, null).statusCode());
+        var preview = request("POST", root + "/" + batchId + "/preview",
+                "{}".getBytes(StandardCharsets.UTF_8), warehouse, "application/json", null, 0L);
+        assertEquals(200, preview.statusCode(), body(preview));
+        var result = JSON.readTree(body(preview));
+        assertEquals(batchId, result.path("id").asText());
+        assertEquals(2, result.path("readyRows").asInt());
+        assertEquals(3, result.path("errorRows").asInt());
+        var firstError = result.path("errors").get(0);
+        assertEquals("REFERENCE_NAME_AMBIGUOUS", firstError.path("reason").asText());
+        assertEquals("Office", firstError.path("original").asText());
+        assertEquals("资产", firstError.path("sheet").asText());
+        assertEquals(4, firstError.path("sheetRow").asInt());
+        assertEquals("UNSUPPORTED_DAILY_STATE", result.path("errors").get(1).path("reason").asText());
+        assertEquals(404, request("POST", root + "/" + batchId + "/review", null,
+                warehouse, null, null, 1L).statusCode());
+        assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM fams_initial_import_issue WHERE batch_id=?",
+                Long.class, batchId));
+        assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM fams_asset WHERE asset_code LIKE 'DAILY-%'",
+                Long.class));
     }
 
     private Session login(String username) throws Exception {

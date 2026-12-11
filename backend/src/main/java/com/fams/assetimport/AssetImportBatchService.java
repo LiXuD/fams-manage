@@ -1,5 +1,6 @@
 package com.fams.assetimport;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
@@ -26,7 +27,18 @@ import tools.jackson.databind.ObjectMapper;
 @Profile("fams-product")
 public class AssetImportBatchService {
     /** Batch handle returned to the owner: id, lifecycle status, preview version and mapping. */
-    public record Ticket(UUID id, String status, long previewVersion, JsonNode mapping) { }
+    public record Ticket(UUID id, String status, long previewVersion, JsonNode mapping,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) AssetImportMode importMode) {
+        /** Existing initialization tickets omit the mode on the wire. */
+        public Ticket(UUID id, String status, long previewVersion, JsonNode mapping) {
+            this(id, status, previewVersion, mapping, null);
+        }
+
+        static Ticket withMode(UUID id, String status, long version, JsonNode mapping, AssetImportMode mode) {
+            return mode == AssetImportMode.INITIAL ? new Ticket(id, status, version, mapping)
+                    : new Ticket(id, status, version, mapping, mode);
+        }
+    }
     /**
      * Preflight summary produced by a preview run: row counters plus at most the first 100 cell
      * errors, with {@code moreErrors} signalling that the error list was truncated.
@@ -92,8 +104,14 @@ public class AssetImportBatchService {
      */
     @Transactional
     public Ticket upload(long actorId, String uploadKey, byte[] xlsx) {
+        return upload(actorId, uploadKey, xlsx, AssetImportMode.INITIAL);
+    }
+
+    /** Registers a workbook for the selected immutable import workflow. */
+    @Transactional
+    public Ticket upload(long actorId, String uploadKey, byte[] xlsx, AssetImportMode mode) {
         if (actorId < 1 || uploadKey == null || uploadKey.length() < 16 || uploadKey.length() > 128
-                || !uploadKey.matches("[\\x21-\\x7e]+")) {
+                || !uploadKey.matches("[\\x21-\\x7e]+") || mode == null) {
             throw new IllegalArgumentException("ASSET_IMPORT_REQUEST_INVALID");
         }
         AssetImportWorkbook.parse(xlsx);
@@ -103,21 +121,21 @@ public class AssetImportBatchService {
         }
         var row = intake.lockUpload(actorId, uploadKey);
         if (row != null) {
-            if (!digest.equals(row.sourceSha256())) {
+            if (!digest.equals(row.sourceSha256()) || !mode.name().equals(row.importMode())) {
                 throw new IllegalStateException("ASSET_IMPORT_UPLOAD_CONFLICT");
             }
-            return new Ticket(UUID.fromString(row.id()), row.batchStatus(), row.previewVersion(),
-                    jsonOrNull(row.mappingJson()));
+            return Ticket.withMode(UUID.fromString(row.id()), row.batchStatus(), row.previewVersion(),
+                    jsonOrNull(row.mappingJson()), mode);
         }
         UUID id = UUID.randomUUID();
         var now = Timestamp.from(clock.instant());
         db.update("INSERT INTO fams_asset_import_batch (id,actor_account_id,upload_key,source_sha256,"
-                + "source_bytes,source_xlsx,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)", id.toString(), actorId,
-                uploadKey, digest, xlsx.length, xlsx, now, now);
+                + "source_bytes,source_xlsx,created_at,updated_at,import_mode) VALUES (?,?,?,?,?,?,?,?,?)",
+                id.toString(), actorId, uploadKey, digest, xlsx.length, xlsx, now, now, mode.name());
         db.update("INSERT INTO fams_asset_import_event (batch_id,actor_account_id,action,detail_json,occurred_at) "
                 + "VALUES (?,?,'ASSET_IMPORT_UPLOADED',?,?)", id.toString(), actorId,
                 toJson(Map.of("sourceBytes", xlsx.length)), now);
-        return new Ticket(id, "UPLOADED", 0, null);
+        return Ticket.withMode(id, "UPLOADED", 0, null, mode);
     }
 
     /**
@@ -139,7 +157,8 @@ public class AssetImportBatchService {
         }
         var row = intake.findTicket(actorId, batchId);
         if (row == null) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
-        return new Ticket(batchId, row.batchStatus(), row.previewVersion(), jsonOrNull(row.mappingJson()));
+        return Ticket.withMode(batchId, row.batchStatus(), row.previewVersion(), jsonOrNull(row.mappingJson()),
+                AssetImportMode.valueOf(row.importMode()));
     }
 
     /**
@@ -204,12 +223,15 @@ public class AssetImportBatchService {
         Set<String> assetCodes = identifiers(parsed, mapping.get("assetCode"));
         Set<String> serials = identifiers(parsed, mapping.get("serialNumber"));
         var observed = clock.instant();
+        var mode = AssetImportMode.valueOf(batch.importMode());
         var result = AssetImportPreflight.check(parsed, selectedColumns, catalog.snapshot(assetCodes, serials),
-                observed);
+                observed, mode);
         persistRows(batchId, parsed, result);
-        var calendar = InitialImportCalendar.read(json, intake.currentCalendarSnapshot());
-        intake.reconcileInitialIssues(batchId, Timestamp.from(observed), calendar.snapshot().toString(),
-                Timestamp.from(calendar.dueAt(observed)));
+        if (mode == AssetImportMode.INITIAL) {
+            var calendar = InitialImportCalendar.read(json, intake.currentCalendarSnapshot());
+            intake.reconcileInitialIssues(batchId, Timestamp.from(observed), calendar.snapshot().toString(),
+                    Timestamp.from(calendar.dueAt(observed)));
+        }
         long version = batch.previewVersion() + 1;
         int total = parsed.rows().size();
         int ready = result.ready().size();

@@ -14,9 +14,9 @@ import org.springframework.stereotype.Repository;
 @Profile("fams-product")
 class AssetImportIntakeRepository {
     record UploadReplay(String id, String batchStatus, long previewVersion, String sourceSha256,
-            String mappingJson) {}
-    record BatchTicket(String batchStatus, long previewVersion, String mappingJson) {}
-    record PreviewSource(byte[] sourceXlsx, String batchStatus, long previewVersion) {}
+            String mappingJson, String importMode) {}
+    record BatchTicket(String batchStatus, long previewVersion, String mappingJson, String importMode) {}
+    record PreviewSource(byte[] sourceXlsx, String batchStatus, long previewVersion, String importMode) {}
     record ReportSource(String batchStatus, byte[] sourceXlsx) {}
     record OwnedReview(String reviewStatus, long previewVersion, long processorAccountId, Long decidedBy,
             String jobId) {}
@@ -69,14 +69,14 @@ class AssetImportIntakeRepository {
 
     UploadReplay lockUpload(long actorId, String uploadKey) {
         return db.query("""
-                SELECT id,batch_status,preview_version,source_sha256,mapping_json
+                SELECT id,batch_status,preview_version,source_sha256,mapping_json,import_mode
                 FROM fams_asset_import_batch WHERE actor_account_id=? AND upload_key=? FOR UPDATE
                 """, UPLOAD_REPLAY, actorId, uploadKey).stream().findFirst().orElse(null);
     }
 
     BatchTicket findTicket(long actorId, UUID batchId) {
         return db.query("""
-                SELECT batch_status,preview_version,mapping_json
+                SELECT batch_status,preview_version,mapping_json,import_mode
                 FROM fams_asset_import_batch WHERE id=? AND actor_account_id=?
                 """, BATCH_TICKET, batchId.toString(), actorId).stream().findFirst().orElse(null);
     }
@@ -89,7 +89,7 @@ class AssetImportIntakeRepository {
 
     PreviewSource lockPreview(long actorId, UUID batchId) {
         return db.query("""
-                SELECT source_xlsx,batch_status,preview_version
+                SELECT source_xlsx,batch_status,preview_version,import_mode
                 FROM fams_asset_import_batch WHERE id=? AND actor_account_id=? FOR UPDATE
                 """, PREVIEW_SOURCE, batchId.toString(), actorId).stream().findFirst().orElse(null);
     }
@@ -143,7 +143,7 @@ class AssetImportIntakeRepository {
     ReviewRequestBatch lockReviewRequestBatch(long operatorId, UUID batchId) {
         return db.query("""
                 SELECT batch_status,preview_version,ready_rows
-                FROM fams_asset_import_batch WHERE id=? AND actor_account_id=? FOR UPDATE
+                FROM fams_asset_import_batch WHERE id=? AND actor_account_id=? AND import_mode='INITIAL' FOR UPDATE
                 """, REVIEW_REQUEST_BATCH, batchId.toString(), operatorId).stream().findFirst().orElse(null);
     }
 

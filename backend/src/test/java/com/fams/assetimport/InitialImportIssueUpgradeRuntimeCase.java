@@ -73,6 +73,15 @@ class InitialImportIssueUpgradeRuntimeCase {
                 """;
         assertEquals(1, db.update(appendEvidence, issue.get("id")));
         assertThrows(DuplicateKeyException.class, () -> db.update(appendEvidence, issue.get("id")));
+
+        var dailyModeUpgrade = Flyway.configure().dataSource(source).locations("classpath:db/migration/d6_04")
+                .target("91").load();
+        assertEquals(1, dailyModeUpgrade.migrate().migrationsExecuted);
+        assertEquals(0, dailyModeUpgrade.migrate().migrationsExecuted);
+        assertEquals("INITIAL", db.queryForObject("SELECT import_mode FROM fams_asset_import_batch", String.class));
+        assertEquals(oldBatches, db.queryForList(batchSql));
+        assertEquals(oldRows, db.queryForList("SELECT * FROM fams_asset_import_row ORDER BY sheet_row"));
+        assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM fams_initial_import_issue_evidence", Long.class));
     }
 
     private void seedUpgradeFixture(JdbcTemplate db) {

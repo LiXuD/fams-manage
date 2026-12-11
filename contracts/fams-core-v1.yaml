@@ -2157,6 +2157,10 @@ components:
           type: string
           enum: [UPLOADED, PREVIEWED, QUEUED, PUBLISHING, PUBLISHED, FAILED, ROLLED_BACK]
         previewVersion: { type: integer, format: int64, minimum: 0 }
+        importMode:
+          type: string
+          enum: [DAILY]
+          description: Present on a daily import batch. Omitted on initialization batches.
         mapping:
           type: object
           nullable: true
@@ -6542,6 +6546,10 @@ paths:
       operationId: getAssetImportTemplate
       summary: Download the visible XLSX asset import template and instructions.
       x-actor: { required: true, roles: [WAREHOUSE_OPERATOR] }
+      parameters:
+        - name: mode
+          in: query
+          schema: { type: string, enum: [INITIAL, DAILY], default: INITIAL }
       responses:
         '200':
           description: XLSX workbook with asset columns and a visible instruction sheet.
@@ -6836,7 +6844,7 @@ paths:
 
   /asset-import-batches:
     post:
-      x-version: {"precondition": "A new batch starts at preview version zero. Actor and upload key bind the source digest; the versioned preview is checked on subsequent requests."}
+      x-version: {"precondition": "A new batch starts at preview version zero. Actor and upload key bind the source digest and import mode; the versioned preview is checked on subsequent requests."}
       tags: [AssetImport]
       operationId: uploadAssetImportBatch
       summary: Persist one immutable XLSX import source under an idempotency key.
@@ -6852,6 +6860,9 @@ paths:
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/CsrfToken'
+        - name: mode
+          in: query
+          schema: { type: string, enum: [INITIAL, DAILY], default: INITIAL }
       requestBody:
         required: true
         content:
