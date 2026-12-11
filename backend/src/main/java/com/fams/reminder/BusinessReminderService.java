@@ -87,26 +87,27 @@ public class BusinessReminderService {
                     };
                     record("INBOUND", row.id(), stage, due, deadline, zone, pool, null, today, upcoming);
                     if (!now.isBefore(deadline)) {
-                        recordInboundOverdue(row.id(), stage, deadline, due, today, pool, now);
+                        recordTimedOverdue("INBOUND", row.id(), stage, deadline, due, today, pool, null, now);
                     }
                 });
     }
 
-    private void recordInboundOverdue(long id, String stage, Instant deadline, LocalDate due,
-            LocalDate today, String pool, Instant now) {
+    private void recordTimedOverdue(String businessType, long id, String stage, Instant deadline, LocalDate due,
+            LocalDate today, String pool, Long recipient, Instant now) {
         var cutoff = Timestamp.from(deadline);
         // Match the historical next-day row as well, preserving its ID and read receipts.
         db.update("""
                 INSERT INTO fams_business_reminder (business_type,business_id,stage,deadline_at,notice_date,
                     reminder_business_date,reminder_type,recipient_pool_type,recipient_account_id,created_at)
-                SELECT 'INBOUND', ?, ?, ?, ?, ?, 'OVERDUE', ?, NULL, ?
+                SELECT ?, ?, ?, ?, ?, ?, 'OVERDUE', ?, ?, ?
                 WHERE NOT EXISTS (
                     SELECT 1 FROM fams_business_reminder
-                    WHERE business_type='INBOUND' AND business_id=? AND stage=? AND deadline_at=?
-                        AND reminder_type='OVERDUE' AND notice_date IN (?, ?) AND recipient_account_id IS NULL
+                    WHERE business_type=? AND business_id=? AND stage=? AND deadline_at=?
+                        AND reminder_type='OVERDUE' AND notice_date IN (?, ?) AND recipient_slot=COALESCE(?,0)
                 )
                 ON DUPLICATE KEY UPDATE id=fams_business_reminder.id
-                """, id, stage, cutoff, due, today, pool, Timestamp.from(now), id, stage, cutoff, due, due.plusDays(1));
+                """, businessType, id, stage, cutoff, due, today, pool, recipient, Timestamp.from(now),
+                businessType, id, stage, cutoff, due, due.plusDays(1), recipient);
     }
 
     private void receipts() {
@@ -122,14 +123,17 @@ public class BusinessReminderService {
     private void receipt(ReminderScanRepository.ReceiptDue row, String businessType) {
         var deadline = instant(row.receiptDeadlineAt());
         var zone = zone(row.snapshotJson());
-        var today = clock.instant().atZone(zone).toLocalDate();
+        var now = clock.instant();
+        var today = now.atZone(zone).toLocalDate();
         var due = deadline.atZone(zone).toLocalDate();
         Long recipient = accountFor(row.employeeId());
-        record(businessType, row.id(), "HANDOVER_RECEIPT", due, deadline, zone,
-                recipient == null ? "ASSET_ADMIN" : "EMPLOYEE", recipient, today, List.of(
-                        new Tier("DUE_IN_24_HOURS", Instant.ofEpochSecond(deadline.getEpochSecond() - DAY_SECONDS)
-                                .atZone(zone).toLocalDate()),
-                        new Tier("DUE_TODAY", due), new Tier("OVERDUE", due.plusDays(1))));
+        var pool = recipient == null ? "ASSET_ADMIN" : "EMPLOYEE";
+        var advance = deadline.minusSeconds(DAY_SECONDS);
+        if (!now.isBefore(advance)) {
+            record(businessType, row.id(), "HANDOVER_RECEIPT", due, deadline, zone, pool, recipient, today,
+                    List.of(new Tier("DUE_IN_24_HOURS", advance.atZone(zone).toLocalDate())));
+        }
+        recordAtDeadline(businessType, row.id(), "HANDOVER_RECEIPT", deadline, zone, pool, recipient, now);
     }
 
     private void inventory(ZoneId fallback) {
@@ -137,23 +141,39 @@ public class BusinessReminderService {
                 row -> {
                     var zone = row.timezoneId() == null ? fallback
                             : ZoneId.of(row.timezoneId());
-                    var today = clock.instant().atZone(zone).toLocalDate();
-                    var deadline = instant(row.dueAt());
-                    var due = deadline.atZone(zone).toLocalDate();
-                    var tiers = List.of(new Tier("DUE_IN_3_DAYS", due.minusDays(3)),
-                            new Tier("DUE_IN_1_DAY", due.minusDays(1)), new Tier("DUE_TODAY", due),
-                            new Tier("OVERDUE", due.plusDays(1)));
+                    var now = clock.instant();
                     var executors = repository.inventoryExecutors(row.id());
                     if (executors.isEmpty()) {
-                        record("INVENTORY_TASK", row.id(), "INVENTORY_COMPLETION", due, deadline, zone,
-                                "ASSET_ADMIN", null, today, tiers);
+                        recordInventory(row, zone, "ASSET_ADMIN", null, now);
                     } else {
                         for (long executor : executors) {
-                            record("INVENTORY_TASK", row.id(), "INVENTORY_COMPLETION", due, deadline, zone,
-                                    "EMPLOYEE", executor, today, tiers);
+                            recordInventory(row, zone, "EMPLOYEE", executor, now);
                         }
                     }
                 });
+    }
+
+    private void recordInventory(ReminderScanRepository.InventoryDue row, ZoneId zone, String pool,
+            Long recipient, Instant now) {
+        var deadline = instant(row.dueAt());
+        var due = deadline.atZone(zone).toLocalDate();
+        var today = now.atZone(zone).toLocalDate();
+        record("INVENTORY_TASK", row.id(), "INVENTORY_COMPLETION", due, deadline, zone,
+                pool, recipient, today, List.of(new Tier("DUE_IN_3_DAYS", due.minusDays(3)),
+                        new Tier("DUE_IN_1_DAY", due.minusDays(1))));
+        recordAtDeadline("INVENTORY_TASK", row.id(), "INVENTORY_COMPLETION", deadline, zone, pool, recipient, now);
+    }
+
+    private void recordAtDeadline(String businessType, long id, String stage, Instant deadline,
+            ZoneId zone, String pool, Long recipient, Instant now) {
+        if (now.isBefore(deadline)) {
+            return;
+        }
+        var due = deadline.atZone(zone).toLocalDate();
+        var today = now.atZone(zone).toLocalDate();
+        record(businessType, id, stage, due, deadline, zone, pool, recipient, today,
+                List.of(new Tier("DUE_TODAY", due)));
+        recordTimedOverdue(businessType, id, stage, deadline, due, today, pool, recipient, now);
     }
 
     private void factoryReturns() {

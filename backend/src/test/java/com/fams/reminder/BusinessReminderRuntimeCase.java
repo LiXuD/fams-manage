@@ -62,8 +62,7 @@ class BusinessReminderRuntimeCase {
         assertEquals(List.of("FIRST_EXECUTION|OVERDUE|2026-11-08|WAREHOUSE_OPERATOR|-"),
                 notices("INBOUND", 930201));
         assertEquals(List.of(), notices("INBOUND", 930202));
-        assertEquals(List.of("HANDOVER_RECEIPT|DUE_IN_24_HOURS|2026-11-08|EMPLOYEE|" + RECEIVER_EMPLOYEE,
-                "HANDOVER_RECEIPT|DUE_TODAY|2026-11-09|EMPLOYEE|" + RECEIVER_EMPLOYEE),
+        assertEquals(List.of("HANDOVER_RECEIPT|DUE_IN_24_HOURS|2026-11-08|EMPLOYEE|" + RECEIVER_EMPLOYEE),
                 notices("TRANSFER_ITEM", 930500));
         assertEquals(List.of(
                 "INVENTORY_COMPLETION|DUE_IN_1_DAY|2026-11-06|EMPLOYEE|" + WAREHOUSE_ACCOUNT,
@@ -72,8 +71,8 @@ class BusinessReminderRuntimeCase {
                 "INVENTORY_COMPLETION|DUE_IN_3_DAYS|2026-11-04|EMPLOYEE|" + EXECUTOR_ACCOUNT,
                 "INVENTORY_COMPLETION|DUE_TODAY|2026-11-07|EMPLOYEE|" + WAREHOUSE_ACCOUNT,
                 "INVENTORY_COMPLETION|DUE_TODAY|2026-11-07|EMPLOYEE|" + EXECUTOR_ACCOUNT,
-                "INVENTORY_COMPLETION|OVERDUE|2026-11-08|EMPLOYEE|" + WAREHOUSE_ACCOUNT,
-                "INVENTORY_COMPLETION|OVERDUE|2026-11-08|EMPLOYEE|" + EXECUTOR_ACCOUNT),
+                "INVENTORY_COMPLETION|OVERDUE|2026-11-07|EMPLOYEE|" + WAREHOUSE_ACCOUNT,
+                "INVENTORY_COMPLETION|OVERDUE|2026-11-07|EMPLOYEE|" + EXECUTOR_ACCOUNT),
                 notices("INVENTORY_TASK", 930400));
         assertEquals(List.of(), notices("INVENTORY_TASK", 930401));
         assertEquals(List.of("FACTORY_RETURN|DUE_IN_3_DAYS|2026-10-29|WAREHOUSE_OPERATOR|-",
@@ -87,11 +86,11 @@ class BusinessReminderRuntimeCase {
                 "SCRAP_DISPOSITION|DUE_TODAY|2026-11-06|WAREHOUSE_OPERATOR|" + WAREHOUSE_ACCOUNT,
                 "SCRAP_DISPOSITION|OVERDUE|2026-11-07|WAREHOUSE_OPERATOR|" + WAREHOUSE_ACCOUNT),
                 notices("SCRAP", 930301));
-        assertEquals(20, count());
+        assertEquals(19, count());
 
         // A repeated scan of the same minute-long cycle never notifies the same occurrence twice.
         scan("2026-11-09");
-        assertEquals(20, count());
+        assertEquals(19, count());
         assertEquals(1, weekly());
 
         scan("2026-11-13");
@@ -100,7 +99,7 @@ class BusinessReminderRuntimeCase {
                 notices("INBOUND", 930202));
         assertEquals(List.of("HANDOVER_RECEIPT|DUE_IN_24_HOURS|2026-11-08|EMPLOYEE|" + RECEIVER_EMPLOYEE,
                 "HANDOVER_RECEIPT|DUE_TODAY|2026-11-09|EMPLOYEE|" + RECEIVER_EMPLOYEE,
-                "HANDOVER_RECEIPT|OVERDUE|2026-11-10|EMPLOYEE|" + RECEIVER_EMPLOYEE),
+                "HANDOVER_RECEIPT|OVERDUE|2026-11-09|EMPLOYEE|" + RECEIVER_EMPLOYEE),
                 notices("TRANSFER_ITEM", 930500));
         // The weekly ladder stays on the same occurrence bucket however many scans ran in between.
         assertEquals(1, weekly());
@@ -110,7 +109,7 @@ class BusinessReminderRuntimeCase {
         assertEquals(List.of("INVENTORY_COMPLETION|DUE_IN_1_DAY|2026-11-13|ASSET_ADMIN|-",
                 "INVENTORY_COMPLETION|DUE_IN_3_DAYS|2026-11-11|ASSET_ADMIN|-",
                 "INVENTORY_COMPLETION|DUE_TODAY|2026-11-14|ASSET_ADMIN|-",
-                "INVENTORY_COMPLETION|OVERDUE|2026-11-15|ASSET_ADMIN|-"),
+                "INVENTORY_COMPLETION|OVERDUE|2026-11-14|ASSET_ADMIN|-"),
                 notices("INVENTORY_TASK", 930401));
         assertEquals(List.of("2026-11-08", "2026-11-15"), weeklyNoticeDates());
         verifyCustodianSmsFallback();
@@ -183,8 +182,16 @@ class BusinessReminderRuntimeCase {
                 """;
         String loss = "business_type='LOST_REPORT' AND business_id=930300 AND deadline_at='2026-12-01 10:00:00'";
         String scrap = "business_type='SCRAP' AND business_id=930301 AND deadline_at='2026-12-01 10:00:00'";
+        reminderService(smsClock("2026-11-30T17:59:59.999Z")).scan();
+        assertEquals(0L, timedNoticeCount(west, "DUE_IN_24_HOURS"));
+        reminderService(smsClock("2026-11-30T18:00:00Z")).scan();
+        assertEquals(1L, timedNoticeCount(west, "DUE_IN_24_HOURS"));
         reminderService(smsClock("2026-12-01T07:59:59.999Z")).scan();
         assertEquals(0L, overdueAt(inbound, "2026-12-01"));
+        assertEquals(0L, timedNoticeCount(east, "DUE_TODAY"));
+        reminderService(smsClock("2026-12-01T08:00:00Z")).scan();
+        assertEquals(1L, timedNoticeCount(east, "DUE_TODAY"));
+        assertEquals(1L, overdueAt(east, "2026-12-01"));
         reminderService(smsClock("2026-12-01T09:59:59.999Z")).scan();
         assertEquals(1L, overdueAt(inbound, "2026-12-01"));
         assertEquals(0L, overdueAt(east, "2026-12-02"));
@@ -193,14 +200,18 @@ class BusinessReminderRuntimeCase {
         var easternMidnight = smsClock("2026-12-01T10:00:00Z");
         reminderService(easternMidnight).scan();
         reminderService(easternMidnight).scan();
-        assertEquals(1L, overdueAt(east, "2026-12-02"));
+        assertEquals(0L, overdueAt(east, "2026-12-02"));
         assertEquals(0L, overdueAt(inbound, "2026-12-02"));
         assertEquals(1L, overdueAt(loss, "2026-12-02"));
         assertEquals(1L, overdueAt(scrap, "2026-12-02"));
-        reminderService(smsClock("2026-12-02T09:59:59.999Z")).scan();
-        assertEquals(0L, overdueAt(west, "2026-12-02"));
-        reminderService(smsClock("2026-12-02T10:00:00Z")).scan();
-        assertEquals(1L, overdueAt(west, "2026-12-02"));
+        reminderService(smsClock("2026-12-01T17:59:59.999Z")).scan();
+        assertEquals(0L, timedNoticeCount(west, "DUE_TODAY"));
+        assertEquals(0L, timedNoticeCount(west, "OVERDUE"));
+        var receiptCutoff = reminderService(smsClock("2026-12-01T18:00:00Z"));
+        receiptCutoff.scan();
+        receiptCutoff.scan();
+        assertEquals(1L, timedNoticeCount(west, "DUE_TODAY"));
+        assertEquals(1L, overdueAt(west, "2026-12-01"));
         var lossBefore = notices("LOST_REPORT", 930300);
         db.update("UPDATE fams_asset SET lifecycle_status='SCRAPPED' WHERE id=930300");
         db.update("UPDATE fams_loss_report SET next_review_date='2026-12-03' WHERE id=930300");
@@ -211,6 +222,11 @@ class BusinessReminderRuntimeCase {
     private long overdueAt(String scope, String day) {
         return db.queryForObject("SELECT COUNT(*) FROM fams_business_reminder WHERE " + scope
                 + " AND reminder_type='OVERDUE' AND reminder_business_date=?", Long.class, day);
+    }
+
+    private long timedNoticeCount(String scope, String reminderType) {
+        return db.queryForObject("SELECT COUNT(*) FROM fams_business_reminder WHERE " + scope
+                + " AND reminder_type=?", Long.class, reminderType);
     }
 
     private void verifyCustodianSmsFallback() {

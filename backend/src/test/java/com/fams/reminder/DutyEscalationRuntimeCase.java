@@ -164,7 +164,48 @@ class DutyEscalationRuntimeCase {
         scan("2026-11-12T19:00:00Z");
         assertEquals(List.of(ADMIN, BACKUP, OTHER_ADMIN), resumedRecipients());
         verifyReceiptEscalationUsesTheCurrentReceiverNotice();
+        verifyScheduledReceiptUsesExactCutoff();
         verifySingleAdministratorAndEmptyPoolPreserveOriginalWork();
+    }
+
+    private void verifyScheduledReceiptUsesExactCutoff() {
+        long transferId = 944202;
+        long allocationId = 945202;
+        transfer(transferId);
+        requisition(allocationId);
+        db.update("UPDATE fams_transfer_item SET receiver_employee_id=? WHERE id=?", BACKUP, transferId);
+        db.update("UPDATE fams_requisition_allocation SET receipt_target_employee_id=? WHERE id=?",
+                BACKUP, allocationId);
+        db.update("""
+                UPDATE fams_business_reminder SET notice_date='2026-11-11',reminder_business_date='2026-11-11'
+                WHERE business_id IN (?,?) AND reminder_type='OVERDUE'
+                """, transferId, allocationId);
+        String current = """
+                SELECT COUNT(*) FROM fams_business_reminder WHERE business_id IN (?,?) AND recipient_account_id=?
+                    AND stage='HANDOVER_RECEIPT' AND reminder_type=? AND notice_date=?
+                """;
+        scanBusinessReminders("2026-11-08T15:59:59.999Z");
+        assertEquals(0L, db.queryForObject(current, Long.class, transferId, allocationId, BACKUP,
+                "DUE_IN_24_HOURS", "2026-11-09"));
+        scanBusinessReminders("2026-11-08T16:00:00Z");
+        assertEquals(2L, db.queryForObject(current, Long.class, transferId, allocationId, BACKUP,
+                "DUE_IN_24_HOURS", "2026-11-09"));
+        scanBusinessReminders("2026-11-09T15:59:59.999Z");
+        assertEquals(0L, db.queryForObject(current, Long.class, transferId, allocationId, BACKUP,
+                "OVERDUE", "2026-11-10"));
+        scanBusinessReminders("2026-11-09T16:00:00Z");
+        scanBusinessReminders("2026-11-09T16:00:00Z");
+        for (String type : List.of("DUE_TODAY", "OVERDUE")) {
+            assertEquals(2L, db.queryForObject(current, Long.class, transferId, allocationId, BACKUP,
+                    type, "2026-11-10"));
+        }
+        assertEquals(2L, db.queryForObject(current, Long.class, transferId, allocationId, OTHER_ADMIN,
+                "OVERDUE", "2026-11-11"));
+    }
+
+    private void scanBusinessReminders(String time) {
+        new BusinessReminderService(db, new ReminderScanRepository(db), json,
+                Clock.fixed(Instant.parse(time), ZoneOffset.UTC)).scan();
     }
 
     private void verifySingleAdministratorAndEmptyPoolPreserveOriginalWork() {
