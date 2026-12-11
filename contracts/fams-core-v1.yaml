@@ -2096,6 +2096,23 @@ components:
       properties:
         id: { type: string, pattern: '^[1-9][0-9]*$' }
         username: { type: string }
+    InitialImportIssueEvidence:
+      type: object
+      required: [id, recordedBy, fieldName, detail, recordedAt]
+      properties:
+        id: { type: string, pattern: '^[1-9][0-9]*$' }
+        recordedBy: { type: string, pattern: '^[1-9][0-9]*$' }
+        fieldName: { type: string }
+        detail: { type: string }
+        recordedAt: { type: string, format: date-time }
+    InitialImportIssueEvidencePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/InitialImportIssueEvidence' }
+        nextBeforeId: { type: string, pattern: '^[1-9][0-9]*$', nullable: true }
     InitialImportIssuePage:
       type: object
       required: [items, total, page, pageSize]
@@ -6742,6 +6759,75 @@ paths:
                   version: { type: integer, format: int64 }
                   nextDate: { type: string, format: date }
                   nextDueAt: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /asset-import-issues/{issueId}/evidence:
+    parameters:
+      - name: issueId
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    get:
+      tags: [AssetImport]
+      operationId: listInitialImportIssueEvidence
+      summary: Read filed evidence for a preflight issue.
+      x-actor: { required: true, roles: [ASSET_ADMIN, WAREHOUSE_OPERATOR] }
+      parameters:
+        - name: mine
+          in: query
+          description: Warehouse operators must specify mine=true and own the batch. Asset administrators use the default scope.
+          schema: { type: boolean, default: false }
+        - name: beforeId
+          in: query
+          description: Exclusive cursor returned as nextBeforeId.
+          schema: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '200':
+          description: Up to 20 evidence entries in reverse record order.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InitialImportIssueEvidencePage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [AssetImport]
+      operationId: addInitialImportIssueEvidence
+      summary: Append the responsible warehouse operator's observed facts and evidence reference.
+      x-actor: { required: true, roles: [WAREHOUSE_OPERATOR] }
+      x-business-write: true
+      x-version: { precondition: Evidence is append-only. The source issue is locked and checked while processing the request. }
+      x-non-applicable: [version]
+      x-exception-rationale: Appending evidence never overwrites any issue state. The row lock serializes it against closure and the request key deduplicates retries.
+      x-transaction:
+        boundary: Revalidate the operator and scope, lock the issue, and append one evidence entry for a current error field.
+      x-audit-event: { event: INITIAL_IMPORT_ISSUE_EVIDENCE_RECORDED }
+      x-error-codes: [ASSET_IMPORT_EVIDENCE_INVALID, ASSET_IMPORT_EVIDENCE_KEY_CONFLICT, ASSET_IMPORT_EVIDENCE_SUBJECT_CHANGED, ASSET_IMPORT_ISSUE_NOT_FOUND]
+      x-required-error-statuses: [400, 401, 403, 404, 409]
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fieldName, detail]
+              properties:
+                fieldName: { type: string, minLength: 1, maxLength: 512 }
+                detail: { type: string, minLength: 1, maxLength: 2000 }
+      responses:
+        '200':
+          description: Appended evidence entry or the original receipt on a matching replay.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InitialImportIssueEvidence' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }

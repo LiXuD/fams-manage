@@ -120,6 +120,9 @@ class AssetImportHttpRuntimeCase {
         assertEquals(0, JSON.readTree(body(other)).path("total").asInt());
         db.update("INSERT INTO fams_account_role (account_id,role_code,granted_at) VALUES (362,'ASSET_ADMIN',NOW())");
         var administrator = login("ac36-viewer");
+        String evidencePath = issuePath + "/" + issueId + "/evidence";
+        String actualColumn = issue.path("problems").get(0).path("column").asText();
+        var originalEvidence = recordIssueEvidence(evidencePath, actualColumn, warehouse, administrator);
         String column = java.net.URLEncoder.encode(issue.path("problems").get(0).path("column").asText(),
                 StandardCharsets.UTF_8);
         String overdue = issuePath + filter + "&overdue=true&operatorId=361&minimumAgeDays=1&missingColumn=" + column;
@@ -156,6 +159,9 @@ class AssetImportHttpRuntimeCase {
         var pending = JSON.readTree(body(same)).path("items").get(0);
         assertEquals(issueId, pending.path("id").asLong());
         assertEquals("复核资产名称", pending.path("reason").asText());
+        var reloadedEvidence = request("GET", evidencePath, null, administrator, null, null);
+        assertEquals(200, reloadedEvidence.statusCode(), body(reloadedEvidence));
+        assertEquals(originalEvidence, JSON.readTree(body(reloadedEvidence)).path("items").get(0));
         db.update("""
                 UPDATE fams_initial_import_follow_up
                 SET recorded_at=UTC_TIMESTAMP()-INTERVAL 2 DAY,next_due_at=UTC_TIMESTAMP()-INTERVAL 1 DAY
@@ -165,6 +171,36 @@ class AssetImportHttpRuntimeCase {
                 .path("total").asInt());
         assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM fams_asset WHERE asset_code='AC36-1'",
                 Integer.class));
+    }
+
+    private tools.jackson.databind.JsonNode recordIssueEvidence(String path, String column, Session warehouse,
+            Session administrator) throws Exception {
+        final String key = "ac36-field-evidence-001";
+        var input = JSON.createObjectNode().put("fieldName", column).put("detail", "现场见设备铭牌和移交清单第17项");
+        byte[] body = input.toString().getBytes(StandardCharsets.UTF_8);
+        assertEquals(403, request("GET", path, null, warehouse, null, null).statusCode());
+        assertEquals(404, request("GET", path + "?mine=true", null, administrator, null, null).statusCode());
+        assertEquals(404, request("POST", path, body, administrator, "application/json", key).statusCode());
+        var written = request("POST", path, body, warehouse, "application/json", key);
+        assertEquals(200, written.statusCode(), body(written));
+        var entry = JSON.readTree(body(written));
+        assertEquals("361", entry.path("recordedBy").asText());
+        assertEquals(column, entry.path("fieldName").asText());
+        var replay = request("POST", path, body, warehouse, "application/json", key);
+        assertEquals(200, replay.statusCode(), body(replay));
+        assertEquals(entry, JSON.readTree(body(replay)));
+        byte[] conflicting = input.put("detail", "不同的核对依据").toString().getBytes(StandardCharsets.UTF_8);
+        assertEquals(409, request("POST", path, conflicting, warehouse, "application/json", key).statusCode());
+        byte[] wrongField = input.put("fieldName", "错误列名").toString().getBytes(StandardCharsets.UTF_8);
+        assertEquals(409, request("POST", path, wrongField, warehouse, "application/json",
+                "ac36-field-evidence-002").statusCode());
+        var adminHistory = request("GET", path, null, administrator, null, null);
+        assertEquals(200, adminHistory.statusCode(), body(adminHistory));
+        assertEquals(1, JSON.readTree(body(adminHistory)).path("items").size());
+        var ownedHistory = request("GET", path + "?mine=true", null, warehouse, null, null);
+        assertEquals(200, ownedHistory.statusCode(), body(ownedHistory));
+        assertEquals(entry, JSON.readTree(body(ownedHistory)).path("items").get(0));
+        return entry;
     }
 
     private void seedIssueAccounts() {

@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import { useSessionStore } from "@/auth/sessionStore";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
+import InitialImportEvidencePanel from "./InitialImportEvidencePanel.vue";
 import {
   downloadPreflightReport, listInitialImportIssues, saveInitialImportFollowUp,
   type InitialImportIssue, type InitialImportIssuePage,
@@ -17,6 +18,7 @@ const filters = reactive({
 const applied = shallowRef(new URLSearchParams());
 const result = shallowRef<InitialImportIssuePage>();
 const selected = shallowRef<InitialImportIssue>();
+const evidenceIssue = shallowRef<InitialImportIssue>();
 const reason = ref("");
 const nextDate = ref("");
 const error = ref("");
@@ -43,6 +45,7 @@ async function load(targetPage: number): Promise<void> {
   const query = new URLSearchParams(applied.value);
   query.set("page", String(targetPage));
   selected.value = undefined;
+  evidenceIssue.value = undefined;
   busy.value = true;
   error.value = "";
   try {
@@ -149,6 +152,8 @@ onMounted(apply);
                 :disabled="busy" @click="edit(issue)">登记核实</button>
               <button v-else class="fams-button" data-kind="secondary" type="button"
                 @click="download(issue)">下载错误清单</button>
+              <button class="fams-button" data-kind="secondary" type="button"
+                :disabled="busy" @click="evidenceIssue = issue">核对依据</button>
             </td>
           </tr>
           <tr v-if="!result.total"><td colspan="6">暂无符合条件的待核验缺项。</td></tr>
@@ -164,6 +169,8 @@ onMounted(apply);
           @click="load(page + 1)">下一页</button>
       </div>
     </div>
+    <InitialImportEvidencePanel v-if="evidenceIssue" :key="evidenceIssue.id"
+      :issue="evidenceIssue" :mine="scope === 'mine'" @close="evidenceIssue = undefined" />
     <form v-if="selected" class="fams-stack" aria-label="登记下次核实" @submit.prevent="followUp">
       <h3>登记第 {{ selected.sheetRow }} 行核实安排</h3>
       <label>核实原因

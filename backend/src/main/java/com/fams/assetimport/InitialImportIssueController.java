@@ -27,12 +27,14 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/v1/asset-import-issues")
 class InitialImportIssueController {
     private final InitialImportIssueService issues;
+    private final InitialImportIssueEvidenceService evidence;
     private final AssetActorContext actors;
     private final RequisitionActorContext identities;
 
     InitialImportIssueController(InitialImportIssueService issues, AssetActorContext actors,
-                                 RequisitionActorContext identities) {
+                                 RequisitionActorContext identities, InitialImportIssueEvidenceService evidence) {
         this.issues = issues;
+        this.evidence = evidence;
         this.actors = actors;
         this.identities = identities;
     }
@@ -74,6 +76,27 @@ class InitialImportIssueController {
             @RequestBody InitialImportIssueService.FollowUpRequest command) {
         actors.requireAssetAdmin();
         return issues.followUp(identities.capture(), issueId, expectedVersion, command);
+    }
+
+    @GetMapping("/{issueId}/evidence")
+    InitialImportIssueEvidenceService.History evidenceHistory(
+            @PathVariable long issueId, @RequestParam(defaultValue = "false") boolean mine,
+            @RequestParam(required = false) Long beforeId) {
+        Long owner = null;
+        if (mine) {
+            owner = actors.requireWarehouseOperator().id();
+        } else {
+            actors.requireAssetAdmin();
+        }
+        return evidence.history(issueId, owner, beforeId == null ? Long.MAX_VALUE : beforeId);
+    }
+
+    @PostMapping("/{issueId}/evidence")
+    InitialImportIssueEvidenceService.Entry appendEvidence(
+            @PathVariable long issueId, @RequestHeader("Idempotency-Key") String key,
+            @RequestBody InitialImportIssueEvidenceService.Command command) {
+        actors.requireWarehouseOperator();
+        return evidence.append(identities.capture(), issueId, key, command);
     }
 
     @ExceptionHandler(ResponseStatusException.class)

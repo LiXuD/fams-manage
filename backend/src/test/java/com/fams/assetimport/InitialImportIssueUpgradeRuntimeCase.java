@@ -49,6 +49,30 @@ class InitialImportIssueUpgradeRuntimeCase {
                 INSERT INTO fams_initial_import_issue (batch_id,sheet_row,first_seen_at,calendar_snapshot_json)
                 VALUES (?,3,'2026-11-09 01:00:00','{}')
                 """, issue.get("batch_id")));
+
+        Flyway.configure().dataSource(source).locations("classpath:db/migration/d6_04").target("89").load().migrate();
+        db.update("""
+                INSERT INTO fams_initial_import_follow_up
+                    (issue_id,version,recorded_by,reason,next_date,next_due_at,recorded_at)
+                VALUES (?,1,1,'Recheck the original label','2026-11-25','2026-11-24 16:00:00','2026-11-19 01:00:00')
+                """, issue.get("id"));
+        var priorFollowUp = db.queryForList("SELECT * FROM fams_initial_import_follow_up");
+        var evidenceUpgrade = Flyway.configure().dataSource(source).locations("classpath:db/migration/d6_04")
+                .target("90").load();
+        assertEquals(1, evidenceUpgrade.migrate().migrationsExecuted);
+        assertEquals(0, evidenceUpgrade.migrate().migrationsExecuted);
+        assertEquals(oldBatches, db.queryForList(batchSql));
+        assertEquals(oldRows, db.queryForList("SELECT * FROM fams_asset_import_row ORDER BY sheet_row"));
+        assertEquals(issue, db.queryForMap("SELECT * FROM fams_initial_import_issue WHERE sheet_row=3"));
+        assertEquals(priorFollowUp, db.queryForList("SELECT * FROM fams_initial_import_follow_up"));
+        assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM fams_initial_import_issue_evidence", Long.class));
+        String appendEvidence = """
+                INSERT INTO fams_initial_import_issue_evidence
+                    (issue_id,recorded_by,request_key,field_name,detail,recorded_at)
+                VALUES (?,1,'legacy-evidence-key','Category','Label checked','2026-11-21 03:00:00')
+                """;
+        assertEquals(1, db.update(appendEvidence, issue.get("id")));
+        assertThrows(DuplicateKeyException.class, () -> db.update(appendEvidence, issue.get("id")));
     }
 
     private void seedUpgradeFixture(JdbcTemplate db) {

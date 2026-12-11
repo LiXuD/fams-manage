@@ -73,6 +73,9 @@ const messages: Record<string, string> = {
   ASSET_IMPORT_ISSUE_VERSION_CONFLICT: "跟进记录已更新，请刷新清单后重试。",
   ASSET_IMPORT_FOLLOW_UP_INVALID: "请填写核实原因和下次核实日。",
   ASSET_IMPORT_FOLLOW_UP_DATE_INVALID: "下次核实日须晚于当前企业日期。",
+  ASSET_IMPORT_EVIDENCE_INVALID: "请选择缺项字段并填写核对依据。",
+  ASSET_IMPORT_EVIDENCE_KEY_CONFLICT: "该提交标识已有另一条核对依据，请刷新后提交。",
+  ASSET_IMPORT_EVIDENCE_SUBJECT_CHANGED: "该缺项或字段已变化，请刷新待核验清单。",
 };
 
 // 本域错误类是 auth 的 AuthApiError，其第四参 requestId 必须由响应体直接取；底座的 Failure 三元组不承载
@@ -96,8 +99,7 @@ async function getJson<T>(path: string): Promise<T> {
   return await response.json() as T;
 }
 
-// 本域只有上传端点声明了 @RequestHeader("Idempotency-Key")，预检、核验、撤销与期初窗口等写操作历史上不发幂等键，
-// 因此不走 mutationHeaders 的默认新建，请求头集合按既有口径逐字保留。
+// 预检、核验、撤销等端点使用各自的版本约束。上传和补充核对依据各自携带幂等键。
 async function postJson<T>(path: string, body?: unknown, version?: number): Promise<T> {
   const headers: Record<string, string> = { "X-CSRF-Token": csrfToken() };
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -120,6 +122,28 @@ export function listInitialImportIssues(scope: "admin" | "mine", filters: URLSea
 export function saveInitialImportFollowUp(issue: InitialImportIssue, reason: string, nextDate: string) {
   return postJson<{ version: number }>(`/asset-import-issues/${issue.id}/follow-ups`,
     { reason, nextDate }, issue.version);
+}
+
+export interface InitialImportEvidence {
+  id: string; recordedBy: string; fieldName: string; detail: string; recordedAt: string;
+}
+
+export function listInitialImportEvidence(issueId: string, mine: boolean, beforeId?: string) {
+  const query = new URLSearchParams({ mine: String(mine) });
+  if (beforeId) query.set("beforeId", beforeId);
+  return getJson<{ items: InitialImportEvidence[]; nextBeforeId: string | null }>(
+    `/asset-import-issues/${encodeURIComponent(issueId)}/evidence?${query}`);
+}
+
+export async function appendInitialImportEvidence(
+  issueId: string, command: { fieldName: string; detail: string }, key: string,
+): Promise<InitialImportEvidence> {
+  const response = await fetch(apiUrl(`/asset-import-issues/${encodeURIComponent(issueId)}/evidence`), {
+    method: "POST", credentials: "include", headers: mutationHeaders({ token: csrfToken(), key, json: true }),
+    body: JSON.stringify(command),
+  });
+  if (!response.ok) throw await failure(response);
+  return await response.json() as InitialImportEvidence;
 }
 
 async function downloadBlob(path: string, filename: string): Promise<void> {
