@@ -60,30 +60,53 @@ public class BusinessReminderService {
                 row -> {
                     var status = row.receiptStatus();
                     var zone = ZoneId.of(row.timezoneSnapshot());
-                    var today = clock.instant().atZone(zone).toLocalDate();
+                    var now = clock.instant();
+                    var today = now.atZone(zone).toLocalDate();
                     var deadline = instant(switch (status) {
                         case "PENDING_ADMIN_DECISION" -> row.adminDecisionDueAt();
                         case "WAITING_WAREHOUSE_CLAIM" -> row.warehouseClaimDueAt();
                         default -> row.warehouseFirstExecutionDueAt();
                     });
                     var due = deadline.atZone(zone).toLocalDate();
-                    switch (status) {
+                    var stage = switch (status) {
+                        case "PENDING_ADMIN_DECISION" -> "ADMIN_DECISION";
+                        case "WAITING_WAREHOUSE_CLAIM" -> "WAREHOUSE_CLAIM";
+                        default -> "FIRST_EXECUTION";
+                    };
+                    var pool = "ADMIN_DECISION".equals(stage) ? "ASSET_ADMIN" : "WAREHOUSE_OPERATOR";
+                    var upcoming = switch (stage) {
                         // One workday without an administrator decision is already worth a notice, because
                         // the decision deadline itself may still be several workdays away.
-                        case "PENDING_ADMIN_DECISION" -> record("INBOUND", row.id(), "ADMIN_DECISION",
-                                due, deadline, zone, "ASSET_ADMIN", null, today, List.of(
+                        case "ADMIN_DECISION" -> List.of(
                                         new Tier("UNRESOLVED_AFTER_1_WORKDAY", BusinessCalendar.nthWorkday(
                                                 json.readTree(row.snapshotJson()), zone,
                                                 instant(row.submittedAt()), 1)),
-                                        new Tier("DUE_TODAY", due), new Tier("OVERDUE", due.plusDays(1))));
-                        case "WAITING_WAREHOUSE_CLAIM" -> record("INBOUND", row.id(), "WAREHOUSE_CLAIM",
-                                due, deadline, zone, "WAREHOUSE_OPERATOR", null, today, List.of(
-                                        new Tier("DUE_IN_1_DAY", due.minusDays(1)),
-                                        new Tier("OVERDUE", due.plusDays(1))));
-                        default -> record("INBOUND", row.id(), "FIRST_EXECUTION", due, deadline, zone,
-                                "WAREHOUSE_OPERATOR", null, today, List.of(new Tier("OVERDUE", due.plusDays(1))));
+                                        new Tier("DUE_TODAY", due));
+                        case "WAREHOUSE_CLAIM" -> List.of(new Tier("DUE_IN_1_DAY", due.minusDays(1)));
+                        default -> List.<Tier>of();
+                    };
+                    record("INBOUND", row.id(), stage, due, deadline, zone, pool, null, today, upcoming);
+                    if (!now.isBefore(deadline)) {
+                        recordInboundOverdue(row.id(), stage, deadline, due, today, pool, now);
                     }
                 });
+    }
+
+    private void recordInboundOverdue(long id, String stage, Instant deadline, LocalDate due,
+            LocalDate today, String pool, Instant now) {
+        var cutoff = Timestamp.from(deadline);
+        // Match the historical next-day row as well, preserving its ID and read receipts.
+        db.update("""
+                INSERT INTO fams_business_reminder (business_type,business_id,stage,deadline_at,notice_date,
+                    reminder_business_date,reminder_type,recipient_pool_type,recipient_account_id,created_at)
+                SELECT 'INBOUND', ?, ?, ?, ?, ?, 'OVERDUE', ?, NULL, ?
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM fams_business_reminder
+                    WHERE business_type='INBOUND' AND business_id=? AND stage=? AND deadline_at=?
+                        AND reminder_type='OVERDUE' AND notice_date IN (?, ?) AND recipient_account_id IS NULL
+                )
+                ON DUPLICATE KEY UPDATE id=fams_business_reminder.id
+                """, id, stage, cutoff, due, today, pool, Timestamp.from(now), id, stage, cutoff, due, due.plusDays(1));
     }
 
     private void receipts() {
