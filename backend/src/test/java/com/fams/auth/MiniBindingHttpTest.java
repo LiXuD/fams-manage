@@ -167,6 +167,40 @@ class MiniBindingHttpTest {
     }
 
     @Test
+    void disabledEmployeeCannotReceiveOrConsumeBindingProof() throws Exception {
+        String proof = challenge("first", "BIND");
+        String otp = OTP.getAndSet(null);
+        jdbc.update("UPDATE fams_employee SET status = 'DISABLED' WHERE id = ?", EMPLOYEE);
+        assertEquals(400, verify(proof, otp, "first", "binding-key-000001").statusCode());
+        TIME.set(NOW.plusSeconds(60));
+        assertEquals(400, issue("first", "BIND").statusCode());
+        assertEquals(429, issue("first", "BIND").statusCode());
+        assertEquals(null, OTP.get());
+        assertEquals(0, activeBindings());
+        assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM fams_security_event WHERE account_id = ? "
+                + "AND event_type = 'MINI_BINDING_REJECTED'", Integer.class, EMPLOYEE));
+    }
+
+    @Test
+    void occupiedWechatCannotIssueProofForAnotherRegisteredEmployee() throws Exception {
+        String proof = challenge("first", "BIND");
+        assertEquals(200, verify(proof, OTP.get(), "first", "binding-key-000001").statusCode());
+        OTP.set(null);
+        TIME.set(NOW.plusSeconds(60));
+        var request = Map.of("employeeNo", "BIND" + ADMIN, "phone", "13700137000", "deviceId", DEVICE,
+                "code", "first", "action", "BIND");
+        assertEquals(409, send("POST", "/api/v1/mini/auth/binding-challenges", request, Map.of()).statusCode());
+        assertEquals(429, send("POST", "/api/v1/mini/auth/binding-challenges", request, Map.of()).statusCode());
+        assertEquals(null, OTP.get());
+        assertEquals(1, activeBindings());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM fams_mini_binding_challenge WHERE account_id = ?",
+                Integer.class, ADMIN));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM fams_security_event WHERE account_id = ? "
+                + "AND event_type = 'MINI_BINDING_REJECTED' AND detail_json->>'$.reason' = 'IDENTITY_IN_USE'",
+                Integer.class, ADMIN));
+    }
+
+    @Test
     void registeredPhoneMustMatchAndOtpExpiresAtFiveMinutes() throws Exception {
         var wrongPhone = send("POST", "/api/v1/mini/auth/binding-challenges", Map.of("employeeNo", "BIND" + EMPLOYEE,
                 "phone", "13900139000", "deviceId", DEVICE, "code", "first", "action", "BIND"), Map.of());

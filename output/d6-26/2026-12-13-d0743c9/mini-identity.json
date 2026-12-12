@@ -1,0 +1,49 @@
+{
+  "product": "d0743c9",
+  "tests": "including same commit tests",
+  "mode": "isolated MySQL, development WeChat and SMS adapters",
+  "passed": {
+    "MiniAuthControllerTest": [
+      "absentProductionExchangeAdapterFailsClosedBeforeSessionCreation",
+      "verifiedIdentityRequiresBothBoundedServerFields",
+      "nullExchangeAndBlankCodeCannotCreateSession"
+    ],
+    "MiniBindingHttpTest": [
+      "registeredPhoneMustMatchAndOtpExpiresAtFiveMinutes",
+      "occupiedWechatCannotIssueProofForAnotherRegisteredEmployee",
+      "supportIsAnonymousAndValidationCannotIssueProof",
+      "rebindRequiresNewSmsAndRevokesEveryOldSession",
+      "fiveFailuresLockEmployeeForThirtyMinutesAndSurviveHttpRejections",
+      "completeHttpBindingReplayLoginAndSelfUnbindPersistsRevocation",
+      "credentialRevokedBetweenFilterAndWriteCannotUnbindOrCorrectPhone",
+      "disabledEmployeeCannotReceiveOrConsumeBindingProof",
+      "adminPhoneCorrectionInvalidatesProofEvenAfterPhoneRestoredAndPreservesExistingBinding",
+      "onlyAdminCanCorrectOrUnbindAndAdminReplayCannotRestoreIdentity",
+      "concurrentSameProofCreatesOneBindingAndOneAuditedResult",
+      "persistentCooldownAndDailyQuotaApplyEvenWhenSmsFails",
+      "genericEmployeeAndCsvUpdateCannotBypassPhoneCorrectionAudit",
+      "freshWechatIdentityAndDeviceMustMatchChallenge",
+      "nativePageHandlersReachRealHttpAndPersistBindUnbindAndSessionRevocation"
+    ],
+    "MiniSessionHttpTest": [
+      "realHttpPersistsOnlyDigestsAndRecreatedServiceCanReadAndLogout",
+      "disableCompetingWithLoginNeverMakesIssuedSessionUsableAfterDisableCommits",
+      "expiryBoundariesAndActivityCannotExtendAbsoluteLifetime",
+      "revokeRebindDisableAndAuthorizationChangesRejectOldCredentials",
+      "currentStatusRejectsASessionIssuedBeforeDisableCommits",
+      "unboundAndUnavailableExchangeCannotIssueCredentials"
+    ],
+    "InventorySynchronizationHttpRuntimeCase": [
+      "nativeHandlerUsesDurableQueueAndRecoversActualCommittedReply",
+      "synchronizationOriginalReceiptSurvivesCommittingJvmForcedDeathAndFreshJvm",
+      "actualCalibratedUploadInvalidatesDeclarationAndDuplicateReceiptDoesNot",
+      "concurrentDeclarationsCommitOnlyOneTaskVersion",
+      "failedEventWriteRollsBackDeclarationTaskVersionAndOriginalReceipt",
+      "replacingBindingCannotHideHistoricalDeviceAndDisabledIdentityRemainsMissing",
+      "failedCentralAuditRollsBackEventDeclarationVersionAndReceipt",
+      "validationPermissionsAndMissingLocalEvidenceCannotBeReportedAsComplete",
+      "assignmentRevocationAndBindingChangesRemainVisibleAndDenyStaleReplay",
+      "declarationOriginalReceiptIsImmutableButNewFactsInvalidateCurrentStatus"
+    ]
+  }
+}
