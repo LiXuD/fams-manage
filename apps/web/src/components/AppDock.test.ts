@@ -14,11 +14,6 @@ function setup() {
   return mount(AppDock, { props: { groups: GROUPS }, attachTo: document.body });
 }
 
-function settle(): Promise<void> {
-  // Transition 的 leave 收尾等一帧 rAF，nextTick 不足以让元素真正移除。
-  return new Promise((resolve) => setTimeout(resolve, 80));
-}
-
 describe("AppDock", () => {
   beforeEach(() => push.mockReset());
 
@@ -41,8 +36,7 @@ describe("AppDock", () => {
 
     await tiles[2]!.trigger("click");
     expect(push).toHaveBeenCalledWith("/asset-lookup");
-    await settle();
-    expect(wrapper.find(".fams-launch").exists()).toBe(false);
+    await vi.waitFor(() => expect(wrapper.find(".fams-launch").exists()).toBe(false));
     wrapper.unmount();
   });
 
@@ -52,9 +46,9 @@ describe("AppDock", () => {
     expect(wrapper.emitted("command")).toHaveLength(1);
 
     await wrapper.get(".fams-dock-expand").trigger("click");
+    expect(wrapper.find(".fams-launch").exists()).toBe(true);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    await settle();
-    expect(wrapper.find(".fams-launch").exists()).toBe(false);
+    await vi.waitFor(() => expect(wrapper.find(".fams-launch").exists()).toBe(false));
     wrapper.unmount();
   });
 });
