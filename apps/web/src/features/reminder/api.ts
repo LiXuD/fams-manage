@@ -40,8 +40,7 @@ export const messageBusinessLabels: Record<string, string> = { INBOUND: "入库�
 
 export const messageDestinations: Record<string, string> = { INBOUND: "/inbound", REQUISITION: "/requisitions",
   TRANSFER: "/transfers",
-  LOST_REPORT: "/loss-reports", SCRAP: "/scrap-requests",
-  ITEM_TARGET_CHANGE: "/requisition-target-changes" };
+  LOST_REPORT: "/loss-reports", SCRAP: "/scrap-requests" };
 
 export class ReminderApiError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }

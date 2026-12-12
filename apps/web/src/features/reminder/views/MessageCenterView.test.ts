@@ -178,6 +178,11 @@ describe("message centre", () => {
       { ...reminder, id: "87", businessId: "37", businessType: "TRANSFER_ITEM" },
       { ...reminder, id: "88", businessId: "38", businessType: "LOAN_EXTENSION",
         parentBusinessId: parent, parentBusinessType: "LOAN" },
+      ...["INBOUND", "REQUISITION", "TRANSFER", "LOST_REPORT", "SCRAP"].map((businessType, index) =>
+        ({ ...todo, id: String(100 + index), businessType, businessId: "55" })),
+      { ...todo, id: "120", businessType: "ITEM_TARGET_CHANGE", parentBusinessId: parent, parentBusinessType: "TRANSFER" },
+      { ...todo, id: "121", businessType: "ITEM_TARGET_CHANGE", parentBusinessId: "59", parentBusinessType: "REQUISITION" },
+      { ...todo, id: "122", businessType: "ITEM_TARGET_CHANGE" },
     ];
     api.request.mockResolvedValue({ items: rows, total: rows.length, unread: rows.length, view: "INBOX" });
     const wrapper = mount(MessageCenterView, {
@@ -185,13 +190,17 @@ describe("message centre", () => {
     });
     await flushPromises();
     expect(wrapper.findAll("a").map(link => JSON.parse(link.attributes("data-destination")!))).toEqual([
-      { path: "/requisitions", query: { id: parent } },
-      { path: "/transfers", query: { id: "720" } },
+      { path: `/requisitions/${parent}` },
+      { path: "/transfers/720" },
       { path: "/repairs/721" },
       { name: "loan-detail", params: { id: "34" } },
-      { path: "/requisitions", query: { id: "722" } },
+      { path: "/requisitions/722" },
       { path: "/proxy-confirmations", query: { id: "36" } },
       { name: "loan-detail", params: { id: parent } },
+      { path: "/inbound/55" }, { path: "/requisitions/55" }, { path: "/transfers/55" },
+      { path: "/loss-reports/55" }, { path: "/scrap-requests/55" },
+      { path: "/transfer-target-changes", query: { businessId: parent, approvalId: "8" } },
+      { path: "/requisition-target-changes", query: { businessId: "59", approvalId: "8" } },
     ]);
     wrapper.unmount();
   });

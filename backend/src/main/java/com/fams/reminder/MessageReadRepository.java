@@ -27,9 +27,10 @@ class MessageReadRepository {
                 SELECT m.message_kind,m.id,m.business_type,m.business_id,m.stage,m.object_stage,
                     m.pool_type,m.assignee_account_id,m.moment,m.deadline_at,
                     COALESCE(allocation.request_id, transfer.request_id, factory.repair_id, opinion.repair_id,
-                        extension.loan_id, extension.request_id) parent_business_id,
+                        extension.loan_id, extension.request_id, change_row.business_id) parent_business_id,
                     CASE WHEN extension.loan_id IS NOT NULL THEN 'LOAN'
-                         WHEN extension.request_id IS NOT NULL THEN 'REQUISITION' END parent_business_type
+                         WHEN extension.request_id IS NOT NULL THEN 'REQUISITION'
+                         ELSE change_row.business_type END parent_business_type
                 FROM (
                 """ + scopedSource + """
                 ) m
@@ -41,6 +42,8 @@ class MessageReadRepository {
                     ON m.business_type='REPAIR_FACTORY_ROUND' AND factory.id=m.business_id
                 LEFT JOIN fams_repair_opinion opinion
                     ON m.business_type='REPAIR_OPINION' AND opinion.id=m.business_id
+                LEFT JOIN fams_item_target_change change_row
+                    ON m.business_type='ITEM_TARGET_CHANGE' AND change_row.id=m.business_id
                 LEFT JOIN fams_loan_extension extension
                     ON m.business_type='LOAN_EXTENSION' AND extension.id=m.business_id
                 ORDER BY m.moment DESC,m.id DESC,m.message_kind LIMIT ? OFFSET ?

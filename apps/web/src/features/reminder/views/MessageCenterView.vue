@@ -70,6 +70,7 @@ function titleOf(message: ReminderMessage): string {
 }
 /** 维修分段落报修详情；派生单据按父单落宿主页，借用/退还/盘点任务等按功能线口径落各自查询串；无映射则不给链接。 */
 function destinationOf(message: ReminderMessage): RouteLocationRaw | undefined {
+  if (!ACCOUNT_NUMBER.test(message.businessId)) return undefined;
   const parent = ACCOUNT_NUMBER.test(message.parentBusinessId ?? "") ? message.parentBusinessId : undefined;
   if (message.businessType === "REPAIR") return { path: `/repairs/${message.businessId}` };
   if (message.businessType === "REPAIR_TECH") return { path: `/repair-assistance/${message.businessId}` };
@@ -80,14 +81,19 @@ function destinationOf(message: ReminderMessage): RouteLocationRaw | undefined {
     return { path: "/proxy-confirmations", query: { id: message.businessId } };
   }
   if (message.businessType === "REQUISITION_ALLOCATION" || message.businessType === "TRANSFER_ITEM") {
-    return parent ? { path: message.businessType === "TRANSFER_ITEM" ? "/transfers" : "/requisitions",
-      query: { id: parent } } : undefined;
+    const base = message.businessType === "TRANSFER_ITEM" ? "/transfers" : "/requisitions";
+    return parent ? { path: `${base}/${parent}` } : undefined;
+  }
+  if (message.businessType === "ITEM_TARGET_CHANGE") {
+    if (!parent || !["TRANSFER", "REQUISITION"].includes(message.parentBusinessType ?? "")) return undefined;
+    return { path: message.parentBusinessType === "TRANSFER" ? "/transfer-target-changes" : "/requisition-target-changes",
+      query: { businessId: parent, approvalId: message.businessId } };
   }
   if (message.businessType === "LOAN") return { name: "loan-detail", params: { id: message.businessId } };
   if (message.businessType === "LOAN_EXTENSION") {
     if (!parent) return undefined;
     if (message.parentBusinessType === "LOAN") return { name: "loan-detail", params: { id: parent } };
-    if (message.parentBusinessType === "REQUISITION") return { path: "/requisitions", query: { id: parent } };
+    if (message.parentBusinessType === "REQUISITION") return { path: `/requisitions/${parent}` };
     return undefined;
   }
   if (message.businessType === "INVENTORY_TASK") {
@@ -97,7 +103,7 @@ function destinationOf(message: ReminderMessage): RouteLocationRaw | undefined {
     return { path: "/loans", query: { return: message.businessId } };
   }
   const base = messageDestinations[message.businessType];
-  return base === undefined ? undefined : { path: base, query: { id: message.businessId } };
+  return base === undefined ? undefined : { path: `${base}/${message.businessId}` };
 }
 const FOLLOWUP_STAGES = new Set(["OVERDUE", "OVERDUE_UNRESOLVED_WORKDAY"]);
 const FOLLOWUP_BUSINESS_TYPES = new Set(["INBOUND", "REQUISITION_ALLOCATION", "TRANSFER_ITEM"]);
