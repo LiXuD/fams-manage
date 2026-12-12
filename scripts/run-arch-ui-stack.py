@@ -21,7 +21,6 @@ import signal
 import socket
 import subprocess
 import sys
-import threading
 import time
 import urllib.error
 import urllib.request
@@ -208,7 +207,7 @@ def main() -> int:
     logs: list[Path] = []
     directory = Path(f"/tmp/fams-arch-ui-{suffix}")
     directory.mkdir(parents=True, exist_ok=True)
-    stop = threading.Event()
+    stopping = False
 
     def cleanup(code: int = 0) -> int:
         for process in reversed(processes):
@@ -218,9 +217,9 @@ def main() -> int:
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 process.kill()
-        subprocess.run(["rtk", "docker", "rm", "-f", container], capture_output=True, check=False)
+        subprocess.run(["rtk", "docker", "rm", "-f", "-v", container], capture_output=True, check=False)
         if args.attachments:
-            subprocess.run(["rtk", "docker", "rm", "-f", scanner], capture_output=True, check=False)
+            subprocess.run(["rtk", "docker", "rm", "-f", "-v", scanner], capture_output=True, check=False)
         for path in (directory / "attachments",):
             subprocess.run(["rtk", "rm", "-rf", str(path)], capture_output=True, check=False)
         for log in logs:
@@ -231,8 +230,12 @@ def main() -> int:
                 print(f"== {log.name}\n" + "\n".join(text.splitlines()[-25:]), file=sys.stderr)
         return code
 
-    signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    def request_stop(_signum: int, _frame: object) -> None:
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, request_stop)
+    signal.signal(signal.SIGINT, request_stop)
     try:
         result = subprocess.run(
             ["rtk", "docker", "run", "-d", "--name", container,
@@ -347,10 +350,11 @@ def main() -> int:
         }, indent=2))
         print(f"READY web=http://127.0.0.1:{args.web_port} backend=8080 mysql={port} "
               f"accounts=admin,warehouse,employee logs={directory}", flush=True)
-        while not stop.wait(2):
+        while not stopping:
             for label, process in (("backend", backend), ("web", web)):
                 if process.poll() is not None:
                     raise RuntimeError(f"{label} exited during the sweep")
+            time.sleep(2)
         return 0
     finally:
         cleanup()
