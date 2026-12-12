@@ -156,3 +156,16 @@ ScrapSubmitHttpRuntimeCase 16 项通过。scanRaceRejectsStaleVersionAndDisposit
 - WechatSubscriptionHttpRuntimeCase 的 disablingWechatMidBatchPreservesQueuedQuotaUntilRecovery 先复现调用次数 2 而预期为 1。修复后停用保留后续排队任务和额度。重新启用后验证互斥领取、过期接管、未知结果、拒绝旧代次回写及同键恢复。
 - interruptedWechatAcceptanceReusesTheOriginalDeliveryAcrossJvms 在开发发送器记录接收后强制结束子进程。数据库中一条 RUNNING、一次尝试、授权已消耗，有效期内不能抢占。手动提前租约到期时间后以新 JVM 恢复，两次调用键相同，最终只有一条成功投递、两次尝试和一次授权消耗。未验证外部平台去重。
 - 与原一次额度及站内兜底用例、NotificationDeliveryWorkerTest 合计 4 项通过，零跳过。
+
+### AC-32 盘点差异的后续责任
+
+后端与 0d88cf49 一致，隔离 MySQL 下运行采集 31、复核 24、未盘 12、封存 14、迟到损坏 8 项，[89 项全部通过且无跳过](../../output/d6-26/2026-12-12-0d88cf49/inventory.xml.json)。与零投递联验包含重叠用例，不累计为独立场景数量。
+
+- 复核位置后仍保留责任差异，拒绝旧版本联合决定。正式调拨在库管实际完成前保持处理中。
+- 盘盈保留非企业资产依据或重复卡片判定，入库关联须库管实际验收才关闭。驳回或取消后重开，保留先前回执。
+- 实物未找到时禁止靠豁免封存。报失驳回后重新开放，重新提交后进入 SEARCHING 且有指定经办人的唯一开放待办，才可封存。封存后未盘仍为 2，已验收为 0，未虚增最近盘点日期。
+- 新进程能恢复已提交的盘亏转报失回执。实际维修和重盘各自完成，互不代替。
+
+### AC-53 调拨目标变更审批恢复
+
+HandoverHttpTest 的 approvedTransferTargetChangeRetainsPhysicalFactsAndRequiresOnlyNewRecipient 和 roleRegrantKeepsDisabledRecipientCorrectionPendingUntilExplicitDecision 在隔离 MySQL 开发 HTTP 环境均通过。调拨实物已交出后，撤销资管角色使旧会话返回 401，系统管理员审批返回 403。重授后重新登录首次读取即见原变更，原开放待办、锁和原接收通知保持。明确批准才关闭同一待办，交付凭证和接收截止不变，仅新接收人实收后变更责任并解锁。

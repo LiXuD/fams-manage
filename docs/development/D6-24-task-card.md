@@ -281,3 +281,7 @@ V79 补登记现有未结差异及冲突，历史首见时间使用升级实际�
 ## 2026-12-12 站内业务零外部投递
 
 两批合计 430 项通过，含导入前置。站内待办、结果通知实际写入，观察到的授权和外部通知投递均为零插入、零留存。前置任务和导入批次在专用库执行，表级统计范围见[开发记录](D6-26-coverage.md#零外部投递的业务回归)。
+
+### 2026-12-12 调拨目标变更角色恢复
+
+HandoverHttpTest 的 approvedTransferTargetChangeRetainsPhysicalFactsAndRequiresOnlyNewRecipient 和 roleRegrantKeepsDisabledRecipientCorrectionPendingUntilExplicitDecision 在隔离 MySQL 开发 HTTP 环境均通过。调拨实物已交出后，撤销资管角色使旧会话返回 401，系统管理员审批返回 403。重授后重新登录首次读取即见原变更，原开放待办、锁和原接收通知保持。明确批准才关闭同一待办，交付凭证和接收截止不变，仅新接收人实收后变更责任并解锁。
