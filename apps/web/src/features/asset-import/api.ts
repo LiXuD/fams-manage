@@ -69,6 +69,7 @@ const messages: Record<string, string> = {
   ASSET_IMPORT_NOT_FOUND: "批次不存在或当前账号不可访问。",
   ASSET_IMPORT_REVIEW_NOT_FOUND: "尚未提交管理员核验。",
   ASSET_IMPORT_ROLLBACK_NOT_FOUND: "尚未申请整批撤销。",
+  ASSET_IMPORT_ROLLBACK_DOWNSTREAM: "批次内已有资产进入后续业务或发生变化，无法整批撤销。",
   ASSET_IMPORT_WINDOW_NOT_FOUND: "当前没有开放的期初窗口。",
   ASSET_IMPORT_WINDOW_CLOSED: "期初窗口已关闭或过期。",
   ASSET_IMPORT_DECISION_INVALID: "请核对正确行、错误行数量并确认抽样核验。",
