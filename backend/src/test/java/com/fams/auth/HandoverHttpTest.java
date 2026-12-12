@@ -3720,6 +3720,55 @@ class HandoverHttpTest {
     }
 
     @Test
+    void movedEmployeeRetainsCustodyAndOnlyCurrentInventoryAndRepairReferences() throws Exception {
+        personalTransferFixture();
+        long person = base + 10;
+        long task = base + 60;
+        long repair = base + 61;
+        String path = "/personnel-handover?employeeId=" + person;
+        try {
+            jdbc.update("""
+                    INSERT INTO fams_inventory_task
+                    (id,name,task_status,range_json,starts_at,due_at,creator_account_id,created_at,updated_at)
+                    VALUES (?,'Move','IN_PROGRESS',JSON_OBJECT(),NOW(3),NOW(3)+INTERVAL 1 DAY,?,NOW(3),NOW(3))
+                    """, task, base + 13);
+            for (long asset : new long[]{base + 50, base + 51}) {
+                jdbc.update("""
+                        INSERT INTO fams_inventory_item (task_id,asset_id,asset_version,snapshot_json,executor_account_id)
+                        VALUES (?,?,0,JSON_OBJECT(),?)
+                        """, task, asset, person);
+            }
+            jdbc.update("""
+                    INSERT INTO fams_repair_request
+                    (id,asset_id,creator_account_id,responsible_employee_id,asset_version,source_snapshot_json,
+                     timezone_id,fault,impact,occurred_at,created_at,updated_at)
+                    VALUES (?,?,?,?,0,JSON_OBJECT(),'Asia/Shanghai','private fault','LOW',NOW(3),NOW(3),NOW(3))
+                    """, repair, base + 50, base + 13, person);
+            jdbc.update("UPDATE fams_employee SET organization_id=?,version=version+1 WHERE id=?", base + 1, person);
+            var response = transferCall(admin, "GET", path, null, null, null);
+            assertEquals(200, response.statusCode(), response.body());
+            var result = JSON.readTree(response.body());
+            assertEquals(base + 1, result.path("employee").path("organizationId").asLong());
+            assertEquals(1, result.path("assets").size());
+            assertEquals(1, count("SELECT COUNT(*) FROM fams_asset WHERE id=? AND responsible_employee_id=? "
+                    + "AND using_organization_id=?", base + 50, person, base));
+            assertEquals("[\"" + task + "\"]", result.path("openInventoryTaskIds").toString());
+            assertEquals("[\"" + repair + "\"]", result.path("openRepairIds").toString());
+            assertFalse(response.body().contains("private fault"));
+            assertEquals(403, transferCall(warehouse, "GET", path, null, null, null).statusCode());
+            jdbc.update("UPDATE fams_inventory_item SET executor_account_id=? WHERE task_id=?", base + 12, task);
+            jdbc.update("UPDATE fams_repair_request SET repair_status='COMPLETED' WHERE id=?", repair);
+            var after = JSON.readTree(transferCall(admin, "GET", path, null, null, null).body());
+            assertEquals("[]", after.path("openInventoryTaskIds").toString());
+            assertEquals("[]", after.path("openRepairIds").toString());
+        } finally {
+            jdbc.update("DELETE FROM fams_repair_request WHERE id=?", repair);
+            jdbc.update("DELETE FROM fams_inventory_item WHERE task_id=?", task);
+            jdbc.update("DELETE FROM fams_inventory_task WHERE id=?", task);
+        }
+    }
+
+    @Test
     void transferPersonnelAndTargetCatalogSeparateSelectionRightsFromSensitiveDataAndStopIdentity()
             throws Exception {
         personalTransferFixture();

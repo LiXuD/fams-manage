@@ -168,6 +168,30 @@ class TransferReadRepository {
                 """, PROCESSING, employee);
     }
 
+    List<String> openInventoryTaskIds(long employee) {
+        return db.queryForList("""
+                SELECT DISTINCT t.id FROM fams_inventory_item i
+                JOIN fams_inventory_task t ON t.id=i.task_id
+                JOIN fams_system_account a ON a.id=i.executor_account_id
+                WHERE a.employee_id=? AND t.task_status IN ('READY','IN_PROGRESS','WAITING_REVIEW')
+                ORDER BY t.id
+                """, String.class, employee);
+    }
+
+    List<String> openRepairIds(long employee) {
+        return db.queryForList("""
+                SELECT r.id FROM fams_repair_request r
+                LEFT JOIN fams_system_account a ON a.id=r.processor_account_id
+                LEFT JOIN fams_system_account c ON c.id=r.creator_account_id
+                LEFT JOIN fams_repair_approved_return_target target ON target.id=(
+                    SELECT MAX(x.id) FROM fams_repair_approved_return_target x WHERE x.repair_id=r.id)
+                WHERE r.repair_status IN ('PENDING_ADMIN_DECISION','WAITING_WAREHOUSE_CLAIM','WAREHOUSE_PROCESSING')
+                  AND (r.responsible_employee_id=? OR r.shared_responsible_employee_id=?
+                       OR a.employee_id=? OR c.employee_id=? OR target.employee_id=?)
+                ORDER BY r.id
+                """, String.class, employee, employee, employee, employee, employee);
+    }
+
     List<Loan> openLoans(long employee) {
         return db.query("""
                 SELECT id,asset_id,expected_return_date,relation_status FROM fams_loan

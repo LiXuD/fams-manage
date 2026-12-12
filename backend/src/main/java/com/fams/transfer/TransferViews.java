@@ -235,8 +235,12 @@ public final class TransferViews {
             List<ProcessingTransferRef> processingTransfers,
             List<OpenLoanRef> openLoans,
             List<OpenReturnRef> openReturns,
-            List<OpenRequisitionRef> openRequisitions) {
+            List<OpenRequisitionRef> openRequisitions,
+            List<String> openInventoryTaskIds,
+            List<String> openRepairIds) {
         public PersonnelHandover {
+            openInventoryTaskIds = List.copyOf(openInventoryTaskIds);
+            openRepairIds = List.copyOf(openRepairIds);
             assets = assets == null ? null : List.copyOf(assets);
             pendingReceipts = pendingReceipts == null ? null : List.copyOf(pendingReceipts);
             processingTransfers = processingTransfers == null ? null : List.copyOf(processingTransfers);

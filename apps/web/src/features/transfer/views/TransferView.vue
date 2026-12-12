@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import AppChrome from "@/components/AppChrome.vue";
 import { useSessionStore } from "@/auth/sessionStore";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
@@ -16,6 +16,12 @@ const reason = shallowRef(""), code = shallowRef("");
 const personId = shallowRef(""), personAssets = ref<TransferAsset[]>([]), personNotice = shallowRef("");
 const personnelChoices = ref<TransferChoice[]>([]);
 const personTasks = shallowRef("");
+const inventoryIds = shallowRef<string[]>([]), repairIds = shallowRef<string[]>([]);
+function clearPersonnel() {
+  personTasks.value = ""; personNotice.value = ""; personAssets.value = [];
+  inventoryIds.value = []; repairIds.value = [];
+}
+watch(personId, clearPersonnel);
 const busy = shallowRef(false), error = shallowRef(""), notice = shallowRef(""), retryable = shallowRef(false), page = shallowRef(1), total = shallowRef(0), checked = shallowRef(false);
 const admin = computed(() => session.user?.roles.includes("ASSET_ADMIN"));
 const prevDisabled = computed(() => busy.value || retryable.value || page.value === 1);
@@ -77,12 +83,13 @@ async function loadPersonnelChoices() {
   catch (e) { error.value = businessMessage(e); } finally { busy.value = false; }
 }
 async function personnel() {
-  if (!personId.value || busy.value) return; busy.value = true; error.value = "";
+  if (!admin.value || !personId.value || busy.value) return; clearPersonnel(); busy.value = true; error.value = "";
   const turn = liveness.begin();
-  try { const value = await businessRequest<{ employee: { name: string; status: string }; assets: TransferAsset[]; pendingReceipts: unknown[]; processingTransfers: unknown[]; openLoans: unknown[]; openReturns: unknown[]; openRequisitions: unknown[] }>(`/transfers/personnel-handover?employeeId=${personId.value}`);
+  try { const value = await businessRequest<{ employee: { name: string; status: string }; assets: TransferAsset[]; pendingReceipts: unknown[]; processingTransfers: unknown[]; openLoans: unknown[]; openReturns: unknown[]; openRequisitions: unknown[]; openInventoryTaskIds: string[]; openRepairIds: string[] }>(`/transfers/personnel-handover?employeeId=${personId.value}`);
     if (liveness.isCurrent(turn)) {
+      inventoryIds.value = value.openInventoryTaskIds; repairIds.value = value.openRepairIds;
       personAssets.value = value.assets; personNotice.value = `${value.employee.name} · ${value.employee.status === "ACTIVE" ? "有效" : "已停用"}；未交接前保留原责任。`;
-      personTasks.value = `待接收调拨 ${value.pendingReceipts.length}，处理中调拨 ${value.processingTransfers.length}，未关闭借用 ${value.openLoans.length}，待归还 ${value.openReturns.length}，领用/借用待办 ${value.openRequisitions.length}。请通过对应业务完成交接；停用不会自动关闭。`;
+      personTasks.value = `待接收调拨 ${value.pendingReceipts.length}，处理中调拨 ${value.processingTransfers.length}，未关闭借用 ${value.openLoans.length}，待归还 ${value.openReturns.length}，领用/借用待办 ${value.openRequisitions.length}，盘点任务 ${inventoryIds.value.length}，维修单 ${repairIds.value.length}。请通过对应业务完成交接，停用不会自动关闭。`;
     }
   } catch (e) { error.value = businessMessage(e); } finally { busy.value = false; }
 }
@@ -182,6 +189,8 @@ onMounted(refresh);
         </div>
         <p>{{ personNotice }}</p>
         <p class="fams-panel-subtitle">{{ personTasks }}</p>
+        <router-link v-for="id in inventoryIds" :key="'inventory-' + id" :to="`/inventory-tasks/${id}`">核对盘点任务 {{ id }}</router-link>
+        <router-link v-for="id in repairIds" :key="'repair-' + id" :to="`/repairs/${id}`">核对维修单 {{ id }}</router-link>
         <p v-for="asset in personAssets" :key="asset.id">{{ asset.assetCode }} · {{ asset.name }} · {{ lifecycleLabels[asset.lifecycleStatus] }}；在用资产通过上方调拨交接，借出资产通过归还关闭责任。</p>
       </div>
     </details>

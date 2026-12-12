@@ -120,7 +120,9 @@ class TransferService {
                 processing.stream().map(TransferViews::processingTransferRef).toList(),
                 loans.stream().map(TransferViews::openLoanRef).toList(),
                 returns.stream().map(TransferViews::openReturnRef).toList(),
-                requisitions.stream().map(TransferViews::openRequisitionRef).toList());
+                requisitions.stream().map(TransferViews::openRequisitionRef).toList(),
+                reads.openInventoryTaskIds(employee),
+                reads.openRepairIds(employee));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
