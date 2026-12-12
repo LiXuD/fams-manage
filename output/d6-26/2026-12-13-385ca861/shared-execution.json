@@ -1,0 +1,87 @@
+{
+  "browser": "Chrome 158.0.8127.108",
+  "mode": "development",
+  "backend": "74cfc79f",
+  "web": "385ca861 + same commit changes",
+  "afterFix": {
+    "cancel": {
+      "id": "5",
+      "outcomes": [
+        [
+          200,
+          "WAITING_WAREHOUSE_CLAIM"
+        ],
+        [
+          409,
+          "REQUISITION_VERSION_CONFLICT"
+        ]
+      ],
+      "latest": "待库管领取"
+    },
+    "race": {
+      "id": "6",
+      "outcomes": [
+        [
+          200,
+          "WAITING_WAREHOUSE_CLAIM"
+        ],
+        [
+          409,
+          "REQUISITION_VERSION_CONFLICT"
+        ]
+      ],
+      "latest": "待库管领取"
+    },
+    "id": "7",
+    "approved": true,
+    "claim": {
+      "winner": "colleague",
+      "loser": "warehouse",
+      "outcomes": [
+        409,
+        200
+      ],
+      "latest": "库管处理中"
+    }
+  },
+  "otherSession": {
+    "request": 3,
+    "processor": 1,
+    "readOnly": 7,
+    "assistanceHttp": [
+      204,
+      204
+    ],
+    "assistanceTodos": 1,
+    "otherWrite": "409 REQUISITION_OWNED_BY_ANOTHER",
+    "ownerWrite": "200 UNFULFILLABLE",
+    "staleAssistance": 409,
+    "terminalReadOnlyAccounts": [
+      1,
+      2,
+      6,
+      7
+    ]
+  },
+  "mysql": {
+    "ids": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "decisionsEach": 1,
+    "warehouseClaimTodosEach": 1,
+    "activeOwnershipCounts": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      1
+    ]
+  },
+  "webTests": 458
+}

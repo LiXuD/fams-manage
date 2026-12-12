@@ -84,3 +84,50 @@ describe("领用与借用申请详情", () => {
     wrapper.unmount();
   });
 });
+
+describe("整单处理权和旧版本", () => {
+  it.each(["REQUISITION_VERSION_CONFLICT", "REQUISITION_WRITE_CONFLICT", "REQUISITION_OWNED_BY_ANOTHER",
+      "REQUISITION_OWNERSHIP_CHANGED", "REQUISITION_STATE_CONFLICT"])("%s 后直接显示当前处理权，不重放旧领取", async (code) => {
+    const { RequisitionApiError } = await import("@/features/requisition/api");
+    api.roles = ["WAREHOUSE_OPERATOR"];
+    api.request.mockResolvedValueOnce({ ...draft, requestStatus: "WAITING_WAREHOUSE_CLAIM" })
+      .mockRejectedValueOnce(new RequisitionApiError(409, code))
+      .mockResolvedValueOnce({ ...inFlight, ownership: [{ processorAccountId: "8" }] });
+    const wrapper = mountView(draft.id); await flushPromises();
+    await click(wrapper, "领取整单处理权");
+    expect(wrapper.text()).toContain("本次操作未保存。已显示最新结果");
+    expect(wrapper.text()).toContain("其他库管正在处理");
+    expect(wrapper.text()).toContain("请求管理员协助");
+    expect(wrapper.text()).not.toMatch(/重试上次操作|领取整单处理权|记录无法满足/);
+    wrapper.unmount();
+  });
+  it("冲突后回读失败不保留旧按钮，刷新后本人继续处理", async () => {
+    const { RequisitionApiError } = await import("@/features/requisition/api");
+    api.roles = ["WAREHOUSE_OPERATOR"];
+    api.request.mockResolvedValueOnce({ ...draft, requestStatus: "WAITING_WAREHOUSE_CLAIM" })
+      .mockRejectedValueOnce(new RequisitionApiError(409, "REQUISITION_VERSION_CONFLICT"))
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ ...inFlight, ownership: [{ processorAccountId: "1" }] });
+    const wrapper = mountView(draft.id); await flushPromises();
+    await click(wrapper, "领取整单处理权");
+    expect(wrapper.text()).toContain("未能获取最新结果");
+    expect(wrapper.text()).not.toMatch(/重试上次操作|领取整单处理权/);
+    await click(wrapper, "刷新结果");
+    expect(wrapper.text()).toContain("由我处理");
+    expect(wrapper.text()).not.toContain("请求管理员协助");
+    wrapper.unmount();
+  });
+  it("网络中断仍用原幂等键重试，结束后不再求助", async () => {
+    api.roles = ["WAREHOUSE_OPERATOR"];
+    api.request.mockResolvedValueOnce({ ...draft, requestStatus: "WAITING_WAREHOUSE_CLAIM" })
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ ...draft, requestStatus: "COMPLETED", ownership: [{ processorAccountId: "8" }] });
+    const wrapper = mountView(draft.id); await flushPromises();
+    await click(wrapper, "领取整单处理权");
+    await click(wrapper, "重试上次操作");
+    expect(api.request.mock.calls[2]).toEqual(api.request.mock.calls[1]);
+    expect(wrapper.text()).toContain("已完成");
+    expect(wrapper.text()).not.toContain("请求管理员协助");
+    wrapper.unmount();
+  });
+});

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ExecutionAssistance from "@/components/ExecutionAssistance.vue";
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute } from "vue-router";
 import AppChrome from "@/components/AppChrome.vue";
@@ -155,6 +156,8 @@ onMounted(async () => {
         </div>
       </div>
 
+      <ExecutionAssistance v-if="selected.processorAccountId && ['PROCESSING', 'WAITING_HANDOVER'].includes(selected.requestStatus)"
+        business-type="TRANSFER" :business-id="selected.id" :processor="selected.processorAccountId" />
       <p>{{ selected.reason }}</p>
       <dl class="fams-facts">
         <div><dt>总项数</dt><dd>{{ selected.totalQuantity }}</dd></div>

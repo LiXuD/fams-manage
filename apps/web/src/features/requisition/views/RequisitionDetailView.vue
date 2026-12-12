@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ExecutionAssistance from "@/components/ExecutionAssistance.vue";
 import { computed, onMounted, ref, shallowRef } from "vue";
 import RequisitionReassignment from "@/features/requisition/panels/RequisitionReassignment.vue";
 import AppChrome from "@/components/AppChrome.vue";
@@ -6,7 +7,7 @@ import RequisitionDemandForm from "./../panels/RequisitionDemandForm.vue";
 import { useSessionStore } from "@/auth/sessionStore";
 import { useConfirmedSubmit } from "@/composables/useConfirmedSubmit";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
-import { allocationStatusLabels, handoverEventLabels, loadRequisitionCatalogs, requisitionLabels as labels, requisitionMessage, requisitionRequest } from "@/features/requisition/api";
+import { RequisitionApiError, allocationStatusLabels, handoverEventLabels, loadRequisitionCatalogs, requisitionLabels as labels, requisitionMessage, requisitionRequest } from "@/features/requisition/api";
 import type { Requisition, RequisitionAllocation, RequisitionChoice, RequisitionDemand, RequisitionDemandInput,
   RequisitionInventory } from "@fams/api-types/requisition";
 
@@ -141,7 +142,18 @@ async function mutate(path: string, body?: unknown, method = "POST") {
     const result = await requisitionRequest<Requisition>(operation.payload.path, operation.payload.method, { ...operation.payload, key: operation.key });
     settle(); retryable.value = false; selected.value = result; changeVisible.value = false; inventory.value = null;
     notice.value = "操作已保存。";
-  } catch (e) { error.value = requisitionMessage(e); retryable.value = true; }
+  } catch (e) {
+    if (e instanceof RequisitionApiError && e.status === 409
+      && ["REQUISITION_VERSION_CONFLICT", "REQUISITION_WRITE_CONFLICT", "REQUISITION_OWNED_BY_ANOTHER",
+      "REQUISITION_OWNERSHIP_CHANGED", "REQUISITION_STATE_CONFLICT"].includes(e.code)) {
+      reset(); retryable.value = false; selected.value = null; changeVisible.value = false;
+      inventory.value = null; inventoryDemand.value = null; replacementId.value = "";
+      reason.value = ""; observedCode.value = ""; evidence.value = ""; destination.value = ""; returned.value = false;
+      error.value = "申请已变化，本次操作未保存。";
+      try { await open(); error.value += "已显示最新结果。"; }
+      catch { error.value += "未能获取最新结果，请刷新。"; }
+    } else { error.value = requisitionMessage(e); retryable.value = true; }
+  }
   finally { busy.value = false; }
 }
 function change() { if (retryable.value) return; changeVisible.value = true; }
@@ -207,6 +219,7 @@ onMounted(async () => {
     </template>
 
     <section v-if="error" class="fams-notice" data-state="error" role="alert"><strong>{{ error }}</strong></section>
+    <button v-if="error && !selected" class="fams-button" type="button" :disabled="busy" @click="refresh">刷新结果</button>
     <section v-if="notice" class="fams-notice" data-state="success" role="status"><strong>{{ notice }}</strong></section>
 
     <RequisitionDemandForm v-if="selected && changeVisible" mode="change" :catalogs="catalogs" :can-shared="canShared"
@@ -228,6 +241,8 @@ onMounted(async () => {
         <button v-if="retryable" class="fams-button" data-kind="secondary" type="button" :disabled="busy" @click="retry">重试上次操作</button>
       </div>
 
+      <ExecutionAssistance v-if="owner && ['WAREHOUSE_PROCESSING', 'WAITING_HANDOVER'].includes(selected.requestStatus)"
+        business-type="REQUISITION" :business-id="selected.id" :processor="owner" />
       <RequisitionReassignment v-if="canReassign"
         :id="selected.id" :version="selected.version" @saved="refresh" />
 

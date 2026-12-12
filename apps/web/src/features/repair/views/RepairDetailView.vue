@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ExecutionAssistance from "@/components/ExecutionAssistance.vue";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useRoute } from "vue-router";
 import AppChrome from "@/components/AppChrome.vue";
@@ -233,6 +234,8 @@ onBeforeUnmount(() => { reset(); });
           <p class="fams-panel-subtitle">{{ repairStates[detail.status] }} · {{ detail.fault }} · 实际发生 {{ occurredAtText }}</p>
         </div>
       </div>
+      <ExecutionAssistance v-if="detail.processorAccountId && detail.status === 'WAREHOUSE_PROCESSING'"
+        business-type="REPAIR" :business-id="detail.id" :processor="detail.processorAccountId" />
       <p v-if="detail.source.initialSource">期初承接 {{ detail.source.initialSource.batchId }} · 第 {{ detail.source.initialSource.sheetRow }} 行 · {{ detail.source.initialSource.stage }}。{{ detail.source.initialSource.evidence }}<template v-if="detail.source.initialSource.factoryDestination"> · 厂家去向 {{ detail.source.initialSource.factoryDestination }}</template></p>
       <p v-if="detail.returnOrigin">来自损坏归还 {{ detail.returnOrigin.returnId }}，源后续 {{ detail.returnOrigin.followupId }}；原借用 {{ detail.returnOrigin.closedLoanId || '无' }} 已关闭，实际接修和验收入库后才结束源义务。</p>
       <p>提交时位置：{{ detail.source.locationName || '待核实' }}。原责任与借用作为返回依据保留；实物离开过或原目标失效时，不能直接原地恢复。</p>
