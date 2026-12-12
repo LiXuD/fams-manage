@@ -28,6 +28,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -945,6 +946,52 @@ class HandoverHttpTest {
         loanReminders.refresh(loan);
         assertEquals(1, count("SELECT COUNT(*) FROM fams_todo WHERE business_type='LOAN' AND business_id=? AND todo_type='OVERDUE' AND closed_at IS NULL", loan));
         assertEquals(1, count("SELECT COUNT(*) FROM fams_loan_reminder WHERE loan_id=? AND reminder_type='LOST_LIABILITY'", loan));
+    }
+
+    @Test
+    void loanRemindersUseFrozenCalendarMidnightAndKeepOneNoticePerOverdueDay() throws Exception {
+        receivedBorrow();
+        long loan = jdbc.queryForObject("SELECT id FROM fams_loan WHERE asset_id=?", Long.class, base + 50);
+        jdbc.update("""
+                UPDATE fams_loan SET borrowed_date='2026-12-01',original_return_date='2026-12-10',
+                    expected_return_date='2026-12-10',
+                    parameter_snapshot_json=JSON_SET(parameter_snapshot_json,'$.timezone','Pacific/Kiritimati')
+                WHERE id=?
+                """, loan);
+        jdbc.update("DELETE FROM fams_loan_reminder WHERE loan_id=?", loan);
+        var repository = application.getBean("loanRepository");
+        var repositoryType = org.springframework.util.ClassUtils.getUserClass(repository);
+        var constructor = org.springframework.util.ReflectionUtils.accessibleConstructor(
+                com.fams.loan.LoanReminderService.class, JdbcTemplate.class, repositoryType,
+                ObjectMapper.class, java.time.Clock.class);
+        var transaction = new org.springframework.transaction.support.TransactionTemplate(transactions);
+        var checks = List.of(
+                Map.entry("2026-12-06T09:59:59.999Z", 0),
+                Map.entry("2026-12-06T10:00:00Z", 1),
+                Map.entry("2026-12-08T10:00:00Z", 2),
+                Map.entry("2026-12-09T10:00:00Z", 3),
+                Map.entry("2026-12-10T09:59:59.999Z", 3),
+                Map.entry("2026-12-10T10:00:00Z", 4),
+                Map.entry("2026-12-10T12:00:00Z", 4),
+                Map.entry("2026-12-11T10:00:00Z", 5));
+        for (var check : checks) {
+            String instant = check.getKey();
+            var clock = java.time.Clock.fixed(Instant.parse(instant), java.time.ZoneOffset.UTC);
+            var service = org.springframework.beans.BeanUtils.instantiateClass(
+                    constructor, jdbc, repository, JSON, clock);
+            transaction.executeWithoutResult(status -> service.refresh(loan));
+            assertEquals(check.getValue().intValue(),
+                    count("SELECT COUNT(*) FROM fams_loan_reminder WHERE loan_id=?", loan), instant);
+        }
+        assertEquals(List.of("DUE_IN_3_DAYS|2026-12-07", "DUE_IN_1_DAY|2026-12-09",
+                "DUE_TODAY|2026-12-10", "OVERDUE|2026-12-11", "OVERDUE|2026-12-12"), jdbc.queryForList("""
+                        SELECT CONCAT(reminder_type,'|',reminder_business_date) FROM fams_loan_reminder
+                        WHERE loan_id=? ORDER BY reminder_business_date
+                        """, String.class, loan));
+        assertEquals(1, count("""
+                SELECT COUNT(*) FROM fams_todo WHERE business_type='LOAN' AND business_id=?
+                    AND todo_type='OVERDUE' AND active_guard=1
+                """, loan));
     }
 
     @Test
