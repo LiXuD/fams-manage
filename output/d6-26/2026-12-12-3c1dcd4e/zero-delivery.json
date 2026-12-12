@@ -1,0 +1,188 @@
+[
+  {
+    "baseline": "3ca028ed",
+    "table_io_instrumentation": true,
+    "groups": {
+      "handover": {
+        "tests": {
+          "HandoverHttpTest": 100,
+          "RepairProxyHttpRuntimeCase": 16,
+          "RequisitionHttpTest": 15
+        },
+        "schemas": {
+          "04": {
+            "cumulative_insert_attempts": {
+              "fams_audit_event": 1239,
+              "fams_business_result_notice": 20,
+              "fams_notification_delivery": 0,
+              "fams_todo": 607,
+              "fams_wechat_subscription_grant": 0
+            },
+            "delivery_rows": 0,
+            "grant_rows": 0
+          }
+        }
+      }
+    }
+  },
+  {
+    "baseline": "c955cbfe + inventory test cleanup in 3c1dcd4e",
+    "table_io_instrumentation": true,
+    "groups": {
+      "inventory": {
+        "tests": {
+          "InventoryTaskHttpRuntimeCase": 9,
+          "InventoryObservationHttpRuntimeCase": 31,
+          "InventoryReviewHttpRuntimeCase": 24,
+          "InventorySealHttpRuntimeCase": 14,
+          "InventoryLateHttpRuntimeCase": 18,
+          "InventorySynchronizationHttpRuntimeCase": 10
+        },
+        "schemas": {
+          "04": {
+            "cumulative_insert_attempts": {
+              "fams_audit_event": 805,
+              "fams_business_result_notice": 0,
+              "fams_notification_delivery": 0,
+              "fams_todo": 79,
+              "fams_wechat_subscription_grant": 0
+            },
+            "delivery_rows": 0,
+            "grant_rows": 0
+          }
+        }
+      },
+      "repair": {
+        "tests": {
+          "RepairHttpRuntimeCase": 19,
+          "RepairCollaborationHttpRuntimeCase": 11,
+          "RepairPhysicalHttpRuntimeCase": 9,
+          "RepairReturnHttpRuntimeCase": 19,
+          "RepairReassignmentHttpRuntimeCase": 18,
+          "RepairFactoryHttpRuntimeCase": 47
+        },
+        "schemas": {
+          "04": {
+            "cumulative_insert_attempts": {
+              "fams_audit_event": 1886,
+              "fams_business_result_notice": 0,
+              "fams_notification_delivery": 0,
+              "fams_todo": 705,
+              "fams_wechat_subscription_grant": 0
+            },
+            "delivery_rows": 0,
+            "grant_rows": 0
+          }
+        }
+      },
+      "loss": {
+        "tests": {
+          "LossHttpRuntimeCase": 46,
+          "ScrapSubmitHttpRuntimeCase": 18
+        },
+        "schemas": {
+          "04": {
+            "cumulative_insert_attempts": {
+              "fams_audit_event": 2419,
+              "fams_business_result_notice": 0,
+              "fams_notification_delivery": 0,
+              "fams_todo": 1126,
+              "fams_wechat_subscription_grant": 0
+            },
+            "delivery_rows": 0,
+            "grant_rows": 0
+          }
+        }
+      },
+      "job": {
+        "tests": {
+          "DurableJobRuntimeCase": 1
+        },
+        "schemas": {
+          "04": {
+            "cumulative_insert_attempts": {
+              "fams_audit_event": 2419,
+              "fams_business_result_notice": 0,
+              "fams_notification_delivery": 0,
+              "fams_todo": 1126,
+              "fams_wechat_subscription_grant": 0
+            },
+            "delivery_rows": 0,
+            "grant_rows": 0
+          }
+        }
+      },
+      "batch": {
+        "tests": {
+          "AssetImportBatchRuntimeCase": 1
+        },
+        "schemas": {
+          "04": {
+            "cumulative_insert_attempts": {
+              "fams_audit_event": 2419,
+              "fams_business_result_notice": 0,
+              "fams_notification_delivery": 0,
+              "fams_todo": 1126,
+              "fams_wechat_subscription_grant": 0
+            },
+            "delivery_rows": 0,
+            "grant_rows": 0
+          }
+        }
+      },
+      "inbound": {
+        "tests": {
+          "AssetHttpTest": 1,
+          "InboundHttpTest": 1,
+          "AssetImportHttpRuntimeCase": 2
+        },
+        "schemas": {
+          "04": {
+            "cumulative_insert_attempts": {
+              "fams_audit_event": 2419,
+              "fams_business_result_notice": 0,
+              "fams_notification_delivery": 0,
+              "fams_todo": 1126,
+              "fams_wechat_subscription_grant": 0
+            },
+            "delivery_rows": 0,
+            "grant_rows": 0
+          },
+          "06": {
+            "cumulative_insert_attempts": {
+              "fams_audit_event": 0,
+              "fams_business_result_notice": 0,
+              "fams_notification_delivery": 0,
+              "fams_todo": 0,
+              "fams_wechat_subscription_grant": 0
+            },
+            "delivery_rows": 0,
+            "grant_rows": 0
+          },
+          "07": {
+            "cumulative_insert_attempts": {
+              "fams_audit_event": 44,
+              "fams_business_result_notice": 0,
+              "fams_notification_delivery": 0,
+              "fams_todo": 22,
+              "fams_wechat_subscription_grant": 0
+            },
+            "delivery_rows": 0,
+            "grant_rows": 0
+          },
+          "08": {
+            "cumulative_insert_attempts": {
+              "fams_audit_event": 37,
+              "fams_business_result_notice": 0,
+              "fams_notification_delivery": 0,
+              "fams_todo": 51,
+              "fams_wechat_subscription_grant": 0
+            },
+            "delivery_rows": 0,
+            "grant_rows": 0
+          }
+        }
+      }
+    }
+  }
+]
