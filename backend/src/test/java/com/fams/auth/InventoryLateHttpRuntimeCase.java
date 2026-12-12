@@ -181,6 +181,12 @@ class InventoryLateHttpRuntimeCase {
 
     @AfterEach
     void cleanup() {
+        db.update("""
+                DELETE todo FROM fams_todo todo
+                JOIN fams_inventory_observation o ON o.id=todo.business_id
+                JOIN fams_inventory_task t ON t.id=o.task_id
+                WHERE todo.business_type='INVENTORY_OBSERVATION' AND t.creator_account_id=948001
+                """);
         String tasks = " IN (SELECT id FROM fams_inventory_task WHERE creator_account_id=948001)";
         db.update(
                 "DELETE FROM fams_todo WHERE business_type='INVENTORY_LATE' AND business_id IN"
