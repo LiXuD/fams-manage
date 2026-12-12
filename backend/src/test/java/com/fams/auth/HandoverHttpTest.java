@@ -1083,7 +1083,8 @@ class HandoverHttpTest {
         var input = (tools.jackson.databind.node.ObjectNode) JSON.readTree(returnInspection("MISSING", null));
         input.set("missingLoss", JSON.valueToTree(facts));
         String body = input.toString(), originalKey = key();
-        try {
+        int fixturePort = port;
+        try (var restarted = new ReturnLossTestServer()) {
             jdbc.execute("CREATE TRIGGER d621_return_loss_audit_failure BEFORE INSERT ON fams_audit_event FOR"
                     + " EACH ROW BEGIN IF NEW.resource_id=" + id + " AND NEW.action='RETURN_INSPECTED' THEN SIGNAL"
                     + " SQLSTATE '45000' SET MESSAGE_TEXT='owned return loss rollback'; END IF; END");
@@ -1095,10 +1096,24 @@ class HandoverHttpTest {
             assertEquals(lock, jdbc.queryForMap("SELECT * FROM fams_asset_business_lock WHERE id=?", lock.get("id")));
             assertEquals(0, count("SELECT COUNT(*) FROM fams_loss_report WHERE asset_id=?", base + 50));
             assertEquals(0, count("SELECT COUNT(*) FROM fams_return_followup WHERE asset_id=?", base + 50));
-            var response = returnCall(warehouse, suffix + "/inspect", body, originalKey, 2L);
-            assertEquals(200, response.statusCode(), response.body());
-            assertEquals(JSON.readTree(response.body()), JSON.readTree(returnCall(warehouse, suffix + "/inspect", body,
-                    originalKey, 2L).body()));
+            HttpResponse<String> response;
+            String approval = "SELECT * FROM fams_todo WHERE business_type='LOST_REPORT'"
+                    + " AND todo_type='APPROVAL' AND todo_status='OPEN' AND business_id IN"
+                    + " (SELECT id FROM fams_loss_report WHERE asset_id=?)";
+            java.util.Map<String, Object> pending;
+            try (var committing = new ReturnLossTestServer()) {
+                port = committing.start();
+                response = returnCall(warehouse, suffix + "/inspect", body, originalKey, 2L);
+                assertEquals(200, response.statusCode(), response.body());
+                pending = jdbc.queryForMap(approval, base + 50);
+                assertEquals("ASSET_ADMIN", pending.get("pool_type"));
+            }
+            port = restarted.start();
+            assertEquals(pending, jdbc.queryForMap(approval, base + 50));
+            var replay = returnCall(warehouse, suffix + "/inspect", body, originalKey, 2L);
+            assertEquals(200, replay.statusCode(), replay.body());
+            assertEquals(JSON.readTree(response.body()), JSON.readTree(replay.body()));
+            assertEquals(pending, jdbc.queryForMap(approval, base + 50));
             var asset = jdbc.queryForMap("SELECT * FROM fams_asset WHERE id=?", base + 50);
             assertEquals("BORROWED", asset.get("lifecycle_status"));
             assertEquals("NORMAL", asset.get("exception_status"));
@@ -1119,6 +1134,8 @@ class HandoverHttpTest {
                     .POST(HttpRequest.BodyPublishers.ofString("{\"result\":\"REJECT\",\"reason\":\"补充最后见到和查找依据\"}")).build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, rejected.statusCode(), rejected.body());
+            assertEquals("CLOSED", jdbc.queryForObject("SELECT todo_status FROM fams_todo WHERE id=?",
+                    String.class, pending.get("id")));
             assertEquals("RETURN_LOST_REPORT", jdbc.queryForObject("SELECT business_type FROM fams_asset_business_lock WHERE id=?"
                     + " AND released_at IS NULL", String.class, lock.get("id")));
             var detail = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
@@ -1136,8 +1153,15 @@ class HandoverHttpTest {
                     .path("returnLossReport").path("status").asText());
             var retry = JSON.writeValueAsString(java.util.Map.of("assetVersion", asset.get("version"),
                     "lockVersion", followup.path("missingLossLockVersion").asLong(), "facts", facts));
-            var reopened = returnCall(warehouse, suffix + "/missing-loss", retry, key(), followup.path("version").asLong());
+            String retryKey = key();
+            long retryVersion = followup.path("version").asLong();
+            var reopened = returnCall(warehouse, suffix + "/missing-loss", retry, retryKey, retryVersion);
             assertEquals(200, reopened.statusCode(), reopened.body());
+            var repeated = returnCall(warehouse, suffix + "/missing-loss", retry, retryKey, retryVersion);
+            assertEquals(200, repeated.statusCode(), repeated.body());
+            assertEquals(JSON.readTree(reopened.body()), JSON.readTree(repeated.body()));
+            var next = jdbc.queryForMap(approval, base + 50);
+            assertTrue(!pending.get("business_id").equals(next.get("business_id")));
             assertEquals(2, count("SELECT COUNT(*) FROM fams_loss_report WHERE asset_id=?", base + 50));
             assertEquals("LOST_REPORT", jdbc.queryForObject("SELECT business_type FROM fams_asset_business_lock WHERE id=?"
                     + " AND released_at IS NULL", String.class, lock.get("id")));
@@ -1146,6 +1170,7 @@ class HandoverHttpTest {
             assertEquals(0, count("SELECT COUNT(*) FROM fams_asset_timeline_event WHERE asset_id=?"
                     + " AND event_type='RETURN_ACCEPTED'", base + 50));
         } finally {
+            port = fixturePort;
             cleanupReturnLossReports();
         }
     }
