@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ARCH 浏览器实测的可弃置真实栈：隔离 MySQL + fams-product 后端 + vite dev。
 
-用法：python3 scripts/run-arch-ui-stack.py [--web-dir apps/web] [--web-port 5173] [--seed <file.sql>]
+用法：python3 scripts/run-arch-ui-stack.py [--web-dir apps/web] [--web-port 5173] [--backend-port 8080] [--seed <file.sql>]
 启动成功后把容器名/端口/凭据写入 --info-file（默认 /tmp/fams-arch-stack.json），
 然后阻塞直到收到 SIGTERM；退出时删除自己创建的容器，不留残余。
 
@@ -175,6 +175,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--web-dir", default=str(ROOT / "apps/web"))
     parser.add_argument("--web-port", type=int, default=5173)
+    parser.add_argument("--backend-port", type=int, default=8080)
     parser.add_argument("--seed", type=Path, default=None)
     parser.add_argument("--info-file", type=Path, default=Path("/tmp/fams-arch-stack.json"))
     parser.add_argument("--sql", action="store_true", help="read SQL from stdin, print result, exit")
@@ -191,6 +192,17 @@ def main() -> int:
             text=True, capture_output=True, input=sys.stdin.read(), check=False)
         print(result.stdout or result.stderr)
         return result.returncode
+
+    if args.web_port == args.backend_port:
+        parser.error("Web and backend ports must be different")
+    for port in (args.web_port, args.backend_port):
+        if not 1 <= port <= 65535:
+            parser.error("Expected TCP port in 1..65535")
+        with socket.socket() as probe:
+            try:
+                probe.bind(("127.0.0.1", port))
+            except OSError:
+                parser.error(f"Loopback port {port} is unavailable")
 
     if not JAR.is_file():
         raise RuntimeError("Build the backend jar first: ./mvnw -DskipTests package (Java 21)")
@@ -318,11 +330,11 @@ def main() -> int:
         with backend_log.open("wb") as handle:
             backend = subprocess.Popen(
                 ["rtk", "java", "-jar", str(JAR), "--spring.profiles.active=fams-product",
-                 "--server.address=127.0.0.1", "--server.port=8080", *attachment_args],
+                 "--server.address=127.0.0.1", f"--server.port={args.backend_port}", *attachment_args],
                 cwd=ROOT, env=environment, stdout=handle, stderr=subprocess.STDOUT, start_new_session=True)
         processes.append(backend)
         # Flyway runs at startup, so seeding only has a schema once the backend is ready.
-        wait_for(lambda: ready("http://127.0.0.1:8080/api/v1/auth/me", backend), "backend", 180)
+        wait_for(lambda: ready(f"http://127.0.0.1:{args.backend_port}/api/v1/auth/me", backend), "backend", 180)
 
         digest = checked(["rtk", "htpasswd", "-nbBC", "12", "arch", password])
         bcrypt = digest.stdout.strip().split(":", 1)[1]
@@ -332,6 +344,7 @@ def main() -> int:
             seed(args.seed.read_text(), args.seed.name)
 
         web_environment = os.environ.copy()
+        web_environment["FAMS_ARCH_BACKEND_PORT"] = str(args.backend_port)
         if NODE_BIN:
             web_environment["PATH"] = f"{NODE_BIN}{os.pathsep}{web_environment.get('PATH', '')}"
         web_log = directory / "web.log"
@@ -346,9 +359,9 @@ def main() -> int:
         args.info_file.write_text(json.dumps({
             "container": container, "database": database, "mysqlPort": port,
             "rootPassword": root_password, "password": password, "logDir": str(directory),
-            "webPort": args.web_port, "webDir": str(web_dir),
+            "backendPort": args.backend_port, "webPort": args.web_port, "webDir": str(web_dir),
         }, indent=2))
-        print(f"READY web=http://127.0.0.1:{args.web_port} backend=8080 mysql={port} "
+        print(f"READY web=http://127.0.0.1:{args.web_port} backend={args.backend_port} mysql={port} "
               f"accounts=admin,warehouse,employee logs={directory}", flush=True)
         while not stopping:
             for label, process in (("backend", backend), ("web", web)):
