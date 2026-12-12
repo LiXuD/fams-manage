@@ -133,7 +133,10 @@ class LoanWireShapeTest {
         lossRecovery.put("parameter_snapshot_json",
                 "{\"timezone\":\"Asia/Shanghai\",\"lossRecovery\":{\"reportId\":\"5\",\"lossItemId\":\"5\","
                         + "\"lockVersion\":2,\"evidenceJson\":\"{}\"}}");
-        assertWireEquals(legacyReturnView(lossRecovery), LoanViews.assetReturn(JSON, typedReturn(lossRecovery), null));
+        var safe = legacyReturnView(lossRecovery);
+        safe.put("reason", "找回后关联退库");
+        safe.put("lossRecovery", Map.of("reportId", "5", "lossItemId", "5", "lockVersion", 2));
+        assertWireEquals(safe, LoanViews.assetReturn(JSON, typedReturn(lossRecovery), null));
 
         var completed = new LinkedHashMap<>(row);
         completed.put("return_status", "COMPLETED");
@@ -292,7 +295,10 @@ class LoanWireShapeTest {
                         + "\"lockVersion\":2,\"evidenceJson\":\"{}\"}}");
         var storedReturn = JSON.writeValueAsString(legacyReturnView(lossRecovery));
         var assetReturn = JSON.readValue(storedReturn, LoanViews.AssetReturn.class);
-        assertEquals(JSON.readTree(storedReturn), JSON.readTree(JSON.writeValueAsString(assetReturn)));
+        var expected = (tools.jackson.databind.node.ObjectNode) JSON.readTree(storedReturn);
+        expected.put("reason", "找回后关联退库");
+        ((tools.jackson.databind.node.ObjectNode) expected.get("lossRecovery")).remove("evidenceJson");
+        assertEquals(expected, JSON.readTree(JSON.writeValueAsString(assetReturn)));
 
         // Reassign/unavailable stored the full get() assembly with mixed followup shapes.
         var lost = followupRow("LOST_REPORT");

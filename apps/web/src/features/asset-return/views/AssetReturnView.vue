@@ -14,6 +14,7 @@ const missingLossStates: Record<string, string> = { PENDING_ADMIN_DECISION: "待
   VERIFYING: "待核实", SEARCHING: "查找中", CONFIRMED_LOST: "已确认遗失", RECOVERED: "已找回",
   REJECTED: "已驳回", CANCELLED: "已撤回" };
 const returnRows = computed(() => returns.value.map((row) => ({ ...row,
+  recoveryText: row.recoveryReturnStatus ? labels[row.recoveryReturnStatus] : "",
   lossText: row.returnLossReport
     ? row.returnLossReport.recovered ? "实物已找回" : missingLossStates[row.returnLossReport.status] ?? row.returnLossReport.status : "",
 })));
@@ -40,7 +41,8 @@ const nextDisabled = computed(() => busy.value || page.value * 20 >= total.value
           <tbody>
             <tr v-for="row in returnRows" :key="row.id">
               <th scope="row" data-column-kind="identity">{{ row.id }}</th>
-              <td><span class="fams-status">{{ labels[row.returnStatus] }}</span><span v-if="row.lossText"> · {{ row.lossText }}</span></td>
+              <td><span class="fams-status">{{ labels[row.returnStatus] }}</span><span v-if="row.lossText"> · {{ row.lossText }}</span>
+                <span v-if="row.recoveryText"> · 找回关联退库：{{ row.recoveryText }}</span></td>
               <td data-column-kind="action"><router-link class="fams-button" data-kind="link" data-size="sm"
                 :to="`/asset-returns/${row.id}`">查看 / 审批 / 验收</router-link></td>
             </tr>

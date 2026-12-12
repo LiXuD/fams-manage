@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createLoanPage } from "../src/loan-pages.ts";
@@ -91,4 +93,13 @@ test("source progress arriving after a binding change cannot expose the old retu
     const reading = f.page.onReturnProgress({ currentTarget: { dataset: { id: "61" } } });
     f.sessions.identity = { accountId: "2" }; complete({ id: "61", reason: "private old source" }); await reading;
     assert.equal(f.page.data.returnProgress, null);
+});
+
+test("original and linked returns display independent physical acceptance states", () => {
+    const template = readFileSync(new URL("../native/pages/loans/index.wxml", import.meta.url), "utf8");
+    const module = { exports: {} };
+    runInNewContext(template.split('<wxs module="progress">')[1].split("</wxs>")[0], { module });
+    assert.deepEqual(["TRANSFERRED", "REJECTED", "WAREHOUSE_PROCESSING", "COMPLETED", undefined].map(module.exports.label),
+        ["已转后续处理", "已驳回", "待实物验收", "已验收入库", "状态待核实"]);
+    assert.equal(template.split("progress.label(item.recoveryReturnStatus)").length - 1, 2);
 });

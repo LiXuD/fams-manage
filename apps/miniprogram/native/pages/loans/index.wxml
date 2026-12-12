@@ -1,3 +1,8 @@
+<wxs module="progress">
+var labels = {PENDING_APPROVAL:'待管理员确认',REJECTED:'已驳回',WAITING_WAREHOUSE_CLAIM:'待库管领取',
+  WAREHOUSE_PROCESSING:'待实物验收',COMPLETED:'已验收入库',TRANSFERRED:'已转后续处理'};
+module.exports = {label:function(value){return labels[value] || '状态待核实';}};
+</wxs>
 <view class="page">
   <view class="title">我的资产与归还</view>
   <view wx:if="{{error}}" class="error" role="alert">{{error}}</view>
@@ -43,11 +48,12 @@
     <textarea value="{{reason}}" bindinput="onReason" maxlength="1000" placeholder="填写退库原因" disabled="{{busy || retryable}}" />
     <button bindtap="onReturn" disabled="{{busy || retryable}}">提请退库</button></view>
   <view class="title">退还进度</view>
-  <view wx:for="{{returns}}" wx:key="id" class="card"><view>退还 {{item.id}} · {{item.returnStatus}}</view><view>{{item.reason}}</view><view wx:if="{{item.returnLossReport}}">关联报失 {{item.returnLossReport.reportId}} · {{item.returnLossReport.recovered ? '实物已找回' : item.returnLossReport.status === 'REJECTED' ? '已驳回' : item.returnLossReport.status === 'CANCELLED' ? '已撤回' : '查看后续进度'}}</view>
+  <view wx:for="{{returns}}" wx:key="id" class="card"><view>退还 {{item.id}} · {{progress.label(item.returnStatus)}}</view><view>{{item.reason}}</view><view wx:if="{{item.returnLossReport}}">关联报失 {{item.returnLossReport.reportId}} · {{item.returnLossReport.recovered ? '实物已找回' : item.returnLossReport.status === 'REJECTED' ? '已驳回' : item.returnLossReport.status === 'CANCELLED' ? '已撤回' : '查看后续进度'}}</view>
+    <view wx:if="{{item.recoveryReturnStatus}}">找回关联退库：{{progress.label(item.recoveryReturnStatus)}}</view>
     <view wx:if="{{item.inspectionResult}}">验收 {{item.inspectionResult}} · {{item.inspectionReason}}</view><button data-id="{{item.id}}" bindtap="onReturnProgress" disabled="{{busy || retryable}}">核对后续实际进度</button>
   </view>
   <view wx:if="{{returnProgress}}" class="card"><view>原归还 {{returnProgress.id}} 的后续义务</view><view wx:if="{{returnProgress.lossRecovery}}">找回关联退库：历史报失 {{returnProgress.lossRecovery.reportId}}；原责任与借用保留至实物验收，驳回仍保锁。</view><view wx:if="{{returnProgress.lossRecovery && returnProgress.returnStatus==='REJECTED'}}"><textarea value="{{reason}}" bindinput="onReason" placeholder="补充重送原因（须管理员办理）" disabled="{{busy || retryable}}"/><button bindtap="onResubmitLossReturn" disabled="{{busy || retryable}}">管理员重新送审退库</button></view><view wx:for="{{returnProgress.followups}}" wx:key="id">{{item.businessType === 'REPAIR' ? '损坏维修' : '报失处理'}} · {{item.followupStatus === 'CLOSED' ? '已实际完成' : item.followupStatus === 'ACCEPTED' ? '正式处理中' : '待继续处理'}}<view wx:if="{{item.linkedRepairId || item.lastRepairId}}">正式维修 {{item.linkedRepairId || item.lastRepairId}} · {{item.repairStatus === 'COMPLETED' ? '已验收入库' : '原维修尚未实际完成'}}</view><view wx:if="{{item.lossReport}}">报失 {{item.lossReport.reportId}} · {{item.lossReport.recovered ? '实物已找回' : item.lossReport.status === 'REJECTED' ? '已驳回' : item.lossReport.status === 'CANCELLED' ? '已撤回' : '正式报失'}}<button data-id="{{item.lossReport.reportId}}" bindtap="onOpenMissingLoss" disabled="{{busy || retryable}}">查看报失进度</button></view>
-  <view wx:if="{{item.recoveryReturnStatus}}">找回关联退还：{{item.recoveryReturnStatus === 'COMPLETED' ? '已验收入库' : '尚未验收入库'}}</view>
+  <view wx:if="{{item.recoveryReturnStatus}}">找回关联退还：{{progress.label(item.recoveryReturnStatus)}}</view>
   <view wx:if="{{item.canRetryMissingLoss}}"><view>原归还保持已转后续，可从本条继续报失。</view></view></view></view>
   <view wx:if="{{returnProgress.canReportMissing}}" class="card">
     <textarea value="{{reason}}" bindinput="onReason" placeholder="验收或无法继续的说明" maxlength="1000" disabled="{{busy || retryable}}"/>

@@ -72,8 +72,14 @@ class AssetReturnService {
                 summaries.put(followup.returnId(), progress.get(followup.id()));
             }
         }
-        var results = items.stream()
-                .map(item -> LoanViews.assetReturn(json, item, summaries.get(item.id()))).toList();
+        var statuses = repository.recoveryStatuses(summaries.values().stream()
+                .filter(java.util.Objects::nonNull).map(ReturnLossOpeningPort.Summary::recoveryReturnId)
+                .filter(java.util.Objects::nonNull).distinct().toList());
+        var results = items.stream().map(item -> {
+            var summary = summaries.get(item.id());
+            String recoveryId = summary == null ? null : summary.recoveryReturnId();
+            return LoanViews.assetReturn(json, item, summary, recoveryId == null ? null : statuses.get(recoveryId));
+        }).toList();
         return new LoanViews.Page<>(results, total, page, size);
     }
 

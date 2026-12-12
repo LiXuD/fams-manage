@@ -7,7 +7,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
@@ -135,6 +134,10 @@ public final class LoanViews {
             String createdAt) {
     }
 
+    // Older idempotency receipts also contain private execution evidence.
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    public record LossRecoveryLink(String reportId, String lossItemId, long lockVersion) {}
+
     public record AssetReturn(
             String id,
             String assetId,
@@ -157,9 +160,13 @@ public final class LoanViews {
             String completedAt,
             long version,
             long ownershipVersion,
-            @JsonInclude(JsonInclude.Include.NON_NULL) JsonNode lossRecovery,
-            @JsonInclude(JsonInclude.Include.NON_NULL) ReturnLossOpeningPort.Summary returnLossReport)
+            @JsonInclude(JsonInclude.Include.NON_NULL) LossRecoveryLink lossRecovery,
+            @JsonInclude(JsonInclude.Include.NON_NULL) ReturnLossOpeningPort.Summary returnLossReport,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String recoveryReturnStatus)
             implements Reply {
+        public AssetReturn {
+            if (lossRecovery != null) { reason = "找回后关联退库"; }
+        }
     }
 
     public record AssetReturnDetail(
@@ -184,12 +191,13 @@ public final class LoanViews {
             String completedAt,
             long version,
             long ownershipVersion,
-            @JsonInclude(JsonInclude.Include.NON_NULL) JsonNode lossRecovery,
+            @JsonInclude(JsonInclude.Include.NON_NULL) LossRecoveryLink lossRecovery,
             ReturnAsset asset,
             Long lockVersion,
             boolean canReportMissing,
             List<Followup> followups) implements Reply {
         public AssetReturnDetail {
+            if (lossRecovery != null) { reason = "找回后关联退库"; }
             followups = followups == null ? null : List.copyOf(followups);
         }
     }
@@ -372,13 +380,20 @@ public final class LoanViews {
 
     static AssetReturn assetReturn(ObjectMapper json, AssetReturnRepository.ReturnRow row,
             ReturnLossOpeningPort.Summary returnLossReport) {
+        return assetReturn(json, row, returnLossReport, null);
+    }
+
+    static AssetReturn assetReturn(ObjectMapper json, AssetReturnRepository.ReturnRow row,
+            ReturnLossOpeningPort.Summary returnLossReport, String recoveryReturnStatus) {
+        var recovery = json.readTree(row.parameterSnapshotJson()).get("lossRecovery");
         return new AssetReturn(Long.toString(row.id()), Long.toString(row.assetId()), Objects.toString(row.loanId(), null),
                 row.assetVersion(), Long.toString(row.responsibleEmployeeId()), Long.toString(row.usingOrganizationId()),
                 Long.toString(row.proposedBy()), row.reason(), row.returnStatus(), Objects.toString(row.decidedBy(), null),
                 row.decisionReason(), Objects.toString(row.processorAccountId(), null), row.inspectionResult(),
                 row.inspectionReason(), Objects.toString(row.warehouseId(), null), Objects.toString(row.locationId(), null),
                 time(row.createdAt()), time(row.decidedAt()), time(row.completedAt()), row.version(), row.ownershipVersion(),
-                json.readTree(row.parameterSnapshotJson()).get("lossRecovery"), returnLossReport);
+                recovery == null ? null : json.treeToValue(recovery, LossRecoveryLink.class),
+                returnLossReport, recoveryReturnStatus);
     }
 
     static RepairFollowup repairFollowup(AssetReturnRepository.FollowupRow row) {
