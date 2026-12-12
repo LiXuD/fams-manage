@@ -43,7 +43,7 @@ class OperationsReportService {
         var openings = db.query("""
                 SELECT e.action, COUNT(DISTINCT e.batch_id) AS quantity
                 FROM fams_asset_import_event e JOIN fams_asset_import_batch b ON b.id = e.batch_id
-                WHERE e.occurred_at >= ? AND e.occurred_at < ?
+                WHERE b.import_mode = 'INITIAL' AND e.occurred_at >= ? AND e.occurred_at < ?
                   AND ((e.action = 'ASSET_IMPORT_PUBLISHED' AND b.batch_status = 'PUBLISHED')
                      OR e.action = 'ASSET_IMPORT_ROLLED_BACK')
                 GROUP BY e.action ORDER BY e.action

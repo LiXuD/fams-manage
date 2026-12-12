@@ -10974,6 +10974,7 @@ paths:
                       notObserved: { type: integer, format: int64 }
                   openingBatches:
                     type: array
+                    description: Published and rolled back initialization batches in the UTC window.
                     items:
                       type: object
                       required: [status, count]

@@ -1676,6 +1676,36 @@ class DutyHttpRuntimeCase {
         var quality = ok(get(administrator, report)).path("importErrorQuality");
         assertEquals(2, quality.path("failedRows").asInt(-1));
         assertEquals(1, quality.path("locatedRows").asInt(-1));
+        verifyOpeningBatchReport(administrator, report);
+    }
+
+    private void verifyOpeningBatchReport(Session administrator, String report) throws Exception {
+        String occurredAt = "2026-11-15 00:00:00";
+        String insert = """
+                INSERT INTO fams_asset_import_batch (id,actor_account_id,upload_key,source_sha256,source_bytes,
+                    source_xlsx,batch_status,import_mode,created_at,updated_at)
+                VALUES (?,931004,?,REPEAT('0',64),1,X'00',?,?,?,?)
+                """;
+        String event = """
+                INSERT INTO fams_asset_import_event (batch_id,actor_account_id,action,detail_json,occurred_at)
+                VALUES (?,931004,?,'{}',?)
+                """;
+        for (String mode : List.of("INITIAL", "DAILY")) {
+            for (String state : List.of("PUBLISHED", "ROLLED_BACK")) {
+                String id = UUID.randomUUID().toString();
+                db.update(insert, id, "report-" + mode + "-" + state, state, mode, occurredAt, occurredAt);
+                db.update(event, id, "ASSET_IMPORT_PUBLISHED", occurredAt);
+                if ("ROLLED_BACK".equals(state)) {
+                    db.update(event, id, "ASSET_IMPORT_ROLLED_BACK", occurredAt);
+                }
+            }
+        }
+        var batches = ok(get(administrator, report)).path("openingBatches");
+        assertEquals(2, batches.size());
+        assertEquals("ASSET_IMPORT_PUBLISHED", batches.get(0).path("status").asText());
+        assertEquals(1, batches.get(0).path("count").asInt(-1));
+        assertEquals("ASSET_IMPORT_ROLLED_BACK", batches.get(1).path("status").asText());
+        assertEquals(1, batches.get(1).path("count").asInt(-1));
     }
 
     private HttpResponse<String> setAccountStatus(Session session, long id, long version, String action)
