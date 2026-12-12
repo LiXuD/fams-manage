@@ -30,6 +30,37 @@ describe("message centre", () => {
     api.duty.mockResolvedValue({ items: [] });
     api.session = reactive({ user: { id: "1", roles: ["ASSET_ADMIN"] }, csrfToken: "csrf" });
   });
+  it("marks the selected result even when a todo has the same number", async () => {
+    const result = { ...todo, kind: "RESULT", businessType: "REQUISITION", stage: "STOCK_SHORTAGE" };
+    api.request.mockResolvedValue({ items: [todo, result], total: 2, unread: 2, view: "INBOX" });
+    const wrapper = mount(MessageCenterView, { global: { stubs: { RouterLink: true } } });
+    await flushPromises();
+    const article = wrapper.findAll("article")[1]!;
+    expect(article.text()).toContain("申请无法满足 · 库存不足");
+    await article.get("button").trigger("click");
+    await flushPromises();
+    expect(api.request).toHaveBeenCalledWith("/messages/RESULT/42/read", expect.anything());
+  });
+  it("routes a technician by invitation and a reviewer by parent repair only", async () => {
+    api.session.user = { id: "3", roles: ["TECH_ASSISTANT"] };
+    const invitation = { ...todo, businessType: "REPAIR_TECH", businessId: "92", stage: "OPINION" };
+    const opinion = { ...todo, businessType: "REPAIR_OPINION", businessId: "93", stage: "OPINION_RECORDED" };
+    api.request.mockResolvedValueOnce({ items: [invitation], total: 1, unread: 1, view: "INBOX" })
+      .mockResolvedValue({ items: [opinion, { ...opinion, id: "51", parentBusinessId: "801" }],
+        total: 2, unread: 2, view: "INBOX" });
+    const wrapper = mount(MessageCenterView, {
+      global: { stubs: { RouterLink: { props: ["to"], template: '<a :href="to.path"><slot /></a>' } } },
+    });
+    await flushPromises();
+    expect(wrapper.text()).toContain("待补充技术意见");
+    expect(wrapper.text()).not.toContain("异常清单");
+    expect(wrapper.get("a").attributes("href")).toBe("/repair-assistance/92");
+    api.session.user = { id: "1", roles: ["ASSET_ADMIN"] };
+    await flushPromises();
+    expect(wrapper.text()).toContain("已收到技术意见");
+    expect(wrapper.findAll("a").map(link => link.attributes("href"))).toEqual(["/repairs/801"]);
+    wrapper.unmount();
+  });
   it("labels both sources, keeps one authoritative unread count and retries the same read identity", async () => {
     const writes: unknown[] = []; let lose = true;
     api.request.mockImplementation(async (path: string, mutation?: unknown) => {

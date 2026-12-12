@@ -17,7 +17,7 @@ public final class ReminderViews {
     private ReminderViews() {
     }
 
-    /** One inbox or exception row; TODO and REMINDER branches share this exact key set by SQL UNION. */
+    /** One inbox or exception row; TODO, REMINDER and RESULT branches share this exact key set by SQL UNION. */
     public record MessageItem(
             String kind,
             String id,

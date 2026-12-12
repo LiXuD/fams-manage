@@ -97,6 +97,24 @@ class InitialImportIssueUpgradeRuntimeCase {
         assertEquals(oldEvents, db.queryForList("SELECT * FROM fams_asset_import_event ORDER BY id"));
         assertEquals(1, db.update(insertEvent, batchId, "ASSET_IMPORT_DAILY_CONFIRMED"));
         assertEquals(oldBatches, db.queryForList(batchSql));
+
+        String marker = "INSERT INTO fams_message_receipt (account_id,message_kind,message_id,read_at)"
+                + " VALUES (1,?,42,'2026-11-21 04:00:00')";
+        db.update(marker, "TODO");
+        db.update(marker, "REMINDER");
+        String oldMarkers = "SELECT * FROM fams_message_receipt WHERE message_kind IN ('TODO','REMINDER')"
+                + " ORDER BY message_kind";
+        var previous = db.queryForList(oldMarkers);
+        var resultUpgrade = Flyway.configure().dataSource(source).locations("classpath:db/migration/d6_04")
+                .target("93").load();
+        assertEquals(1, resultUpgrade.migrate().migrationsExecuted);
+        assertEquals(0, resultUpgrade.migrate().migrationsExecuted);
+        assertEquals(1, db.update(marker, "RESULT"));
+        assertThrows(DuplicateKeyException.class, () -> db.update(marker, "RESULT"));
+        var invalid = assertThrows(org.springframework.jdbc.UncategorizedSQLException.class,
+                () -> db.update(marker, "UNKNOWN"));
+        assertEquals(3819, invalid.getSQLException().getErrorCode());
+        assertEquals(previous, db.queryForList(oldMarkers));
     }
 
     private void seedUpgradeFixture(JdbcTemplate db) {

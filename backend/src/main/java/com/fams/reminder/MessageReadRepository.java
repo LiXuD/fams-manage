@@ -26,7 +26,7 @@ class MessageReadRepository {
         return db.query("""
                 SELECT m.message_kind,m.id,m.business_type,m.business_id,m.stage,m.object_stage,
                     m.pool_type,m.assignee_account_id,m.moment,m.deadline_at,
-                    COALESCE(allocation.request_id, transfer.request_id, factory.repair_id,
+                    COALESCE(allocation.request_id, transfer.request_id, factory.repair_id, opinion.repair_id,
                         extension.loan_id, extension.request_id) parent_business_id,
                     CASE WHEN extension.loan_id IS NOT NULL THEN 'LOAN'
                          WHEN extension.request_id IS NOT NULL THEN 'REQUISITION' END parent_business_type
@@ -39,9 +39,11 @@ class MessageReadRepository {
                     ON m.business_type='TRANSFER_ITEM' AND transfer.id=m.business_id
                 LEFT JOIN fams_repair_factory_round factory
                     ON m.business_type='REPAIR_FACTORY_ROUND' AND factory.id=m.business_id
+                LEFT JOIN fams_repair_opinion opinion
+                    ON m.business_type='REPAIR_OPINION' AND opinion.id=m.business_id
                 LEFT JOIN fams_loan_extension extension
                     ON m.business_type='LOAN_EXTENSION' AND extension.id=m.business_id
-                ORDER BY m.moment DESC,m.id DESC LIMIT ? OFFSET ?
+                ORDER BY m.moment DESC,m.id DESC,m.message_kind LIMIT ? OFFSET ?
                 """, MESSAGE, paginationArgs.toArray());
     }
 }

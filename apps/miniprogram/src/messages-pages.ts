@@ -3,7 +3,7 @@ import { MiniRequestError } from "./session.ts";
 import { proxyMessage, proxyTime } from "./proxy-confirmation-pages.ts";
 
 interface Message {
-    id: string; kind: "TODO" | "REMINDER"; businessType: string; businessId: string; stage: string;
+    id: string; kind: "TODO" | "REMINDER" | "RESULT"; businessType: string; businessId: string; stage: string;
     objectStage: string; poolType: string; assigneeAccountId: string; openedAt: string; deadlineAt: string; read: boolean;
 }
 interface Row extends Message { rowKey: string; label: string; businessDisplay: string; openedDisplay: string;
@@ -38,7 +38,10 @@ const LINKS: Record<string, string> = { SCRAP: "/pages/scrap-requests/index", LO
 const empty = (exception: boolean): Data => ({ rows: [], page: 1, total: 0, unread: 0, busy: false,
     retryable: false, error: "", notice: "", exception });
 
+const shortageLabels: Record<string, string> = { STOCK_SHORTAGE: "库存不足", SPECIFICATION_MISMATCH: "规格不匹配",
+    TEMPORARILY_UNAVAILABLE: "暂不可用", OTHER: "其他原因" };
 function label(row: Message): string {
+    if (row.kind === "RESULT") return `申请无法满足 · ${shortageLabels[row.stage] ?? "查看申请明细"}`;
     if (row.kind === "TODO") return `待办 · ${TODOS[row.stage] ?? row.stage}`;
     return `提醒 · ${STAGES[row.objectStage] ?? row.objectStage} ${TIERS[row.stage] ?? row.stage}`;
 }

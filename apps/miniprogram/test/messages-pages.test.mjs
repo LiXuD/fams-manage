@@ -124,3 +124,12 @@ test("receipt links keep the exact item id and only open the signed-in receiver'
         "/pages/transfer-receipts/index?itemId=9007199254740994"]);
     assert.match(page.data.rows[3].label, /超时1个工作日仍未处理/);
 });
+
+test("shortage result has its own read identity alongside a same-number todo", async () => {
+    const { page, rows, writes } = fixture();
+    rows().push({ ...todo, kind: "RESULT", businessType: "REQUISITION", stage: "STOCK_SHORTAGE" });
+    await page.onShow();
+    assert.equal(page.data.rows.at(-1).label, "申请无法满足 · 库存不足");
+    await page.onRead(event("42", "RESULT"));
+    assert.equal(writes[0].path, "/api/v1/mini/messages/RESULT/42/read");
+});

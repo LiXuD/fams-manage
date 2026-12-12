@@ -47,7 +47,7 @@ class MessageController {
     }
 
     @PostMapping("/{kind}/{id}/read")
-    ReminderViews.MessageReadReceipt read(@PathVariable @Pattern(regexp = "TODO|REMINDER") String kind,
+    ReminderViews.MessageReadReceipt read(@PathVariable @Pattern(regexp = "TODO|REMINDER|RESULT") String kind,
             @PathVariable @Min(1) long id,
             @RequestHeader("Idempotency-Key") @Size(min = 16, max = 128) String key) {
         return messages.read(actors.capture(), kind, id);

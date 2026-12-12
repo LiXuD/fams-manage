@@ -2543,6 +2543,65 @@ class HandoverHttpTest {
     }
 
     @Test
+    void partialFulfillmentNotifiesCreatorAndAdminsWithoutASecondApproval() throws Exception {
+        var value = allocatedDraft(2, draft(3, base + 10, base));
+        String id = value.path("id").asText();
+        String demand = value.path("demands").get(0).path("id").asText();
+        value = action(warehouse, value, "/demands/" + demand + "/unfulfillable",
+                "{\"quantity\":1,\"reason\":\"STOCK_SHORTAGE\"}");
+        value = warehouseWrite(value, 0, "deliver", delivery(value, 0));
+        var received = call(employee, "POST", path(value, 0, "receive"),
+                receiptBody(value, 0, "RQ-ASSET-" + base), key(), value.path("version").asLong());
+        assertEquals(200, received.statusCode(), received.body());
+        value = get(warehouse, id);
+        assertEquals(409, call(employee, "POST", path(value, 1, "grant"), null, key(), null).statusCode());
+        assertEquals(0, JSON.readTree(call(employee, "GET", "/receipts/pending", null, null, null)
+                .body()).path("total").asInt());
+        value = warehouseWrite(value, 1, "deliver", delivery(value, 1));
+        String token = proxyMiniLogin(base + 10, "partial");
+        var mini = proxyMiniCall(token, "GET", "/requisitions/" + id, null);
+        assertEquals(200, mini.statusCode(), mini.body());
+        for (var detail : java.util.List.of(value, get(employee, id), get(admin, id), JSON.readTree(mini.body()))) {
+            var line = detail.path("demands").get(0);
+            assertEquals(3, line.path("requestedQuantity").asInt());
+            assertEquals(1, line.path("completedQuantity").asInt());
+            assertEquals(1, line.path("pendingHandoverQuantity").asInt());
+            assertEquals(1, line.path("unfulfillableQuantity").asInt());
+            assertEquals("STOCK_SHORTAGE", detail.path("unfulfillable").get(0).path("reasonCode").asText());
+        }
+        assertEquals(1, JSON.readTree(call(employee, "GET", "/receipts/pending", null, null, null)
+                .body()).path("total").asInt());
+        assertEquals(1, count("SELECT COUNT(*) FROM fams_requisition_decision WHERE request_id=?", id));
+        assertEquals(0, count("SELECT COUNT(*) FROM fams_todo WHERE business_type='REQUISITION'"
+                + " AND business_id=? AND pool_type='ASSET_ADMIN' AND todo_status='OPEN'", id));
+        var inbox = proxyMiniCall(token, "GET", "/messages?view=INBOX", null);
+        assertEquals(200, inbox.statusCode(), inbox.body());
+        var results = JSON.readTree(inbox.body()).path("items").valueStream()
+                .filter(m -> "RESULT".equals(m.path("kind").asText()) && id.equals(m.path("businessId").asText()))
+                .toList();
+        assertEquals(1, results.size(), inbox.body());
+        var result = results.get(0);
+        assertEquals("STOCK_SHORTAGE", result.path("stage").asText());
+        String resultId = result.path("id").asText();
+        try {
+            for (var viewer : java.util.List.of(other, employee, employee, admin)) {
+                var read = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/messages/RESULT/" + resultId + "/read"))
+                        .header("Cookie", viewer.cookie()).header("X-CSRF-Token", viewer.csrf())
+                        .header("Idempotency-Key", key()).POST(HttpRequest.BodyPublishers.noBody()).build();
+                assertEquals(viewer == other ? 404 : 200, http.send(read, HttpResponse.BodyHandlers.ofString()).statusCode());
+            }
+            assertEquals(2, count("SELECT COUNT(*) FROM fams_message_receipt WHERE message_kind='RESULT'"
+                    + " AND message_id=?", resultId));
+            assertTrue(JSON.readTree(proxyMiniCall(token, "GET", "/messages?view=INBOX", null).body())
+                    .path("items").valueStream().anyMatch(m -> "RESULT".equals(m.path("kind").asText())
+                            && resultId.equals(m.path("id").asText()) && m.path("read").asBoolean()));
+        } finally {
+            jdbc.update("DELETE FROM fams_message_receipt WHERE message_kind='RESULT' AND message_id=?", resultId);
+        }
+    }
+
+    @Test
     void mixedReceivedAndCancelledUnitsFinishPartiallyWithoutChangingCompletedResponsibility()
             throws Exception {
         var value = allocated(2);
