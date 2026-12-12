@@ -7,7 +7,7 @@
   background: var(--fams-action-subtle);
   color: var(--fams-text-primary);
   font-size: 14px;
-  line-height: 22px;
+  line-height: calc(22 / 14);
 }
 
 .fams-notice strong { display: block; font-weight: 500; }

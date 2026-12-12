@@ -60,7 +60,11 @@ describe("core business sampling archive", () => {
     expect(wrapper.find("output").exists()).toBe(false);
     await missing!.setValue("1");
     await wrapper.get("form").trigger("submit");
-    expect(wrapper.get('[role="alert"]').text()).toContain("请输入有效的样本数");
+    expect(wrapper.get('[role="alert"]').text()).toContain("原样本漏记数不能超过核实样本数");
+    expect(missing!.attributes("aria-invalid")).toBe("true");
+    expect(missing!.attributes("aria-describedby")).toBe(wrapper.get('[role="alert"]').attributes("id"));
+    await missing!.setValue("0");
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
     expect(files).toHaveLength(0);
     wrapper.unmount();
   });
