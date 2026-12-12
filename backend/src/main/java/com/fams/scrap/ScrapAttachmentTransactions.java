@@ -146,7 +146,7 @@ public class ScrapAttachmentTransactions {
 
     /** Reads the frozen selection only after the caller has passed record and field authorization. */
     @Transactional(propagation = Propagation.MANDATORY)
-    java.util.Set<String> completionSelection(long id) {
+    public java.util.Set<String> completionSelection(long id) {
         var snapshots = db.queryForList("""
                 SELECT completion_snapshot_json FROM fams_scrap_disposition
                 WHERE request_id=? AND disposition_status='DISPOSED' AND completion_snapshot_json IS NOT NULL
