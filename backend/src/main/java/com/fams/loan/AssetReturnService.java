@@ -72,9 +72,11 @@ class AssetReturnService {
                 summaries.put(followup.returnId(), progress.get(followup.id()));
             }
         }
-        var statuses = repository.recoveryStatuses(summaries.values().stream()
+        var recoveryIds = summaries.values().stream()
                 .filter(java.util.Objects::nonNull).map(ReturnLossOpeningPort.Summary::recoveryReturnId)
-                .filter(java.util.Objects::nonNull).distinct().toList());
+                .filter(java.util.Objects::nonNull).map(Long::valueOf).distinct().toList();
+        var statuses = repository.recoveryStatuses(recoveryIds).stream().collect(java.util.stream.Collectors.toMap(
+                AssetReturnRepository.RecoveryStatus::returnId, AssetReturnRepository.RecoveryStatus::status));
         var results = items.stream().map(item -> {
             var summary = summaries.get(item.id());
             String recoveryId = summary == null ? null : summary.recoveryReturnId();

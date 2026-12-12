@@ -122,3 +122,7 @@ departmentDelegateNeedsSeparatePermissionForActualScrapEvidence 用同一个代�
 2026-12-12 在 7ff0bd57 基础上，AC-48 处置凭证仅在报废附件读取授权通过后，依据冻结快照 facts.evidenceObjectIds 标明结案已引用或未引用。结案前不显示标签，历史缺项显示未知。普通详情不返回附件对象标识。双端明确审批不对附件真实性背书。此次未增加历史采集方式或推断附件内容。
 
 ScrapSubmitHttpRuntimeCase 16 项通过。scanRaceRejectsStaleVersionAndDispositionEvidenceKeepsTerminalRequestImmutable 覆盖上传两份 PNG 后择一结案、注入审计失败回滚、重试、员工附件拒绝及历史快照缺项。nativePageUsesOpaqueSessionsAndReplaysCommittedExecution 验证小程序开发处理器在丢回包重放后仍可看到实际引用。Web 组件分别断言文件名对应已引用、未引用和未知。Web 448 项、小程序 374 项通过，均为开发环境。
+
+### 归还查询边界和核销后再纳管
+
+2c334a26 完整门禁检出归还列表仓储结果类型不符合持久层边界。以 2381c53 为基础修复后，隔离 MySQL 重新运行 LossHttpRuntimeCase 46 项通过。AC-26 的 recoveredPhysicalAfterWriteOffReAcceptsOriginalCardAndKeepsWrittenOffFacts 按原借用、遗失核销、新建纳管申请、驳回、重提、批准、库管实收验证，错误原机返回 409，审计失败无资产变更，成功重放后原编码仍唯一、原借用终止且核销事实不变。普通冲正、已处置拒绝和结案见 2381c53 的报废套件。

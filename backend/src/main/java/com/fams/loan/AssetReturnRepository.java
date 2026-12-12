@@ -74,14 +74,11 @@ class AssetReturnRepository {
                 + " AND return_id IN (:ids)", Map.of("ids", returnIds), LINK);
     }
 
-    Map<String, String> recoveryStatuses(List<String> returnIds) {
-        if (returnIds.isEmpty()) { return Map.of(); }
-        var statuses = new java.util.HashMap<String, String>();
-        named.query("SELECT id,return_status FROM fams_asset_return WHERE id IN (:ids)",
-                Map.of("ids", returnIds.stream().map(Long::valueOf).toList()), row -> {
-                    statuses.put(row.getString("id"), row.getString("return_status"));
-                });
-        return statuses;
+    List<RecoveryStatus> recoveryStatuses(List<Long> returnIds) {
+        if (returnIds.isEmpty()) { return List.of(); }
+        return named.query("SELECT id,return_status FROM fams_asset_return WHERE id IN (:ids)",
+                Map.of("ids", returnIds),
+                (row, index) -> new RecoveryStatus(row.getString("id"), row.getString("return_status")));
     }
 
     List<LoanViews.ReturnCatalogChoice> catalog(String kind, int limit, int offset) {
@@ -283,6 +280,8 @@ class AssetReturnRepository {
             String parameterSnapshotJson) {}
 
     record FollowupLink(long id, long returnId) {}
+
+    record RecoveryStatus(String returnId, String status) {}
 
     record AssetState(Long usingOrganizationId, String custodyType, Long responsibleEmployeeId,
             Long departmentResponsibleEmployeeId, String lifecycleStatus, String exceptionStatus,
