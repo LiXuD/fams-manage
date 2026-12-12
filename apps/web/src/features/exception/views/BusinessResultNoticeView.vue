@@ -9,7 +9,7 @@ import { useConfirmedSubmit } from "@/composables/useConfirmedSubmit";
 import { BusinessApiError, businessMessage, businessRequest, type BusinessMutation } from "@/api/business";
 
 interface Notice { id: string; businessType: string; businessId: string; itemId: string;
-  content: { result: { assetCode: string }; actualSigner: string; submittedBy: string; approvedBy: string; executedBy: string;
+  content: { result: { assetCode: string }; actualSigner: string; submittedBy: string; approvedBy: string; executedBy?: string;
     metadata: { cannotConfirmReason: string; contactRecord: string; actualReceivedAt: string };
     businessSnapshot?: { targetEmployeeId: string; processorAccountId: string } }; createdAt: string; read: boolean; reviewRequested: boolean }
 interface Page { items: Notice[]; total: number; unread: number }
@@ -107,7 +107,7 @@ onBeforeUnmount(() => { clear(); });
             <p class="fams-panel-subtitle">资产 {{ notice.content.result.assetCode }} · 单据 {{ notice.businessId }} · {{ notice.createdAtText }}</p>
           </div>
         </div>
-        <p>签收已完成，责任归属为本次有效目标责任人员。</p>
+        <p>代确认执行账号 {{ notice.content.executedBy || "未记录" }} · 签收已完成，责任归属为本次有效目标责任人员。</p>
         <router-link v-if="notice.isRequisition" :to="`/requisitions/${notice.businessId}`">查看业务单据并核查</router-link>
         <router-link v-if="notice.isRepair" :to="{ path: '/repairs/' + notice.businessId }">查看维修单据并核查</router-link>
         <details v-if="notice.isTransfer" class="fams-card fams-stack">
@@ -116,7 +116,7 @@ onBeforeUnmount(() => { clear(); });
           <p>实际签收人 {{ notice.content.actualSigner }} · {{ notice.receivedAtText }}</p>
           <p>原目标责任人员 {{ notice.content.businessSnapshot?.targetEmployeeId }}</p>
           <p>代确认原因 {{ notice.content.metadata?.cannotConfirmReason }}；联系记录 {{ notice.content.metadata?.contactRecord }}</p>
-          <p>提交账号 {{ notice.content.submittedBy }} · 批准账号 {{ notice.content.approvedBy }} · 执行账号 {{ notice.content.executedBy }}</p>
+          <p>提交账号 {{ notice.content.submittedBy }} · 批准账号 {{ notice.content.approvedBy }}</p>
         </details>
         <button v-if="!notice.read" class="fams-button" data-kind="secondary" type="button" :disabled="busy || !!pendingObjection || !!pendingRead" @click="read(notice.id)">标记已读</button>
         <p v-if="notice.reviewRequested">已登记管理员核查，资产责任保持。</p>
