@@ -1,6 +1,18 @@
 <wxs module="labels">
 var names = {DRAFT:'凭证草稿',SUBMITTED:'待管理员批准',APPROVED:'已批准，待库管执行',REJECTED:'已驳回',EXECUTED:'已执行',WITHDRAWN:'已撤回'};
-module.exports = {status:function(value){return names[value] || '状态已变更';}};
+function evidence(value) {
+  if (value === 'SIGNED_RECEIPT') return '签收单';
+  if (value === 'LOGISTICS_RECEIPT') return '物流签收';
+  if (value === 'AUTHORIZED_PROXY') return '授权代收';
+  return '类别未知';
+}
+function collection(value) {
+  if (value === 'SCAN_CONFIRMED') return '扫描核对';
+  if (value === 'CODE_CONFIRMED') return '核对编码';
+  if (value === 'MANUAL_RECORD') return '手工记录';
+  return '方式未知';
+}
+module.exports = {evidence:evidence,collection:collection,status:function(value){return names[value] || '状态已变更';}};
 </wxs>
 <view class="page">
   <view class="title">异常代确认</view>
@@ -48,6 +60,10 @@ module.exports = {status:function(value){return names[value] || '状态已变更
     <view>本次有效目标责任人员 {{selected.businessSnapshotJson.targetEmployeeId}}</view>
     <view>实际签收人 {{selected.actualSigner}} · {{selected.receivedAtDisplay}}</view>
     <view>代确认原因 {{selected.cannotConfirmReason}}；联系记录 {{selected.contactRecord}}</view>
+    <view>提交人声明的凭证类别：{{labels.evidence(selected.evidenceKind)}} · 采集方式：{{labels.collection(selected.collectionMethod)}}</view>
+    <view wx:if="{{selected.manualReason}}">手工记录原因：{{selected.manualReason}}</view>
+    <view wx:if="{{selected.delegatedReceipt}}">代理关系：{{selected.delegationRelationship}}，授权依据：{{selected.delegationBasis}}</view>
+    <view class="hint">扫码仅用于识别资产。审批通过不代表凭证已鉴真，仅凭自述不能代确认。</view>
     <view>提交账号 {{selected.creatorAccountId}} · 批准账号 {{selected.approverAccountId || '待批准'}} · 执行账号 {{selected.executorAccountId || '待执行'}}</view>
     <view wx:if="{{selected.decisionReason}}">决定说明 {{selected.decisionReason}}</view>
     <view wx:for="{{attachments}}" wx:key="objectId"><view>{{item.filename}} · {{item.scanStatus === 'CLEAN' ? '扫描通过' : '暂不可下载'}}</view>

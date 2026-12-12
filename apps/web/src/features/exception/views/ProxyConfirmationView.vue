@@ -186,7 +186,9 @@ onBeforeUnmount(() => { clear(); });
         <p>实际签收人：{{ selected.actualSigner }} · 时间：{{ receivedTimeText }}</p>
         <p>无法确认原因：{{ selected.cannotConfirmReason }}；联系记录：{{ selected.contactRecord }}</p>
         <p v-if="selected.delegatedReceipt">代理关系：{{ selected.delegationRelationship }}；授权依据：{{ selected.delegationBasis }}</p>
-        <p>凭证 {{ proxyEvidenceLabels[selected.evidenceKind] }} · 采集 {{ proxyCollectionLabels[selected.collectionMethod] }} {{ selected.manualReason }}</p>
+        <p>提交人声明的凭证类别：{{ proxyEvidenceLabels[selected.evidenceKind] || '类别未知' }} · 采集方式：{{ proxyCollectionLabels[selected.collectionMethod] || '方式未知' }}</p>
+        <p v-if="selected.manualReason">手工记录原因：{{ selected.manualReason }}</p>
+        <p class="fams-panel-subtitle">扫码仅用于识别资产。审批通过不代表凭证已鉴真，仅凭自述不能代确认。</p>
         <p>提交账号 {{ selected.creatorAccountId }} · 批准账号 {{ selected.approverAccountId ?? '待批准' }} · 执行账号 {{ selected.executorAccountId ?? '待执行' }}</p>
         <p v-if="selected.decisionReason">决定说明：{{ selected.decisionReason }}</p>
         <router-link :to="selectedBusinessLink">查看业务单据与核查入口</router-link>

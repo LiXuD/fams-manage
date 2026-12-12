@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createProxyConfirmationPage } from "../src/proxy-confirmation-pages.ts";
@@ -193,4 +195,17 @@ test("native signed receipt renders legacy UTC in local time without altering se
     await page.onOpen(event("41"));
     assert.equal(page.data.selected.actualReceivedAt, "2026-10-23T17:44:00");
     assert.equal(page.data.selected.receivedAtDisplay, new Date("2026-10-23T17:44:00Z").toLocaleString());
+});
+
+test("proxy detail distinguishes submitted evidence, manual records and unknown history", () => {
+    const template = readFileSync(new URL("../native/pages/proxy-confirmations/index.wxml", import.meta.url), "utf8");
+    const module = { exports: {} };
+    runInNewContext(template.split('<wxs module="labels">')[1].split("</wxs>")[0], { module });
+    assert.deepEqual(["SIGNED_RECEIPT", "LOGISTICS_RECEIPT", "AUTHORIZED_PROXY", undefined].map(module.exports.evidence),
+        ["签收单", "物流签收", "授权代收", "类别未知"]);
+    assert.deepEqual(["SCAN_CONFIRMED", "CODE_CONFIRMED", "MANUAL_RECORD", "LEGACY"].map(module.exports.collection),
+        ["扫描核对", "核对编码", "手工记录", "方式未知"]);
+    assert.ok(template.includes("labels.collection(selected.collectionMethod)"));
+    assert.ok(template.includes("labels.evidence(selected.evidenceKind)"));
+    assert.ok(template.includes("仅凭自述不能代确认"));
 });

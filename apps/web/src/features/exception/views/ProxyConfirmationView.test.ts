@@ -15,6 +15,22 @@ vi.mock("@/features/exception/api", async importOriginal => ({ ...await importOr
 
 describe("proxy confirmation approval", () => {
   beforeEach(() => { state.session = reactive({ user: { id: "2", roles: ["ASSET_ADMIN"] }, csrfToken: "csrf" }); state.request.mockReset(); });
+  it.each([
+    ["SIGNED_RECEIPT", "SCAN_CONFIRMED", "签收单", "扫描核对"],
+    ["LOGISTICS_RECEIPT", "CODE_CONFIRMED", "物流签收", "核对编码"],
+    ["AUTHORIZED_PROXY", "MANUAL_RECORD", "授权代收", "手工记录"],
+    [undefined, "LEGACY", "类别未知", "方式未知"],
+  ])("shows declared evidence %s and collection %s without inferring trust", async (evidenceKind, collectionMethod, kind, method) => {
+    const manualReason = collectionMethod === "MANUAL_RECORD" ? "标签损坏" : "";
+    state.request.mockImplementation(async (path: string) => path.includes("?page=") || path.endsWith("/attachments")
+      ? { items: [], total: 0 } : { id: "41", businessSnapshotJson: {}, evidenceKind, collectionMethod, manualReason });
+    const wrapper = mount(ProxyConfirmationView, { global: { stubs: { RouterLink: true } } });
+    await flushPromises();
+    expect(wrapper.text()).toContain(`提交人声明的凭证类别：${kind} · 采集方式：${method}`);
+    expect(wrapper.text()).toContain("仅凭自述不能代确认");
+    expect(wrapper.text().includes("手工记录原因：标签损坏")).toBe(Boolean(manualReason));
+    wrapper.unmount();
+  });
   it("requires evidence checks and retries the original approved snapshot after a lost reply", async () => {
     const writes: unknown[] = []; let lose = true; let status = "SUBMITTED";
     const record = () => ({ id: "41", version: 3, businessId: "8", itemId: "9",
