@@ -2,6 +2,7 @@ package com.fams.reminder;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fams.auth.MiniNotificationSmsPort;
 import com.fams.auth.MiniWechatIdentityPort;
@@ -90,6 +91,112 @@ class WechatSubscriptionHttpRuntimeCase {
         } finally {
             // Runtime cases share one compose database; leftover ACTIVE employees would
             // shift id-ordered catalogs that later cases index by position.
+            clean();
+        }
+    }
+
+    @Test
+    void disablingWechatMidBatchPreservesQueuedQuotaUntilRecovery() throws Exception {
+        clean();
+        seed();
+        try {
+            channelVersion(1, "", "wx-sub-test");
+            String owner = miniLogin("wx-sub-owner-code");
+            for (int index = 0; index < 2; index++) {
+                created(register(owner, UUID.randomUUID().toString(), "INVENTORY_TASK",
+                        "INVENTORY_TASK", TASK, "wx-sub-test"));
+            }
+            reminder(936410, OWNER);
+            var calls = new ArrayList<String>();
+            worker(delivery -> {
+                calls.add(delivery.deliveryKey());
+                if (calls.size() == 1) {
+                    reminder(936411, OWNER);
+                    deliveries.enqueueWechat("wx-sub-test");
+                    channelVersion(2, "", "");
+                }
+                return WechatSubscriptionPort.Result.ACCEPTED;
+            }).poll();
+            assertEquals(1, calls.size());
+            String pending = db.queryForObject("SELECT job_id FROM fams_notification_delivery WHERE reminder_id=936411",
+                    String.class);
+            assertEquals("QUEUED", jobStatus(pending));
+            assertEquals(1, count("SELECT COUNT(*) FROM fams_wechat_subscription_grant WHERE account_id=936001"
+                    + " AND status='AVAILABLE'"));
+            worker(delivery -> {
+                calls.add(delivery.deliveryKey());
+                return WechatSubscriptionPort.Result.ACCEPTED;
+            }).poll();
+            assertEquals(1, calls.size());
+            channelVersion(3, "", "wx-sub-test");
+            var abandoned = jobs.claim(NotificationDeliveryQueue.WECHAT_KIND, "lost-worker",
+                    java.time.Duration.ofMinutes(1)).orElseThrow();
+            assertEquals(pending, abandoned.id().toString());
+            var context = deliveries.wechatContext(abandoned);
+            assertTrue(deliveries.consumeGrant(context.grantId(), pending));
+            assertTrue(jobs.claim(NotificationDeliveryQueue.WECHAT_KIND, "contender",
+                    java.time.Duration.ofMinutes(1)).isEmpty());
+            db.update("UPDATE fams_durable_job SET lease_until=? WHERE id=?",
+                    Timestamp.from(clock.instant().minusSeconds(1)), pending);
+            worker(delivery -> {
+                calls.add(delivery.deliveryKey());
+                throw new IllegalStateException("Provider reply lost");
+            }).poll();
+            assertEquals("RETRY_WAIT", jobStatus(pending));
+            assertEquals("WECHAT_RESULT_UNKNOWN", db.queryForObject(
+                    "SELECT last_error_code FROM fams_durable_job WHERE id=?", String.class, pending));
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                    () -> jobs.complete(abandoned, "WECHAT_ACCEPTED", () -> deliveries.accepted(abandoned)));
+            assertEquals(0, count("SELECT COUNT(*) FROM fams_notification_delivery"
+                    + " WHERE reminder_id=936411 AND accepted_at IS NOT NULL"));
+            db.update("UPDATE fams_durable_job SET next_attempt_at=? WHERE id=?",
+                    Timestamp.from(clock.instant().minusSeconds(1)), pending);
+            worker(delivery -> {
+                calls.add(delivery.deliveryKey());
+                return WechatSubscriptionPort.Result.ACCEPTED;
+            }).poll();
+            assertEquals(java.util.List.of(pending, pending), calls.subList(1, calls.size()));
+            assertEquals("SUCCEEDED", jobStatus(pending));
+            assertEquals(2, count("SELECT COUNT(*) FROM fams_wechat_subscription_grant WHERE account_id=936001"
+                    + " AND status='CONSUMED'"));
+            assertEquals(2, count("SELECT COUNT(*) FROM fams_notification_delivery WHERE reminder_id IN (936410,936411)"
+                    + " AND accepted_at IS NOT NULL"));
+        } finally {
+            clean();
+        }
+    }
+
+    @Test
+    void interruptedWechatAcceptanceReusesTheOriginalDeliveryAcrossJvms(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+        clean();
+        seed();
+        try {
+            channelVersion(1, "", "wx-sub-test");
+            String owner = miniLogin("wx-sub-owner-code");
+            created(register(owner, UUID.randomUUID().toString(), "INVENTORY_TASK",
+                    "INVENTORY_TASK", TASK, "wx-sub-test"));
+            reminder(936412, OWNER);
+            WechatDeliveryTestProcess.run(directory, true);
+            String key = java.nio.file.Files.readString(directory.resolve("received"));
+            assertEquals("RUNNING", jobStatus(key));
+            assertEquals(1, count("SELECT COUNT(*) FROM fams_notification_delivery WHERE reminder_id=936412"
+                    + " AND accepted_at IS NULL"));
+            assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM fams_wechat_subscription_grant"
+                    + " WHERE status='CONSUMED' AND delivery_key=?", Integer.class, key));
+            assertTrue(jobs.claim(NotificationDeliveryQueue.WECHAT_KIND, "competitor",
+                    java.time.Duration.ofMinutes(1)).isEmpty());
+            assertEquals(1, db.update("UPDATE fams_durable_job SET lease_until=? WHERE id=?"
+                    + " AND attempts=1 AND execution_generation=1", Timestamp.from(clock.instant().minusSeconds(1)), key));
+            WechatDeliveryTestProcess.run(directory, false);
+            assertEquals(java.util.List.of(key, key), java.nio.file.Files.readAllLines(directory.resolve("calls")));
+            assertEquals("SUCCEEDED", jobStatus(key));
+            assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM fams_durable_job WHERE id=?"
+                    + " AND attempts=2 AND execution_generation=2 AND result_reference='WECHAT_ACCEPTED'", Integer.class, key));
+            assertEquals(1, count("SELECT COUNT(*) FROM fams_notification_delivery WHERE reminder_id=936412"
+                    + " AND accepted_at IS NOT NULL"));
+            assertEquals(1, count("SELECT COUNT(*) FROM fams_wechat_subscription_grant WHERE account_id=936001"));
+        } finally {
             clean();
         }
     }

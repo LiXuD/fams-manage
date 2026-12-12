@@ -60,7 +60,8 @@ class NotificationDeliveryWorker {
         String wechatTemplate = channels.currentTemplates().wechatTemplate();
         if (wechatSender != null && TEMPLATE_ID.matcher(wechatTemplate).matches()) {
             queue.enqueueWechat(wechatTemplate);
-            for (int index = 0; index < 100; index++) {
+            for (int index = 0; index < 100
+                    && TEMPLATE_ID.matcher(channels.currentTemplates().wechatTemplate()).matches(); index++) {
                 var claimed = jobs.claim(NotificationDeliveryQueue.WECHAT_KIND, owner, Duration.ofMinutes(2));
                 if (claimed.isEmpty()) {
                     break;

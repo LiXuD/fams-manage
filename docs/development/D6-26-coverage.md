@@ -147,3 +147,9 @@ ScrapSubmitHttpRuntimeCase 16 项通过。scanRaceRejectsStaleVersionAndDisposit
 
 - 3ca028ed 交接 100 项、申请 15 项、维修代确认 16 项，合计 131 项均通过，含先前遗漏的 18 个用例。结果通知 20 次插入、待办 607 次插入，通知投递及微信订阅授权均为零次插入和零行留存。含 AC-52 的批准与执行分离、异议受理、责任变更、原键重放和失败回滚。
 - c955cbfe 加测试清理修复，盘点任务 9、观察 31、复核 24、封存 14、迟到 18、同步 10 项，合计 106 项均通过。修复前同库先复核后采集出现 14 条冲突，修复后工作台仅 1 条本次冲突。查询 fams_todo 左连 fams_inventory_observation 后孤立观察待办为 0。待办插入 79 次，通知投递及授权零插入、零行留存。
+
+### AC-47 微信开发发送器停用与中断
+
+- WechatSubscriptionHttpRuntimeCase 的 disablingWechatMidBatchPreservesQueuedQuotaUntilRecovery 先复现调用次数 2 而预期为 1。修复后停用保留后续排队任务和额度。重新启用后验证互斥领取、过期接管、未知结果、拒绝旧代次回写及同键恢复。
+- interruptedWechatAcceptanceReusesTheOriginalDeliveryAcrossJvms 在开发发送器记录接收后强制结束子进程。数据库中一条 RUNNING、一次尝试、授权已消耗，有效期内不能抢占。手动提前租约到期时间后以新 JVM 恢复，两次调用键相同，最终只有一条成功投递、两次尝试和一次授权消耗。未验证外部平台去重。
+- 与原一次额度及站内兜底用例、NotificationDeliveryWorkerTest 合计 4 项通过，零跳过。
