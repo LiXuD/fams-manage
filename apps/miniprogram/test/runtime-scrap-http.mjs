@@ -212,6 +212,7 @@ try {
     assert.deepEqual(completions, [completions[0], completions[0]]);
     assert.equal(warehouse.data.detail.version, executedVersion);
     assert.equal(warehouse.data.detail.disposition.version, 2);
+    assert.equal(warehouse.data.dispositionFiles[0].usedForCompletion, true);
     assert.equal(warehouse.data.detail.disposition.completion.recipient, "现场接收处置单位");
     assert.equal(warehouse.data.detail.actions.dispose, false);
     assert.equal(warehouse.data.canListOverdue, true);

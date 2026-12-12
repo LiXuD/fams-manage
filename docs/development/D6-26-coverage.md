@@ -116,3 +116,9 @@ AC-37 在 `HandoverHttpTest#missingBorrowReturnRetainsResponsibilityAndTransfers
 2026-12-12 用隔离 MySQL 和小程序开发会话验证 AC-44。ScrapSubmitHttpRuntimeCase 的 departmentDelegateCanSubmitOnlyForLocalCustody 分别运行退库和报废。同部门非指定资产员能在列表和选择器看到本部门个人、公用各一项，均可提交并查看详情，原个人责任人和指定部门责任人未变。外部门资产员的选择器均为空，提交返回 403，查对应详情返回 404。
 
 departmentDelegateNeedsSeparatePermissionForActualScrapEvidence 用同一个代办账号上传 PNG。普通详情不含文件标识，附件读取依次为无授权 403、独立授权 200 并含该对象、撤权后原会话 403。报废 16 项、维修 19 项通过，隔离容器、网络及卷已清理。公用接收权限沿用 AC-44 原调拨联验，本次未重跑调拨。
+
+### 处置凭证结案引用
+
+2026-12-12 在 7ff0bd57 基础上，AC-48 处置凭证仅在报废附件读取授权通过后，依据冻结快照 facts.evidenceObjectIds 标明结案已引用或未引用。结案前不显示标签，历史缺项显示未知。普通详情不返回附件对象标识。双端明确审批不对附件真实性背书。此次未增加历史采集方式或推断附件内容。
+
+ScrapSubmitHttpRuntimeCase 16 项通过。scanRaceRejectsStaleVersionAndDispositionEvidenceKeepsTerminalRequestImmutable 覆盖上传两份 PNG 后择一结案、注入审计失败回滚、重试、员工附件拒绝及历史快照缺项。nativePageUsesOpaqueSessionsAndReplaysCommittedExecution 验证小程序开发处理器在丢回包重放后仍可看到实际引用。Web 组件分别断言文件名对应已引用、未引用和未知。Web 448 项、小程序 374 项通过，均为开发环境。

@@ -138,10 +138,21 @@ public class ScrapAttachmentService {
      * @throws com.fams.auth.AuthOperationException 403 when the actor lacks the sensitive read permission
      */
     @Transactional
-    public List<AttachmentEvidencePort.Metadata> list(Actor actor, long id, String kind) {
+    public List<ListedAttachment> list(Actor actor, long id, String kind) {
         LOG.debug("Listing scrap attachments actor={} scrapId={} kind={}", actor.id(), id, kind);
         transactions.reader(actor, id);
-        return evidence.list(ScrapAttachmentTransactions.type(kind), id);
+        var files = evidence.list(ScrapAttachmentTransactions.type(kind), id);
+        var selection = "disposition".equals(kind) && !files.isEmpty()
+                ? transactions.completionSelection(id) : java.util.Set.<String>of();
+        return files.stream().map(file -> new ListedAttachment(file,
+                selection.isEmpty() ? null : selection.contains(file.objectId()))).toList();
+    }
+
+    /** An absent flag means the selection is unknown or not applicable. */
+    public record ListedAttachment(
+            @com.fasterxml.jackson.annotation.JsonUnwrapped AttachmentEvidencePort.Metadata metadata,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            Boolean usedForCompletion) {
     }
 
     /**

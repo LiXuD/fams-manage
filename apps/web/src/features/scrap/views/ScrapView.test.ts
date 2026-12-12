@@ -177,7 +177,14 @@ it("closes actual disposition with its independent version and selected clean or
     }
     if (url.endsWith("attachment-capabilities")) return response({ canRead: true, dispositionVersion: row.disposition?.version });
     if (url.endsWith("/attachments/request")) return response([]);
-    if (url.endsWith("/attachments/disposition")) return response([{ objectId, filename: "实际凭证.png", contentType: "image/png", sizeBytes: 4 }]);
+    if (url.endsWith("/attachments/disposition")) {
+      const proof = { objectId, filename: "实际凭证.png", contentType: "image/png", sizeBytes: 4 };
+      return response(row.disposition?.completion ? [
+        { ...proof, usedForCompletion: true },
+        { ...proof, objectId: "unused", filename: "补充.png", usedForCompletion: false },
+        { ...proof, objectId: "legacy", filename: "历史.png" },
+      ] : [proof]);
+    }
     if (url.includes("/execution-catalog/employee")) return response({ items: [{ id: "9007199254740991", name: "现场经办人", version: 6 }], total: 1 });
     return response(url.includes("?") ? { items: [row], total: 1 } : row);
   }));
@@ -201,6 +208,10 @@ it("closes actual disposition with its independent version and selected clean or
     operatorEmployeeId: "9007199254740991", operatorVersion: 6, evidenceObjectIds: [objectId], recipient: "接收单位" });
   expect(wrapper.text()).toContain("处置进度 已处置");
   expect(wrapper.text()).toContain("经办人 现场经办人");
+  expect(wrapper.text()).toContain("审批通过不代表凭证已鉴真");
+  for (const [file, status] of [["实际凭证.png", "结案已引用"], ["补充.png", "结案未引用"], ["历史.png", "结案引用情况未知"]] as const) {
+    expect(button(wrapper, file).element.closest("li")?.textContent).toContain(status);
+  }
   wrapper.unmount();
 });
 

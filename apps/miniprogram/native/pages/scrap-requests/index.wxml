@@ -56,7 +56,11 @@ module.exports={state:function(value){return names[value]||value;},correction:fu
       <view wx:if="{{detail.disposition}}">
         <view class="title">处置凭证</view>
         <button wx:if="{{capabilities.canUploadDisposition}}" data-kind="disposition" bindtap="onPickAttachment" disabled="{{busy || retry || confirmation || stale}}">选择处置凭证</button>
-        <button wx:for="{{dispositionFiles}}" wx:key="objectId" data-kind="disposition" data-id="{{item.objectId}}" bindtap="onReadAttachment" disabled="{{busy || retry || confirmation || stale}}">{{item.filename}}</button>
+        <view wx:if="{{capabilities.canRead && dispositionFiles.length}}" class="hint">处置凭证由提交人提供。审批通过不代表凭证已鉴真。</view>
+        <view wx:for="{{dispositionFiles}}" wx:key="objectId">
+          <button data-kind="disposition" data-id="{{item.objectId}}" bindtap="onReadAttachment" disabled="{{busy || retry || confirmation || stale}}">{{item.filename}}</button>
+          <view wx:if="{{detail.disposition.completion}}">{{item.usedForCompletion === true ? '结案已引用' : item.usedForCompletion === false ? '结案未引用' : '结案引用情况未知'}}</view>
+        </view>
       </view>
       <view wx:if="{{previewPath}}" class="card">
         <view>{{previewName}}</view>

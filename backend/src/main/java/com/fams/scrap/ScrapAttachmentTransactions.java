@@ -144,6 +144,30 @@ public class ScrapAttachmentTransactions {
         sensitive.requireRead(actor);
     }
 
+    /** Reads the frozen selection only after the caller has passed record and field authorization. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    java.util.Set<String> completionSelection(long id) {
+        var snapshots = db.queryForList("""
+                SELECT completion_snapshot_json FROM fams_scrap_disposition
+                WHERE request_id=? AND disposition_status='DISPOSED' AND completion_snapshot_json IS NOT NULL
+                """, String.class, id);
+        if (snapshots.isEmpty()) {
+            return java.util.Set.of();
+        }
+        var ids = json.readTree(snapshots.getFirst()).path("facts").path("evidenceObjectIds");
+        if (!ids.isArray() || ids.isEmpty()) {
+            return java.util.Set.of();
+        }
+        var selected = new java.util.HashSet<String>();
+        for (var item : ids) {
+            if (!item.isString() || item.asText().isBlank()) {
+                return java.util.Set.of();
+            }
+            selected.add(item.asText());
+        }
+        return selected;
+    }
+
     /**
      * Computes the evidence capabilities of one scrap request for one actor. Visibility is established
      * first through the read service, then the actor is revalidated and both the request header and the

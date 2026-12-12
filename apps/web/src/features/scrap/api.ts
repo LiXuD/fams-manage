@@ -51,6 +51,7 @@ export interface ScrapAttachmentCapabilities {
   requestVersion: number; dispositionVersion: number | null;
 }
 export interface ScrapAttachment {
+  usedForCompletion?: boolean;
   objectId: string; filename: string; contentType: string; sizeBytes: number;
 }
 /** 申请列表与超期清单共用同一页形状；后两个字段只在各自作用域里出现。 */

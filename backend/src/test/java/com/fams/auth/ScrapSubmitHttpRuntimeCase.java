@@ -1122,6 +1122,9 @@ class ScrapSubmitHttpRuntimeCase {
         var capabilities = json.readTree(get(fixture.warehouse, "/" + id + "/attachment-capabilities").body());
         org.junit.jupiter.api.Assertions.assertTrue(capabilities.path("canUploadDisposition").asBoolean());
         org.junit.jupiter.api.Assertions.assertFalse(capabilities.path("canRead").asBoolean());
+        var extra = upload(fixture.warehouse, id, "disposition", 1, UUID.randomUUID().toString());
+        assertEquals(200, extra.statusCode(), extra.body());
+        String unused = json.readTree(extra.body()).path("objectId").asText();
         var complete = json.createObjectNode().put("requestVersion", 4).put("ownershipVersion", 1)
                 .put("observedCode", "REP-ASSET-951020").put("method", "待处置保管")
                 .put("recipient", "现场处置对象").put("operatorEmployeeId", "951003").put("operatorVersion", 0)
@@ -1130,13 +1133,13 @@ class ScrapSubmitHttpRuntimeCase {
         complete.putArray("evidenceObjectIds").add(object);
         String action = "disposition/complete", completeKey = UUID.randomUUID().toString();
         String body = json.writeValueAsString(complete);
-        assertEquals(403, write(fixture.otherWarehouse, id, action, 1, completeKey, body).statusCode());
-        assertEquals(403, write(fixture.warehouse, id, action, 1, completeKey, body).statusCode());
+        assertEquals(403, write(fixture.otherWarehouse, id, action, 2, completeKey, body).statusCode());
+        assertEquals(403, write(fixture.warehouse, id, action, 2, completeKey, body).statusCode());
         grantField(951003, "WAREHOUSE_OPERATOR");
         assertEquals(409, write(fixture.warehouse, id, action, 0, completeKey, body).statusCode());
-        assertEquals(409, write(fixture.warehouse, id, action, 1, completeKey,
+        assertEquals(409, write(fixture.warehouse, id, action, 2, completeKey,
                 body.replace(object, UUID.randomUUID().toString())).statusCode());
-        assertEquals(409, write(fixture.warehouse, id, action, 1, completeKey,
+        assertEquals(409, write(fixture.warehouse, id, action, 2, completeKey,
                 body.replace("REP-ASSET-951020", "WRONG-ORIGINAL")).statusCode());
         assertEquals(200, get(fixture.warehouse, "/" + id + "/execution-catalog/employee").statusCode());
         assertEquals(403, get(fixture.otherWarehouse, "/" + id + "/execution-catalog/employee").statusCode());
@@ -1145,24 +1148,39 @@ class ScrapSubmitHttpRuntimeCase {
         db.execute("CREATE TRIGGER owned_scrap_audit_failure BEFORE INSERT ON fams_audit_event"
                 + " FOR EACH ROW BEGIN IF NEW.action='SCRAP_DISPOSITION_COMPLETED' THEN SIGNAL"
                 + " SQLSTATE '45000' SET MESSAGE_TEXT='owned disposition audit failure'; END IF; END");
-        assertEquals(500, write(fixture.warehouse, id, action, 1, completeKey, body).statusCode());
+        assertEquals(500, write(fixture.warehouse, id, action, 2, completeKey, body).statusCode());
         db.execute("DROP TRIGGER owned_scrap_audit_failure");
         assertEquals(pending, db.queryForMap("SELECT * FROM fams_scrap_disposition WHERE request_id=?", Long.parseLong(id)));
         assertEquals("OPEN", db.queryForObject("SELECT todo_status FROM fams_todo WHERE business_type='SCRAP'"
                 + " AND business_id=? AND todo_type='DISPOSITION'", String.class, Long.parseLong(id)));
-        var closed = write(fixture.warehouse, id, action, 1, completeKey, body);
+        var closed = write(fixture.warehouse, id, action, 2, completeKey, body);
         assertEquals(200, closed.statusCode(), closed.body());
         assertEquals("DISPOSED", json.readTree(closed.body()).path("status").asText());
         assertEquals(0, json.readTree(get(fixture.admin, overdue).body()).path("total").asInt());
-        assertEquals(2, json.readTree(closed.body()).path("version").asInt());
-        assertEquals(closed.body(), write(fixture.warehouse, id, action, 1, completeKey, body).body());
-        assertEquals(409, write(fixture.warehouse, id, action, 1, completeKey,
+        assertEquals(3, json.readTree(closed.body()).path("version").asInt());
+        assertEquals(closed.body(), write(fixture.warehouse, id, action, 2, completeKey, body).body());
+        assertEquals(409, write(fixture.warehouse, id, action, 2, completeKey,
                 body.replace("现场处置对象", "另一处置对象")).statusCode());
-        assertEquals(409, write(fixture.warehouse, id, action, 2, UUID.randomUUID().toString(), body).statusCode());
+        assertEquals(409, write(fixture.warehouse, id, action, 3, UUID.randomUUID().toString(), body).statusCode());
         assertEquals(before, db.queryForMap("SELECT * FROM fams_scrap_request WHERE id=?", Long.parseLong(id)));
         assertEquals(asset, db.queryForMap("SELECT * FROM fams_asset WHERE id=951020"));
         assertEquals("CLOSED", db.queryForObject("SELECT todo_status FROM fams_todo WHERE business_type='SCRAP'"
                 + " AND business_id=? AND todo_type='DISPOSITION'", String.class, Long.parseLong(id)));
+        String path = "/" + id + "/attachments/disposition";
+        assertEquals(403, get(fixture.employee, path).statusCode());
+        var files = json.readTree(get(fixture.warehouse, path).body());
+        assertEquals(2, files.size());
+        for (var file : files) {
+            String fileId = file.path("objectId").asText();
+            assertTrue(List.of(object, unused).contains(fileId));
+            assertTrue(file.path("usedForCompletion").isBoolean());
+            assertEquals(object.equals(fileId), file.path("usedForCompletion").asBoolean());
+        }
+        db.update("UPDATE fams_scrap_disposition SET completion_snapshot_json="
+                + "JSON_REMOVE(completion_snapshot_json,'$.facts.evidenceObjectIds') WHERE request_id=?", Long.parseLong(id));
+        var historical = get(fixture.warehouse, path);
+        assertEquals(200, historical.statusCode(), historical.body());
+        assertTrue(!historical.body().contains("usedForCompletion"));
         String publicDetail = get(fixture.employee, "/" + id).body();
         assertEquals("现场处置对象", json.readTree(publicDetail).path("disposition").path("completion").path("recipient").asText());
         org.junit.jupiter.api.Assertions.assertFalse(publicDetail.contains(object));

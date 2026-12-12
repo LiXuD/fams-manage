@@ -43,7 +43,7 @@ interface Scrap {
         completion?: { occurredAt: string; method: string; recipient?: string; operatorName?: string } } | null;
 }
 type AttachmentKind = "request" | "disposition";
-interface Attachment { objectId: string; filename: string; contentType: string; sizeBytes: number }
+interface Attachment { usedForCompletion?: boolean; objectId: string; filename: string; contentType: string; sizeBytes: number }
 interface Capabilities { canRead: boolean; canUploadRequest: boolean; canUploadDisposition: boolean; requestVersion: number; dispositionVersion: number | null }
 interface Intent { readonly path: string; readonly key: string; readonly version?: number; readonly body: string; readonly summary: string; readonly file?: FactoryEvidenceFile }
 interface Pick { id: string; kind: AttachmentKind; owner: string; version: number; file?: { path: string; name: string; size: number } }

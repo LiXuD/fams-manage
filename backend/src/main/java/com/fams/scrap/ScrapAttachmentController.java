@@ -72,7 +72,7 @@ public class ScrapAttachmentController {
     }
 
     @GetMapping("/{id}/attachments/{kind}")
-    java.util.List<com.fams.attachment.AttachmentEvidencePort.Metadata> list(
+    java.util.List<ScrapAttachmentService.ListedAttachment> list(
             @PathVariable @Positive long id, @PathVariable String kind) {
         return photos.list(actors.capture(), id, kind);
     }
