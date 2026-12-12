@@ -653,14 +653,14 @@ class RepairHttpRuntimeCase {
         assertTrue(List.of(401, 403).contains(departmentMiniRead(managerToken, route).statusCode()));
     }
 
-    private String departmentMiniToken(long accountId) {
+    String departmentMiniToken(long accountId) {
         var identity = new MiniWechatIdentityPort.Identity("owned-department-assets", "account-" + accountId);
         db.update("INSERT INTO fams_mini_binding(account_id,identity_hash,created_at) VALUES (?,?,NOW(3))",
                 accountId, miniSessions.identityHash(identity));
         return miniSessions.start(identity, UUID.randomUUID()).sessionToken();
     }
 
-    private HttpResponse<String> departmentMiniRead(String token, String path) throws Exception {
+    HttpResponse<String> departmentMiniRead(String token, String path) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .header("X-FAMS-Mini-Session", token).GET().build();
         return http.send(request, HttpResponse.BodyHandlers.ofString());
@@ -1214,7 +1214,7 @@ class RepairHttpRuntimeCase {
         return JSON.readTree(response.body());
     }
 
-    private Session login(int index) throws Exception {
+    Session login(int index) throws Exception {
         var response =
                 http.send(
                         HttpRequest.newBuilder(

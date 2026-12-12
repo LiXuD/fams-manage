@@ -110,3 +110,9 @@ AC-37 在 `HandoverHttpTest#missingBorrowReturnRetainsResponsibilityAndTransfers
 在 `1223df09` 的后端包上，以 `36d5c4d5` 支持的独立端口启动 Vite、Java 21、隔离 MySQL。Chrome 158 通过键盘登录、展开抽样表单、填写口径和错误数量。漏记 31 大于核实 30 时，焦点自动移到漏记数，显示 3px 焦点框，错误提示用 aria-describedby 关联。原样本 30、待核实 4 均保留。改为漏记 1 后通过键盘下载，实际 CSV 为 29/30、96.7%，未观察到页面异常或 HTTP 5xx。
 
 按原字号两倍单独放大控件、标题、字段标签和错误提示。抽样区域 23 个元素中纵向溢出从 13 个降至零，登录页 5 个控件及标签、抽样错误提示均无纵向溢出。[浏览器实测数据](evidence/d6-26/ac40-keyboard-20261212.json)记录 1440×960 视口、焦点和元素尺寸。这里只验证上述页面的开发浏览器行为，未覆盖全站缩放或手机。启动前验证端口冲突、占用及越界拒绝，退出后确认自有容器及监听已清理，原 8080 进程保留。
+
+### 部门资产员代办与凭证权限
+
+2026-12-12 用隔离 MySQL 和小程序开发会话验证 AC-44。ScrapSubmitHttpRuntimeCase 的 departmentDelegateCanSubmitOnlyForLocalCustody 分别运行退库和报废。同部门非指定资产员能在列表和选择器看到本部门个人、公用各一项，均可提交并查看详情，原个人责任人和指定部门责任人未变。外部门资产员的选择器均为空，提交返回 403，查对应详情返回 404。
+
+departmentDelegateNeedsSeparatePermissionForActualScrapEvidence 用同一个代办账号上传 PNG。普通详情不含文件标识，附件读取依次为无授权 403、独立授权 200 并含该对象、撤权后原会话 403。报废 16 项、维修 19 项通过，隔离容器、网络及卷已清理。公用接收权限沿用 AC-44 原调拨联验，本次未重跑调拨。

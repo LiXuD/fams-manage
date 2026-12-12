@@ -101,7 +101,87 @@ class ScrapSubmitHttpRuntimeCase {
         db.update("DELETE FROM fams_scrap_event WHERE request_id" + requests);
         db.update("DELETE FROM fams_scrap_receipt WHERE scrap_request_id" + requests);
         db.update("DELETE FROM fams_scrap_request WHERE asset_id BETWEEN 951020 AND 951023");
+        db.update("DELETE t FROM fams_todo t JOIN fams_asset_return r ON t.business_id=r.id"
+                + " WHERE t.business_type='ASSET_RETURN' AND r.asset_id IN (951020,951022)");
+        db.update("DELETE FROM fams_asset_return WHERE asset_id IN (951020,951022)");
+        db.update("DELETE FROM fams_idempotency_record WHERE actor_account_id IN (951006,951007)");
         fixture.cleanup();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"asset-returns", "scrap-requests"})
+    void departmentDelegateCanSubmitOnlyForLocalCustody(String action) throws Exception {
+        var json = new tools.jackson.databind.ObjectMapper();
+        db.update("UPDATE fams_asset SET using_organization_id=951099 WHERE id=951021");
+        db.update("UPDATE fams_account_role SET role_code='DEPARTMENT_ASSET_MANAGER' WHERE account_id IN (951006,951007)");
+        String local = fixture.departmentMiniToken(951006);
+        String foreign = fixture.departmentMiniToken(951007);
+        String route = "/api/v1/mini/" + action;
+        boolean scrap = action.equals("scrap-requests");
+        String picker = route + (scrap ? "/eligible" : "/eligible-assets") + "?assetId=";
+        var department = fixture.departmentMiniRead(local, "/api/v1/mini/department-assets?scope=DEPARTMENT");
+        assertEquals(200, department.statusCode(), department.body());
+        var rows = json.readTree(department.body()).path("items");
+        assertEquals(2, rows.size());
+        assertEquals("951022", rows.get(0).path("id").asText());
+        assertEquals("951020", rows.get(1).path("id").asText());
+        for (String asset : List.of("951020", "951022")) {
+            var choice = fixture.departmentMiniRead(local, picker + asset);
+            assertEquals(200, choice.statusCode(), choice.body());
+            assertEquals(asset, json.readTree(choice.body()).path("items").get(0).path("id").asText());
+            var outside = fixture.departmentMiniRead(foreign, picker + asset);
+            assertEquals(200, outside.statusCode(), outside.body());
+            assertEquals(0, json.readTree(outside.body()).path("total").asInt(-1));
+            String body = scrap ? INPUT.replace("951020", asset)
+                    : """
+                      {"assetId":"%s","assetVersion":0,"reason":"部门代办退库"}
+                      """.formatted(asset);
+            var denied = departmentSubmit(foreign, route, body);
+            assertEquals(403, denied.statusCode(), denied.body());
+            var submitted = departmentSubmit(local, route, body);
+            assertEquals(200, submitted.statusCode(), submitted.body());
+            String id = json.readTree(submitted.body()).path("id").asText();
+            String path = route + "/" + id;
+            assertEquals(200, fixture.departmentMiniRead(local, path).statusCode());
+            assertEquals(404, fixture.departmentMiniRead(foreign, path).statusCode());
+        }
+        assertEquals(951005L, db.queryForObject("SELECT department_responsible_employee_id FROM fams_asset"
+                + " WHERE id=951022", Long.class));
+        assertEquals(951002L, db.queryForObject("SELECT responsible_employee_id FROM fams_asset WHERE id=951020", Long.class));
+    }
+
+    @Test
+    void departmentDelegateNeedsSeparatePermissionForActualScrapEvidence() throws Exception {
+        db.update("UPDATE fams_account_role SET role_code='DEPARTMENT_ASSET_MANAGER' WHERE account_id=951006");
+        String token = fixture.departmentMiniToken(951006);
+        String route = "/api/v1/mini/scrap-requests";
+        var submitted = departmentSubmit(token, route, INPUT);
+        assertEquals(200, submitted.statusCode(), submitted.body());
+        var json = new tools.jackson.databind.ObjectMapper();
+        String id = json.readTree(submitted.body()).path("id").asText();
+        var uploaded = upload(fixture.login(6), id, "request", 0, UUID.randomUUID().toString());
+        assertEquals(200, uploaded.statusCode(), uploaded.body());
+        String object = json.readTree(uploaded.body()).path("objectId").asText();
+        assertTrue(!object.isBlank());
+        String path = route + "/" + id;
+        var detail = fixture.departmentMiniRead(token, path);
+        assertEquals(200, detail.statusCode(), detail.body());
+        assertTrue(!detail.body().contains(object));
+        String evidence = path + "/attachments/request";
+        assertEquals(403, fixture.departmentMiniRead(token, evidence).statusCode());
+        grantField(951006, "DEPARTMENT_ASSET_MANAGER");
+        var granted = fixture.departmentMiniRead(token, evidence);
+        assertEquals(200, granted.statusCode(), granted.body());
+        assertTrue(granted.body().contains(object));
+        db.update("DELETE FROM fams_account_field_permission WHERE authorization_id=951006");
+        assertEquals(403, fixture.departmentMiniRead(token, evidence).statusCode());
+    }
+
+    private HttpResponse<String> departmentSubmit(String token, String route, String body) throws Exception {
+        return http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + route))
+                .header("X-FAMS-Mini-Session", token).header("Content-Type", "application/json")
+                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
     }
 
     @Test
