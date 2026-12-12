@@ -138,17 +138,27 @@ async function inspect(value, kind, close) {
 }
 try {
     const service = services("employee");
-    let next = "";
-    const assets = createLoanPage(() => ({ ...service, navigate: destination => { next = destination; } }));
-    assets.data = structuredClone(assets.data);
-    assets.setData = update => Object.assign(assets.data, update);
-    assets.onLoad({ assetId: "951020" });
-    await assets.onShow();
-    assert.equal(assets.data.selectedAsset?.id, "951020");
-    assert.equal(assets.data.scrapEligible, true, assets.data.error || assets.data.scrapNotice);
-    assets.onOpenScrap();
-    assert.equal(next, "/pages/scrap-requests/index?assetId=951020");
-    const employee = await page("employee", undefined, "951020");
+    let employee;
+    if (process.env.FAMS_TEST_SCRAP_ENTRY === "request-center") {
+        const center = fs.readFileSync(new URL("../native/pages/request-center/index.wxml", import.meta.url), "utf8");
+        assert.match(center, /<navigator url="\/pages\/scrap-requests\/index">报废/);
+        employee = await page("employee");
+        await employee.onAssets(); okay(employee);
+        assert.deepEqual(employee.data.assets.map(item => item.id), ["951020"]);
+        employee.onAsset(event({ id: "951020" }));
+    } else {
+        let next = "";
+        const assets = createLoanPage(() => ({ ...service, navigate: destination => { next = destination; } }));
+        assets.data = structuredClone(assets.data);
+        assets.setData = update => Object.assign(assets.data, update);
+        assets.onLoad({ assetId: "951020" });
+        await assets.onShow();
+        assert.equal(assets.data.selectedAsset?.id, "951020");
+        assert.equal(assets.data.scrapEligible, true, assets.data.error || assets.data.scrapNotice);
+        assets.onOpenScrap();
+        assert.equal(next, "/pages/scrap-requests/index?assetId=951020");
+        employee = await page("employee", undefined, new URL(next, origin).searchParams.get("assetId"));
+    }
     assert.equal(employee.data.canListOverdue, false);
     assert.equal(employee.data.selectedAsset, "951020");
     for (const [name, value] of Object.entries({ reason: "已核对原机无法继续使用", condition: "同一原机实际损坏", proposed: "核对后待处置" })) employee.onField(field(name, value));
@@ -158,7 +168,11 @@ try {
     assert.equal(uploads.length, 2);
     assert.equal(uploads[0].version, "0");
     assert.equal(employee.data.detail.version, 1);
-    const admin = await page("admin", id);
+    const admin = await page("admin");
+    assert.equal(admin.data.rows.filter(item => item.id === id && item.status === "PENDING_ADMIN_DECISION").length, 1);
+    await admin.onOpen(event({ id })); okay(admin);
+    assert.equal(admin.data.detail.id, id);
+    assert.equal(admin.data.detail.actions.decide, true);
     await inspect(admin, "request", () => admin.onCloseAttachment());
     admin.onField(field("decisionReason", "管理员已核对申请事实及处置安排"));
     admin.onField(field("approved", "核对后待处置"));

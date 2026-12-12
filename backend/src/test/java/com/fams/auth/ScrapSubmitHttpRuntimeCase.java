@@ -883,7 +883,29 @@ class ScrapSubmitHttpRuntimeCase {
     }
 
     @Test
-    void nativePageUsesOpaqueSessionsAndReplaysCommittedExecution() throws Exception {
+    void normalBorrowingAndAnotherEmployeesAssetCannotEnterStandaloneScrap() throws Exception {
+        fixture.borrowing(false);
+        var loan = db.queryForMap("SELECT * FROM fams_loan WHERE asset_id=951020");
+        String token = fixture.departmentMiniToken(951002);
+        String route = "/api/v1/mini/scrap-requests";
+        var json = new tools.jackson.databind.ObjectMapper();
+        for (String asset : List.of("951020", "951021")) {
+            var choices = fixture.departmentMiniRead(token, route + "/eligible?assetId=" + asset);
+            assertEquals(200, choices.statusCode(), choices.body());
+            assertEquals(0, json.readTree(choices.body()).path("total").asInt(-1));
+            var response = departmentSubmit(token, route, INPUT.replace("951020", asset));
+            assertEquals(asset.equals("951020") ? 409 : 403, response.statusCode(), response.body());
+        }
+        assertEquals(loan, db.queryForMap("SELECT * FROM fams_loan WHERE asset_id=951020"));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM fams_scrap_request WHERE asset_id IN (951020,951021)",
+                Integer.class));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM fams_asset_business_lock WHERE asset_id IN (951020,951021)",
+                Integer.class));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"request-center", "loans"})
+    void nativePageUsesOpaqueSessionsAndReplaysCommittedExecution(String entryPage) throws Exception {
         var json = new tools.jackson.databind.ObjectMapper();
         var grants = new java.util.LinkedHashMap<String, Object>();
         grantField(951001, "ASSET_ADMIN");
@@ -930,6 +952,7 @@ class ScrapSubmitHttpRuntimeCase {
                 System.getenv().getOrDefault("FAMS_TEST_NODE_EXECUTABLE", "node")), script.toString())
                 .redirectErrorStream(true);
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
+        builder.environment().put("FAMS_TEST_SCRAP_ENTRY", entryPage);
         builder.environment().put("FAMS_TEST_SCRAP_GRANTS", json.writeValueAsString(grants));
         builder.environment().put("FAMS_TEST_SCRAP_CORRECTION_REQUEST", correctionRequest);
         builder.environment().put("FAMS_TEST_SCRAP_REVERSAL_REQUEST", reversalRequest);

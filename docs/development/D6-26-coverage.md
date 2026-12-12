@@ -126,3 +126,9 @@ ScrapSubmitHttpRuntimeCase 16 项通过。scanRaceRejectsStaleVersionAndDisposit
 ### 归还查询边界和核销后再纳管
 
 2c334a26 完整门禁检出归还列表仓储结果类型不符合持久层边界。以 2381c53 为基础修复后，隔离 MySQL 重新运行 LossHttpRuntimeCase 46 项通过。AC-26 的 recoveredPhysicalAfterWriteOffReAcceptsOriginalCardAndKeepsWrittenOffFacts 按原借用、遗失核销、新建纳管申请、驳回、重提、批准、库管实收验证，错误原机返回 409，审计失败无资产变更，成功重放后原编码仍唯一、原借用终止且核销事实不变。普通冲正、已处置拒绝和结案见 2381c53 的报废套件。
+
+### 普通员工报废双入口
+
+2026-12-12 在 414890e5 基础上以隔离 MySQL、小程序开发会话执行 ScrapSubmitHttpRuntimeCase 18 项通过，无跳过。AC-31 分别核对 M03 的静态导航路径后执行报废页选择器、从 M05 本人资产详情执行导航并携带资产。两次均由管理员从列表找到唯一待审批申请并进入详情，核对凭证、批准，库管认领执行并在丢回包后重放结案。M03 未模拟微信客户端点击。
+
+普通员工对本人正常借用和他人资产的定向选择器均为空，直接提交分别返回 409 和 403。借用行未变，未生成报废申请和资产锁。管理员共享池双人可读与唯一认领另由 approvalKeepsFrozenStateAndOnlyOneWarehouseCanClaim 测试覆盖。
