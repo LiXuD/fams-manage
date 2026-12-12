@@ -19,7 +19,7 @@
     <view>当前状态 {{status}}</view>
     <view class="label">时间线履历</view>
     <view wx:if="{{!result.timeline.length}}" class="hint">当前页没有可见履历。</view>
-    <view wx:for="{{result.timeline}}" wx:key="id">{{item.occurredAt}} · {{item.summary || item.eventType}}</view>
+    <view wx:for="{{result.timeline}}" wx:key="id">{{item.occurredAt}} · {{item.summary || item.eventLabel || item.eventType}}</view>
     <button wx:if="{{result.page > 1}}" bindtap="onPrevious">上一页履历</button>
     <button wx:if="{{result.more}}" bindtap="onNext">下一页履历</button>
   </view>

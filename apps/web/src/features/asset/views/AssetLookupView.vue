@@ -10,7 +10,7 @@ interface Result {
   asset: { id: string; assetCode: string; name: string; lifecycle: string; exception: string };
   page: number;
   more: boolean;
-  timeline: { id: string; eventType: string; occurredAt: string; businessType?: string;
+  timeline: { id: string; eventType: string; eventLabel?: string; occurredAt: string; businessType?: string;
     businessId?: string; summary?: string }[];
 }
 const lifecycle: Record<string, string> = { IN_STOCK: "在库", IN_USE: "在用", BORROWED: "借出",
@@ -72,7 +72,7 @@ async function query(page: number) {
 const timelineRows = computed(() => (result.value?.timeline ?? []).map((entry) => ({
   id: entry.id, datetime: entry.occurredAt,
   timeText: new Date(entry.occurredAt).toLocaleString(),
-  summaryText: entry.summary || entry.eventType,
+  summaryText: entry.summary || entry.eventLabel || entry.eventType,
   businessText: entry.businessId ? `${entry.businessType} ${entry.businessId}` : "",
 })));
 const prevVisible = computed(() => (result.value?.page ?? 1) > 1);

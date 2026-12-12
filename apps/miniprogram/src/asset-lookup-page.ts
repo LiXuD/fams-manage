@@ -27,7 +27,7 @@ interface Result {
     asset: AssetStatus & { assetCode: string; name: string };
     page: number;
     more: boolean;
-    timeline: { id: string; occurredAt: string; eventType: string; summary?: string }[];
+    timeline: { id: string; occurredAt: string; eventType: string; eventLabel?: string; summary?: string }[];
 }
 interface Data {
     code: string; busy: boolean; error: string; result: Result | null; scanned: ScanResult | null;

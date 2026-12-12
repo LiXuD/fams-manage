@@ -1810,6 +1810,7 @@ components:
             required: [id, eventType, occurredAt]
             properties:
               id: { $ref: '#/components/schemas/Id' }
+              eventLabel: { type: string, description: "Public event name independent of restricted business details." }
               eventType: { type: string }
               occurredAt: { type: string, format: date-time }
               businessType: { type: string, nullable: true }

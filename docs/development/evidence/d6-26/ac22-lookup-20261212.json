@@ -1,0 +1,105 @@
+{
+  "version": "158.0.8127.108",
+  "base": "3ca028ed",
+  "change": "asset event labels and AppDock test",
+  "mode": "automated development smoke",
+  "roles": [
+    {
+      "user": "employee",
+      "firstPageMs": 242,
+      "fullHistoryMs": 345,
+      "pages": [
+        30,
+        2,
+        30
+      ],
+      "raw": [
+        "更新资产卡片",
+        "创建资产草稿",
+        "更新资产卡片"
+      ],
+      "calls": [
+        200,
+        200,
+        200
+      ],
+      "errors": [],
+      "deniedOutsideScope": true
+    },
+    {
+      "user": "dept",
+      "firstPageMs": 145,
+      "fullHistoryMs": 223,
+      "pages": [
+        30,
+        2,
+        30
+      ],
+      "raw": [
+        "更新资产卡片",
+        "创建资产草稿",
+        "更新资产卡片"
+      ],
+      "calls": [
+        200,
+        200,
+        200
+      ],
+      "errors": [],
+      "deniedOutsideScope": true
+    },
+    {
+      "user": "admin",
+      "firstPageMs": 153,
+      "fullHistoryMs": 238,
+      "pages": [
+        30,
+        2,
+        30
+      ],
+      "raw": [
+        "管理员核对记录3",
+        "管理员核对记录1",
+        "管理员核对记录3"
+      ],
+      "calls": [
+        200,
+        200,
+        200
+      ],
+      "errors": [],
+      "deniedOutsideScope": false
+    }
+  ],
+  "metrics": {
+    "coverage": {
+      "evaluatedAt": "2026-12-12T09:27:38.749588Z",
+      "total": 43,
+      "covered": 1,
+      "placement": 1,
+      "inventory": 0,
+      "withoutTag": 40
+    },
+    "counts": {
+      "COVERED": 1,
+      "EVIDENCE_MISSING": 2,
+      "NO_TAG": 40
+    },
+    "custody": {
+      "complete": 42,
+      "effective": 43,
+      "excluded": 4
+    },
+    "shown": "保管信息完整率\n\n97.67% · 完整 42 / 有效 43 · 排除 4 件\n\n查看保管信息不完整资产",
+    "incomplete": [
+      "FA-USE71"
+    ],
+    "errors": []
+  },
+  "exportAudit": {
+    "resource": "ASSET_TAG_COVERAGE",
+    "rows": 43,
+    "covered": 1
+  },
+  "scope": "Synthetic asset data and automated navigation. Not a representative user test or server p95."
+}

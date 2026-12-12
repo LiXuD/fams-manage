@@ -1217,8 +1217,21 @@ class InventoryObservationHttpRuntimeCase {
         var local = ok(http.send(miniRequest, HttpResponse.BodyHandlers.ofString()));
         assertEquals("IN_USE", local.path("asset").path("lifecycle").asText());
         assertEquals("ASSET_TRANSFERRED", local.path("timeline").get(0).path("eventType").asText());
+        assertEquals("资产调拨", local.path("timeline").get(0).path("eventLabel").asText());
+        assertEquals("资产调拨", global.path("timeline").get(0).path("eventLabel").asText());
         assertTrue(!local.path("timeline").get(0).hasNonNull("summary"));
         assertTrue(!local.path("timeline").get(0).hasNonNull("businessId"));
+        db.update("""
+                INSERT INTO fams_asset_timeline_event (asset_id,event_type,business_type,business_id,
+                    occurred_at,summary_json,actor_account_id)
+                VALUES (933010,'HISTORICAL_EVENT','TRANSFER',933199,DATE_SUB(NOW(3),INTERVAL 1 DAY),
+                    JSON_OBJECT('summary','Private historical context'),933001)
+                """);
+        var legacy = ok(http.send(miniRequest, HttpResponse.BodyHandlers.ofString())).path("timeline").get(1);
+        assertEquals("HISTORICAL_EVENT", legacy.path("eventType").asText());
+        assertEquals("其他资产事件", legacy.path("eventLabel").asText());
+        assertTrue(!legacy.hasNonNull("summary"));
+        assertTrue(!legacy.hasNonNull("businessId"));
         db.update("UPDATE fams_asset SET responsible_employee_id=933003 WHERE id=933010");
         assertEquals(404, http.send(miniRequest, HttpResponse.BodyHandlers.ofString()).statusCode());
     }
