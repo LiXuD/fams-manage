@@ -13,17 +13,21 @@ import org.springframework.stereotype.Repository;
 @Repository
 @Profile("fams-product")
 class AssetImportExecutionRepository {
-    record PublicationBatch(String batchStatus, String jobId, byte[] sourceXlsx, String mappingJson, int readyRows) {}
+    record PublicationBatch(String batchStatus, String jobId, byte[] sourceXlsx, String mappingJson,
+            int readyRows, long actorAccountId, AssetImportMode importMode) {}
+    record DailyBatch(String batchStatus, long previewVersion, int readyRows, String sourceSha256, String jobId) {}
     record PublicationReview(String reviewStatus, long processorAccountId, Long decidedBy,
             String windowStatus, LocalDateTime expiresAt) {}
     record PublishedBatch(String batchStatus, String sourceSha256) {}
     record RollbackState(String rollbackStatus, long version, String jobId) {}
     record LockedRollback(String rollbackStatus, long version, long processorAccountId, Long decidedBy,
             String requestReason, String jobId) {}
-    record PublishedAsset(long id, long version, String cardStage) {}
+    record PublishedAsset(long id, long version, String cardStage, String sourceText,
+            AssetImportMode importMode) {}
 
     private static final DataClassRowMapper<PublicationBatch> PUBLICATION_BATCH =
             new DataClassRowMapper<>(PublicationBatch.class);
+    private static final DataClassRowMapper<DailyBatch> DAILY_BATCH = new DataClassRowMapper<>(DailyBatch.class);
     private static final DataClassRowMapper<PublicationReview> PUBLICATION_REVIEW =
             new DataClassRowMapper<>(PublicationReview.class);
     private static final DataClassRowMapper<PublishedBatch> PUBLISHED_BATCH =
@@ -43,9 +47,24 @@ class AssetImportExecutionRepository {
 
     PublicationBatch lockPublicationBatch(UUID batchId) {
         return db.query("""
-                SELECT batch_status,job_id,source_xlsx,mapping_json,ready_rows
+                SELECT batch_status,job_id,source_xlsx,mapping_json,ready_rows,actor_account_id,import_mode
                 FROM fams_asset_import_batch WHERE id=? FOR UPDATE
                 """, PUBLICATION_BATCH, batchId.toString()).stream().findFirst().orElse(null);
+    }
+
+    DailyBatch lockOwnedDailyBatch(long operatorId, UUID batchId) {
+        return db.query("""
+                SELECT batch_status,preview_version,ready_rows,source_sha256,job_id
+                FROM fams_asset_import_batch WHERE id=? AND actor_account_id=? AND import_mode='DAILY'
+                FOR UPDATE
+                """, DAILY_BATCH, batchId.toString(), operatorId).stream().findFirst().orElse(null);
+    }
+
+    List<String> dailyReadyRows(UUID batchId) {
+        return db.queryForList("""
+                SELECT resolved_json FROM fams_asset_import_row
+                WHERE batch_id=? AND row_status='READY' ORDER BY sheet_row
+                """, String.class, batchId.toString());
     }
 
     PublicationReview lockPublicationReview(UUID batchId) {
@@ -92,8 +111,9 @@ class AssetImportExecutionRepository {
 
     List<PublishedAsset> lockPublishedAssets(UUID batchId) {
         return db.query("""
-                SELECT a.id,a.version,a.card_stage
+                SELECT a.id,a.version,a.card_stage,a.source_text,b.import_mode
                 FROM fams_asset_import_publication p JOIN fams_asset a ON a.id=p.asset_id
+                JOIN fams_asset_import_batch b ON b.id=p.batch_id
                 WHERE p.batch_id=? ORDER BY a.id FOR UPDATE
                 """, PUBLISHED_ASSET, batchId.toString());
     }

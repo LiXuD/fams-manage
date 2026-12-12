@@ -1,5 +1,6 @@
 package com.fams.assetimport;
 
+import com.fams.asset.AssetDailyPublicationPort;
 import com.fams.asset.AssetInitialPublicationPort;
 import com.fams.job.DurableJobService;
 import java.sql.Timestamp;
@@ -33,6 +34,7 @@ public class AssetImportRollbackService {
     private final JdbcTemplate db;
     private final AssetImportExecutionRepository execution;
     private final AssetInitialPublicationPort assets;
+    private final AssetDailyPublicationPort dailyAssets;
     private final DurableJobService jobs;
     private final ObjectMapper json;
     private final Clock clock;
@@ -44,16 +46,18 @@ public class AssetImportRollbackService {
      * @param db JDBC template for the batch, rollback, publication and event tables
      * @param execution fixed rollback and authorization reads
      * @param assets port that reverses the published initial assets
+     * @param dailyAssets port that reverses untouched daily import drafts
      * @param jobs durable job service receiving the rollback task on queueing
      * @param json mapper used for audit event details
      * @param clock timestamp source for expiry and audit stamps
      */
     public AssetImportRollbackService(JdbcTemplate db, AssetImportExecutionRepository execution,
-            AssetInitialPublicationPort assets,
+            AssetInitialPublicationPort assets, AssetDailyPublicationPort dailyAssets,
             DurableJobService jobs, ObjectMapper json, Clock clock) {
         this.db = db;
         this.execution = execution;
         this.assets = assets;
+        this.dailyAssets = dailyAssets;
         this.jobs = jobs;
         this.json = json;
         this.clock = clock;
@@ -250,10 +254,14 @@ public class AssetImportRollbackService {
         }
         requireCurrentRole(claim.actorId(), "WAREHOUSE_OPERATOR");
         requireCurrentRole(row.decidedBy(), "ASSET_ADMIN");
-        List<Long> assetIds = ensureNoDownstream(batchId);
+        var published = ensureNoDownstream(batchId);
         Instant now = clock.instant();
-        for (long assetId : assetIds) {
-            assets.cancel(assetId, batchId, claim.actorId(), row.requestReason(), now);
+        for (var asset : published) {
+            if (asset.importMode() == AssetImportMode.DAILY) {
+                dailyAssets.cancel(asset.id(), batchId, claim.actorId(), row.requestReason(), now);
+            } else {
+                assets.cancel(asset.id(), batchId, claim.actorId(), row.requestReason(), now);
+            }
         }
         db.update("UPDATE fams_asset_import_publication SET retired_at=? WHERE batch_id=?",
                 Timestamp.from(now), batchId.toString());
@@ -262,7 +270,7 @@ public class AssetImportRollbackService {
         db.update("UPDATE fams_asset_import_rollback SET rollback_status='COMPLETED',executed_at=? "
                 + "WHERE batch_id=?", Timestamp.from(now), batchId.toString());
         event(batchId, claim.actorId(), "ASSET_IMPORT_ROLLED_BACK",
-                Map.of("assetCount", assetIds.size()));
+                Map.of("assetCount", published.size()));
     }
 
     /**
@@ -296,24 +304,28 @@ public class AssetImportRollbackService {
         return batch;
     }
 
-    private List<Long> ensureNoDownstream(UUID batchId) {
+    private List<AssetImportExecutionRepository.PublishedAsset> ensureNoDownstream(UUID batchId) {
         var rows = execution.lockPublishedAssets(batchId);
         if (rows.isEmpty()) { throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_NOT_PUBLISHED"); }
-        List<Long> ids = new ArrayList<>();
+        boolean daily = rows.getFirst().importMode() == AssetImportMode.DAILY;
+        String stage = daily ? "DRAFT" : "ACTIVE";
+        String source = daily ? "DAILY_IMPORT" : "INITIAL_IMPORT";
         for (var row : rows) {
-            if (row.version() != 0 || !"ACTIVE".equals(row.cardStage())) {
+            if (row.version() != 0 || !stage.equals(row.cardStage()) || !source.equals(row.sourceText())) {
                 throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_DOWNSTREAM");
             }
-            long assetId = row.id();
-            assets.assertReversible(assetId, batchId);
-            ids.add(assetId);
+            assets.assertReversible(row.id(), batchId);
         }
+        var ids = rows.stream().map(AssetImportExecutionRepository.PublishedAsset::id).toList();
+        String originEvent = daily ? "ASSET_DAILY_IMPORTED" : "ASSET_INITIAL_IMPORTED";
         for (int offset = 0; offset < ids.size(); offset += 500) {
             List<Long> part = ids.subList(offset, Math.min(ids.size(), offset + 500));
             String markers = String.join(",", Collections.nCopies(part.size(), "?"));
+            List<Object> eventArgs = new ArrayList<>(part);
+            eventArgs.add(originEvent);
             Integer changes = db.queryForObject("SELECT COUNT(*) FROM fams_asset_timeline_event "
-                    + "WHERE asset_id IN (" + markers + ") AND event_type<>'ASSET_INITIAL_IMPORTED'",
-                    Integer.class, part.toArray());
+                    + "WHERE asset_id IN (" + markers + ") AND event_type<>?",
+                    Integer.class, eventArgs.toArray());
             // The batch owns its opening locks. Its downstream guards prove those records are untouched.
             List<Object> lockArgs = new ArrayList<>(part);
             lockArgs.add(batchId.toString());
@@ -329,7 +341,7 @@ public class AssetImportRollbackService {
                 throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_DOWNSTREAM");
             }
         }
-        return ids;
+        return rows;
     }
 
     private void requireCurrentRole(long accountId, String role) {

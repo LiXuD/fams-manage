@@ -1,5 +1,6 @@
 package com.fams.assetimport;
 
+import com.fams.asset.AssetDailyPublicationPort;
 import com.fams.asset.AssetInitialPublicationPort;
 import com.fams.job.DurableJobService;
 import com.fams.masterdata.AssetMasterDataPort;
@@ -29,6 +30,7 @@ public class AssetImportPublicationService {
     private final AssetImportExecutionRepository execution;
     private final AssetImportCatalogRepository catalog;
     private final AssetInitialPublicationPort assets;
+    private final AssetDailyPublicationPort dailyAssets;
     private final AssetMasterDataPort masterData;
     private final DurableJobService jobs;
     private final ObjectMapper json;
@@ -42,6 +44,7 @@ public class AssetImportPublicationService {
      * @param execution fixed batch and authorization reads
      * @param catalog fresh catalog snapshot source for the publication-time preflight recheck
      * @param assets port creating the initial asset records
+     * @param dailyAssets port creating pending inbound cards
      * @param masterData source of the current timezone and parameter version for publication
      * @param jobs durable job service used to fail the claim on permanent errors
      * @param json mapper for the stored column mapping and event details
@@ -49,12 +52,13 @@ public class AssetImportPublicationService {
      */
     public AssetImportPublicationService(JdbcTemplate db, AssetImportExecutionRepository execution,
             AssetImportCatalogRepository catalog,
-            AssetInitialPublicationPort assets, AssetMasterDataPort masterData,
+            AssetInitialPublicationPort assets, AssetDailyPublicationPort dailyAssets, AssetMasterDataPort masterData,
             DurableJobService jobs, ObjectMapper json, Clock clock) {
         this.db = db;
         this.execution = execution;
         this.catalog = catalog;
         this.assets = assets;
+        this.dailyAssets = dailyAssets;
         this.masterData = masterData;
         this.jobs = jobs;
         this.json = json;
@@ -63,12 +67,10 @@ public class AssetImportPublicationService {
 
     /**
      * Publishes one queued batch inside the fenced job-completion transaction. Locks the batch,
-     * treats an already PUBLISHED batch as an idempotent no-op, then rechecks the whole approval
-     * chain against current facts: the review must still be APPROVED under an open, unexpired
-     * window with the claim actor as processor, both the processor's warehouse-operator role and
-     * the approver's asset-admin role are re-verified with row locks, and a fresh preflight run
-     * must reproduce exactly the persisted READY rows. Only then are the initial assets created
-     * row by row and the batch marked PUBLISHED with an audit event.
+     * treats an already PUBLISHED batch as an idempotent no-op, then rechecks the owner's current
+     * role. Initial batches also require a valid administrator approval and open window. Daily
+     * batches compare the complete resolved preview and create pending inbound drafts. Cards,
+     * per-row results and the final batch audit event commit together.
      *
      * @param claim durable job claim whose business reference is the batch id
      * @throws IllegalArgumentException with code {@code ASSET_IMPORT_JOB_INVALID} when the claim
@@ -92,48 +94,51 @@ public class AssetImportPublicationService {
         if (!"QUEUED".equals(batch.batchStatus())) {
             throw new IllegalStateException("ASSET_IMPORT_JOB_INVALID");
         }
-        var review = execution.lockPublicationReview(batchId);
-        if (review == null || !"APPROVED".equals(review.reviewStatus())
-                || !"OPEN".equals(review.windowStatus())
-                || !review.expiresAt().toInstant(ZoneOffset.UTC).isAfter(clock.instant())
-                || review.processorAccountId() != claim.actorId()) {
-            throw new IllegalStateException("ASSET_IMPORT_AUTH_REVOKED");
+        boolean daily = batch.importMode() == AssetImportMode.DAILY;
+        long administratorId = 0;
+        if (daily) {
+            if (batch.actorAccountId() != claim.actorId()) {
+                throw new IllegalStateException("ASSET_IMPORT_AUTH_REVOKED");
+            }
+            requireCurrentRole(claim.actorId(), "WAREHOUSE_OPERATOR");
+        } else {
+            administratorId = requireInitialApproval(batchId, claim.actorId());
         }
-        long administratorId = review.decidedBy();
-        requireCurrentRole(claim.actorId(), "WAREHOUSE_OPERATOR");
-        requireCurrentRole(administratorId, "ASSET_ADMIN");
         var source = AssetImportWorkbook.parse(batch.sourceXlsx());
         Map<String, String> mapping = json.readValue(batch.mappingJson(), new TypeReference<Map<String, String>>() { });
         Map<String, String> selected = AssetImportPreflight.columns(source, mapping);
         Set<String> codes = identifiers(source, selected.get("assetCode"));
         Set<String> serials = identifiers(source, selected.get("serialNumber"));
         var now = clock.instant();
-        var checked = AssetImportPreflight.check(source, mapping, catalog.snapshot(codes, serials), now);
-        List<Integer> savedReady = db.queryForList("SELECT sheet_row FROM fams_asset_import_row "
-                + "WHERE batch_id=? AND row_status='READY' ORDER BY sheet_row", Integer.class,
-                batchId.toString());
-        if (!savedReady.equals(checked.ready().stream().map(AssetImportPreflight.ReadyRow::sheetRow).toList())
-                || checked.ready().size() != batch.readyRows()) {
-            throw new IllegalStateException("ASSET_IMPORT_STALE_PREVIEW");
-        }
+        var checked = AssetImportPreflight.check(source, mapping, catalog.snapshot(codes, serials),
+                now, batch.importMode());
+        verifySavedPreview(batchId, batch, checked.ready());
         String username = db.queryForObject("SELECT username FROM fams_system_account WHERE id=?",
                 String.class, claim.actorId());
         var timezone = masterData.currentZone();
         LocalDate businessDate = LocalDate.ofInstant(now, timezone);
         long parameterId = masterData.currentParameterVersionId();
-        for (var row : checked.ready()) {
-            var input = new AssetInitialPublicationPort.InitialAsset(row.assetCode(), row.name(),
-                    row.categoryId(), row.organizationId(), row.model(), row.unit(), row.serialNumber(),
-                    row.state(), row.warehouseId(), row.locationId(), row.usingOrganizationId(), row.employeeId(),
-                    row.borrowedDate(), row.expectedReturnDate(), row.preScrapState(), row.scrapReason(),
-                    row.scrapCondition(), row.proposedDisposition(), row.preRepairState(), row.repairFacts(),
-                    row.lossFacts(), row.factoryDisposition());
-            var context = new AssetInitialPublicationPort.Context(batchId, row.sheetRow(), claim.actorId(),
-                    username, parameterId, businessDate, now, administratorId, timezone.getId());
-            var created = assets.create(input, context);
+        var rows = daily ? checked.ready().stream()
+                .sorted(java.util.Comparator.comparing(row -> row.assetCode().isEmpty())).toList() : checked.ready();
+        for (var row : rows) {
+            long id;
+            String code;
+            if (daily) {
+                var created = dailyAssets.create(new AssetDailyPublicationPort.Row(row.assetCode(), row.name(),
+                        row.categoryId(), row.organizationId(), row.model(), row.unit(), row.serialNumber(),
+                        row.warehouseId(), row.locationId()), new AssetDailyPublicationPort.Context(batchId,
+                        row.sheetRow(), claim.actorId(), username, parameterId, businessDate, now));
+                id = created.id();
+                code = created.code();
+            } else {
+                var created = createInitial(row, new AssetInitialPublicationPort.Context(batchId, row.sheetRow(),
+                        claim.actorId(), username, parameterId, businessDate, now, administratorId, timezone.getId()));
+                id = created.id();
+                code = created.code();
+            }
             db.update("INSERT INTO fams_asset_import_publication (batch_id,sheet_row,asset_id,asset_code,"
                     + "published_at) VALUES (?,?,?,?,?)", batchId.toString(), row.sheetRow(),
-                    created.id(), created.code(), Timestamp.from(now));
+                    id, code, Timestamp.from(now));
         }
         db.update("UPDATE fams_asset_import_batch SET batch_status='PUBLISHED',updated_at=? WHERE id=?",
                 Timestamp.from(now), batchId.toString());
@@ -168,6 +173,50 @@ public class AssetImportPublicationService {
             db.update("INSERT INTO fams_asset_import_event (batch_id,actor_account_id,action,"
                     + "detail_json,occurred_at) VALUES (?,?,'ASSET_IMPORT_PUBLICATION_FAILED',?,?)",
                     batchId.toString(), claim.actorId(), json.writeValueAsString(Map.of("code", code)), now);
+        }
+    }
+
+    private AssetInitialPublicationPort.Created createInitial(AssetImportPreflight.ReadyRow row,
+            AssetInitialPublicationPort.Context context) {
+        var input = new AssetInitialPublicationPort.InitialAsset(row.assetCode(), row.name(),
+                row.categoryId(), row.organizationId(), row.model(), row.unit(), row.serialNumber(),
+                row.state(), row.warehouseId(), row.locationId(), row.usingOrganizationId(), row.employeeId(),
+                row.borrowedDate(), row.expectedReturnDate(), row.preScrapState(), row.scrapReason(),
+                row.scrapCondition(), row.proposedDisposition(), row.preRepairState(), row.repairFacts(),
+                row.lossFacts(), row.factoryDisposition());
+        return assets.create(input, context);
+    }
+
+    private long requireInitialApproval(UUID batchId, long actorId) {
+        var review = execution.lockPublicationReview(batchId);
+        if (review == null || !"APPROVED".equals(review.reviewStatus())
+                || !"OPEN".equals(review.windowStatus())
+                || !review.expiresAt().toInstant(ZoneOffset.UTC).isAfter(clock.instant())
+                || review.processorAccountId() != actorId) {
+            throw new IllegalStateException("ASSET_IMPORT_AUTH_REVOKED");
+        }
+        requireCurrentRole(actorId, "WAREHOUSE_OPERATOR");
+        requireCurrentRole(review.decidedBy(), "ASSET_ADMIN");
+        return review.decidedBy();
+    }
+
+    private void verifySavedPreview(UUID batchId, AssetImportExecutionRepository.PublicationBatch batch,
+            List<AssetImportPreflight.ReadyRow> checked) {
+        if (checked.size() != batch.readyRows()) {
+            throw new IllegalStateException("ASSET_IMPORT_STALE_PREVIEW");
+        }
+        if (batch.importMode() == AssetImportMode.DAILY) {
+            var saved = execution.dailyReadyRows(batchId).stream().map(json::readTree).toList();
+            var current = checked.stream().map(row -> json.readTree(json.writeValueAsString(row))).toList();
+            if (!saved.equals(current)) {
+                throw new IllegalStateException("ASSET_IMPORT_STALE_PREVIEW");
+            }
+            return;
+        }
+        var saved = db.queryForList("SELECT sheet_row FROM fams_asset_import_row "
+                + "WHERE batch_id=? AND row_status='READY' ORDER BY sheet_row", Integer.class, batchId.toString());
+        if (!saved.equals(checked.stream().map(AssetImportPreflight.ReadyRow::sheetRow).toList())) {
+            throw new IllegalStateException("ASSET_IMPORT_STALE_PREVIEW");
         }
     }
 

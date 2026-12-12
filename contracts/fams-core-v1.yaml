@@ -2147,6 +2147,15 @@ components:
               reason: { type: string, nullable: true }
               nextDate: { type: string, format: date, nullable: true }
               nextDueAt: { type: string, format: date-time, nullable: true }
+    DailyAssetImportConfirmation:
+      type: object
+      additionalProperties: false
+      required: [batchId, previewVersion, jobId]
+      properties:
+        batchId: { type: string, format: uuid }
+        previewVersion: { type: integer, format: int64, minimum: 1 }
+        jobId: { type: string, format: uuid }
+
     AssetImportTicket:
       type: object
       additionalProperties: false
@@ -6945,6 +6954,43 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AssetImportPreview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /asset-import-batches/{batchId}/confirm-daily:
+    parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [AssetImport]
+      operationId: confirmDailyAssetImport
+      summary: Confirm ready rows from an owned daily import preview.
+      x-business-write: true
+      x-actor: { required: true, roles: [WAREHOUSE_OPERATOR] }
+      x-version:
+        required: true
+        precondition: If-Match-Version equals the saved previewVersion.
+      x-non-applicable: [idempotency]
+      x-exception-rationale: Confirming the same locked batch and preview returns its original job.
+      x-transaction:
+        boundary: Lock the owned daily batch, submit its durable job, and append one confirmation event.
+      x-audit-event: { event: ASSET_IMPORT_DAILY_CONFIRMED }
+      x-error-codes: [ASSET_IMPORT_REQUEST_INVALID, ASSET_IMPORT_NOT_FOUND, ASSET_IMPORT_NOT_READY, ASSET_IMPORT_VERSION_CONFLICT, ASSET_IMPORT_WRITE_CONFLICT]
+      x-required-error-statuses: [400, 401, 403, 404, 409]
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      responses:
+        '200':
+          description: Stable confirmation and durable job id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DailyAssetImportConfirmation' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }

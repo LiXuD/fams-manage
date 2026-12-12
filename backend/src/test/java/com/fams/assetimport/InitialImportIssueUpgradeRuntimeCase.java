@@ -82,6 +82,21 @@ class InitialImportIssueUpgradeRuntimeCase {
         assertEquals(oldBatches, db.queryForList(batchSql));
         assertEquals(oldRows, db.queryForList("SELECT * FROM fams_asset_import_row ORDER BY sheet_row"));
         assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM fams_initial_import_issue_evidence", Long.class));
+
+        String insertEvent = """
+                INSERT INTO fams_asset_import_event (batch_id,actor_account_id,action,detail_json,occurred_at)
+                VALUES (?,1,?,'{}','2026-11-21 03:00:00')
+                """;
+        Object batchId = issue.get("batch_id");
+        assertEquals(1, db.update(insertEvent, batchId, "ASSET_IMPORT_PREVIEWED"));
+        var oldEvents = db.queryForList("SELECT * FROM fams_asset_import_event ORDER BY id");
+        var confirmedEventUpgrade = Flyway.configure().dataSource(source).locations("classpath:db/migration/d6_04")
+                .target("92").load();
+        assertEquals(1, confirmedEventUpgrade.migrate().migrationsExecuted);
+        assertEquals(0, confirmedEventUpgrade.migrate().migrationsExecuted);
+        assertEquals(oldEvents, db.queryForList("SELECT * FROM fams_asset_import_event ORDER BY id"));
+        assertEquals(1, db.update(insertEvent, batchId, "ASSET_IMPORT_DAILY_CONFIRMED"));
+        assertEquals(oldBatches, db.queryForList(batchSql));
     }
 
     private void seedUpgradeFixture(JdbcTemplate db) {
