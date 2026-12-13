@@ -209,3 +209,21 @@ test("proxy detail distinguishes submitted evidence, manual records and unknown 
     assert.ok(template.includes("labels.evidence(selected.evidenceKind)"));
     assert.ok(template.includes("仅凭自述不能代确认"));
 });
+
+test("授权代收必须同时具备代理标识、代理关系和授权依据", async () => {
+    const { page, writes } = fixture();
+    await fill(page);
+    page.onKind(event(undefined, "2"));
+    await page.onCreate();
+    assert.match(page.data.error, /勾选代理签收/);
+    assert.equal(writes.length, 0);
+    page.onFlag(event(undefined, ["checked"], "delegatedReceipt"));
+    await page.onCreate();
+    assert.equal(writes.length, 0);
+    page.onField(event(undefined, "同部门同事", "delegationRelationship"));
+    page.onField(event(undefined, "休假前已书面授权接收指定资产", "delegationBasis"));
+    await page.onCreate();
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].body.actualSignerEmployeeId, null);
+    assert.equal(writes[0].body.evidenceKind, "AUTHORIZED_PROXY");
+});

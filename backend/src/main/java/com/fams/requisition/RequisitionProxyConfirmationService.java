@@ -152,16 +152,12 @@ class RequisitionProxyConfirmationService {
                         && blank(input.manualReason())) {
             throw invalid("PROXY_RECEIPT_EVIDENCE_REQUIRED");
         }
-        if (input.delegatedReceipt()) {
-            if (!"AUTHORIZED_PROXY".equals(input.evidenceKind())
-                    || blank(input.delegationRelationship())
-                    || blank(input.delegationBasis())) {
-                throw invalid("PROXY_RECEIPT_DELEGATION_REQUIRED");
-            }
-        } else if (input.actualSignerEmployeeId() == null
+        requireDelegation(input.delegatedReceipt(), input.evidenceKind(),
+                input.delegationRelationship(), input.delegationBasis());
+        if (!input.delegatedReceipt() && (input.actualSignerEmployeeId() == null
                 || !input.actualSignerEmployeeId()
                         .toString()
-                        .equals(snapshot.targetEmployeeId())) {
+                        .equals(snapshot.targetEmployeeId()))) {
             throw invalid("PROXY_RECEIPT_SIGNER_MISMATCH");
         }
         if (!input.observedAssetCode().equals(snapshot.assetCode())) {
@@ -401,7 +397,16 @@ class RequisitionProxyConfirmationService {
         var row = row(id, true);
         // The stored snapshot is a raw JSON tree; keep the pre-JAVA-04 text round-trip comparison.
         same(snapshot, json.readTree(row.businessSnapshotJson()));
+        requireDelegation(Boolean.TRUE.equals(row.delegatedReceipt()), row.evidenceKind(),
+                row.delegationRelationship(), row.delegationBasis());
         return row;
+    }
+
+    private void requireDelegation(boolean delegated, String kind, String relationship, String basis) {
+        if (delegated != "AUTHORIZED_PROXY".equals(kind)
+                || delegated && (blank(relationship) || blank(basis))) {
+            throw invalid("PROXY_RECEIPT_DELEGATION_REQUIRED");
+        }
     }
 
     private void frozen(ConfirmationRow row) {

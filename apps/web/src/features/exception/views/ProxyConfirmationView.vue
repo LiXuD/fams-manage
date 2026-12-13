@@ -91,6 +91,12 @@ async function send(path: string, body?: unknown, version = selected.value?.vers
 }
 function create() {
   if (!warehouse.value || !snapshot.value || !form.value.actualReceivedAt) return;
+  const proof = form.value;
+  if (proof.delegatedReceipt !== (proof.evidenceKind === "AUTHORIZED_PROXY")
+    || proof.delegatedReceipt && (!proof.delegationRelationship.trim() || !proof.delegationBasis.trim())) {
+    error.value = "授权代收须勾选代理签收、选择授权代收凭证，并填写代理关系及授权依据。";
+    return;
+  }
   const at = new Date(form.value.actualReceivedAt); if (!Number.isFinite(at.getTime())) { error.value = "请填写有效的实际签收时间。"; return; }
   void send("/proxy-confirmations", { ...form.value, snapshot: snapshot.value, businessId: snapshot.value.businessId, itemId: snapshot.value.itemId,
     actualSignerEmployeeId: form.value.delegatedReceipt ? null : form.value.actualSignerEmployeeId, actualReceivedAt: at.toISOString() }, 0);

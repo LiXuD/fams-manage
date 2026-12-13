@@ -257,6 +257,9 @@ export function createProxyConfirmationPage(getServices: () => MiniServices) {
         async onCreate(this: Context) {
             if (!authorized(this) || !services || this.data.busy || pending || !this.data.snapshot || !this.data.canExecute) return;
             const f = this.data.form, { actualDate, actualTime, actualSecond, ...proof } = f, received = new Date(`${actualDate}T${actualTime}:${actualSecond}`);
+            if (f.delegatedReceipt !== (f.evidenceKind === "AUTHORIZED_PROXY")) {
+                this.setData({ error: "授权代收须同时勾选代理签收并选择授权代收凭证。" }); return;
+            }
             if (!f.actualSigner.trim() || !f.cannotConfirmReason.trim() || !f.contactRecord.trim()
                 || !f.targetOrAuthorizedProxyReceived || !/^[0-5][0-9]$/.test(actualSecond) || !Number.isFinite(received.getTime())
                 || f.delegatedReceipt && (!f.delegationRelationship.trim() || !f.delegationBasis.trim())

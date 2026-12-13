@@ -5874,6 +5874,8 @@ class HandoverHttpTest {
         var snapshot = proxyContext(value);
         assertProxyDraftRejected(snapshot, b -> b.put("targetOrAuthorizedProxyReceived", false), 400, "PROXY_RECEIPT_EVIDENCE_REQUIRED");
         assertProxyDraftRejected(snapshot, b -> b.put("actualReceivedAt", java.time.Instant.now().plusSeconds(60).toString()), 400, "PROXY_RECEIPT_EVIDENCE_REQUIRED");
+        assertProxyDraftRejected(snapshot, b -> b.put("evidenceKind", "AUTHORIZED_PROXY"), 400, "PROXY_RECEIPT_DELEGATION_REQUIRED");
+        assertProxyDraftRejected(snapshot, b -> b.put("evidenceKind", "SELF_STATEMENT"), 400, "PROXY_RECEIPT_EVIDENCE_REQUIRED");
         assertProxyDraftRejected(snapshot, b -> b.put("evidenceKind", "UNKNOWN"), 400, "PROXY_RECEIPT_EVIDENCE_REQUIRED");
         assertProxyDraftRejected(snapshot, b -> b.put("collectionMethod", "UNKNOWN"), 400, "PROXY_RECEIPT_EVIDENCE_REQUIRED");
         assertProxyDraftRejected(snapshot, b -> b.put("collectionMethod", "MANUAL_RECORD").put("manualReason", ""), 400, "PROXY_RECEIPT_EVIDENCE_REQUIRED");
@@ -5904,6 +5906,11 @@ class HandoverHttpTest {
         var uploaded = proxyUpload(id, 0);
         assertEquals(201, uploaded.statusCode(), uploaded.body());
         String object = JSON.readTree(uploaded.body()).path("objectId").asText();
+        jdbc.update("UPDATE fams_proxy_confirmation SET delegated_receipt=FALSE WHERE id=?", id);
+        var inconsistent = proxyCall(warehouse, "POST", "/" + id + "/submit", null, key(), 1L);
+        assertEquals(400, inconsistent.statusCode(), inconsistent.body());
+        assertTrue(inconsistent.body().contains("PROXY_RECEIPT_DELEGATION_REQUIRED"));
+        jdbc.update("UPDATE fams_proxy_confirmation SET delegated_receipt=TRUE WHERE id=?", id);
         jdbc.update("UPDATE fams_attachment SET scan_status='UNAVAILABLE' WHERE object_id=?", object);
         assertEquals(409, proxyCall(warehouse, "POST", "/" + id + "/submit", null, key(), 1L).statusCode());
         jdbc.update("UPDATE fams_attachment SET scan_status='CLEAN',size_bytes=size_bytes+1 WHERE object_id=?", object);
@@ -5931,6 +5938,52 @@ class HandoverHttpTest {
         assertEquals(200, proxyCall(warehouse, "POST", "", body.toString(), key(), null).statusCode());
         assertEquals(0, count("SELECT COUNT(*) FROM fams_business_result_notice WHERE business_id=?", snapshot.path("businessId").asText()));
         assertEquals("IN_STOCK", jdbc.queryForObject("SELECT lifecycle_status FROM fams_asset WHERE id=?", String.class, base + 50));
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "d6.15.proxy.runtime", matches = "true")
+    void proxyConfirmationLeaveWithAuthorizedSigner() throws Exception {
+        verifyNonMedicalReceipt(true);
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "d6.15.proxy.runtime", matches = "true")
+    void proxyConfirmationReminderWithPersonalSignature() throws Exception {
+        verifyNonMedicalReceipt(false);
+    }
+
+    private void verifyNonMedicalReceipt(boolean delegated) throws Exception {
+        var value = allocated(1);
+        var snapshot = proxyContext(warehouseWrite(value, 0, "deliver", delivery(value, 0)));
+        var draft = (tools.jackson.databind.node.ObjectNode) JSON.readTree(proxyDraft(snapshot));
+        String reason = delegated ? "接收人休假，已授权同事现场代收" : "接收人已签收，催办后仍未完成线上确认";
+        draft.put("cannotConfirmReason", reason);
+        if (delegated) {
+            draft.put("delegatedReceipt", true).put("actualSigner", "代收同事").putNull("actualSignerEmployeeId")
+                    .put("delegationRelationship", "同部门授权同事").put("delegationBasis", "已核对指定资产书面授权及签收单")
+                    .put("collectionMethod", "MANUAL_RECORD").put("manualReason", "标签磨损，现场逐项核对实物编号")
+                    .put("evidenceKind", "AUTHORIZED_PROXY");
+        } else {
+            draft.put("collectionMethod", "SCAN_CONFIRMED");
+        }
+        var created = proxyCall(warehouse, "POST", "", draft.toString(), key(), null);
+        assertEquals(200, created.statusCode(), created.body());
+        String id = JSON.readTree(created.body()).path("id").asText();
+        assertEquals(201, proxyUpload(id, 0).statusCode());
+        assertEquals(200, proxyCall(warehouse, "POST", "/" + id + "/submit", null, key(), 1L).statusCode());
+        var approved = proxyCall(admin, "POST", "/" + id + "/decision", proxyDecision(true), key(), 2L);
+        assertEquals(200, approved.statusCode(), approved.body());
+        assertEquals(0, count("SELECT COUNT(*) FROM fams_business_result_notice WHERE execution_id=?", id));
+        var result = proxyCall(warehouse, "POST", "/" + id + "/execute", null, key(), 3L);
+        assertEquals(200, result.statusCode(), result.body());
+        var receipt = JSON.readTree(result.body());
+        assertEquals(reason, receipt.path("cannotConfirmReason").asText());
+        assertEquals(draft.path("collectionMethod"), receipt.path("collectionMethod"));
+        assertEquals(draft.path("evidenceKind"), receipt.path("evidenceKind"));
+        assertEquals(base + 10, jdbc.queryForObject(
+                "SELECT responsible_employee_id FROM fams_asset WHERE id=?", Long.class, base + 50));
+        assertEquals(1, count("SELECT COUNT(*) FROM fams_business_result_notice WHERE execution_id=?"
+                + " AND recipient_employee_id=?", id, base + 10));
     }
 
     private void assertProxyDraftRejected(JsonNode snapshot,
