@@ -2,6 +2,7 @@ package com.fams.report;
 
 import com.fams.assetimport.AssetImportWorkbook;
 import com.fams.auth.AssetActorContext;
+import com.fams.auth.AssetLedgerExportAccess;
 
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -29,9 +30,11 @@ class LossReportService {
             CASE WHEN l.recovered_at IS NOT NULL THEN 'RECOVERED' ELSE l.report_status END
             """;
     private final JdbcTemplate db;
+    private final AssetLedgerExportAccess exports;
     private final Clock clock;
 
-    LossReportService(JdbcTemplate db, Clock clock) {
+    LossReportService(AssetLedgerExportAccess exports, JdbcTemplate db, Clock clock) {
+        this.exports = exports;
         this.db = db;
         this.clock = clock;
     }
@@ -51,6 +54,7 @@ class LossReportService {
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public String export(AssetActorContext.Actor actor, Filter filter) {
+        exports.requireReportExport(actor);
         var rows = query(filter, null, EXPORT_LIMIT + 1);
         if (rows.size() > EXPORT_LIMIT) {
             throw new ExportLimit();

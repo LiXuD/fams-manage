@@ -2,6 +2,7 @@ package com.fams.report;
 
 import com.fams.assetimport.AssetImportWorkbook;
 import com.fams.auth.AssetActorContext;
+import com.fams.auth.AssetLedgerExportAccess;
 
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -41,9 +42,11 @@ class OverdueLoanReportService {
             """;
 
     private final JdbcTemplate db;
+    private final AssetLedgerExportAccess exports;
     private final Clock clock;
 
-    OverdueLoanReportService(JdbcTemplate db, Clock clock) {
+    OverdueLoanReportService(AssetLedgerExportAccess exports, JdbcTemplate db, Clock clock) {
+        this.exports = exports;
         this.db = db;
         this.clock = clock;
     }
@@ -60,6 +63,7 @@ class OverdueLoanReportService {
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public String export(AssetActorContext.Actor actor, Filter filter) {
+        exports.requireReportExport(actor);
         Instant now = clock.instant();
         var rows = query(filter, null, EXPORT_LIMIT + 1, now);
         if (rows.size() > EXPORT_LIMIT) {

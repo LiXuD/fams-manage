@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportCsvLink from "./ReportCsvLink.vue";
 import { computed, ref, shallowRef } from "vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import { reportRequest } from "@/features/report/api";
@@ -92,7 +93,7 @@ async function load(before?: string) {
       <p v-else>该时段没有已发布盘点任务。</p>
       <p>按任务发布时间统计，包含发布后取消和终止的任务。明细齐全的任务计入分子，未分配单列。</p>
       <div class="fams-inline">
-        <a class="fams-button" data-kind="link" :href="csvHref">下载盘点可追踪率 CSV</a>
+        <ReportCsvLink :href="csvHref">下载盘点可追踪率 CSV</ReportCsvLink>
       </div>
       <div v-if="hasRows" class="fams-table-scroll">
         <table class="fams-table">

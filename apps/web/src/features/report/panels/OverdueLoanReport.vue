@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportCsvLink from "./ReportCsvLink.vue";
 import { computed, ref, shallowRef } from "vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import { reportRequest } from "@/features/report/api";
@@ -78,7 +79,7 @@ async function load(before?: string): Promise<void> {
     <p v-if="busy" role="status">正在查询逾期借用</p>
     <div v-if="visible">
       <p>查询时间 {{ visible.calculatedAt }}</p>
-      <a class="fams-button" data-kind="link" :href="csvHref">下载逾期借用 CSV</a>
+      <ReportCsvLink :href="csvHref">下载逾期借用 CSV</ReportCsvLink>
       <p v-if="hasNoRows">当前没有符合条件的逾期借用。</p>
       <div v-else class="fams-table-scroll">
         <table class="fams-table">

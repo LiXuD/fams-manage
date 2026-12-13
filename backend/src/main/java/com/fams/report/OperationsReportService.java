@@ -2,6 +2,7 @@ package com.fams.report;
 
 import com.fams.assetimport.AssetImportWorkbook;
 import com.fams.auth.AssetActorContext;
+import com.fams.auth.AssetLedgerExportAccess;
 
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -24,9 +25,11 @@ class OperationsReportService {
             WHERE s.created_at >= ? AND s.created_at < ?
             """;
     private final JdbcTemplate db;
+    private final AssetLedgerExportAccess exports;
     private final Clock clock;
 
-    OperationsReportService(JdbcTemplate db, Clock clock) {
+    OperationsReportService(AssetLedgerExportAccess exports, JdbcTemplate db, Clock clock) {
+        this.exports = exports;
         this.db = db;
         this.clock = clock;
     }
@@ -84,6 +87,7 @@ class OperationsReportService {
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public String exportInventory(AssetActorContext.Actor actor, LocalDate start, LocalDate end) {
+        exports.requireReportExport(actor);
         var rows = db.query("""
                 SELECT s.task_id, s.created_at, s.expected_count, s.accepted_count, s.not_observed_count
                 """ + INVENTORY + " ORDER BY s.created_at, s.task_id LIMIT 10001",

@@ -2,6 +2,7 @@ package com.fams.report;
 
 import com.fams.assetimport.AssetImportWorkbook;
 import com.fams.auth.AssetActorContext;
+import com.fams.auth.AssetLedgerExportAccess;
 
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -19,9 +20,11 @@ import org.springframework.transaction.annotation.Transactional;
 class AssetTimelineReportService {
     private static final int EXPORT_LIMIT = 10_000;
     private final JdbcTemplate db;
+    private final AssetLedgerExportAccess exports;
     private final Clock clock;
 
-    AssetTimelineReportService(JdbcTemplate db, Clock clock) {
+    AssetTimelineReportService(AssetLedgerExportAccess exports, JdbcTemplate db, Clock clock) {
+        this.exports = exports;
         this.db = db;
         this.clock = clock;
     }
@@ -37,6 +40,7 @@ class AssetTimelineReportService {
 
     @Transactional
     public String export(AssetActorContext.Actor actor, Filter filter) {
+        exports.requireReportExport(actor);
         var rows = query(filter, null, EXPORT_LIMIT + 1);
         if (rows.size() > EXPORT_LIMIT) {
             throw new ExportLimit();

@@ -3,7 +3,6 @@ package com.fams.report;
 import com.fams.assetimport.AssetImportWorkbook;
 import com.fams.auth.AssetActorContext;
 import com.fams.auth.AssetLedgerExportAccess;
-import com.fams.auth.RequisitionActorContext;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.context.annotation.Profile;
@@ -20,23 +19,21 @@ class ReportSummaryCsvService {
     private final AssetCustodyReportService assets;
     private final AssetMovementReportService movements;
     private final AssetLedgerExportAccess exports;
-    private final RequisitionActorContext identities;
     private final JdbcTemplate db;
 
     ReportSummaryCsvService(SealedInventoryReportService inventory, AssetCustodyReportService assets,
             AssetMovementReportService movements, AssetLedgerExportAccess exports,
-            RequisitionActorContext identities, JdbcTemplate db) {
+            JdbcTemplate db) {
         this.inventory = inventory;
         this.assets = assets;
         this.movements = movements;
         this.exports = exports;
-        this.identities = identities;
         this.db = db;
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public String inventoryProgress(AssetActorContext.Actor actor) {
-        exports.require(identities.capture());
+        exports.requireReportExport(actor);
         var page = inventory.progress(null, EXPORT_LIMIT);
         if (page.nextBefore() != null) {
             throw new ExportLimit();
@@ -48,7 +45,7 @@ class ReportSummaryCsvService {
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public String assetDistribution(AssetActorContext.Actor actor) {
-        exports.require(identities.capture());
+        exports.requireReportExport(actor);
         var distribution = assets.distribution();
         List<String> rows = new ArrayList<>();
         distribution.organizations().forEach(row -> rows.add(group("ORGANIZATION", row.id(), row.name(), row.count())));
@@ -63,7 +60,7 @@ class ReportSummaryCsvService {
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public String movementTrend(AssetActorContext.Actor actor) {
-        exports.require(identities.capture());
+        exports.requireReportExport(actor);
         var rows = movements.trend().stream().flatMap(month -> month.counts().stream().map(row -> String.join(",",
                 month.from().toString(), month.toExclusive().toString(), row.kind().name(), Long.toString(row.count())))).toList();
         return export(actor, "ASSET_MOVEMENT_TREND_REPORT", "from,toExclusive,kind,count", rows);

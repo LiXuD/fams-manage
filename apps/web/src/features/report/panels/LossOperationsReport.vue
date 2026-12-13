@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportCsvLink from "./ReportCsvLink.vue";
 import { computed, ref, shallowRef } from "vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import { reportRequest } from "@/features/report/api";
@@ -97,7 +98,7 @@ async function load(before?: string) {
           {{ row.label }} {{ row.countText }}
         </span>
       </p>
-      <a class="fams-button" data-kind="link" :href="csvHref">下载报失与找回 CSV</a>
+      <ReportCsvLink :href="csvHref">下载报失与找回 CSV</ReportCsvLink>
       <p v-if="hasNoRows">没有符合条件的报失单。</p>
       <div v-else class="fams-table-scroll">
       <table class="fams-table">

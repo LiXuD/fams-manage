@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportCsvLink from "./ReportCsvLink.vue";
 import { computed, onMounted, ref, shallowRef } from "vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import { reportRequest } from "@/features/report/api";
@@ -97,7 +98,7 @@ onMounted(() => { if (props.initialKind) void load(); });
     <p v-if="error" class="fams-notice" data-state="error" role="alert"><strong>{{ error }}</strong></p>
     <p v-if="busy" role="status">正在查询流水</p>
     <div v-if="visible">
-      <a class="fams-button" data-kind="link" :href="csvHref">下载流水 CSV</a>
+      <ReportCsvLink :href="csvHref">下载流水 CSV</ReportCsvLink>
       <p v-if="hasNoRows">该范围内没有已落库的流水。</p>
       <div v-else class="fams-table-scroll">
       <table class="fams-table">

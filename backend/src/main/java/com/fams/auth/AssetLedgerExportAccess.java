@@ -42,4 +42,13 @@ public class AssetLedgerExportAccess {
             throw AuthOperationException.forbidden();
         }
     }
+
+    /** Report exports require the current administrator role and an independent bulk export grant. */
+    public void requireReportExport(AssetActorContext.Actor actor) {
+        var current = identities.revalidateLocked(identities.capture());
+        if (current.id() != actor.id() || !current.has(Role.ASSET_ADMIN)
+                || !accounts.loadPermissions(current.id()).fieldPermissions().contains("BULK_EXPORT")) {
+            throw AuthOperationException.forbidden();
+        }
+    }
 }

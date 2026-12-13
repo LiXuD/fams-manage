@@ -1,6 +1,7 @@
 package com.fams.report;
 
 import com.fams.auth.AssetActorContext;
+import com.fams.auth.AssetLedgerExportAccess;
 import com.fams.assetimport.AssetImportWorkbook;
 
 import java.sql.Timestamp;
@@ -63,9 +64,11 @@ class AssetCustodyReportService {
             """;
     // CHECKSTYLE.ON: LineLength
     private final JdbcTemplate db;
+    private final AssetLedgerExportAccess exports;
     private final Clock clock;
 
-    AssetCustodyReportService(JdbcTemplate db, Clock clock) {
+    AssetCustodyReportService(AssetLedgerExportAccess exports, JdbcTemplate db, Clock clock) {
+        this.exports = exports;
         this.db = db;
         this.clock = clock;
     }
@@ -106,6 +109,7 @@ class AssetCustodyReportService {
 
     @Transactional
     public String export(AssetActorContext.Actor actor, Filter filter) {
+        exports.requireReportExport(actor);
         var rows = query(filter, null, EXPORT_LIMIT + 1);
         if (rows.size() > EXPORT_LIMIT) {
             throw new ExportLimit();

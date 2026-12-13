@@ -2,6 +2,7 @@ package com.fams.report;
 
 import com.fams.assetimport.AssetImportWorkbook;
 import com.fams.auth.AssetActorContext;
+import com.fams.auth.AssetLedgerExportAccess;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
@@ -32,9 +33,11 @@ class TagCoverageReportService {
             WHERE a.card_stage='ACTIVE' AND a.lifecycle_status NOT IN ('WAITING_INBOUND','SCRAPPED')
             """;
     private final JdbcTemplate db;
+    private final AssetLedgerExportAccess exports;
     private final Clock clock;
 
-    TagCoverageReportService(JdbcTemplate db, Clock clock) {
+    TagCoverageReportService(AssetLedgerExportAccess exports, JdbcTemplate db, Clock clock) {
+        this.exports = exports;
         this.db = db;
         this.clock = clock;
     }
@@ -53,6 +56,7 @@ class TagCoverageReportService {
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public String export(AssetActorContext.Actor actor) {
+        exports.requireReportExport(actor);
         var rows = db.query(EVIDENCE + " ORDER BY a.id LIMIT ?", (row, index) -> new Evidence(
                 row.getString("id"), row.getString("tag_version"), row.getString("task_id"),
                 row.getTimestamp("confirmed_at"), row.getTimestamp("recognized_at")), EXPORT_LIMIT + 1);

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportCsvLink from "./ReportCsvLink.vue";
 import { computed, ref, shallowRef } from "vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import { reportRequest } from "@/features/report/api";
@@ -95,7 +96,7 @@ async function load() {
         </table>
       </div>
       <div class="fams-inline">
-        <a class="fams-button" data-kind="link" :href="csvHref">下载关键异常明细 CSV</a>
+        <ReportCsvLink :href="csvHref">下载关键异常明细 CSV</ReportCsvLink>
       </div>
     </template>
   </section>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportCsvLink from "./ReportCsvLink.vue";
 import { computed, ref, shallowRef, watch } from "vue";
 import { useSessionStore } from "@/auth/sessionStore";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
@@ -142,7 +143,7 @@ watch(identity, () => {
       <p>统计范围为窗口内已封存报告。未盘计入应盘，草稿、取消、终止和未封存任务排除。</p>
       <SealedInventoryTasks :key="sealedTasksKey" :query="loadedQuery" />
       <div class="fams-inline">
-        <a class="fams-button" data-kind="link" :href="inventoryCsvHref">下载盘点 CSV</a>
+        <ReportCsvLink :href="inventoryCsvHref">下载盘点 CSV</ReportCsvLink>
       </div>
       <h3>期初批次</h3>
       <p v-if="hasNoBatches">该时段没有仍有效的发布或整批撤销记录。</p>

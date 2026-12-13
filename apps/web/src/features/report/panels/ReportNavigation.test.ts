@@ -1,3 +1,4 @@
+import { createPinia } from "pinia";
 import { flushPromises, mount, RouterLinkStub } from "@vue/test-utils";
 import { expect, test, vi } from "vitest";
 import { reportRequest } from "@/features/report/api";
@@ -8,7 +9,7 @@ import OverdueLoanReport from "./OverdueLoanReport.vue";
 vi.mock("@/features/report/api", () => ({ reportRequest: vi.fn() }));
 
 const request = vi.mocked(reportRequest);
-const global = { stubs: { RouterLink: RouterLinkStub } };
+const global = { plugins: [createPinia()], stubs: { RouterLink: RouterLinkStub } };
 
 test("inbound timing opens the source receipt detail", async () => {
   request.mockResolvedValueOnce({

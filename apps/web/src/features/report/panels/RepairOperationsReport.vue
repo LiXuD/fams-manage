@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportCsvLink from "./ReportCsvLink.vue";
 import { computed, ref, shallowRef } from "vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import { reportRequest } from "@/features/report/api";
@@ -97,7 +98,7 @@ function money(cost: number | null) {
     <p v-if="busy" role="status">正在查询</p>
     <div v-if="visible">
       <p>{{ totalsText }}<template v-if="showFactory"> · {{ factoryTotalsText }}</template></p>
-      <a class="fams-button" data-kind="link" :href="csvHref">下载维修报表 CSV</a>
+      <ReportCsvLink :href="csvHref">下载维修报表 CSV</ReportCsvLink>
       <p v-if="hasNoRows">没有符合条件的维修记录。</p>
       <div v-else class="fams-table-scroll">
       <table class="fams-table">

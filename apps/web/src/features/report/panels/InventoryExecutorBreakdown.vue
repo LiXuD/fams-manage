@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportCsvLink from "./ReportCsvLink.vue";
 import { computed, onMounted, ref, shallowRef } from "vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import { reportRequest } from "@/features/report/api";
@@ -82,7 +83,7 @@ onMounted(load);
     <template v-if="breakdown">
       <p v-if="partialText">{{ partialText }}</p>
       <div class="fams-inline">
-        <a class="fams-button" data-kind="link" :href="csvHref">下载执行人明细 CSV</a>
+        <ReportCsvLink :href="csvHref">下载执行人明细 CSV</ReportCsvLink>
       </div>
       <div v-if="hasRows" class="fams-table-scroll">
         <table class="fams-table">

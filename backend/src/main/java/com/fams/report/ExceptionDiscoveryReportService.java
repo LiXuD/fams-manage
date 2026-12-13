@@ -1,6 +1,7 @@
 package com.fams.report;
 
 import com.fams.auth.AssetActorContext;
+import com.fams.auth.AssetLedgerExportAccess;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
@@ -26,10 +27,12 @@ class ExceptionDiscoveryReportService {
     private static final int EXPORT_LIMIT = 10000;
     private static final long TARGET_SECONDS = 300;
     private final JdbcTemplate db;
+    private final AssetLedgerExportAccess exports;
     private final ObjectMapper json;
     private final Clock clock;
 
-    ExceptionDiscoveryReportService(JdbcTemplate db, ObjectMapper json, Clock clock) {
+    ExceptionDiscoveryReportService(AssetLedgerExportAccess exports, JdbcTemplate db, ObjectMapper json, Clock clock) {
+        this.exports = exports;
         this.db = db;
         this.json = json;
         this.clock = clock;
@@ -54,6 +57,7 @@ class ExceptionDiscoveryReportService {
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public String export(AssetActorContext.Actor actor, LocalDate from, LocalDate toExclusive) {
+        exports.requireReportExport(actor);
         var window = window(from, toExclusive);
         var rows = new ArrayList<Occurrence>();
         scan(window, row -> {

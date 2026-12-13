@@ -299,6 +299,17 @@ class DutyHttpRuntimeCase {
         assertEquals(4, inventory.path("expected").asInt());
         assertEquals(3, inventory.path("accepted").asInt());
         assertEquals(1, inventory.path("notObserved").asInt());
+        assertEquals(403, code(get(restored, "/assets/export.csv?assetCode=REPORT-")));
+        assertEquals(403, code(get(restored, report.replace("?", "/inventory.csv?"))));
+        db.update("""
+                INSERT INTO fams_account_authorization (id,account_id,role_code,generation_no,
+                    authorization_status,change_reason,created_at)
+                VALUES (931003,931003,'ASSET_ADMIN',1,'ACTIVE','Ledger export fixture',NOW(3))
+                """);
+        db.update("""
+                INSERT INTO fams_account_field_permission (authorization_id,permission_code,granted_at)
+                VALUES (931003,'BULK_EXPORT',NOW(3))
+                """);
         var export = get(restored, report.replace("?", "/inventory.csv?"));
         assertEquals(200, code(export));
         assertEquals("taskId,sealedAt,expected,accepted,notObserved\r\n"
@@ -426,16 +437,6 @@ class DutyHttpRuntimeCase {
         assertEquals("REPORT-C", dueToday.path("items").get(0).path("assetCode").asText());
         var ledgerCsv = "/assets/export.csv?assetCode=REPORT-&borrowOverdue=true";
         assertEquals(403, code(get(login("duty4"), ledgerCsv)));
-        assertEquals(403, code(get(restored, ledgerCsv)));
-        db.update("""
-                INSERT INTO fams_account_authorization (id,account_id,role_code,generation_no,
-                    authorization_status,change_reason,created_at)
-                VALUES (931003,931003,'ASSET_ADMIN',1,'ACTIVE','Ledger export fixture',NOW(3))
-                """);
-        db.update("""
-                INSERT INTO fams_account_field_permission (authorization_id,permission_code,granted_at)
-                VALUES (931003,'BULK_EXPORT',NOW(3))
-                """);
         var eligibleCsv = get(restored, ledgerCsv);
         assertEquals(200, code(eligibleCsv), eligibleCsv.body());
         assertTrue(eligibleCsv.body().contains("REPORT-A"));
@@ -532,6 +533,19 @@ class DutyHttpRuntimeCase {
         String root = "/operations-reports/";
         db.update("UPDATE fams_employee SET status='ACTIVE' WHERE id=?", ADMIN_ONE);
         var queryOnly = login("duty2");
+        String window = "?from=2026-11-01&toExclusive=2026-12-01";
+        var files = java.util.List.of("inventory-detail.csv" + window, "inventory.csv" + window,
+                "inventory/931000/executors.csv", "assets.csv", "movements.csv" + window + "&kind=TRANSFER",
+                "overdue-loans.csv", "loss.csv", "scrap-dispositions.csv", "inbound-timing.csv?kind=APPROVAL",
+                "business-exceptions.csv?kind=PROXY_CONFIRMATION", "inventory-late.csv",
+                "asset-timeline.csv?assetId=9007199254740993", "repair-operations.csv" + window + "&kind=INTERNAL",
+                "inventory-traceability.csv" + window, "exception-discovery.csv" + window, "tag-coverage.csv");
+        for (String file : files) {
+            assertEquals(403, code(get(queryOnly, root + file)), file);
+        }
+        assertEquals(200, code(get(queryOnly, root + "assets")));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM fams_audit_event WHERE actor_account_id=? "
+                + "AND action='OPERATIONS_REPORT_EXPORTED'", Integer.class, ADMIN_ONE));
         var endpoints = java.util.Map.of(
                 "inventory-progress", "taskId,name,status,dueAt,expected,accepted",
                 "asset-distribution", "dimension,key,name,count",
@@ -551,6 +565,17 @@ class DutyHttpRuntimeCase {
                   AND action = 'OPERATIONS_REPORT_EXPORTED' AND resource_type IN (
                     'INVENTORY_PROGRESS_REPORT','ASSET_DISTRIBUTION_REPORT','ASSET_MOVEMENT_TREND_REPORT')
                 """, Integer.class));
+        db.update("DELETE FROM fams_account_field_permission WHERE authorization_id=? AND permission_code='BULK_EXPORT'",
+                ADMIN_TWO);
+        try {
+            for (String file : files) {
+                assertEquals(403, code(get(administrator, root + file)), file);
+            }
+            assertEquals(200, code(get(administrator, root + "assets")));
+        } finally {
+            db.update("INSERT INTO fams_account_field_permission (authorization_id,permission_code,granted_at) "
+                    + "VALUES (?,'BULK_EXPORT',NOW(3))", ADMIN_TWO);
+        }
     }
 
     private void verifyExceptionDiscovery(Session administrator, Session warehouse) throws Exception {
