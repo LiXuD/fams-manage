@@ -13,7 +13,7 @@ public class RepairCostAccess {
     private final RequisitionActorContext identities;
     private final AuthAccountStore accounts;
 
-    public RepairCostAccess(RequisitionActorContext identities, AuthAccountStore accounts) {
+    RepairCostAccess(RequisitionActorContext identities, AuthAccountStore accounts) {
         this.identities = identities;
         this.accounts = accounts;
     }

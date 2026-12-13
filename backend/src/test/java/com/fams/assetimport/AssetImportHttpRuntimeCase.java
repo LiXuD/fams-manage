@@ -813,11 +813,14 @@ class AssetImportHttpRuntimeCase {
                 Map.entry("lockVersion", 0), Map.entry("observedCode", factory.get(0)), Map.entry("observedSerial", factory.get(6)),
                 Map.entry("originalPhysicalIdentityChecked", true), Map.entry("actualLocationId", Long.toString(place)),
                 Map.entry("locationVersion", placeVersion), Map.entry("occurredAt", Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS).toString()),
-                Map.entry("conditionResult", "RESTORED"), Map.entry("actualCost", "0.00"), Map.entry("evidenceIds", List.of(object)),
+                Map.entry("conditionResult", "RESTORED"), Map.entry("costUnassessed", true), Map.entry("evidenceIds", List.of(object)),
                 Map.entry("treatmentResult", "已核对期初原机和厂家实物收回证明"))),
                 warehouse, "application/json", UUID.randomUUID().toString(), version);
         assertEquals(200, receipt.statusCode(), body(receipt));
         assertEquals("RECEIVED", db.queryForObject("SELECT round_status FROM fams_repair_factory_round WHERE id=?", String.class, roundId));
+        assertEquals(1, db.queryForObject("""
+                SELECT COUNT(*) FROM fams_repair_factory_round WHERE id=? AND actual_cost IS NULL
+                """, Integer.class, roundId));
         assertEquals(round.get("dispatched_at"), db.queryForObject("SELECT dispatched_at FROM fams_repair_factory_round WHERE id=?",
                 java.time.LocalDateTime.class, roundId));
         assertEquals("UNDER_REPAIR", db.queryForObject("SELECT lifecycle_status FROM fams_asset WHERE id=?", String.class, factoryAsset));

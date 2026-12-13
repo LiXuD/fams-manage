@@ -24,7 +24,7 @@ public class PersonnelHandoverScheduler {
 
     private final JdbcTemplate db;
 
-    public PersonnelHandoverScheduler(JdbcTemplate db) {
+    PersonnelHandoverScheduler(JdbcTemplate db) {
         this.db = db;
     }
 
