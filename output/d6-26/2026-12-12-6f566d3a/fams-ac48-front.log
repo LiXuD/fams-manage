@@ -1,0 +1,484 @@
+> lint
+> rtk eslint "packages/api-types/src/**/*.ts" "apps/web/src/**/*.{ts,tsx,vue}" "apps/miniprogram/**/*.ts" --no-error-on-unmatched-pattern --max-warnings=0
+> typecheck
+> rtk npm run typecheck --workspaces --if-present
+> rtk tsc --noEmit -p tsconfig.json
+TypeScript: No errors found
+> rtk vue-tsc --noEmit
+> rtk tsc --noEmit -p tsconfig.json
+TypeScript: No errors found
+> test:web
+> rtk vitest run
+JSON report written to ./apps/web/.vitest/json/output.json
+[RTK:PASSTHROUGH] vitest parser: All parsing tiers failed
+> test:mini
+> rtk proxy node --test test/*.test.mjs
+✔ 资产占用求助只提交编码，离开页面后丢弃晚到确认 (31.329625ms)
+✔ 扫码返回概要并保留编码查询入口 (0.472209ms)
+✔ 错误标签不发请求，受限标签保留手工查询提示 (2.064708ms)
+✔ 身份切换或页面退出后丢弃迟到的扫码结果 (1.789583ms)
+✔ only supported destinations navigate, and a new session invalidates old scan actions (0.449792ms)
+✔ binding uses fresh wx codes, retains no phone or OTP in storage, logs in after receipt (1.622041ms)
+✔ lost confirmation retries same binding key with a fresh wx code (0.334375ms)
+✔ input reset rejects late SMS challenge and cannot verify previous identity (1.728291ms)
+✔ replacement clears old identity before a failed new login (0.25675ms)
+✔ native login handlers validate fields, bind and discard phone/OTP on navigation (0.483083ms)
+✔ native page hide discards SMS proof and late completion cannot navigate (39.036792ms)
+✔ native mine confirms unbind, uses version and clears identity cache (0.856ms)
+✔ wx bridge maps request/login and scopes storage cleanup to the old identity (0.37025ms)
+✔ shared list opens by default; managers filter personal assets and select a report target (1.169208ms)
+✔ ordinary users cannot switch to personal scope, and identity changes clear the list (85.327166ms)
+✔ a denied department scope removes previously displayed data and manager actions (0.477459ms)
+✔ shared transfer only offers eligible departmental custodians (1.493792ms)
+✔ factory upload uses an owned immutable copy, complete frozen versions and only opaque credentials (6.354291ms)
+✔ unknown upload response retains the copied bytes and exact request for safe retry (2.950208ms)
+✔ factory cannot widen the old photo route or send private credentials to foreign paths (3.365542ms)
+✔ a new binding cannot reuse the old binding's copied original (6.491541ms)
+✔ signed factory PDF is written to its own namespace with the exact declared byte count (2.03825ms)
+✔ factory download rejects wrong lengths, unsupported media, foreign URLs and extra parameters (5.750584ms)
+✔ late old factory download is erased after identity clearing without reviving private data (1.865333ms)
+✔ both evidence namespaces and the queue are cleaned even when one deletion fails (4.289375ms)
+✔ PDF allowance belongs only to factory and cannot relax inventory photo limits (2.055125ms)
+✔ 401 clears identity and both staged and downloaded factory originals before rejection (5.01125ms)
+✔ same-account credential renewal changes the nonsecret identity revision for private page invalidation (3.6895ms)
+✔ unsafe selected names and oversized media fail before private files or owner markers are created (4.184833ms)
+✔ financial and replacement originals use the factory route and retain private opaque credentials (4.670875ms)
+✔ scene photo adapter explicitly selects camera or album and uses reported image format (0.927541ms)
+✔ unsupported or cancelled scene photo produces no claimed file (0.342333ms)
+✔ actual handlers require field confirmation, durably save, and retry original event after reconstruction (7.608583ms)
+✔ task known ended stops new collection while keeping pending observations uploadable (0.438542ms)
+✔ unconfirmed room and manual reason cannot be silently copied from book values (0.622875ms)
+✔ binding change during upload does not clear new identity's queue or render old receipt (3.953375ms)
+✔ foreground 401 identity invalidation immediately hides previous task and pending details (2.2215ms)
+✔ manual unknown physical object retains its actual source and never invents a registered item (0.86525ms)
+✔ scan completion time is retained separately from later field confirmation and persistence (8.506459ms)
+✔ observation counter changes do not block coherent paged snapshots but reassignment does (2.659541ms)
+✔ a scanner callback after hiding the page cannot issue an old-task request (0.292208ms)
+✔ unreadable local photo preview does not claim a saved observation (0.278167ms)
+✔ readonly evidence stays outside the durable collection directory and preserves string owners (4.816541ms)
+✔ startup removes registered abandoned reads including a late write after identity clearing (6.030334ms)
+✔ old reservations reject and delete late bytes without touching a new binding (4.296958ms)
+✔ reservation fails before creating files when the cleanup registry cannot be persisted (0.99475ms)
+✔ cleanup failure preserves the owner marker for a successful restart retry (2.212125ms)
+✔ foreign paths unsupported formats and duplicate file IDs cannot overwrite or erase files (1.810125ms)
+✔ oversized downloaded bytes are removed without becoming a readable photo (2.7545ms)
+✔ WeChat owned download uses official filePath result and current identity cleanup removes actual bytes (1.652666ms)
+✔ late WeChat response after clearing is rejected and its actual file is removed (2.11525ms)
+✔ synchronous WeChat download failure removes a partially written owned file (0.930208ms)
+✔ unresolved deletion prevents another identity from starting a photo download reservation (5.416166ms)
+✔ durable identity photo survives temp cleanup and cannot be overwritten by retry (1.037292ms)
+✔ clear removes only the selected identity's durable bytes and queue (0.2015ms)
+✔ copy mismatch fails without retaining incomplete durable bytes (0.45425ms)
+✔ restart pruning removes abandoned drafts but retains photos referenced by durable events (0.137959ms)
+✔ finding unknown reply retains its exact UUID body and version across same-page hide and authorized refresh (2.169917ms)
+✔ an identity change while confirmation is pending transmits no decision (0.714375ms)
+✔ formal owner search retains string IDs and versions without creating or submitting an inbound document (0.357584ms)
+✔ a current role denial clears finding facts and pending decisions before further retries (0.305875ms)
+✔ a scoped photo preview is removed on hide while the original reference remains server-owned (0.53825ms)
+✔ a rejected confirmation releases busy state and writes no finding decision (0.1675ms)
+✔ time recollection retains exact opaque operation through lost reply, hide and reread (0.382083ms)
+✔ time recollection never submits if current identity changes during confirmation (0.151667ms)
+✔ late recollection candidate lookup after a binding change clears old private findings (0.160458ms)
+✔ captures independent damage and asset versions with separately verified discovery time (6.818917ms)
+✔ an unknown committed reply survives hide/show, refreshed versions and a failed GET unchanged (1.970917ms)
+✔ same-asset active repair inspection is required and captures its actual version (0.49275ms)
+✔ existing repair progress needs no new physical or discovery claims (0.260208ms)
+✔ identity replacement during confirmation sends nothing and hides all private inputs (0.343166ms)
+✔ current permission denial discards unknown pending operation and hides evidence (0.270833ms)
+✔ late hidden and old identity reads cannot restore private evidence (0.145584ms)
+✔ invalid calendar dates, unverified time and confirmation errors never create a repair (0.175041ms)
+✔ unknown committed supplement reply survives hide and reread with exact original request (9.562792ms)
+✔ identity replacement during SDK confirmation submits nothing and hides evidence (0.881916ms)
+✔ confirmation failure releases busy state without saving a supplemental operation (0.314875ms)
+✔ current role denial clears original pending supplement and private facts (0.242458ms)
+✔ linked recheck preserves exact original range and large observation identifiers (0.388417ms)
+✔ late old-identity history reply stays hidden (0.199625ms)
+✔ history pagination preserves unsent reasons and never sends a decision (1.793625ms)
+✔ native inventory keeps opaque string identifiers and reads only server-authorized snapshots (1.559ms)
+✔ binding switch and hidden page reject late inventory details (1.821292ms)
+✔ native inventory administrator entry follows current server canManage rather than local identity (0.298625ms)
+✔ a 401 that cleared the transport identity also clears visible inventory and stops busy state (0.235208ms)
+✔ current role denial hides the prior administrator task list and entry (0.13675ms)
+✔ pending entry reconstructs real persistent photos offline and exposes only minimal summary (5.763167ms)
+✔ pending refresh clears expired real files and retains minimal failure instead of uploaded receipt (2.46225ms)
+✔ confirmed cleanup differs from unreceived events and revoked summaries reveal no task (3.111541ms)
+✔ pending page hides late old identity after expiry cleanup completion (8.382875ms)
+✔ mine shows offline pending count and cancel preserves actual local evidence (2.709167ms)
+✔ old logout and unbind confirmations cannot clear a new identity (2.9795ms)
+✔ scoped photo transport sends only its origin opaque credential and explicit file owner (1.385625ms)
+✔ foreign PC unrelated or malformed photo URLs and unsafe MIME never receive credentials (0.4645ms)
+✔ a late successful photo is discarded after a cleared session (0.231875ms)
+✔ old photo 401 cannot clear a new binding and still discards its old owned file (0.212084ms)
+✔ current photo 401 clears identity and a missing cleanup capability prevents a download (0.925625ms)
+✔ T-17-01 process reconstruction and original retry preserve event ID and exact expiry (13.490583ms)
+✔ failed durable save and missing photo never return a saved event (0.239708ms)
+✔ clock rollback keeps original retries stable and marks only new observations anomalous (0.272417ms)
+✔ exact deadline clears own sensitive event/photo and retains only minimal failure (0.360542ms)
+✔ binding namespace isolation and explicit receipt cleanup (0.303125ms)
+✔ photo lost after process restart blocks upload and retains evidence-loss recovery reference (0.178959ms)
+✔ durable remote photo receipt permits exact original retry after only local bytes disappear (0.227958ms)
+✔ revocation survives cleanup failure and process reconstruction before any cached view or upload (0.413542ms)
+✔ minimal original receipt survives cleanup failure without storing observation facts in history (0.425ms)
+✔ unobserved save preserves lossless item identity, current asset version and exact current round (2.7415ms)
+✔ an actual unknown reply retains original UUID payload and version across hide and current reauthorization (44.090875ms)
+✔ identity replacement during confirmation sends nothing and hides original facts (0.238084ms)
+✔ a rejected confirmation releases busy state and leaves no declaration (0.184625ms)
+✔ waiting review refuses missing items and requires explicit confirmation after every result or reason (21.412875ms)
+✔ current role denial clears facts and any original pending operation (0.270625ms)
+✔ original unobserved selection cannot switch kind or evidence after an unknown response (14.763166ms)
+✔ repair photo page shows only immutable source references and clears private bytes on hide (1.655292ms)
+✔ lost current repair source authority hides all previous references (0.343083ms)
+✔ binding change after source grant prevents download and clears old route selection (0.196291ms)
+✔ a late hidden-page download is deleted without hiding a newer authorized preview (1.889708ms)
+✔ failed local deletion retains a cleanup obligation before another read or navigation (1.301125ms)
+✔ source-photo grant rejects PC foreign sibling and extra-query addresses (0.680084ms)
+✔ current source-photo role denial cannot leave a visible preview (0.18975ms)
+✔ opaque image transport accepts only exact bounded inventory owner routes (0.710917ms)
+✔ native normal review captures exact opaque IDs and all current versions (3.581291ms)
+✔ native evidence verification submits every special dimension with original versions (0.618083ms)
+✔ uncertain reply survives hide and authorized refresh and replays identical UUID body and versions (0.783917ms)
+✔ binding change during confirmation prevents the captured mutation (0.334666ms)
+✔ hiding while confirmation is open prevents mutation after the dialog resolves (0.274834ms)
+✔ current role denial clears private facts targets forms and uncertain receipt (0.365833ms)
+✔ transport-cleared identity on 401 hides facts and returns to login (0.256458ms)
+✔ formal transfer details are read only and restricted to returned subject links (0.338916ms)
+✔ explicit conflict response is definitive and displays actual processor without a replay (0.346083ms)
+✔ unselected evidence rejection carries every required dimension rather than checked physical rows (0.436292ms)
+✔ late prior-binding board cannot restore private facts after a new binding is shown (1.603375ms)
+✔ formal target uses current owner catalogs and reference versions without granting execution (2.940167ms)
+✔ custody picker maps numeric and string indices to SHARED and PERSONAL (0.985375ms)
+✔ time selection preserves milliseconds and refuses malformed seconds without posting (0.562625ms)
+✔ native raw photo preview is explicit and hiding clears its owned path and metadata (1.9115ms)
+✔ a late old-page photo is discarded without clearing a newer preview (6.606459ms)
+✔ failed local deletion hides the image and blocks another read until cleanup succeeds (0.415291ms)
+✔ photo authorization loss clears the entire old review and login-cleared transport identity (0.273958ms)
+✔ a missing photo cannot preserve old private data when current task authorization is denied (0.181875ms)
+✔ unreadable expired original photo references remain listed after current task authorization (0.210792ms)
+✔ native checkbox presentation follows cleared normal and dimension selection after refresh (0.189958ms)
+✔ native damage submission retains independently verified time and the exact unknown original request across hide (0.4695ms)
+✔ native repair refuses mixed dimensions and unverified damage discovery (0.857667ms)
+✔ native link uses the exact current version from a same-asset formal repair read (0.312417ms)
+✔ native repair refresh needs no invented discovery facts and source navigation is bounded (0.222792ms)
+✔ original photo references exclude unused uploads and retain missing evidence (0.806458ms)
+✔ a missing photo scope is shown only after a fresh administrator task read (1.64925ms)
+✔ a photo grant uses the mini owner route and scoped image transport (0.828709ms)
+✔ foreign sibling PC or extra-query grants cannot reach the image transport (1.799041ms)
+✔ an unscanned reference does not issue a grant (0.148375ms)
+✔ binding change after grant prevents an old interaction from downloading with the new identity (0.130333ms)
+✔ removed content preserves its reference after current task authorization succeeds (0.144583ms)
+✔ an identity change during missing-photo reauthorization cannot return old references (2.390792ms)
+✔ a hidden page does not download an old grant or reauthorize a missing scope (0.262208ms)
+✔ nonwaivable physical blockers prevent seal regardless of missing-sync reason (1.706958ms)
+✔ unknown successful seal keeps original UUID version and roster digest across hide and reread (0.859584ms)
+✔ identity replacement during confirmation sends nothing and hides original facts (0.154834ms)
+✔ current role denial clears original pending seal and private report (0.188209ms)
+✔ confirmation failure releases busy and does not save a seal (0.139042ms)
+✔ frozen page read preserves large identifiers and late old-identity content stays hidden (0.594291ms)
+✔ executor declaration submits the exact device, assignment and observation watermarks (8.69075ms)
+✔ declaration refuses pending upload (0.338708ms)
+✔ declaration refuses unfinished photo cleanup (0.148917ms)
+✔ a queue event created during confirmation prevents any declaration (0.164709ms)
+✔ unknown committed response retains the original request across hide, reauthorization and retry (0.643875ms)
+✔ identity replacement during confirmation submits nothing (0.120958ms)
+✔ unreadable durable storage blocks declarations (0.107375ms)
+✔ a current authorization denial clears pending operation and status (0.169875ms)
+✔ failure evidence is declared explicitly and cannot become an empty success (0.148458ms)
+✔ an observation uploaded while response is in flight invalidates the local success display (0.19525ms)
+✔ an unknown reply cannot resend an old empty-queue assertion after new local evidence (0.168459ms)
+✔ an unknown reply cannot be resent when durable storage becomes unreadable (4.407625ms)
+✔ department return uses the eligible asset retrieved for the selected id (3.012125ms)
+✔ my asset opens scrap only for the current in-use asset approved by the eligibility query (0.406792ms)
+✔ native extension retries the immutable date, reason, version and key after an uncertain response (0.37475ms)
+✔ native return uses the currently selected asset version and account changes clear unfinished writes (0.226417ms)
+✔ source requester sees bounded actual repair progress and hiding clears it (9.864792ms)
+✔ source progress arriving after a binding change cannot expose the old return (0.197333ms)
+✔ damaged recovery freezes all versions and retries original intent after commit, refresh and hide/show (5.754542ms)
+✔ intact attestation cannot authorize damage and damage attestation cannot authorize intact (3.014667ms)
+✔ damage requires current capability, full fault, serial and registered location (0.999208ms)
+✔ identity change discards prepared and pending damage evidence without another write (0.440375ms)
+✔ native template exposes damage handlers and linked repair number (0.895584ms)
+✔ closed damage request uses a separate route and does not masquerade as completed recovery (0.376667ms)
+✔ closed damage execution freezes the new recovery versions and cannot use an intact approval (0.381791ms)
+✔ loss report preserves decimal identities, actual time and source version (4.398333ms)
+✔ lost committed submit retains original key/input/version across read refresh and hide-show (0.855ms)
+✔ original upload uses copied path and keeps original retry after version advances (0.582083ms)
+✔ confirmed receipt with failed reread still preserves upload intent until original replay (0.503958ms)
+✔ cancelled confirmation and unload remove staged copies without submitting (0.276792ms)
+✔ same-account identity revision discards pending image and denies replay (0.291958ms)
+✔ identity change while confirmation or chooser pending prevents write and private display (0.422417ms)
+✔ late private original is discarded after hide and same-account renewal (4.08375ms)
+✔ opening another record removes old image and verification inputs (0.363208ms)
+✔ definitive conflict retires original but blocks stale writes until fresh authoritative read (0.343042ms)
+✔ capabilities cannot be bypassed and verification freezes all four versions and facts (0.596834ms)
+✔ invalid calendar and out-of-bound pages do not submit or load beyond known totals (0.21125ms)
+✔ native manifest and WXML events wire the actual registered loss Page (15.370375ms)
+✔ native linked scrap keeps the report open and retains the original request through hide and retry (2.969875ms)
+✔ loss confirmation freezes complete facts and four versions, then replays unchanged after unknown outcome (5.862458ms)
+✔ incomplete confirmation and capability bypass cannot prepare (0.413875ms)
+✔ follow-up freezes actual time and optional default date; list uses scoped server pagination (0.587042ms)
+✔ identity change clears prepared responsibility facts and denies prior confirmation (3.507ms)
+✔ recovery freezes physical evidence and retries identical intent after committed reply loss and hide/show (8.931167ms)
+✔ new recovery owner uses independent version and identity change discards physical evidence (0.625334ms)
+✔ unchecked original machine and absent capability cannot prepare recovery (0.308875ms)
+✔ linked return freezes actual location and replays original intent through committed reply loss, hide and refresh (78.29325ms)
+✔ closed return requires its own purpose and new ownership rather than an intact original approval (0.797583ms)
+✔ native recovery transfer keeps target references and original write after a lost reply (1.286ms)
+✔ factory recovery uses its own approval and returns a damaged original to the existing repair (0.694416ms)
+✔ loss photo allows exact signed mini route and forwards only its opaque credential (1.999625ms)
+✔ loss photo rejects foreign PC traversal extra parameters and nonimage mime before transport (0.445792ms)
+✔ loss readonly late download is deleted after identity invalidation (0.2505ms)
+✔ loss evidence upload cannot forward credentials outside exact online photo endpoint (0.289708ms)
+✔ inbox labels both sources and retries the identical read identity (31.036041ms)
+✔ a late inbox from a previous identity is discarded and the reader returns to login (0.293791ms)
+✔ the exception view requests the overdue scope and clears when the caller is not follow-up staff (0.211833ms)
+✔ only business pages that revalidate an id offer a deep link (0.157417ms)
+✔ a repair todo and reminder with the same ID retain distinct destinations (0.167042ms)
+✔ receipt links keep the exact item id and only open the signed-in receiver's work (0.212334ms)
+✔ lost creation and multipart replies keep exact payload, file, key and version (5.903875ms)
+✔ identity switch discards a late file selection and cannot upload another account's file (0.438375ms)
+✔ same identity can return from a native file picker without losing its selected proof (0.600792ms)
+✔ image picker enforces 10MB while permitting a PDF of the same size (0.426208ms)
+✔ same identity hide/show keeps original mutation while late result stays hidden (0.285167ms)
+✔ administrator approval needs both checks and administrator cannot execute warehouse receipt (0.348375ms)
+✔ recipient objection retries unchanged reason and administrator opens original proposal (0.816667ms)
+✔ refresh cannot discard an unknown creation or multipart receipt, including hide/show (0.367291ms)
+✔ same-page account switch rejects a late detail before requesting its private attachments (0.209458ms)
+✔ authorization loss clears pending proof and prevents retry even without a lifecycle event (0.253417ms)
+✔ repair selector uses the current processor and actual waiting asset, while context entry is server-bound (0.626125ms)
+✔ identity changes during execution confirmation send no mutation and clear private data (0.221334ms)
+✔ result notification refresh and hide preserve the exact unknown objection, while rebinding clears late responses (0.289917ms)
+✔ native receipt preserves explicitly recorded seconds and rejects invalid seconds before posting (0.139ms)
+✔ native signed receipt renders legacy UTC in local time without altering server evidence (28.989125ms)
+✔ proxy detail distinguishes submitted evidence, manual records and unknown history (1.963834ms)
+✔ evidence transfer uses the same origin and opaque mini header with original version/key (1.322333ms)
+✔ file credentials cannot be sent to foreign, PC, traversal or unrelated mini paths (0.505959ms)
+✔ late upload and download responses cannot cross a cleared identity (0.297875ms)
+✔ file 401 clears identity while network failure preserves original retry credentials (0.262208ms)
+✔ wx multipart transfer does not force a JSON content type and parses upload response (0.311166ms)
+✔ lost receipt reply preserves key, grant and original evidence; refresh does not imply receipt (1.974583ms)
+✔ identity switch and page hiding suppress late grant and clear receipt evidence (1.409125ms)
+✔ receipt needs physical check and refusal reason; scanner failure allows manual code (0.307666ms)
+✔ confirmation failure releases busy state and writes no receipt (0.561625ms)
+✔ parts remain lazy and explicit confirmation freezes original-machine fact and four versions (11.083709ms)
+✔ unknown parts result keeps exact original request after private refresh and hide-show (1.604916ms)
+✔ parts uploads freeze purpose and owned original across unknown reply and cleanup after success (0.651667ms)
+✔ readonly parts permission cannot be bypassed by invoking native handlers (0.233292ms)
+✔ parts reject wrong-purpose originals, equal descriptions and rolled-over calendar dates (1.089917ms)
+✔ parts rejection clears retry and requires explicit fresh decision (0.416333ms)
+✔ identity renewal wipes parts records and pending owned original before retry (0.870167ms)
+✔ parts pagination stays independent of rounds and private history (0.306042ms)
+✔ factory scope waits for inline confirmation and freezes independent versions (1.217917ms)
+✔ lost committed scope reply survives readonly refresh and hide/show with identical original request (0.420417ms)
+✔ upload pending keeps owned copy through hide and old version reread then discards only after success (0.406875ms)
+✔ same-account credential renewal discards old unknown file and never replays it (0.213959ms)
+✔ 401 that has already cleared session still wipes private detail and retry in finally (0.151458ms)
+✔ current ownership loss clears private contacts original preview and frozen request (0.241625ms)
+✔ late hidden-page original is immediately discarded without reviving old private fields (0.124958ms)
+✔ original receipt requires explicit condition, real location version and correct round evidence (0.545209ms)
+✔ wrong-purpose original and malformed calendar day cannot prepare a physical write (0.270125ms)
+✔ round and private history pages remain independent (0.2225ms)
+✔ unconfirmed upload is canceled and cleaned on hide without sending anything (0.105833ms)
+✔ native manifest and markup bind only actual private Page handlers (1.0905ms)
+✔ current-time choice preserves the actual instant instead of preceding same-second round creation (0.876417ms)
+✔ identity change while inline confirmation is open wipes the old private facts and sends nothing (0.182791ms)
+✔ post succeeded but authoritative reread failed still retains the original request (0.26325ms)
+✔ historical returned round final cost freezes exact decimal and all original versions across lost reply (0.573791ms)
+✔ financial fact requires explicit checked amount and matching original purpose (0.232542ms)
+✔ unknown physical return is explicit and never fabricated as a zero cost (0.227ms)
+✔ known positive final cost is carried into the actual original receipt unchanged (0.173125ms)
+✔ returned rounds can append financial originals without reopening physical dispatch (0.149125ms)
+✔ identity renewal clears an unsent private amount and selected money originals (1.758791ms)
+✔ explicit limited replacement scope keeps cumulative limit as an exact string (0.59775ms)
+✔ factory loss submits the guarded original round and retries the same intent (2.019958ms)
+✔ native repair summary labels retired opening rounds and retains unknown states (0.6865ms)
+✔ department asset link preselects only an asset returned by current repair eligibility (1.460875ms)
+✔ private factory navigation requires the current server capability and no write in flight (0.581667ms)
+✔ initial factory scope is one explicit administrator decision, with the original request frozen (0.490459ms)
+✔ same-account credential replacement during approval cancels the old decision (0.200542ms)
+✔ direct detail entry survives first identity initialization and sends actual approval enum (0.235041ms)
+✔ lost committed reply keeps exact original UUID, version and body through hide and reread (0.40125ms)
+✔ identity change during SDK confirmation hides private facts and submits nothing (0.234459ms)
+✔ role revocation before original retry clears private data and pending operation (0.218958ms)
+✔ physical repair completion requires explicit code/location/never-left/evidence (0.27525ms)
+✔ photo uses server url and clears readonly file on hide (0.33875ms)
+✔ late photo download for replaced identity is immediately discarded (0.150666ms)
+✔ opaque upload failure retains exact original file, UUID and version (0.3735ms)
+✔ same department shared or own asset uses exact large ids from eligible response (8.894ms)
+✔ initial cumulative expense approval keeps original decimal policy through lost response and reread (0.525792ms)
+✔ initial fee policy rejects a zero or imprecise cumulative budget before confirmation (0.225667ms)
+✔ linked scrap retains exact versions through hide and original retry without selecting the scrap as repair (0.40325ms)
+✔ native inbound uses selected exact target identities and catalog plus loan versions (4.277208ms)
+✔ lost inbound reply survives hide and refreshed terminal state with exact original payload (0.58625ms)
+✔ wrong warehouse location and missing timezone cannot submit a physical action (0.224166ms)
+✔ identity replacement during native physical confirmation submits nothing and hides old data (0.241083ms)
+✔ native reassignment needs explicit check and preserves string operator and observed stage snapshot (1.578375ms)
+✔ native unknown committed reassignment survives hide refresh and exact original retry (0.864958ms)
+✔ native reassignment cannot send after identity changes during confirmation (0.242417ms)
+✔ native role rejection clears handover proof and pending request (0.454833ms)
+✔ replacement freezes complete independent new-card draft, reference versions, and four guards (10.073875ms)
+✔ unknown replacement result keeps exact decision across refresh and hide-show (0.712958ms)
+✔ dedicated originals survive unknown upload until original-key retry succeeds (0.476584ms)
+✔ read-only permission cannot be bypassed by calling native prepare handlers (0.168375ms)
+✔ manufacturer scrap resumes the same original intent after hide and show (1.63675ms)
+✔ definitive rejection discards retry until explicit new read and decision (0.461417ms)
+✔ identity renewal removes pending private original and prevents replay (0.271167ms)
+✔ invalid calendar, wrong-purpose proof and missing physical confirmation cannot prepare (0.328792ms)
+✔ reference paging clears selected warehouse and location before a new decision (0.254417ms)
+✔ native delivery confirms original target versions and current borrowing without rewriting dates (3.661125ms)
+✔ native receiver explicitly checks physical facts and retains exact original retry after terminal reread (0.734292ms)
+✔ native recollection needs selected actual location and preserves its identity and version (0.402041ms)
+✔ identity replacement during native return confirmation submits nothing and clears private target (0.243166ms)
+✔ damaged source needs inline confirmation and preserves original receipt after refresh and hide (1.62975ms)
+✔ binding switch discards pending source mutation and private context (0.195875ms)
+✔ forbidden source refresh clears private data and original authority (0.894917ms)
+✔ late private source response cannot render after identity changes (0.133791ms)
+✔ repair photo allows exact signed mini route and forwards only its opaque credential (1.20875ms)
+✔ repair photo rejects foreign PC traversal extra parameters and nonimage mime before transport (0.369791ms)
+✔ repair readonly late download is deleted after identity invalidation (0.232208ms)
+✔ repair evidence upload cannot forward credentials outside exact online photo endpoint (0.2825ms)
+✔ repair source and target preserve exact IDs, frozen scope and independently selected versions (5.391208ms)
+✔ repair lost committed proposal survives refresh and hide then retries exactly (0.55575ms)
+✔ identity replacement during repair confirmation prevents writes and hides old target (0.254584ms)
+✔ current repair permission rejection discards private target and retry authority (0.317125ms)
+✔ lost native save retries immutable demand and key even after displayed form changes (9.375458ms)
+✔ hide and identity change discard old response and never repaint another account (0.304667ms)
+✔ department scrap preselects from the current eligible response and removes the focus on reset (1.477ms)
+✔ native submit requires confirmation and preserves exact decimal asset id and source version (1.207333ms)
+✔ execution freezes custody versions and keeps its original operation after hide, reread and committed reply loss (1.95575ms)
+✔ conflicts require fresh reads and identity changes discard pending and late catalogs (2.165625ms)
+✔ registered native Page and all bound WXML handlers are present (2.243084ms)
+✔ native loss write-off retries its confirmed facts and distinct version headers (0.49525ms)
+✔ persists only opaque session and identity, reloads and uses HTTPS header (1.941625ms)
+✔ rejects non-HTTPS origin and credential forwarding to foreign or PC paths (1.229459ms)
+✔ 401 clears credential and identity data before raising the stable error (0.365083ms)
+✔ network and 503 failures preserve a valid current identity (0.184ms)
+✔ UNBOUND removes prior identity and rebind clears previous identity data (0.152125ms)
+✔ storage failure never reports a new authenticated identity (0.099875ms)
+✔ invalid cached data and invalid server metadata cannot establish a session (0.109417ms)
+✔ late login cannot restore a cleared credential (0.105708ms)
+✔ old request rejection and old logout cannot clear a newer login (0.190042ms)
+✔ logout clears local identity even when server confirmation is lost (0.153834ms)
+✔ 409 exposes only bounded immutable review metadata without persisting it in the credential (0.195166ms)
+✔ 401 does not retain private conflict context and malformed 409 metadata is ignored (0.177375ms)
+✔ finding lookup permits encoded legacy business codes only in its exact GET query values (0.180667ms)
+✔ loan progress tap posts the accepted template once with a fresh key and version 0 (1.531583ms)
+✔ subscribe tap invokes wx synchronously before any network request so the TAP gesture survives (0.224ms)
+✔ loan return tap uses the RETURN scene for the same selected loan (0.178958ms)
+✔ refusal, ban, wx failure and missing capability never post a grant and keep the in-app fallback (0.361208ms)
+✔ empty or unreadable visibility hides the entry and taps stay inert (0.232708ms)
+✔ a cleared template answer on grant hides the entry without surfacing an error (3.888167ms)
+✔ other grant failures use the factory error message and keep the entry visible (0.262625ms)
+✔ requisition receipt tap subscribes the opened allocation under the RECEIPT scene (0.543541ms)
+✔ receipt refusal keeps the receipt flow usable and posts no grant (0.1655ms)
+✔ transfer receipt tap subscribes the opened item under TRANSFER_ITEM (0.446167ms)
+✔ wx subscription wiring resolves reject without the API and maps accept, missing reply and failure (4.431792ms)
+✔ single-admin lost reply retries exact decision and blocks editing and business switching (9.719417ms)
+✔ native proposal preserves string IDs and filters shared responsibility to eligible managers (0.660833ms)
+✔ same identity hide retains pending key; switched binding clears it and ignores late data (1.790458ms)
+✔ cancelled or failed confirmation never writes and clears busy (0.278875ms)
+✔ stock correction preserves null personnel fields and permits clearing optional ownership (0.330458ms)
+✔ lost reply retries exact ownership snapshot and prevents form mutation (2.146709ms)
+✔ identity switch clears pending and hides late data (0.237333ms)
+✔ checks and explicit confirmation precede any write; failed dialog releases busy (0.206291ms)
+✔ hiding a submitted operation retains its key for retry on same identity (1.861583ms)
+✔ only the current processor can declare and a lost result reuses the same mutation (0.376625ms)
+✔ lost receipt reply preserves key, grant and original evidence; refresh does not imply receipt (2.063458ms)
+✔ identity switch and page hiding suppress late grant and clear receipt evidence (1.466958ms)
+✔ receipt needs physical check and refusal reason; scanner failure allows manual code (0.29425ms)
+✔ confirmation failure releases busy state and writes no receipt (0.19725ms)
+ℹ tests 373
+ℹ suites 0
+ℹ pass 373
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 927.685
+> build:web
+> rtk vue-tsc --noEmit && rtk vite build
+vite v8.3.4 building client environment for production...
+transforming...
+✓ 330 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                        0.48 kB │ gzip:  0.32 kB
+dist/assets/index-qDJQs-_N.css                        46.96 kB │ gzip:  8.26 kB
+dist/assets/time-DX-hvP1V.js                           0.18 kB │ gzip:  0.19 kB
+dist/assets/api-BveP105X.js                            0.39 kB │ gzip:  0.33 kB
+dist/assets/useResourceLoad-CsC-AkvZ.js                0.43 kB │ gzip:  0.29 kB
+dist/assets/target-change-approval-Bo5Lxbtt.js         0.44 kB │ gzip:  0.31 kB
+dist/assets/usePagedResourceList-K1qu-QVd.js           0.48 kB │ gzip:  0.31 kB
+dist/assets/api-DXJEW4bW.js                            0.52 kB │ gzip:  0.41 kB
+dist/assets/useCountUp-CbTezCEq.js                     0.57 kB │ gzip:  0.35 kB
+dist/assets/useConfirmedSubmit-CMtyQY02.js             0.60 kB │ gzip:  0.34 kB
+dist/assets/busyRegistry-Ck5OItz0.js                   0.63 kB │ gzip:  0.41 kB
+dist/assets/references-BHvIINBD.js                     0.73 kB │ gzip:  0.38 kB
+dist/assets/api-BArDf9Nc.js                            0.80 kB │ gzip:  0.44 kB
+dist/assets/business-1yvsDnlm.js                       0.80 kB │ gzip:  0.60 kB
+dist/assets/TransferLocationGroups-CSWssMik.js         0.93 kB │ gzip:  0.58 kB
+dist/assets/FamsMediaPreview-ChuKfZzO.js               1.02 kB │ gzip:  0.56 kB
+dist/assets/useReassignmentFlow-BwAqHBPK.js            1.29 kB │ gzip:  0.74 kB
+dist/assets/api-BXix7Edu.js                            1.55 kB │ gzip:  0.85 kB
+dist/assets/api-BcPsMAWk.js                            1.60 kB │ gzip:  1.10 kB
+dist/assets/api-DSAqTUIv.js                            1.75 kB │ gzip:  1.19 kB
+dist/assets/api-FHPBhLLm.js                            1.97 kB │ gzip:  1.27 kB
+dist/assets/InboundView-gJz0igf5.js                    2.16 kB │ gzip:  1.14 kB
+dist/assets/api-DRS-vZZE.js                            2.35 kB │ gzip:  1.45 kB
+dist/assets/api-C7M2jo9g.js                            2.38 kB │ gzip:  1.27 kB
+dist/assets/RequisitionDraftView-BgTHQzwO.js           2.59 kB │ gzip:  1.43 kB
+dist/assets/RepairView-D7W3_F4I.js                     2.63 kB │ gzip:  1.33 kB
+dist/assets/photos-Bw9H0cA1.js                         2.73 kB │ gzip:  1.53 kB
+dist/assets/BusinessResultReviewView-BhWHV6cm.js       2.97 kB │ gzip:  1.55 kB
+dist/assets/AssetReturnDraftView-FTeT2e_O.js           3.02 kB │ gzip:  1.55 kB
+dist/assets/attachment-Djwd62q5.js                     3.13 kB │ gzip:  1.58 kB
+dist/assets/AssetReturnView-C5UByNK3.js                3.15 kB │ gzip:  1.57 kB
+dist/assets/RequisitionView-D5wTW3Ev.js                3.18 kB │ gzip:  1.53 kB
+dist/assets/RepairTechnicalEvidence-59nqkJMO.js        3.41 kB │ gzip:  1.90 kB
+dist/assets/InventoryTaskView-BXmj2kUr.js              3.60 kB │ gzip:  1.75 kB
+dist/assets/api-C_6Hawd_.js                            3.69 kB │ gzip:  1.84 kB
+dist/assets/AssetInitializationView-fUvJffyB.js        3.77 kB │ gzip:  1.59 kB
+dist/assets/AssetLookupView-B26TGA7U.js                4.30 kB │ gzip:  2.18 kB
+dist/assets/InboundDraftView-CUYGcTbx.js               4.68 kB │ gzip:  2.15 kB
+dist/assets/AssetDraftView-CLJoR04k.js                 4.71 kB │ gzip:  1.86 kB
+dist/assets/NotificationChannelView-h9_qEsV2.js        5.12 kB │ gzip:  2.34 kB
+dist/assets/EmployeePhoneCorrectionView-DkkjrYp_.js    5.49 kB │ gzip:  2.44 kB
+dist/assets/IdentityImportView-AxAMmFaq.js             5.76 kB │ gzip:  2.77 kB
+dist/assets/LoanView-BnBw67HP.js                       5.83 kB │ gzip:  2.51 kB
+dist/assets/InventoryTaskDraftView-BZBXJCK0.js         6.25 kB │ gzip:  2.59 kB
+dist/assets/OperationLogView-M2WdMxnt.js               6.48 kB │ gzip:  2.81 kB
+dist/assets/LoanDetailView-BMjCB_ln.js                 6.85 kB │ gzip:  2.72 kB
+dist/assets/BusinessResultNoticeView-C0jF3DVJ.js       7.01 kB │ gzip:  2.92 kB
+dist/assets/RequisitionDemandForm-CFKVgWpa.js          8.29 kB │ gzip:  2.70 kB
+dist/assets/TransferView-RNPsm0Dn.js                   9.67 kB │ gzip:  3.56 kB
+dist/assets/NumberingRuleView-lcRf7TFs.js              9.86 kB │ gzip:  3.81 kB
+dist/assets/RepairAssistanceView-CYRT7ZOy.js           9.87 kB │ gzip:  3.74 kB
+dist/assets/AssetImportReviewView-DZUlBdRi.js          9.90 kB │ gzip:  3.11 kB
+dist/assets/InitialImportIssues-C9pXzHAB.js           10.19 kB │ gzip:  3.63 kB
+dist/assets/IdentityAdminView-BGZoel9h.js             10.24 kB │ gzip:  3.77 kB
+dist/assets/TransferDraftView-DRbh70AJ.js             11.27 kB │ gzip:  4.01 kB
+dist/assets/BusinessParameterView-BgTC5c3i.js         11.92 kB │ gzip:  4.27 kB
+dist/assets/ItemTargetChangeView-CXNIeldD.js          11.95 kB │ gzip:  4.07 kB
+dist/assets/AssetLedgerView-CRr_wYNx.js               12.59 kB │ gzip:  5.22 kB
+dist/assets/RepairDraftView-By0ePA97.js               12.59 kB │ gzip:  4.47 kB
+dist/assets/CatalogAdminView-Bxy2fIkb.js              12.95 kB │ gzip:  4.45 kB
+dist/assets/TransferTargetChangeView-DBmYo-Ug.js      13.87 kB │ gzip:  4.61 kB
+dist/assets/AssetImportView-m2f4_2Fd.js               15.10 kB │ gzip:  5.31 kB
+dist/assets/AssetReturnDetailView-D48i2dT-.js         15.96 kB │ gzip:  5.65 kB
+dist/assets/TransferDetailView-BbmJwsBx.js            17.13 kB │ gzip:  5.75 kB
+dist/assets/ProxyConfirmationView-tCQynbqZ.js         17.44 kB │ gzip:  5.74 kB
+dist/assets/AccountAdminView-KRQOvPtt.js              18.98 kB │ gzip:  6.22 kB
+dist/assets/MessageCenterView-Zwqofvx6.js             19.40 kB │ gzip:  7.38 kB
+dist/assets/InboundDetailView-DHCdmHxG.js             20.23 kB │ gzip:  6.86 kB
+dist/assets/AssetDetailView-BO1SPi9L.js               22.40 kB │ gzip:  7.79 kB
+dist/assets/RequisitionDetailView-CG9z1oca.js         23.01 kB │ gzip:  7.51 kB
+dist/assets/browser-DNwNhIZV.js                       24.00 kB │ gzip:  9.08 kB
+dist/assets/ScrapView-BEFr0EPu.js                     50.57 kB │ gzip: 11.65 kB
+dist/assets/LossView-ZPXeIJNg.js                      57.47 kB │ gzip: 14.98 kB
+dist/assets/http-DmxzU_Uj.js                         106.86 kB │ gzip: 41.45 kB
+dist/assets/InventoryTaskDetailView-DJCojhkH.js      140.60 kB │ gzip: 36.12 kB
+dist/assets/RepairDetailView-C5UuJvTW.js             142.72 kB │ gzip: 36.59 kB
+dist/assets/index-dyWNib11.js                        164.28 kB │ gzip: 45.24 kB
+✓ built in 665ms
+> rtk proxy node build.mjs
+TypeScript: No errors found
+Native mini package built; API origin unconfigured (requires external HTTPS resource).

@@ -1,0 +1,983 @@
+[clean worktree preflight] exit=0
+[generated output tracking preflight] exit=0
+[Compose policy model] exit=0
+[Compose static policy] pinned MySQL, loopback port, required task variables, healthcheck, named volume
+[Compose first startup] exit=0
+  Volume fams-d6-03a-b4b9d45699580656_mysql-data Created
+  Volume fams-d6-03a-b4b9d45699580656_mysql-data Created
+  Network fams-d6-03a-b4b9d45699580656_default Created
+  Network fams-d6-03a-b4b9d45699580656_default Created
+  Container fams-d6-03a-b4b9d45699580656-mysql-1 Creating
+  Container fams-d6-03a-b4b9d45699580656-mysql-1 Created
+  Container fams-d6-03a-b4b9d45699580656-mysql-1 Starting
+  Container fams-d6-03a-b4b9d45699580656-mysql-1 Started
+  Container fams-d6-03a-b4b9d45699580656-mysql-1 Waiting
+  Container fams-d6-03a-b4b9d45699580656-mysql-1 Healthy
+[Compose repeated startup] exit=0
+  Container fams-d6-03a-b4b9d45699580656-mysql-1 Running
+  Container fams-d6-03a-b4b9d45699580656-mysql-1 Waiting
+  Container fams-d6-03a-b4b9d45699580656-mysql-1 Healthy
+[D6-04 authentication database provisioning] exit=0
+[pinned MySQL image metadata] exit=0
+[resolved Node runtime] exit=0
+[Java clean] exit=0
+  [INFO]   from pom.xml
+  [INFO] --------------------------------[ jar ]---------------------------------
+  [INFO]
+  [INFO] --- clean:3.5.0:clean (default-clean) @ contract-generation-probe ---
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  0.209 s
+  [INFO] Finished at: 2026-12-12T08:26:53+08:00
+  [INFO] ------------------------------------------------------------------------
+[mini session V16 upgrade] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  31.823 s
+  [INFO] Finished at: 2026-12-12T08:27:26+08:00
+  [INFO] ------------------------------------------------------------------------
+[requisition V18 upgrade and constraints] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  22.099 s
+  [INFO] Finished at: 2026-12-12T08:27:49+08:00
+  [INFO] ------------------------------------------------------------------------
+[requisition V19 change upgrade] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  19.409 s
+  [INFO] Finished at: 2026-12-12T08:28:09+08:00
+  [INFO] ------------------------------------------------------------------------
+[requisition V20 handover upgrade] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  23.424 s
+  [INFO] Finished at: 2026-12-12T08:28:33+08:00
+  [INFO] ------------------------------------------------------------------------
+[loan V21 borrowing and return upgrade] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  22.513 s
+  [INFO] Finished at: 2026-12-12T08:28:57+08:00
+  [INFO] ------------------------------------------------------------------------
+[transfer V25 upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  21.344 s
+  [INFO] Finished at: 2026-12-12T08:29:19+08:00
+  [INFO] ------------------------------------------------------------------------
+[transfer V27 ownership upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  22.892 s
+  [INFO] Finished at: 2026-12-12T08:29:43+08:00
+  [INFO] ------------------------------------------------------------------------
+[return V28 ownership upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  19.387 s
+  [INFO] Finished at: 2026-12-12T08:30:03+08:00
+  [INFO] ------------------------------------------------------------------------
+[proxy confirmation V29 upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  19.754 s
+  [INFO] Finished at: 2026-12-12T08:30:23+08:00
+  [INFO] ------------------------------------------------------------------------
+[inventory V31 populated upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  23.766 s
+  [INFO] Finished at: 2026-12-12T08:30:48+08:00
+  [INFO] ------------------------------------------------------------------------
+[inventory V32 populated upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  22.591 s
+  [INFO] Finished at: 2026-12-12T08:31:11+08:00
+  [INFO] ------------------------------------------------------------------------
+[inventory V33 populated review upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  21.903 s
+  [INFO] Finished at: 2026-12-12T08:31:34+08:00
+  [INFO] ------------------------------------------------------------------------
+[inventory V34 populated difference upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  24.666 s
+  [INFO] Finished at: 2026-12-12T08:32:00+08:00
+  [INFO] ------------------------------------------------------------------------
+[D6-18 selection filled upgrade runtime] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  20.802 s
+  [INFO] Finished at: 2026-12-12T08:32:21+08:00
+  [INFO] ------------------------------------------------------------------------
+[D6-18 evidence disposition filled upgrade runtime] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  22.096 s
+  [INFO] Finished at: 2026-12-12T08:32:44+08:00
+  [INFO] ------------------------------------------------------------------------
+[inventory V37 populated finding links upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  23.120 s
+  [INFO] Finished at: 2026-12-12T08:33:08+08:00
+  [INFO] ------------------------------------------------------------------------
+[inventory V38 populated synchronization upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  20.325 s
+  [INFO] Finished at: 2026-12-12T08:33:30+08:00
+  [INFO] ------------------------------------------------------------------------
+[inventory V39 populated unobserved reasons upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  19.847 s
+  [INFO] Finished at: 2026-12-12T08:33:50+08:00
+  [INFO] ------------------------------------------------------------------------
+[inventory V40 populated sealed reports upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  23.292 s
+  [INFO] Finished at: 2026-12-12T08:34:14+08:00
+  [INFO] ------------------------------------------------------------------------
+[inventory V41 populated terminal supplement upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  20.811 s
+  [INFO] Finished at: 2026-12-12T08:34:36+08:00
+  [INFO] ------------------------------------------------------------------------
+[inventory recollection upgrade] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  25.864 s
+  [INFO] Finished at: 2026-12-12T08:35:03+08:00
+  [INFO] ------------------------------------------------------------------------
+[repair V43 populated upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  26.956 s
+  [INFO] Finished at: 2026-12-12T08:35:32+08:00
+  [INFO] ------------------------------------------------------------------------
+[repair V44 populated collaboration upgrade] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  24.085 s
+  [INFO] Finished at: 2026-12-12T08:35:57+08:00
+  [INFO] ------------------------------------------------------------------------
+[repair V45 populated physical custody upgrade] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  21.187 s
+  [INFO] Finished at: 2026-12-12T08:36:19+08:00
+  [INFO] ------------------------------------------------------------------------
+[repair V46 populated actual return upgrade] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  23.822 s
+  [INFO] Finished at: 2026-12-12T08:36:43+08:00
+  [INFO] ------------------------------------------------------------------------
+[repair V47 populated approved target expansion] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  22.657 s
+  [INFO] Finished at: 2026-12-12T08:37:07+08:00
+  [INFO] ------------------------------------------------------------------------
+[repair V48 populated proxy evidence expansion] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  20.280 s
+  [INFO] Finished at: 2026-12-12T08:37:28+08:00
+  [INFO] ------------------------------------------------------------------------
+[repair V49 populated damaged return source expansion] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  23.078 s
+  [INFO] Finished at: 2026-12-12T08:37:52+08:00
+  [INFO] ------------------------------------------------------------------------
+[inventory V50 repair source links upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  20.086 s
+  [INFO] Finished at: 2026-12-12T08:38:13+08:00
+  [INFO] ------------------------------------------------------------------------
+[inventory V51 independent terminal damage upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  21.391 s
+  [INFO] Finished at: 2026-12-12T08:38:35+08:00
+  [INFO] ------------------------------------------------------------------------
+[repair V52 populated factory rounds upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  25.212 s
+  [INFO] Finished at: 2026-12-12T08:39:01+08:00
+  [INFO] ------------------------------------------------------------------------
+[repair V53 populated private expense expansion and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  22.879 s
+  [INFO] Finished at: 2026-12-12T08:39:25+08:00
+  [INFO] ------------------------------------------------------------------------
+[repair V54 populated original parts expansion and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  23.702 s
+  [INFO] Finished at: 2026-12-12T08:39:50+08:00
+  [INFO] ------------------------------------------------------------------------
+[repair V55 populated independent replacement expansion and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  27.901 s
+  [INFO] Finished at: 2026-12-12T08:40:19+08:00
+  [INFO] ------------------------------------------------------------------------
+[loss V56 populated expansion and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  27.437 s
+  [INFO] Finished at: 2026-12-12T08:40:47+08:00
+  [INFO] ------------------------------------------------------------------------
+[loss V57 populated confirmation expansion and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  25.449 s
+  [INFO] Finished at: 2026-12-12T08:41:14+08:00
+  [INFO] ------------------------------------------------------------------------
+[loss V58 populated original recovery expansion and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  29.298 s
+  [INFO] Finished at: 2026-12-12T08:41:44+08:00
+  [INFO] ------------------------------------------------------------------------
+[scrap V59 populated expansion and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  20.458 s
+  [INFO] Finished at: 2026-12-12T08:42:05+08:00
+  [INFO] ------------------------------------------------------------------------
+[lost borrowing V60 populated expansion and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  19.762 s
+  [INFO] Finished at: 2026-12-12T08:42:26+08:00
+  [INFO] ------------------------------------------------------------------------
+[scrap V61 populated correction expansion and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  21.691 s
+  [INFO] Finished at: 2026-12-12T08:42:48+08:00
+  [INFO] ------------------------------------------------------------------------
+[scrap V62 populated reversal expansion and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  21.917 s
+  [INFO] Finished at: 2026-12-12T08:43:11+08:00
+  [INFO] ------------------------------------------------------------------------
+[scrap V63 populated recovery expansion and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  22.082 s
+  [INFO] Finished at: 2026-12-12T08:43:34+08:00
+  [INFO] ------------------------------------------------------------------------
+[initial scrap V64 populated provenance expansion and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  22.174 s
+  [INFO] Finished at: 2026-12-12T08:43:57+08:00
+  [INFO] ------------------------------------------------------------------------
+[initial linked scrap V75 through V77 populated expansion and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  22.786 s
+  [INFO] Finished at: 2026-12-12T08:44:21+08:00
+  [INFO] ------------------------------------------------------------------------
+[inbound processor declaration V78 populated upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  28.284 s
+  [INFO] Finished at: 2026-12-12T08:44:50+08:00
+  [INFO] ------------------------------------------------------------------------
+[repair first execution calendar V83 populated upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  21.786 s
+  [INFO] Finished at: 2026-12-12T08:45:13+08:00
+  [INFO] ------------------------------------------------------------------------
+[notification channel configuration V86 populated upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  21.791 s
+  [INFO] Finished at: 2026-12-12T08:45:36+08:00
+  [INFO] ------------------------------------------------------------------------
+[initial import issues V88 populated upgrade and repeat] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  27.672 s
+  [INFO] Finished at: 2026-12-12T08:46:04+08:00
+  [INFO] ------------------------------------------------------------------------
+[cross-domain reminder ladder V65 occurrence dedupe] exit=0
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  32.476 s
+  [INFO] Finished at: 2026-12-12T08:46:38+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[message centre addressivity and per-person read V66] exit=0
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  42.645 s
+  [INFO] Finished at: 2026-12-12T08:47:21+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[duty chain admin-only, version-guarded and idempotent V67] exit=0
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  37.672 s
+  [INFO] Finished at: 2026-12-12T08:48:00+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[P25 operation log authorization masking and channel version chain V86] exit=0
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  32.671 s
+  [INFO] Finished at: 2026-12-12T08:48:33+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[WeChat subscription one-shot quotas and in-app fallback V87] exit=0
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  28.926 s
+  [INFO] Finished at: 2026-12-12T08:49:03+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[duty escalation thresholds and occurrence dedupe V68] exit=0
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  02:09 min
+  [INFO] Finished at: 2026-12-12T08:51:14+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[scrap submission freeze, audit rollback and receipt HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 13, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  38.847 s
+  [INFO] Finished at: 2026-12-12T08:51:54+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[actual independent loss verification HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 45, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  01:01 min
+  [INFO] Finished at: 2026-12-12T08:52:56+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[actual factory scope rounds private evidence and receipt HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 47, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  01:23 min
+  [INFO] Finished at: 2026-12-12T08:54:20+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[inventory independent terminal damage and supplemental obligations HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  35.827 s
+  [INFO] Finished at: 2026-12-12T08:54:57+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[actual damaged return source adoption and native HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  32.920 s
+  [INFO] Finished at: 2026-12-12T08:55:30+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[actual repair approved proxy evidence receipt and native HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 16, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  40.531 s
+  [INFO] Finished at: 2026-12-12T08:56:12+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[actual repair controlled reassignment and native HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 18, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  37.110 s
+  [INFO] Finished at: 2026-12-12T08:56:50+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[actual repair original receiver handover and continued borrowing HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 19, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  40.533 s
+  [INFO] Finished at: 2026-12-12T08:57:31+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[actual repair physical acceptance and atomic inbound HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  31.999 s
+  [INFO] Finished at: 2026-12-12T08:58:04+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[invitation scoped technical opinions and private evidence HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 11, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  31.059 s
+  [INFO] Finished at: 2026-12-12T08:58:35+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[actual repair approval ownership custody rollback and photos HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 19, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  36.603 s
+  [INFO] Finished at: 2026-12-12T08:59:13+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[inventory synchronization declaration and native HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  38.174 s
+  [INFO] Finished at: 2026-12-12T08:59:52+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[inventory explicit unobserved reasons and waiting review HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 12, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  50.015 s
+  [INFO] Finished at: 2026-12-12T09:00:43+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[inventory immutable seal dates and native HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 14, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  43.021 s
+  [INFO] Finished at: 2026-12-12T09:01:27+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[inventory terminal supplemental decisions and native HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 18, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  45.794 s
+  [INFO] Finished at: 2026-12-12T09:02:13+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[inventory task snapshot and assignment HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  28.803 s
+  [INFO] Finished at: 2026-12-12T09:02:43+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[inventory damage formal repair source HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  35.007 s
+  [INFO] Finished at: 2026-12-12T09:03:18+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[inventory collection offline receipts and photos HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 31, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  59.844 s
+  [INFO] Finished at: 2026-12-12T09:04:19+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[inventory explicit review and concurrent administration HTTP] exit=0
+  [INFO]
+  [INFO] Tests run: 24, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  42.660 s
+  [INFO] Finished at: 2026-12-12T09:05:03+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[durable job coverage] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  23.956 s
+  [INFO] Finished at: 2026-12-12T09:05:27+08:00
+  [INFO] ------------------------------------------------------------------------
+[asset import batch coverage] exit=0
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  18.559 s
+  [INFO] Finished at: 2026-12-12T09:05:47+08:00
+  [INFO] ------------------------------------------------------------------------
+[asset import HTTP coverage] exit=0
+  [INFO]
+  [INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  33.771 s
+  [INFO] Finished at: 2026-12-12T09:06:21+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[Java blocking quality] exit=0
+  [INFO] BugInstance size is 0
+  [INFO] Error size is 0
+  [INFO] No errors/warnings found
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  03:53 min
+  [INFO] Finished at: 2026-12-12T09:10:15+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[Java quality reports] tests=577, Checkstyle=0, SpotBugs=0, lines=30358/32366 (93.80%), branches=9974/13267 (75.18%)
+[TypeScript lint] exit=0
+  > lint
+  > rtk eslint "packages/api-types/src/**/*.ts" "apps/web/src/**/*.{ts,tsx,vue}" "apps/miniprogram/**/*.ts" --no-error-on-unmatched-pattern --max-warnings=0
+[TypeScript compile] exit=0
+  > typecheck
+  > rtk npm run typecheck --workspaces --if-present
+  > rtk tsc --noEmit -p tsconfig.json
+  TypeScript: No errors found
+  > rtk vue-tsc --noEmit
+  > rtk tsc --noEmit -p tsconfig.json
+  TypeScript: No errors found
+[Web component tests] exit=0
+  > test:web
+  > rtk vitest run
+  JSON report written to <workspace>/apps/web/.vitest/json/output.json
+  [RTK:PASSTHROUGH] vitest parser: All parsing tiers failed
+[Web production build] exit=0
+  dist/assets/AssetDetailView-_gnCd2Tg.js               22.40 kB │ gzip:  7.79 kB
+  dist/assets/RequisitionDetailView-CmavTZoH.js         23.01 kB │ gzip:  7.51 kB
+  dist/assets/browser-DNwNhIZV.js                       24.00 kB │ gzip:  9.08 kB
+  dist/assets/ScrapView-CNStYFLA.js                     50.57 kB │ gzip: 11.65 kB
+  dist/assets/LossView-CD69MjpW.js                      57.47 kB │ gzip: 14.98 kB
+  dist/assets/http-DmxzU_Uj.js                         106.86 kB │ gzip: 41.45 kB
+  dist/assets/InventoryTaskDetailView-DoiAX3Uq.js      140.60 kB │ gzip: 36.12 kB
+  dist/assets/RepairDetailView-O2omviDO.js             142.72 kB │ gzip: 36.59 kB
+  dist/assets/index-C9S7AHA-.js                        164.16 kB │ gzip: 45.19 kB
+  ✓ built in 537ms
+[Mini session transport tests] exit=0
+  ✔ receipt needs physical check and refusal reason; scanner failure allows manual code (0.2625ms)
+  ✔ confirmation failure releases busy state and writes no receipt (0.181584ms)
+  ℹ tests 372
+  ℹ suites 0
+  ℹ pass 372
+  ℹ fail 0
+  ℹ cancelled 0
+  ℹ skipped 0
+  ℹ todo 0
+  ℹ duration_ms 768.938917
+[Native mini package] exit=0
+  > rtk proxy node build.mjs
+  TypeScript: No errors found
+  Native mini package built; API origin unconfigured (requires external HTTPS resource).
+[TypeScript negative fixture] no-unused-vars and no-explicit-any rejected the temporary source
+[TypeScript post-fixture lint] exit=0
+  > lint
+  > rtk eslint "packages/api-types/src/**/*.ts" "apps/web/src/**/*.{ts,tsx,vue}" "apps/miniprogram/**/*.ts" --no-error-on-unmatched-pattern --max-warnings=0
+[npm dependency tree] exit=0
+  │ ├── pinia@4.0.3
+  │ ├── qrcode@1.5.4
+  │ ├── vite@8.3.4
+  │ ├── vitest@5.0.1
+  │ ├── vue-router@5.3.1
+  │ ├── vue-tsc@3.2.6
+  │ └── vue@3.5.43
+  ├── eslint-plugin-vue@10.12.0
+  ├── eslint@10.10.0
+  └── typescript-eslint@8.70.0
+[npm high-severity audit] exit=0
+  Depends on vulnerable versions of js-beautify
+  node_modules/@vue/test-utils
+  eslint  10.0.0-alpha.0 - 10.14.0
+  Depends on vulnerable versions of minimatch
+  node_modules/eslint
+  15 moderate severity vulnerabilities
+  To address issues that do not require attention, run:
+  npm audit fix
+  To address all issues (including breaking changes), run:
+  npm audit fix --force
+[Maven runtime dependency tree] exit=0
+  [INFO]    +- commons-io:commons-io:jar:2.21.0:compile
+  [INFO]    +- com.github.virtuald:curvesapi:jar:1.08:compile
+  [INFO]    +- org.apache.logging.log4j:log4j-api:jar:2.25.5:compile
+  [INFO]    \- org.apache.commons:commons-collections4:jar:4.5.0:compile
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  0.887 s
+  [INFO] Finished at: 2026-12-12T09:11:00+08:00
+  [INFO] ------------------------------------------------------------------------
+[dependency integrity] locked npm tree, high-severity audit, Enforcer, and runtime dependency markers passed
+[management listener] exit=0
+  COMMAND   PID USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME
+  java    22061 lixd   14u  IPv6 0x9f5189f6724aafd7      0t0  TCP 127.0.0.1:51962 (LISTEN)
+[restricted metrics HTTP] business=404, management health=UP, Prometheus JVM metrics present, loopback listener
+[application restart recovery] task probe remained readable after a clean application restart
+[database restart] exit=0
+  Container fams-d6-03a-b4b9d45699580656-mysql-1 Restarting
+  Container fams-d6-03a-b4b9d45699580656-mysql-1 Started
+[database restart health] exit=0
+  Container fams-d6-03a-b4b9d45699580656-mysql-1 Running
+  Container fams-d6-03a-b4b9d45699580656-mysql-1 Waiting
+  Container fams-d6-03a-b4b9d45699580656-mysql-1 Healthy
+[management listener] exit=0
+  COMMAND   PID USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME
+  java    22092 lixd   14u  IPv6 0x61bdc7c8844c8271      0t0  TCP 127.0.0.1:51962 (LISTEN)
+[restricted metrics HTTP] business=404, management health=UP, Prometheus JVM metrics present, loopback listener
+[database restart recovery] same-volume data and application health recovered after MySQL restart
+Current product development checks passed; historical governance audits not rerun.
+[Compose cleanup] exit=0
+[Compose cleanup] task container, network, and named volume removed
+[git diff check] exit=0
+[clean worktree postflight] exit=0

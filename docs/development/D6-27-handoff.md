@@ -15,11 +15,14 @@ rtk proxy python3 -u scripts/verify-product-development.py
 ```
 
 ```sh
+PRIVATE="$(rtk proxy mktemp -d)" || exit 1
+rtk proxy printf '%s\n' "$PRIVATE"
 rtk proxy ./mvnw -pl backend -DskipTests package
 rtk proxy env FAMS_ARCH_NODE_BIN="$(rtk proxy dirname "$(rtk proxy which node)")" python3 scripts/run-arch-ui-stack.py --backend-port 8080 --web-port 5173 --info-file "$PRIVATE/stack.json"
 ```
 
 ```sh
+rtk proxy test -d "${PRIVATE:?请先设置为启动终端打印的目录}" || exit 1
 rtk proxy python3 scripts/seed-arch-ui-docs.py --info "$PRIVATE/stack.json" --out "$PRIVATE/ids.json"
 rtk proxy python3 scripts/verify-d6-27-workload.py --info "$PRIVATE/stack.json" --cycles 20
 rtk proxy python3 scripts/verify-d6-08.py --capacity
