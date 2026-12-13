@@ -1,0 +1,58 @@
+# D6-27 开发交接准备
+
+当前仅准备下一阶段输入。正式交接以[现役台账](../superpowers/plans/2026-09-12-fams-stage6-development-plan.md)关闭 D6-26、核实候选完整 SHA 和 QA 环境后为准。开发负责人自行核验。所有内部功能完成后再安排业务人员验证、真机、微信及短信。QA、生产验收和发布分别记录。
+
+## 环境与样本
+
+使用 Java 21、Node 24.18.0、npm 11.16.0、Python 3.12、Docker、本机 Chrome。MySQL 8.4.11 和 ClamAV 使用项目脚本的固定镜像。构造数据只用于隔离开发栈。不要复用正式身份、外部通知凭证或生产存储。保留实际提交号、工具版本、时区、配置摘要、命令、退出码和脱敏结果。开发样本曾并行运行产品构建，延迟受本机负载影响。
+
+在干净的候选工作树根目录先运行完整产品门禁。它要求两个 Maven 生成目录在开始时不存在。另用同提交的开发工作树启动可丢弃运行栈。将以下命令中的私有目录设为仓库外受限路径。第二个终端使用相同路径。
+
+```sh
+rtk git rev-parse HEAD
+rtk git status --short --branch
+rtk proxy python3 -u scripts/verify-product-development.py
+```
+
+```sh
+rtk proxy ./mvnw -pl backend -DskipTests package
+rtk proxy env FAMS_ARCH_NODE_BIN="$(rtk proxy dirname "$(rtk proxy which node)")" python3 scripts/run-arch-ui-stack.py --backend-port 8080 --web-port 5173 --info-file "$PRIVATE/stack.json"
+```
+
+```sh
+rtk proxy python3 scripts/seed-arch-ui-docs.py --info "$PRIVATE/stack.json" --out "$PRIVATE/ids.json"
+rtk proxy python3 scripts/verify-d6-27-workload.py --info "$PRIVATE/stack.json" --cycles 20
+rtk proxy python3 scripts/verify-d6-08.py --capacity
+```
+
+造单脚本默认访问本机 8080，启动前确认该端口空闲，等本轮栈显示 READY 再运行。核对生成的业务 ID 和失败清单。运行栈的身份文件含一次性凭据，仅保存在受限目录。运行期间保留进程，结束后在原终端中断，核实它已清理本轮容器、卷和附件。
+
+## 性能与容量
+
+- [容量记录](../../output/d6-26/2026-12-13-c2e0a52c/capacity.log)来自 c2e0a52c 的独立库。万行预检 1512 毫秒，峰值堆 562 MiB。两万行通过，20001 行及 20971521 字节拒绝。十批各一万张卡，八万在库、两万在用。列表、详情、扫码 SQL 分别命中 idx_asset_ledger、PRIMARY、uk_asset_tag_hash，单次耗时 10、7、6 毫秒。
+- [HTTP 开发测量](../../output/d6-26/2026-12-13-90813357/qa/fams-9081-perf.json)和[定时模式](../../output/d6-26/2026-12-13-90813357/qa/fams-9081-perf-timed.json)使用 90813357 的 47 卡专用库。两账号每轮共八次读取和两次领用草稿创建，写入后比对数据库增量。20 轮 200 请求、40 条新增，定时 2 秒 160 请求、32 条新增。两次错误数均为零。编码查询只测 PC 输入，未测真机扫码。
+- 下一阶段独立环境准备 10 万张资产卡和 50 个不同活跃账号。以 `--users "$PRIVATE/users.json" --seconds 1800` 运行对应隔离栈。JSON 数组交替放资产读者和申请人，每项有 username、password、assetId、assetCode，申请人另给本人合法的 draft 请求体。默认草稿仅适合内置 employee。独立容量脚本会销毁其数据库，须另行在负载库分批准备数据。确保无其他草稿写入，预留空间，隔离并销毁测试批次。确认 8:2、持续时间、实际并发、请求量、失败率、数据库增量与 CPU、内存、连接、锁等待和慢查询。另以有效小程序绑定测扫码。常用列表与详情 p95 ≤ 2 秒，扫码 p95 ≤ 1.5 秒，错误率低于 0.5%。脚本退出成功仅表示正确性及数量吻合。
+
+## 备份与恢复
+
+```sh
+rtk proxy python3 scripts/test_d6_27_recovery.py
+rtk proxy python3 scripts/verify-d6-27-recovery.py --info "$PRIVATE/stack.json" --directory "$PRIVATE/backup"
+rtk proxy python3 scripts/verify-d6-27-recovery.py --directory "$PRIVATE/backup"
+```
+
+备份前暂停写入及附件变动。脚本只接受开发栈，创建新目录，导出业务库、权限和附件，再启动无网络的新 MySQL，恢复后比较完整重导出 SHA-256 和附件清单、字节数及校验值，读取权限表与库存视图，最后移除恢复容器及卷。第二条命令已含一次恢复，第三条可单独重演。仅使用可信来源备份。SQL、附件和清单均不得入库或发送。校验失败保留原备份排查，不以恢复副本覆盖原库。
+
+[开发演练](../../output/d6-26/2026-12-13-90813357/qa/fams-9081-recovery.log)覆盖 173 个表和视图、6 个附件、8 个账号、10 个角色关联和字段权限，离线恢复校验耗时 14.79 秒。另验同长度篡改、文件缺失、链接替换及 SQL 损坏。下一阶段按 PRD §17.5 验证异机备份、每日全量、增量日志、恢复时间点、附件与权限一致、应用重新登录和关键业务读写。记录最后可恢复事务和恢复服务时间，核对 RPO ≤ 15 分钟、RTO ≤ 4 小时及每半年演练安排。
+
+## 下一阶段安全与业务检查清单
+
+| 范围 | 核对内容及留档 |
+|---|---|
+| 身份与授权 | 按账号、角色、组织、办理人和资产关系复核列表与详情。退出、停用、解绑、撤权和重授后核对旧会话、旧链接、待办及离线队列 |
+| 敏感字段 | 分开核对手机号、维修费用、业务与报废附件、批量导出、系统操作日志。核对界面、原始响应、分页汇总、CSV、历史和原键重放 |
+| 附件 | 检查上传类型和大小、扫描状态、下载授权、跨账号隔离、撤权和过期。核对文件摘要、业务对象、版本、签收人及采集方式 |
+| 写入一致性 | 复核双人竞争、旧版本、同键异载荷、审计失败回滚、事务重启、数量与锁守恒、跨审批恢复 |
+| 消息与外部服务 | 站内按人已读、无人处理升级、投递去重、结果未知与恢复。外部适配另用正式联调资源确认，不在开发栈发信 |
+| 门禁与变更 | 核对依赖审计、构建、CI、数据库版本、回退方案、操作审计及日志脱敏。按严重度记录未闭环缺陷 |
+| 业务验证 | 对照 40 页、10 流程和 53 项 AC，保留业务操作人、样本、预期、实际、失败与复验记录。真实设备、正式 QA 及生产验收各自签收 |
