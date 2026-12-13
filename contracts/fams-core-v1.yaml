@@ -10698,7 +10698,7 @@ paths:
                     required: [count, confirmedCostCount, actualCost]
                     properties:
                       count: { type: integer, format: int64, minimum: 0 }
-                      confirmedCostCount: { type: integer, format: int64, minimum: 0 }
+                      confirmedCostCount: { type: integer, format: int64, minimum: 0, nullable: true, description: "For FACTORY without REPAIR_COST this count and all actualCost fields are null. With permission zero is confirmed and null indicates no confirmed amount." }
                       actualCost: { type: number, minimum: 0, nullable: true }
                   items:
                     type: array
@@ -10721,6 +10721,7 @@ paths:
     get:
       tags: [Reports]
       operationId: downloadRepairOperationsReport
+      description: Requires BULK_EXPORT. Without REPAIR_COST all actualCost cells are empty.
       summary: Export the matching repair facts and record the query scope in the audit log.
       x-actor: { required: true, roles: [ASSET_ADMIN] }
       parameters: [*repairReportKind, *repairReportFrom, *repairReportTo, *repairReportAsset]

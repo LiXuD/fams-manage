@@ -1368,7 +1368,17 @@ class DutyHttpRuntimeCase {
         assertEquals(403, code(get(warehouse, endpoint + window + "&kind=FACTORY")));
         assertEquals(403, code(get(warehouse, endpoint + ".csv" + window + "&kind=FACTORY")));
         assertEquals(400, code(get(administrator, endpoint + "?from=2026-11-04&toExclusive=2026-11-01&kind=FACTORY")));
-        var factory = ok(get(administrator, endpoint + window + "&kind=FACTORY&pageSize=1"));
+        var factoryUrl = endpoint + window + "&kind=FACTORY";
+        var masked = ok(get(administrator, factoryUrl));
+        assertEquals(3, masked.path("totals").path("count").asInt());
+        assertTrue(masked.path("totals").path("confirmedCostCount").isNull());
+        assertTrue(masked.path("totals").path("actualCost").isNull());
+        masked.path("items").forEach(item -> assertTrue(item.path("actualCost").isNull()));
+        db.update("""
+                INSERT INTO fams_account_field_permission(authorization_id,permission_code,granted_at)
+                VALUES (931003,'REPAIR_COST',NOW(3))
+                """);
+        var factory = ok(get(administrator, factoryUrl + "&pageSize=1"));
         assertEquals(3, factory.path("totals").path("count").asInt());
         assertEquals(2, factory.path("totals").path("confirmedCostCount").asInt());
         assertEquals("12.34", factory.path("totals").path("actualCost").asText());
@@ -1388,6 +1398,12 @@ class DutyHttpRuntimeCase {
                     AND JSON_EXTRACT(detail_json,'$.rows')=3
                     AND JSON_UNQUOTE(JSON_EXTRACT(detail_json,'$.kind'))='FACTORY'
                 """, Integer.class));
+        assertTrue(csv.body().contains(",12.34"));
+        db.update("DELETE FROM fams_account_field_permission WHERE authorization_id=931003 AND permission_code='REPAIR_COST'");
+        var revoked = get(administrator, endpoint + ".csv" + window + "&kind=FACTORY");
+        assertEquals(200, code(revoked));
+        assertEquals(3, revoked.body().lines().skip(1).filter(line -> line.endsWith(",")).count());
+        assertTrue(ok(get(administrator, factoryUrl)).path("totals").path("actualCost").isNull());
     }
 
     private void verifyScrapDispositionReport(Session administrator, Session warehouse) throws Exception {

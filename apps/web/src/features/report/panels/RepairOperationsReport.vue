@@ -20,7 +20,7 @@ interface Row {
   actualCost: number | null;
 }
 interface Page {
-  totals: { count: number; confirmedCostCount: number; actualCost: number | null };
+  totals: { count: number; confirmedCostCount: number | null; actualCost: number | null };
   items: Row[];
   nextBefore: string | null;
 }
@@ -39,11 +39,14 @@ const showFactory = computed(() => kind.value === "FACTORY");
 const csvHref = computed(() => `/api/v1/operations-reports/repair-operations.csv?${applied.value}`);
 const hasNoRows = computed(() => visible.value?.items.length === 0);
 const totalsText = computed(() => `记录 ${visible.value?.totals.count ?? 0} 条`);
-const factoryTotalsText = computed(() => `费用已确认 ${visible.value?.totals.confirmedCostCount ?? 0} 轮 · 已确认费用合计 ${money(visible.value?.totals.actualCost ?? null)}`);
+const costsHidden = computed(() => visible.value?.totals.confirmedCostCount === null);
+const factoryTotalsText = computed(() => costsHidden.value
+  ? "未授权查看维修费用"
+  : `费用已确认 ${visible.value?.totals.confirmedCostCount ?? 0} 轮 · 已确认费用合计 ${money(visible.value?.totals.actualCost ?? null)}`);
 const repairRows = computed<RepairRow[]>(() => (visible.value?.items ?? []).map((row) => ({
   ...row,
   statusText: statuses[row.status] ?? row.status,
-  costText: money(row.actualCost),
+  costText: costsHidden.value ? "未授权" : money(row.actualCost),
 })));
 
 const liveness = useRequestLiveness();
