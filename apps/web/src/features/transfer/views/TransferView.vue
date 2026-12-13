@@ -14,7 +14,7 @@ const rows = ref<Transfer[]>([]);
 const receipts = ref<TransferReceipt[]>([]), receipt = ref<TransferReceipt | null>(null);
 const reason = shallowRef(""), code = shallowRef("");
 const personId = shallowRef(""), personAssets = ref<TransferAsset[]>([]), personNotice = shallowRef("");
-const personnelChoices = ref<TransferChoice[]>([]);
+const personnelChoices = ref<Pick<TransferChoice, "id" | "name">[]>([]);
 const personTasks = shallowRef("");
 const inventoryIds = shallowRef<string[]>([]), repairIds = shallowRef<string[]>([]);
 function clearPersonnel() {
@@ -88,12 +88,22 @@ async function personnel() {
   try { const value = await businessRequest<{ employee: { name: string; status: string }; assets: TransferAsset[]; pendingReceipts: unknown[]; processingTransfers: unknown[]; openLoans: unknown[]; openReturns: unknown[]; openRequisitions: unknown[]; openInventoryTaskIds: string[]; openRepairIds: string[] }>(`/transfers/personnel-handover?employeeId=${personId.value}`);
     if (liveness.isCurrent(turn)) {
       inventoryIds.value = value.openInventoryTaskIds; repairIds.value = value.openRepairIds;
+      if (!personnelChoices.value.some(row => row.id === personId.value)) {
+        personnelChoices.value = [{ id: personId.value, name: value.employee.name }];
+      }
       personAssets.value = value.assets; personNotice.value = `${value.employee.name} · ${value.employee.status === "ACTIVE" ? "有效" : "已停用"}；未交接前保留原责任。`;
       personTasks.value = `待接收调拨 ${value.pendingReceipts.length}，处理中调拨 ${value.processingTransfers.length}，未关闭借用 ${value.openLoans.length}，待归还 ${value.openReturns.length}，领用/借用待办 ${value.openRequisitions.length}，盘点任务 ${inventoryIds.value.length}，维修单 ${repairIds.value.length}。请通过对应业务完成交接，停用不会自动关闭。`;
     }
   } catch (e) { error.value = businessMessage(e); } finally { busy.value = false; }
 }
-onMounted(refresh);
+const handoverEmployee = new URLSearchParams(window.location.search).get("employeeId");
+onMounted(async () => {
+  await refresh();
+  if (admin.value && handoverEmployee && /^[1-9][0-9]{0,18}$/.test(handoverEmployee)) {
+    personId.value = handoverEmployee;
+    await personnel();
+  }
+});
 </script>
 
 <template>
@@ -178,7 +188,7 @@ onMounted(refresh);
       </div>
     </section>
 
-    <details v-if="admin" class="fams-panel fams-stack">
+    <details v-if="admin" :open="!!handoverEmployee" class="fams-panel fams-stack">
       <summary class="fams-panel-title">人员责任交接清单</summary>
       <div class="fams-stack">
         <button class="fams-button" data-kind="secondary" type="button" :disabled="busy" @click="loadPersonnelChoices">加载原责任人员</button>

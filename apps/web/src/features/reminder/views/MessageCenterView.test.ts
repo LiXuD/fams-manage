@@ -183,6 +183,7 @@ describe("message centre", () => {
       { ...todo, id: "120", businessType: "ITEM_TARGET_CHANGE", parentBusinessId: parent, parentBusinessType: "TRANSFER" },
       { ...todo, id: "121", businessType: "ITEM_TARGET_CHANGE", parentBusinessId: "59", parentBusinessType: "REQUISITION" },
       { ...todo, id: "122", businessType: "ITEM_TARGET_CHANGE" },
+      { ...todo, id: "123", businessType: "PERSONNEL_HANDOVER", stage: "SHARED_CUSTODY_TRANSFER", businessId: parent },
     ];
     api.request.mockResolvedValue({ items: rows, total: rows.length, unread: rows.length, view: "INBOX" });
     const wrapper = mount(MessageCenterView, {
@@ -201,6 +202,7 @@ describe("message centre", () => {
       { path: "/loss-reports/55" }, { path: "/scrap-requests/55" },
       { path: "/transfer-target-changes", query: { businessId: parent, approvalId: "8" } },
       { path: "/requisition-target-changes", query: { businessId: "59", approvalId: "8" } },
+      { path: "/transfers", query: { employeeId: parent } },
     ]);
     wrapper.unmount();
   });

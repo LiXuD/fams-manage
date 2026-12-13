@@ -72,6 +72,7 @@ function titleOf(message: ReminderMessage): string {
 function destinationOf(message: ReminderMessage): RouteLocationRaw | undefined {
   if (!ACCOUNT_NUMBER.test(message.businessId)) return undefined;
   const parent = ACCOUNT_NUMBER.test(message.parentBusinessId ?? "") ? message.parentBusinessId : undefined;
+  if (message.businessType === "PERSONNEL_HANDOVER") return { path: "/transfers", query: { employeeId: message.businessId } };
   if (message.businessType === "REPAIR") return { path: `/repairs/${message.businessId}` };
   if (message.businessType === "REPAIR_TECH") return { path: `/repair-assistance/${message.businessId}` };
   if (message.businessType === "REPAIR_FACTORY_ROUND" || message.businessType === "REPAIR_OPINION") {

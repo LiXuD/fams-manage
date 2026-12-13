@@ -47,7 +47,7 @@ const todoRows = computed<TodoRow[]>(() => (result.value?.items ?? []).map((todo
   id: todo.id,
   openedAt: todo.openedAt,
   stageText: stages[todo.stage] ?? todo.stage,
-  linkText: `${todo.businessType} ${todo.businessId}`,
+  linkText: `${todo.businessType === "PERSONNEL_HANDOVER" ? "人员交接" : todo.businessType} ${todo.businessId}`,
   timeText: new Date(todo.openedAt).toLocaleString(),
   dest: destination(todo),
   assistance: todo.stage === "EXECUTION_ASSISTANCE",
@@ -57,12 +57,14 @@ const stages: Record<string, string> = {
   APPROVAL: "待管理员确认", ADMIN_DECISION: "待管理员确认", CLAIM: "待库管领取",
   WAREHOUSE_CLAIM: "待库管领取", FIRST_EXECUTION: "待首次执行", PROCESS: "待处理",
   RECEIPT: "待实物接收", REASSIGNMENT_REQUIRED: "需要转派", DISPOSITION: "待处置",
+  SHARED_CUSTODY_TRANSFER: "公用资产责任待移交",
   EXECUTION_ASSISTANCE: "库管执行求助",
   INVENTORY_CONFLICT: "盘点冲突待复核", INVENTORY_DIFFERENCE: "盘点差异待复核",
 };
 
 function destination(todo: Todo) {
   const id = todo.businessId;
+  if (todo.businessType === "PERSONNEL_HANDOVER") return { name: "transfers", query: { employeeId: id } };
   if (todo.stage === "EXECUTION_ASSISTANCE") {
     switch (todo.businessType) {
       case "INBOUND": return { name: "inbound-detail", params: { id }, query: { approvalView: "true" } };

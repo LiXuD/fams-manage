@@ -3720,6 +3720,46 @@ class HandoverHttpTest {
     }
 
     @Test
+    void sharedHandoverTodoTracksRoleLossAndClearsOnlyAfterLastResponsibilityMoves() {
+        var scan = application.getBean(com.fams.transfer.PersonnelHandoverScheduler.class);
+        long person = base + 14;
+        String open = "SELECT COUNT(*) FROM fams_todo WHERE business_type='PERSONNEL_HANDOVER' "
+                + "AND business_id=? AND todo_type='SHARED_CUSTODY_TRANSFER' AND pool_type='ASSET_ADMIN' "
+                + "AND todo_status='OPEN' AND closed_at IS NULL";
+        try {
+            jdbc.update("""
+                    UPDATE fams_asset SET lifecycle_status='IN_USE',custody_type='SHARED',storage_warehouse_id=NULL,
+                        owning_organization_id=?,using_organization_id=?,department_responsible_employee_id=?
+                    WHERE id IN (?,?)
+                    """, base, base, person, base + 50, base + 51);
+            scan.refresh();
+            assertEquals(0, count(open, person));
+            jdbc.update("DELETE FROM fams_account_role WHERE account_id=? AND role_code='DEPARTMENT_ASSET_MANAGER'", person);
+            scan.refresh();
+            scan.refresh();
+            assertEquals(1, count(open, person));
+            assertEquals(2, count("SELECT COUNT(*) FROM fams_asset WHERE department_responsible_employee_id=?", person));
+            jdbc.update("INSERT INTO fams_account_role(account_id,role_code,granted_at) "
+                    + "VALUES (?,'DEPARTMENT_ASSET_MANAGER',NOW(3))", person);
+            scan.refresh();
+            assertEquals(0, count(open, person));
+            jdbc.update("UPDATE fams_employee SET status='DISABLED' WHERE id=?", person);
+            scan.refresh();
+            assertEquals(1, count(open, person));
+            for (int i = 0; i < 2; i++) {
+                jdbc.update("UPDATE fams_asset SET custody_type='PERSONAL',department_responsible_employee_id=NULL,"
+                        + "responsible_employee_id=? WHERE id=?", base + 10, base + 50 + i);
+                scan.refresh();
+                assertEquals(1 - i, count(open, person));
+            }
+            assertEquals(2, count("SELECT COUNT(*) FROM fams_todo WHERE business_type='PERSONNEL_HANDOVER' "
+                    + "AND business_id=? AND todo_status='CLOSED'", person));
+        } finally {
+            jdbc.update("DELETE FROM fams_todo WHERE business_type='PERSONNEL_HANDOVER' AND business_id=?", person);
+        }
+    }
+
+    @Test
     void movedEmployeeRetainsCustodyAndOnlyCurrentInventoryAndRepairReferences() throws Exception {
         personalTransferFixture();
         long person = base + 10;

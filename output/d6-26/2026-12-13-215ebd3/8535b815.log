@@ -1,0 +1,9 @@
+[asset import HTTP coverage] exit=1
+TEST-com.fams.assetimport.AssetImportHttpRuntimeCase.xml initialIssuesTrackAllErrorRowsAndAdminFollowUp expected: <200> but was: <404>
+	at com.fams.assetimport.AssetImportHttpRuntimeCase.login(AssetImportHttpRuntimeCase.java:1750)
+TEST-com.fams.assetimport.AssetImportHttpRuntimeCase.xml warehouseUploadPreviewAndErrorRowsUseRealSessionAndMysql expected: <200> but was: <404>
+	at com.fams.assetimport.AssetImportHttpRuntimeCase.login(AssetImportHttpRuntimeCase.java:1750)
+[Compose cleanup] exit=0
+[Compose cleanup] task container, network, and named volume removed
+[clean worktree postflight] exit=0
+<run_path>.VerificationFailure: asset import HTTP coverage failed with exit 1

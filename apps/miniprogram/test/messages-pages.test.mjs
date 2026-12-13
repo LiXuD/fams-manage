@@ -133,3 +133,14 @@ test("shortage result has its own read identity alongside a same-number todo", a
     await page.onRead(event("42", "RESULT"));
     assert.equal(writes[0].path, "/api/v1/mini/messages/RESULT/42/read");
 });
+
+test("shared custody transfer stays in the admin inbox without an unsupported native route", async () => {
+    const { page, rows } = fixture();
+    rows().push({ ...todo, poolType: "ASSET_ADMIN", assigneeAccountId: "", businessType: "PERSONNEL_HANDOVER",
+        id: "53", stage: "SHARED_CUSTODY_TRANSFER" });
+    await page.onShow();
+    const row = page.data.rows.at(-1);
+    assert.equal(row.label, "待办 · 公用资产责任待移交");
+    assert.equal(row.businessDisplay, "人员交接");
+    assert.equal(row.link, "");
+});
