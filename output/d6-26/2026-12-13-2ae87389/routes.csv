@@ -1,0 +1,470 @@
+run,account,path,final_path,chars,text_hash,http_errors
+sweep,admin,/repair-assistance,/repair-assistance,289,3p9lo2f56nx,http 403: /api/v1/repair-collaborations
+sweep,admin,/repair-assistance/1,/repair-assistance/1,289,3p9lo2f56nx,http 403: /api/v1/repair-collaborations
+sweep,admin,/repairs,/repairs,412,3w4uc4lkr3l,
+sweep,admin,/repairs/new,/repairs/new,403,54w3o6jm36c,
+sweep,admin,/repairs/1,/repairs/1,993,cfcen3an8mk,
+sweep,admin,/repairs/4,/repairs/4,1072,d0ox81cxld2,
+sweep,admin,/repairs/3,/repairs/3,1041,cw45rdyw77w,
+sweep,admin,/loss-reports,/loss-reports,663,5f25d7pw05f,
+sweep,admin,/loss-reports/3,/loss-reports/3,1600,dxcas19985b,
+sweep,admin,/loss-reports/1,/loss-reports/1,922,7ev6g2iyfrw,
+sweep,admin,/loss-reports/2,/loss-reports/2,964,72faaazhxkx,
+sweep,admin,/loss-reports/4,/loss-reports/4,1259,ak1koco5lqi,
+sweep,admin,/loss-reports/5,/loss-reports/5,1259,ak1l4agjue7,
+sweep,admin,/loss-reports/6,/loss-reports/6,1674,hdnhnfw8sms,
+sweep,admin,/numbering-rules,/numbering-rules,195,2aq8w3eruv3,
+sweep,admin,/employee-phone-corrections,/employee-phone-corrections,204,2fc6g3nafsb,
+sweep,admin,/identity-imports,/identity-imports,200,2ck4r8pg1bs,
+sweep,admin,/catalogs,/catalogs,195,2b5s2eiw6dr,
+sweep,admin,/identity,/identity,198,2bshb8aycd4,
+sweep,admin,/business-parameters,/business-parameters,195,29bvt5cr2wy,
+sweep,admin,/system-accounts,/system-accounts,198,2d4qy7m03zj,
+sweep,admin,/notification-channels,/notification-channels,224,2uihhem2yid,
+sweep,admin,/operation-logs,/operation-logs,258,3cs9k3a9b98,
+sweep,admin,/scrap-requests,/scrap-requests,406,475ee82r63w,
+sweep,admin,/scrap-requests/1,/scrap-requests/1,596,6eh41ehjcgm,
+sweep,admin,/scrap-requests/2,/scrap-requests/2,571,60fvxbdjgfe,
+sweep,admin,/scrap-requests/3,/scrap-requests/3,676,7ic7u5p7a08,
+sweep,admin,/scrap-requests/4,/scrap-requests/4,560,5w1alanzb1h,
+sweep,admin,/scrap-requests/5,/scrap-requests/5,574,5zz5bbgj0bl,
+sweep,admin,/scrap-requests/7,/scrap-requests/7,565,5rz62g31qxd,
+sweep,admin,/scrap-requests/6,/scrap-requests/6,536,5fjeaew7tzi,
+sweep,admin,/inventory-tasks,/inventory-tasks,313,3bo0ae9qc9e,
+sweep,admin,/inventory-tasks/new,/inventory-tasks/new,618,4xzj5299cyq,
+sweep,admin,/inventory-tasks/1/edit,/inventory-tasks/1/edit,499,4r8jnvkr4w,
+sweep,admin,/inventory-tasks/1,/inventory-tasks/1,379,48pvdb57amp,
+sweep,admin,/transfer-target-changes,/transfer-target-changes,256,338icd0zpl5,
+sweep,admin,/requisition-target-changes,/requisition-target-changes,250,2zwz0g858lk,
+sweep,admin,/business-result-reviews,/business-result-reviews,277,3glqyeh6pen,
+sweep,admin,/proxy-confirmations,/proxy-confirmations,255,324eibxog0p,
+sweep,admin,/business-result-notices,/business-result-notices,255,321mygeslc5,
+sweep,admin,/messages,/messages,948,82t8q6srbxg,
+sweep,admin,/,/,2005,m3cvr37cdq4,
+sweep,admin,/login,/,2005,m3cvk94ma13,
+sweep,admin,/password/change,/,2005,m3cvl66btnc,
+sweep,admin,/assets,/assets,1607,97hxn2bc9wz,
+sweep,admin,/asset-lookup,/asset-lookup,184,252ln8jgtgi,
+sweep,admin,/assets/new,/assets/new,379,3k0ieam99mj,
+sweep,admin,/assets/10,/assets/10,426,4lf9e27wj4j,http 404: /api/v1/assets/10/tag
+sweep,admin,/asset-imports,/asset-imports,413,4rebabhtb14,
+sweep,admin,/asset-import-reviews,/asset-import-reviews,482,5yrd9dgmyhm,
+sweep,admin,/asset-initialization,/asset-initialization,278,3csxd6pctoa,http 403: /api/v1/asset-initialization-windows/operators
+sweep,admin,/inbound,/inbound,271,2rnyg8wgkg6,
+sweep,admin,/inbound/new,/inbound/new,266,34rnh1jic19,
+sweep,admin,/inbound/1/edit,/inbound/1/edit,365,3th23aofhxj,
+sweep,admin,/inbound/1,/inbound/1,428,49a57aih8sr,
+sweep,admin,/requisitions,/requisitions,424,3zzg2e6gxgc,
+sweep,admin,/requisitions/new,/requisitions/new,495,46eaje7pe8e,
+sweep,admin,/requisitions/1/edit,/requisitions/1/edit,417,45crj2gh5mo,
+sweep,admin,/requisitions/1,/requisitions/1,572,5k59q9ywno6,
+sweep,admin,/loans,/loans,337,3q4md99dvwl,
+sweep,admin,/loans/1,/loans/1,294,3600nbwni6n,
+sweep,admin,/asset-returns,/asset-returns,262,31ogaa7lud0,
+sweep,admin,/asset-returns/new,/asset-returns/new,348,3a3xcfj8qrb,
+sweep,admin,/asset-returns/1,/asset-returns/1,293,31wcv3qw3i0,
+sweep,admin,/transfers,/transfers,325,3uc99vqzxd,
+sweep,admin,/transfers/new,/transfers/new,1006,5jo6fb58oho,
+sweep,admin,/transfers/1,/transfers/1,504,4q9fi9m5zk,
+sweep,warehouse,/repair-assistance,/repair-assistance,293,3pauo63j2u0,http 403: /api/v1/repair-collaborations
+sweep,warehouse,/repair-assistance/1,/repair-assistance/1,293,3pauo63j2u0,http 403: /api/v1/repair-collaborations
+sweep,warehouse,/repairs,/repairs,416,3w6h01s9z5i,
+sweep,warehouse,/repairs/new,/repairs/new,407,54xpcf1oapg,
+sweep,warehouse,/repairs/1,/repairs/1,997,cfftvcfnikj,
+sweep,warehouse,/repairs/4,/repairs/4,1118,dkvq09wxb2b,
+sweep,warehouse,/repairs/3,/repairs/3,1409,i3avk3psv78,
+sweep,warehouse,/loss-reports,/loss-reports,667,5f4jx1ydz41,
+sweep,warehouse,/loss-reports/3,/loss-reports/3,1670,f0ac7btjjqo,
+sweep,warehouse,/loss-reports/1,/loss-reports/1,926,7eyds37031c,
+sweep,warehouse,/loss-reports/2,/loss-reports/2,1010,7on2ne1xk9g,
+sweep,warehouse,/loss-reports/4,/loss-reports/4,1263,ak5tgbfr1q1,
+sweep,warehouse,/loss-reports/5,/loss-reports/5,1263,ak5tw985adq,
+sweep,warehouse,/loss-reports/6,/loss-reports/6,1734,ibnroa89qz1,
+sweep,warehouse,/numbering-rules,/numbering-rules,199,2ar7gb4pkdl,
+sweep,warehouse,/employee-phone-corrections,/employee-phone-corrections,208,2fd60exxzio,
+sweep,warehouse,/identity-imports,/identity-imports,204,2cl3v6c80iw,
+sweep,warehouse,/catalogs,/catalogs,199,2b6qm5pgeya,
+sweep,warehouse,/identity,/identity,202,2btg7c02cyx,
+sweep,warehouse,/business-parameters,/business-parameters,199,29cudd2osfg,
+sweep,warehouse,/system-accounts,/system-accounts,202,2d5pubb44lc,
+sweep,warehouse,/notification-channels,/notification-channels,228,2ujj9cdnl11,
+sweep,warehouse,/operation-logs,/operation-logs,262,3ctf477dby5,
+sweep,warehouse,/scrap-requests,/scrap-requests,410,4770e9a1qf,
+sweep,warehouse,/scrap-requests/1,/scrap-requests/1,600,6ejb5bxh7ie,
+sweep,warehouse,/scrap-requests/2,/scrap-requests/2,720,844bne7xp93,
+sweep,warehouse,/scrap-requests/3,/scrap-requests/3,785,920hx6z6w48,
+sweep,warehouse,/scrap-requests/4,/scrap-requests/4,564,5w3dpfafj03,
+sweep,warehouse,/scrap-requests/5,/scrap-requests/5,585,644i8ba5287,
+sweep,warehouse,/scrap-requests/7,/scrap-requests/7,576,5w4g8712jbw,
+sweep,warehouse,/scrap-requests/6,/scrap-requests/6,590,6728m8xk4qg,
+sweep,warehouse,/inventory-tasks,/inventory-tasks,317,3bpbyba8h9r,
+sweep,warehouse,/inventory-tasks/new,/inventory-tasks/new,622,4y1sp9t6ssi,
+sweep,warehouse,/inventory-tasks/1/edit,/inventory-tasks/1/edit,621,4xc9z3c0oqe,
+sweep,warehouse,/inventory-tasks/1,/inventory-tasks/1,383,48reddkdgpr,
+sweep,warehouse,/transfer-target-changes,/transfer-target-changes,260,339no7a7p0o,
+sweep,warehouse,/requisition-target-changes,/requisition-target-changes,254,2zy3oqbzrc,
+sweep,warehouse,/business-result-reviews,/business-result-reviews,281,3gmym38sd6y,
+sweep,warehouse,/proxy-confirmations,/proxy-confirmations,259,325jq1m3o73,
+sweep,warehouse,/business-result-notices,/business-result-notices,259,322s6637tij,
+sweep,warehouse,/messages,/messages,1727,d2sqvgwadv,
+sweep,warehouse,/,/,1991,lvwxkax8efs,
+sweep,warehouse,/login,/,1991,lvwy5blipw7,
+sweep,warehouse,/password/change,/,1991,lvwy9483g0b,
+sweep,warehouse,/assets,/assets,1598,92nt7fp5901,
+sweep,warehouse,/asset-lookup,/asset-lookup,188,253iz2llfar,
+sweep,warehouse,/assets/new,/assets/new,383,3k21ed1ffpl,
+sweep,warehouse,/assets/10,/assets/10,430,4lgxm2gacjj,http 404: /api/v1/assets/10/tag
+sweep,warehouse,/asset-imports,/asset-imports,417,4rfy26yelee,
+sweep,warehouse,/asset-import-reviews,/asset-import-reviews,486,5yt7p8x3onq,
+sweep,warehouse,/asset-initialization,/asset-initialization,282,3cu555rv6v6,http 403: /api/v1/asset-initialization-windows/operators
+sweep,warehouse,/inbound,/inbound,324,2x3k5cacdeb,
+sweep,warehouse,/inbound/new,/inbound/new,270,34stxgely5f,
+sweep,warehouse,/inbound/1/edit,/inbound/1/edit,369,3tijjb5v42h,
+sweep,warehouse,/inbound/1,/inbound/1,432,49btn2s2x05,
+sweep,warehouse,/requisitions,/requisitions,428,40142fa4nk8,
+sweep,warehouse,/requisitions/new,/requisitions/new,499,46g6f7vac1b,
+sweep,warehouse,/requisitions/1/edit,/requisitions/1/edit,421,45eeryleud,
+sweep,warehouse,/requisitions/1,/requisitions/1,576,5k7e6dapdpc,
+sweep,warehouse,/loans,/loans,341,3q60p63z26y,
+sweep,warehouse,/loans/1,/loans/1,298,361a73t420,
+sweep,warehouse,/asset-returns,/asset-returns,266,31pma7e1gw4,
+sweep,warehouse,/asset-returns/new,/asset-returns/new,352,3a5cwn40n6,
+sweep,warehouse,/asset-returns/1,/asset-returns/1,297,31xmb18d4cb,
+sweep,warehouse,/transfers,/transfers,329,3udm9d9n4m2,
+sweep,warehouse,/transfers/new,/transfers/new,1010,5jrn3f0xtg5,
+sweep,warehouse,/transfers/1,/transfers/1,498,4lfzab3jzo,
+sweep,employee,/repair-assistance,/repair-assistance,239,30ma6aeekv0,http 403: /api/v1/repair-collaborations
+sweep,employee,/repair-assistance/1,/repair-assistance/1,239,30ma6aeekv0,http 403: /api/v1/repair-collaborations
+sweep,employee,/repairs,/repairs,362,37cs0adjekz,
+sweep,employee,/repairs/new,/repairs/new,261,33jyr4s8lds,
+sweep,employee,/repairs/1,/repairs/1,651,79ifa2luy85,
+sweep,employee,/repairs/4,/repairs/4,735,7rrrzz0afo,
+sweep,employee,/repairs/3,/repairs/3,704,7nf2peprnj0,
+sweep,employee,/loss-reports,/loss-reports,613,4q0efbtd7qf,
+sweep,employee,/loss-reports/3,/loss-reports/3,1550,d7aegasm43m,
+sweep,employee,/loss-reports/1,/loss-reports/1,874,6q7rgd7zwff,
+sweep,employee,/loss-reports/2,/loss-reports/2,914,6d1xactvfvh,
+sweep,employee,/loss-reports/4,/loss-reports/4,1209,9ucty70drbi,
+sweep,employee,/loss-reports/5,/loss-reports/5,1209,9ucue4srzz7,
+sweep,employee,/loss-reports/6,/loss-reports/6,1624,gniqjdfctvz,
+sweep,employee,/numbering-rules,/numbering-rules,145,1m6jy3zjpo6,
+sweep,employee,/employee-phone-corrections,/employee-phone-corrections,154,1qs502772k0,
+sweep,employee,/identity-imports,/identity-imports,150,1o08vba9lvc,
+sweep,employee,/catalogs,/catalogs,145,1mm34f3o16u,
+sweep,employee,/identity,/identity,148,1n8o7g0lp5k,
+sweep,employee,/business-parameters,/business-parameters,145,1ks6v5xixq1,
+sweep,employee,/system-accounts,/system-accounts,148,1okxufbngrz,
+sweep,employee,/notification-channels,/notification-channels,174,25xo9bw37ia,
+sweep,employee,/operation-logs,/operation-logs,208,2o654h2jse,
+sweep,employee,/scrap-requests,/scrap-requests,348,3e1dz6o1j2c,
+sweep,employee,/scrap-requests/1,/scrap-requests/1,521,5ctsq1f8hch,
+sweep,employee,/scrap-requests/2,/scrap-requests/2,501,51gphc0b40j,
+sweep,employee,/scrap-requests/3,/scrap-requests/3,618,6ow4f7jevs7,
+sweep,employee,/scrap-requests/4,/scrap-requests/4,502,52qe24q7sci,
+sweep,employee,/scrap-requests/5,/scrap-requests/5,482,4piilf6l8on,
+sweep,employee,/scrap-requests/7,/scrap-requests/7,478,4k96j9t75e4,
+sweep,employee,/scrap-requests/6,/scrap-requests/6,478,4m9kfbfg14q,
+sweep,employee,/inventory-tasks,/inventory-tasks,243,2v38pcx9jlh,
+sweep,employee,/inventory-tasks/new,/inventory-tasks/new,345,496wk8d79z0,http 403: /api/v1/inventory-tasks/catalog/organization
+sweep,employee,/inventory-tasks/1/edit,/inventory-tasks/1/edit,344,48hlj3q6e9,http 404: /api/v1/inventory-tasks/1
+sweep,employee,/inventory-tasks/1,/inventory-tasks/1,188,27k5uanyc8q,http 404: /api/v1/inventory-tasks/1
+sweep,employee,/transfer-target-changes,/transfer-target-changes,220,2ly1qaf0ng2,http 403: /api/v1/item-target-changes
+sweep,employee,/requisition-target-changes,/requisition-target-changes,214,2imoe1owqyi,http 403: /api/v1/requisition-target-changes
+sweep,employee,/business-result-reviews,/business-result-reviews,227,2ryw46xjvzc,
+sweep,employee,/proxy-confirmations,/proxy-confirmations,219,2ktyw6zchkf,http 403: /api/v1/proxy-confirmations
+sweep,employee,/business-result-notices,/business-result-notices,205,2dfmo7zp4cl,
+sweep,employee,/messages,/messages,205,29lg439mq58,
+sweep,employee,/,/,280,2xdy48mizkr,
+sweep,employee,/login,/,280,2xdy48mizkr,
+sweep,employee,/password/change,/,280,2xdy48mizkr,
+sweep,employee,/assets,/assets,347,3hcbl9xudgl,http 403: /api/v1/assets
+sweep,employee,/asset-lookup,/asset-lookup,134,1gjbza9a1gf,
+sweep,employee,/assets/new,/assets/new,303,2v1kk960dkg,http 403: /api/v1/asset-categories/active-references;http 403: /api/v1/organizations/active-references;http 403: /api/v1/locations/active-references;http 403: /api/v1/warehouses/active-references
+sweep,employee,/assets/10,/assets/10,233,21vukadxoj8,http 403: /api/v1/assets/10
+sweep,employee,/asset-imports,/asset-imports,304,3fahz6x1430,http 403: /api/v1/asset-import-issues/mine
+sweep,employee,/asset-import-reviews,/asset-import-reviews,387,4tshyf506de,http 403: /api/v1/asset-import-issues;http 403: /api/v1/asset-import-batches/rollbacks/pending;http 403: /api/v1/asset-import-batches/reviews/pending
+sweep,employee,/asset-initialization,/asset-initialization,228,2o6154by2pf,http 403: /api/v1/asset-initialization-windows/operators
+sweep,employee,/inbound,/inbound,249,28lnu8ve5bw,http 403: /api/v1/inbound-receipts
+sweep,employee,/inbound/new,/inbound/new,167,1vm13emnz3a,
+sweep,employee,/inbound/1/edit,/inbound/1/edit,168,1zasv7mb850,
+sweep,employee,/inbound/1,/inbound/1,215,1rxbc5288gr,http 403: /api/v1/inbound-receipts/1
+sweep,employee,/requisitions,/requisitions,1415,5v7k57d7poo,
+sweep,employee,/requisitions/new,/requisitions/new,343,3drbr3fyo07,
+sweep,employee,/requisitions/1/edit,/requisitions/1/edit,344,3dncfa16w8t,
+sweep,employee,/requisitions/1,/requisitions/1,423,3izj2ge5up6,
+sweep,employee,/loans,/loans,287,31fg79j4fy8,
+sweep,employee,/loans/1,/loans/1,244,2hci72hqtgx,
+sweep,employee,/asset-returns,/asset-returns,212,2d26agdwpq7,
+sweep,employee,/asset-returns/new,/asset-returns/new,298,2lebw8s5ygk,
+sweep,employee,/asset-returns/1,/asset-returns/1,233,27q0i6rlotq,
+sweep,employee,/transfers,/transfers,273,37jd369dreb,
+sweep,employee,/transfers/new,/transfers/new,475,4m4w7bbxdoi,
+sweep,employee,/transfers/1,/transfers/1,186,28ikagikgq4,http 404: /api/v1/transfers/1
+sweep,sysadmin,/repair-assistance,/repair-assistance,240,2z8ridbue7y,http 403: /api/v1/repair-collaborations
+sweep,sysadmin,/repair-assistance/1,/repair-assistance/1,240,2z8ridbue7y,http 403: /api/v1/repair-collaborations
+sweep,sysadmin,/repairs,/repairs,243,2vx9h1xoun6,http 403: /api/v1/repairs
+sweep,sysadmin,/repairs/new,/repairs/new,262,326gpae4xgy,
+sweep,sysadmin,/repairs/1,/repairs/1,213,2j24g26ws0u,http 403: /api/v1/repairs/1
+sweep,sysadmin,/repairs/4,/repairs/4,213,2j24g26ws0u,http 403: /api/v1/repairs/4
+sweep,sysadmin,/repairs/3,/repairs/3,213,2j24g26ws0u,http 403: /api/v1/repairs/3
+sweep,sysadmin,/loss-reports,/loss-reports,316,3ws4g4b4jjg,http 403: /api/v1/loss-reports
+sweep,sysadmin,/loss-reports/3,/loss-reports/3,316,3ws4g4b4jjg,http 403: /api/v1/loss-reports
+sweep,sysadmin,/loss-reports/1,/loss-reports/1,316,3ws4g4b4jjg,http 403: /api/v1/loss-reports
+sweep,sysadmin,/loss-reports/2,/loss-reports/2,316,3ws4g4b4jjg,http 403: /api/v1/loss-reports
+sweep,sysadmin,/loss-reports/4,/loss-reports/4,316,3ws4g4b4jjg,http 403: /api/v1/loss-reports
+sweep,sysadmin,/loss-reports/5,/loss-reports/5,316,3ws4g4b4jjg,http 403: /api/v1/loss-reports
+sweep,sysadmin,/loss-reports/6,/loss-reports/6,316,3ws4g4b4jjg,http 403: /api/v1/loss-reports
+sweep,sysadmin,/numbering-rules,/numbering-rules,269,2gpx0ppl6u,
+sweep,sysadmin,/employee-phone-corrections,/employee-phone-corrections,155,1oh14e9g9ky,
+sweep,sysadmin,/identity-imports,/identity-imports,445,3na9uevcs8v,
+sweep,sysadmin,/catalogs,/catalogs,280,2ldn2eudyzw,
+sweep,sysadmin,/identity,/identity,272,27fh77o9niu,
+sweep,sysadmin,/business-parameters,/business-parameters,396,4smmuckyjdo,
+sweep,sysadmin,/system-accounts,/system-accounts,658,35699et8he3,
+sweep,sysadmin,/notification-channels,/notification-channels,286,3qymf1o9t95,
+sweep,sysadmin,/operation-logs,/operation-logs,1244,7l4wj7w49i9,
+sweep,sysadmin,/scrap-requests,/scrap-requests,248,30kz04xpazz,http 403: /api/v1/scrap-requests
+sweep,sysadmin,/scrap-requests/1,/scrap-requests/1,248,30kz04xpazz,http 403: /api/v1/scrap-requests
+sweep,sysadmin,/scrap-requests/2,/scrap-requests/2,248,30kz04xpazz,http 403: /api/v1/scrap-requests
+sweep,sysadmin,/scrap-requests/3,/scrap-requests/3,248,30kz04xpazz,http 403: /api/v1/scrap-requests
+sweep,sysadmin,/scrap-requests/4,/scrap-requests/4,248,30kz04xpazz,http 403: /api/v1/scrap-requests
+sweep,sysadmin,/scrap-requests/5,/scrap-requests/5,248,30kz04xpazz,http 403: /api/v1/scrap-requests
+sweep,sysadmin,/scrap-requests/7,/scrap-requests/7,248,30kz04xpazz,http 403: /api/v1/scrap-requests
+sweep,sysadmin,/scrap-requests/6,/scrap-requests/6,248,30kz04xpazz,http 403: /api/v1/scrap-requests
+sweep,sysadmin,/inventory-tasks,/inventory-tasks,258,311pz5fuk3h,http 403: /api/v1/inventory-tasks
+sweep,sysadmin,/inventory-tasks/new,/inventory-tasks/new,346,47tgu8nnsvf,http 403: /api/v1/inventory-tasks/catalog/organization
+sweep,sysadmin,/inventory-tasks/1/edit,/inventory-tasks/1/edit,345,4745s2s3c27,http 403: /api/v1/inventory-tasks/1
+sweep,sysadmin,/inventory-tasks/1,/inventory-tasks/1,189,266lr6iqvpz,http 403: /api/v1/inventory-tasks/1
+sweep,sysadmin,/transfer-target-changes,/transfer-target-changes,221,2kkijbdwo1k,http 403: /api/v1/transfers/catalog/organization
+sweep,sysadmin,/requisition-target-changes,/requisition-target-changes,224,2noe6ghjs4,http 403: /api/v1/requisitions/catalog/organization
+sweep,sysadmin,/business-result-reviews,/business-result-reviews,228,2qld4gfs0jz,
+sweep,sysadmin,/proxy-confirmations,/proxy-confirmations,220,2jgfo5y277b,http 403: /api/v1/proxy-confirmations
+sweep,sysadmin,/business-result-notices,/business-result-notices,220,2jdo4e874uf,http 403: /api/v1/business-result-notices
+sweep,sysadmin,/messages,/messages,314,3qibbb11ddb,
+sweep,sysadmin,/,/,320,2rw6m2bav9v,
+sweep,sysadmin,/login,/,320,2rw6m2bav9v,
+sweep,sysadmin,/password/change,/,320,2rw6m2bav9v,
+sweep,sysadmin,/assets,/assets,348,3fyvx7zlwrh,http 403: /api/v1/assets
+sweep,sysadmin,/asset-lookup,/asset-lookup,135,1f5qe3gdx3a,
+sweep,sysadmin,/assets/new,/assets/new,330,2tw9q6adrh0,
+sweep,sysadmin,/assets/10,/assets/10,234,20ibq29pmio,http 403: /api/v1/assets/10
+sweep,sysadmin,/asset-imports,/asset-imports,305,3dx1491fy94,http 403: /api/v1/asset-import-issues/mine
+sweep,sysadmin,/asset-import-reviews,/asset-import-reviews,388,4sf3e1x1087,http 403: /api/v1/asset-import-batches/rollbacks/pending;http 403: /api/v1/asset-import-batches/reviews/pending;http 403: /api/v1/asset-import-issues
+sweep,sysadmin,/asset-initialization,/asset-initialization,241,2fpve6cfqwe,http 404: /api/v1/asset-initialization-windows/current
+sweep,sysadmin,/inbound,/inbound,250,2785gd3fojl,http 403: /api/v1/inbound-receipts
+sweep,sysadmin,/inbound/new,/inbound/new,168,1u8gf8xf7ld,
+sweep,sysadmin,/inbound/1/edit,/inbound/1/edit,169,1xx88csvq3a,
+sweep,sysadmin,/inbound/1,/inbound/1,216,1qjs0u2qqw,http 403: /api/v1/inbound-receipts/1
+sweep,sysadmin,/requisitions,/requisitions,304,3pviyc9hu3x,http 403: /api/v1/requisitions
+sweep,sysadmin,/requisitions/new,/requisitions/new,176,22usb81ea4a,http 403: /api/v1/requisitions/catalog/category
+sweep,sysadmin,/requisitions/1/edit,/requisitions/1/edit,179,247kjejk8eo,http 403: /api/v1/requisitions/catalog/category
+sweep,sysadmin,/requisitions/1,/requisitions/1,180,232t58tdlpd,http 403: /api/v1/requisitions/catalog/category
+sweep,sysadmin,/loans,/loans,290,3ibr75cxtxl,http 403: /api/v1/loans/extensions;http 403: /api/v1/loans
+sweep,sysadmin,/loans/1,/loans/1,169,1wzuqa3sudk,http 403: /api/v1/loans/1
+sweep,sysadmin,/asset-returns,/asset-returns,235,2roaqdr2zko,http 403: /api/v1/asset-returns
+sweep,sysadmin,/asset-returns/new,/asset-returns/new,228,2qqaecwrcpu,http 403: /api/v1/asset-returns/eligible-assets
+sweep,sysadmin,/asset-returns/1,/asset-returns/1,171,1yj7e4fq76l,http 403: /api/v1/asset-returns/1
+sweep,sysadmin,/transfers,/transfers,288,3di6v6enlpm,http 403: /api/v1/transfers;http 403: /api/v1/transfers/receipts/pending
+sweep,sysadmin,/transfers/new,/transfers/new,368,4qszbdgtc00,http 403: /api/v1/transfers/eligible-assets
+sweep,sysadmin,/transfers/1,/transfers/1,187,275057kvgns,http 403: /api/v1/transfers/catalog/warehouse;http 403: /api/v1/transfers/catalog/organization;http 403: /api/v1/transfers/catalog/location
+sweep,single106,/repair-assistance,/repair-assistance,288,3mz2b4grvdg,http 403: /api/v1/repair-collaborations
+sweep,single106,/repair-assistance/1,/repair-assistance/1,288,3mz2b4grvdg,http 403: /api/v1/repair-collaborations
+sweep,single106,/repairs,/repairs,411,3tu7kdonqez,
+sweep,single106,/repairs/new,/repairs/new,402,52lh5f0ovy1,
+sweep,single106,/repairs/1,/repairs/1,992,cd1bq9v3hzd,
+sweep,single106,/repairs/4,/repairs/4,1046,ck25vduckk6,
+sweep,single106,/repairs/3,/repairs/3,1015,cfi0s9foh2f,
+sweep,single106,/loss-reports,/loss-reports,662,5crbma5qfru,
+sweep,single106,/loss-reports/3,/loss-reports/3,1599,dv0r06qfo9g,
+sweep,single106,/loss-reports/1,/loss-reports/1,921,7ck5idkmlhz,
+sweep,single106,/loss-reports/2,/loss-reports/2,963,704861ve2ko,
+sweep,single106,/loss-reports/4,/loss-reports/4,1258,ahqad564a0t,
+sweep,single106,/loss-reports/5,/loss-reports/5,1258,ahqat2yiioi,
+sweep,single106,/loss-reports/6,/loss-reports/6,1673,hbbvtb483ib,
+sweep,single106,/numbering-rules,/numbering-rules,194,28fs5g57aw2,
+sweep,single106,/employee-phone-corrections,/employee-phone-corrections,203,2d1pg5xgmbk,
+sweep,single106,/identity-imports,/identity-imports,199,2a9nvc480k6,
+sweep,single106,/catalogs,/catalogs,194,28vbbapy5gr,
+sweep,single106,/identity,/identity,197,29i0h1xupzs,
+sweep,single106,/business-parameters,/business-parameters,194,271f21jt1zy,
+sweep,single106,/system-accounts,/system-accounts,197,2aua418whm7,
+sweep,single106,/notification-channels,/notification-channels,223,2s7zx2ud5m3,
+sweep,single106,/operation-logs,/operation-logs,257,3ahr21z53bj,
+sweep,single106,/scrap-requests,/scrap-requests,405,44ursd76yv4,
+sweep,single106,/scrap-requests/1,/scrap-requests/1,595,6c6c59q3iy5,
+sweep,single106,/scrap-requests/2,/scrap-requests/2,570,5y54q1u4kw,
+sweep,single106,/scrap-requests/3,/scrap-requests/3,675,7g1dqcrkon,
+sweep,single106,/scrap-requests/4,/scrap-requests/4,559,5tqjpcnmyx1,
+sweep,single106,/scrap-requests/5,/scrap-requests/5,573,5xoe144dinf,
+sweep,single106,/scrap-requests/7,/scrap-requests/7,564,5pof1jvy2i,
+sweep,single106,/scrap-requests/6,/scrap-requests/6,535,5d8o2f9nbdw,
+sweep,single106,/inventory-tasks,/inventory-tasks,312,39dg94ed84g,
+sweep,single106,/inventory-tasks/new,/inventory-tasks/new,617,4voqnb0ajkd,
+sweep,single106,/inventory-tasks/1/edit,/inventory-tasks/1/edit,616,4uz82ab2z0w,
+sweep,single106,/inventory-tasks/1,/inventory-tasks/1,378,46f9ic9v6oy,
+sweep,single106,/transfer-target-changes,/transfer-target-changes,255,30xzw8sjc0y,
+sweep,single106,/requisition-target-changes,/requisition-target-changes,249,2xmgqalkydb,
+sweep,single106,/business-result-reviews,/business-result-reviews,276,3eb7x9w7iya,
+sweep,single106,/proxy-confirmations,/proxy-confirmations,254,2ztw3dxl0ck,
+sweep,single106,/business-result-notices,/business-result-notices,254,2zr4j1vboq1,
+sweep,single106,/messages,/messages,867,7midienikiw,
+sweep,single106,/,/,1920,ldened1q4qt,
+sweep,single106,/login,/,1920,ldenadhz7d5,
+sweep,single106,/password/change,/,1920,ldent43pzdf,
+sweep,single106,/assets,/assets,1554,8ho9u28n9cs,
+sweep,single106,/asset-lookup,/asset-lookup,183,22s5763486u,
+sweep,single106,/assets/new,/assets/new,378,3hpwjbqx5os,
+sweep,single106,/assets/10,/assets/10,403,48qzhcwmvjk,http 404: /api/v1/assets/10/tag
+sweep,single106,/asset-imports,/asset-imports,353,41pqlczlpxt,http 403: /api/v1/asset-import-issues/mine
+sweep,single106,/asset-import-reviews,/asset-import-reviews,481,5wgoj63hkmo,
+sweep,single106,/asset-initialization,/asset-initialization,277,3aiebdhfi2u,http 403: /api/v1/asset-initialization-windows/operators
+sweep,single106,/inbound,/inbound,313,2s3xicoqe76,
+sweep,single106,/inbound/new,/inbound/new,216,2hw38fiacp2,
+sweep,single106,/inbound/1/edit,/inbound/1/edit,217,2lkwd1ru006,
+sweep,single106,/inbound/1,/inbound/1,427,46zhz1w1jtn,
+sweep,single106,/requisitions,/requisitions,423,3xosy9p8p4v,
+sweep,single106,/requisitions/new,/requisitions/new,494,443lg9tq1s1,
+sweep,single106,/requisitions/1/edit,/requisitions/1/edit,416,4324m5e7ybz,
+sweep,single106,/requisitions/1,/requisitions/1,465,41xed96smlm,
+sweep,single106,/loans,/loans,336,3nu1oalpika,
+sweep,single106,/loans/1,/loans/1,293,33ph5f1hiar,
+sweep,single106,/asset-returns,/asset-returns,261,2zdxo3lqcvt,
+sweep,single106,/asset-returns/new,/asset-returns/new,347,37tcc7uwx5w,
+sweep,single106,/asset-returns/1,/asset-returns/1,292,2zlte7kyy1f,
+sweep,single106,/transfers,/transfers,324,3s1ow3xd16h,
+sweep,single106,/transfers/new,/transfers/new,1005,5hd35ao9gv7,
+sweep,single106,/transfers/1,/transfers/1,493,4j3egerx7ph,
+sweep,single107,/repair-assistance,/repair-assistance,285,3hls7a5vs32,http 403: /api/v1/repair-collaborations
+sweep,single107,/repair-assistance/1,/repair-assistance/1,285,3hls7a5vs32,http 403: /api/v1/repair-collaborations
+sweep,single107,/repairs,/repairs,323,3g7cp46vqiz,
+sweep,single107,/repairs/new,/repairs/new,307,3kk8wc9i4qw,
+sweep,single107,/repairs/1,/repairs/1,258,31e7e6c41b5,http 403: /api/v1/repairs/1
+sweep,single107,/repairs/4,/repairs/4,806,8nfe0dccpse,
+sweep,single107,/repairs/3,/repairs/3,775,8j0zl81vtt2,
+sweep,single107,/loss-reports,/loss-reports,608,51ncbcpkdp,
+sweep,single107,/loss-reports/3,/loss-reports/3,1545,ditq7fqx0a0,
+sweep,single107,/loss-reports/1,/loss-reports/1,361,4f7s5c9ordg,http 403: /api/v1/loss-reports/1
+sweep,single107,/loss-reports/2,/loss-reports/2,909,6onpd38xuxo,
+sweep,single107,/loss-reports/4,/loss-reports/4,1204,a5xh2bkb0mw,
+sweep,single107,/loss-reports/5,/loss-reports/5,1204,a5xhi9cp9al,
+sweep,single107,/loss-reports/6,/loss-reports/6,1580,gd5df3pmtk9,
+sweep,single107,/numbering-rules,/numbering-rules,191,232pv1o2dgt,
+sweep,single107,/employee-phone-corrections,/employee-phone-corrections,200,27omfgbp0nx,
+sweep,single107,/identity-imports,/identity-imports,196,24wl64fd9hl,
+sweep,single107,/catalogs,/catalogs,191,23i91cs6ozh,
+sweep,single107,/identity,/identity,194,244xycl23co,
+sweep,single107,/business-parameters,/business-parameters,191,21ocs3m1lio,
+sweep,single107,/system-accounts,/system-accounts,194,25h7lbw3uz3,
+sweep,single107,/notification-channels,/notification-channels,220,2muv88dp0y7,
+sweep,single107,/operation-logs,/operation-logs,254,354jj5v8uey,
+sweep,single107,/scrap-requests,/scrap-requests,330,3ka7g3bf9tl,
+sweep,single107,/scrap-requests/1,/scrap-requests/1,293,3iy9pdpt9bz,http 404: /api/v1/scrap-requests/1
+sweep,single107,/scrap-requests/2,/scrap-requests/2,483,57negfwcvjl,
+sweep,single107,/scrap-requests/3,/scrap-requests/3,600,6v16w24inbt,
+sweep,single107,/scrap-requests/4,/scrap-requests/4,293,3iy9pdpt9bz,http 404: /api/v1/scrap-requests/4
+sweep,single107,/scrap-requests/5,/scrap-requests/5,293,3iy9pdpt9bz,http 404: /api/v1/scrap-requests/5
+sweep,single107,/scrap-requests/7,/scrap-requests/7,293,3iy9pdpt9bz,http 404: /api/v1/scrap-requests/7
+sweep,single107,/scrap-requests/6,/scrap-requests/6,460,4sgkwfza93r,
+sweep,single107,/inventory-tasks,/inventory-tasks,289,3c2vu7ud130,
+sweep,single107,/inventory-tasks/new,/inventory-tasks/new,391,4qa619s5xvo,http 403: /api/v1/inventory-tasks/catalog/organization
+sweep,single107,/inventory-tasks/1/edit,/inventory-tasks/1/edit,390,4pktq9r2lnf,http 404: /api/v1/inventory-tasks/1
+sweep,single107,/inventory-tasks/1,/inventory-tasks/1,234,2ohup1dexjc,http 404: /api/v1/inventory-tasks/1
+sweep,single107,/transfer-target-changes,/transfer-target-changes,252,2vksj6hnxur,
+sweep,single107,/requisition-target-changes,/requisition-target-changes,246,2s99vf017aa,
+sweep,single107,/business-result-reviews,/business-result-reviews,273,38xytej4stg,
+sweep,single107,/proxy-confirmations,/proxy-confirmations,251,2ugotgixs68,
+sweep,single107,/business-result-notices,/business-result-notices,251,2udx94gogjp,
+sweep,single107,/messages,/messages,379,3xksme13u5w,
+sweep,single107,/,/,470,4aaz88im9sv,
+sweep,single107,/login,/,470,4aaz88im9sv,
+sweep,single107,/password/change,/,470,4aaz88im9sv,
+sweep,single107,/assets,/assets,1590,8uqoq4d4h8g,
+sweep,single107,/asset-lookup,/asset-lookup,180,1xf3udln5iw,
+sweep,single107,/assets/new,/assets/new,375,3ccex2n3nrx,
+sweep,single107,/assets/10,/assets/10,422,4dr0pc6jhls,http 404: /api/v1/assets/10/tag
+sweep,single107,/asset-imports,/asset-imports,409,4jq41aqrjgt,
+sweep,single107,/asset-import-reviews,/asset-import-reviews,433,5ax93d32tfy,http 403: /api/v1/asset-import-batches/reviews/pending;http 403: /api/v1/asset-import-batches/rollbacks/pending;http 403: /api/v1/asset-import-issues
+sweep,single107,/asset-initialization,/asset-initialization,274,355548dprf9,http 403: /api/v1/asset-initialization-windows/operators
+sweep,single107,/inbound,/inbound,267,2k06zdmi8kr,
+sweep,single107,/inbound/new,/inbound/new,262,2x3wkf5mmg3,
+sweep,single107,/inbound/1/edit,/inbound/1/edit,361,3lt06669ymz,
+sweep,single107,/inbound/1,/inbound/1,424,41lwa8jo4w3,
+sweep,single107,/requisitions,/requisitions,420,3sb7l16h2il,
+sweep,single107,/requisitions/new,/requisitions/new,491,3ypu6dfw63v,
+sweep,single107,/requisitions/1/edit,/requisitions/1/edit,413,3xojuc47ni7,
+sweep,single107,/requisitions/1,/requisitions/1,568,5cgkt34yfvu,
+sweep,single107,/loans,/loans,333,3ignk3o4dr5,
+sweep,single107,/loans/1,/loans/1,290,2yc6madhl00,
+sweep,single107,/asset-returns,/asset-returns,258,2u0pt6m3m40,
+sweep,single107,/asset-returns/new,/asset-returns/new,259,31qqf835wzx,
+sweep,single107,/asset-returns/1,/asset-returns/1,279,2opav120kvh,
+sweep,single107,/transfers,/transfers,312,3ih096tkiaf,
+sweep,single107,/transfers/new,/transfers/new,1002,5by5a33d5op,
+sweep,single107,/transfers/1,/transfers/1,490,4dpn96w1cf8,
+sweep,single108,/repair-assistance,/repair-assistance,174,1z7t834ll7y,
+sweep,single108,/repair-assistance/1,/repair-assistance/1,199,2dmriewud9i,http 404: /api/v1/repair-collaborations/1
+sweep,single108,/repairs,/repairs,202,2ab623jirjy,http 403: /api/v1/repairs
+sweep,single108,/repairs/new,/repairs/new,221,2gjrn1vjgcu,
+sweep,single108,/repairs/1,/repairs/1,172,1xgz78f8a2k,http 403: /api/v1/repairs/1
+sweep,single108,/repairs/4,/repairs/4,172,1xgz78f8a2k,http 403: /api/v1/repairs/4
+sweep,single108,/repairs/3,/repairs/3,172,1xgz78f8a2k,http 403: /api/v1/repairs/3
+sweep,single108,/loss-reports,/loss-reports,275,3b3pwc5at0h,http 403: /api/v1/loss-reports
+sweep,single108,/loss-reports/3,/loss-reports/3,275,3b3pwc5at0h,http 403: /api/v1/loss-reports
+sweep,single108,/loss-reports/1,/loss-reports/1,275,3b3pwc5at0h,http 403: /api/v1/loss-reports
+sweep,single108,/loss-reports/2,/loss-reports/2,275,3b3pwc5at0h,http 403: /api/v1/loss-reports
+sweep,single108,/loss-reports/4,/loss-reports/4,275,3b3pwc5at0h,http 403: /api/v1/loss-reports
+sweep,single108,/loss-reports/5,/loss-reports/5,275,3b3pwc5at0h,http 403: /api/v1/loss-reports
+sweep,single108,/loss-reports/6,/loss-reports/6,275,3b3pwc5at0h,http 403: /api/v1/loss-reports
+sweep,single108,/numbering-rules,/numbering-rules,105,z9xq60gar6,
+sweep,single108,/employee-phone-corrections,/employee-phone-corrections,114,13v8s3hyqz,
+sweep,single108,/identity-imports,/identity-imports,110,113h39lj2hc,
+sweep,single108,/catalogs,/catalogs,105,zpgwl75bv,
+sweep,single108,/identity,/identity,108,10bynft3s7w,
+sweep,single108,/business-parameters,/business-parameters,105,xvkn7yfit1,
+sweep,single108,/system-accounts,/system-accounts,108,11o8af45jub,
+sweep,single108,/notification-channels,/notification-channels,134,1j05t3p6exa,
+sweep,single108,/operation-logs,/operation-logs,168,217kw41ezlh,
+sweep,single108,/scrap-requests,/scrap-requests,207,2eypw2oyo3h,http 403: /api/v1/scrap-requests
+sweep,single108,/scrap-requests/1,/scrap-requests/1,207,2eypw2oyo3h,http 403: /api/v1/scrap-requests
+sweep,single108,/scrap-requests/2,/scrap-requests/2,207,2eypw2oyo3h,http 403: /api/v1/scrap-requests
+sweep,single108,/scrap-requests/3,/scrap-requests/3,207,2eypw2oyo3h,http 403: /api/v1/scrap-requests
+sweep,single108,/scrap-requests/4,/scrap-requests/4,207,2eypw2oyo3h,http 403: /api/v1/scrap-requests
+sweep,single108,/scrap-requests/5,/scrap-requests/5,207,2eypw2oyo3h,http 403: /api/v1/scrap-requests
+sweep,single108,/scrap-requests/7,/scrap-requests/7,207,2eypw2oyo3h,http 403: /api/v1/scrap-requests
+sweep,single108,/scrap-requests/6,/scrap-requests/6,207,2eypw2oyo3h,http 403: /api/v1/scrap-requests
+sweep,single108,/inventory-tasks,/inventory-tasks,217,2ff5hesoasx,http 403: /api/v1/inventory-tasks
+sweep,single108,/inventory-tasks/new,/inventory-tasks/new,305,3m444ga8sg6,http 403: /api/v1/inventory-tasks/catalog/organization
+sweep,single108,/inventory-tasks/1/edit,/inventory-tasks/1/edit,304,3leu7dp291k,http 403: /api/v1/inventory-tasks/1
+sweep,single108,/inventory-tasks/1,/inventory-tasks/1,148,1km7u79ai84,http 403: /api/v1/inventory-tasks/1
+sweep,single108,/transfer-target-changes,/transfer-target-changes,180,1yz46aiv4rf,http 403: /api/v1/transfers/catalog/organization
+sweep,single108,/requisition-target-changes,/requisition-target-changes,183,222wec47v1b,http 403: /api/v1/requisitions/catalog/organization
+sweep,single108,/business-result-reviews,/business-result-reviews,187,24zqswqdxt,
+sweep,single108,/proxy-confirmations,/proxy-confirmations,179,1xv2gdx56nf,http 403: /api/v1/proxy-confirmations
+sweep,single108,/business-result-notices,/business-result-notices,179,1xsaw5nwnck,http 403: /api/v1/business-result-notices
+sweep,single108,/messages,/messages,165,1mmz8dnlfv1,
+sweep,single108,/,/,239,25xazc952tw,
+sweep,single108,/login,/,239,25xazc952tw,
+sweep,single108,/password/change,/,239,25xazc952tw,
+sweep,single108,/assets,/assets,307,2u9gxbf43mj,http 403: /api/v1/assets
+sweep,single108,/asset-lookup,/asset-lookup,94,tn1z6cr84u,
+sweep,single108,/assets/new,/assets/new,263,2802s8py71g,http 403: /api/v1/locations/active-references;http 403: /api/v1/organizations/active-references;http 403: /api/v1/asset-categories/active-references;http 403: /api/v1/warehouses/active-references
+sweep,single108,/assets/10,/assets/10,193,1ewikfsvf72,http 403: /api/v1/assets/10
+sweep,single108,/asset-imports,/asset-imports,264,2s8z39miynz,http 403: /api/v1/asset-import-issues/mine
+sweep,single108,/asset-import-reviews,/asset-import-reviews,347,46oeuen8b9s,http 403: /api/v1/asset-import-batches/reviews/pending;http 403: /api/v1/asset-import-issues;http 403: /api/v1/asset-import-batches/rollbacks/pending
+sweep,single108,/asset-initialization,/asset-initialization,188,216upg316pq,http 403: /api/v1/asset-initialization-windows/operators
+sweep,single108,/inbound,/inbound,209,1llu27r1hnh,http 403: /api/v1/inbound-receipts
+sweep,single108,/inbound/new,/inbound/new,127,18oqfcn7rwl,
+sweep,single108,/inbound/1/edit,/inbound/1/edit,128,1cdh3c8ux5d,
+sweep,single108,/inbound/1,/inbound/1,175,14yjc6zw65e,http 403: /api/v1/inbound-receipts/1
+sweep,single108,/requisitions,/requisitions,263,347i2bqyx25,http 403: /api/v1/requisitions
+sweep,single108,/requisitions/new,/requisitions/new,135,1hat713t92q,http 403: /api/v1/requisitions/catalog/category
+sweep,single108,/requisitions/1/edit,/requisitions/1/edit,138,1ini05fbiq8,http 403: /api/v1/requisitions/catalog/category
+sweep,single108,/requisitions/1,/requisitions/1,139,1hiph7b8hp4,http 403: /api/v1/requisitions/catalog/category
+sweep,single108,/loans,/loans,249,2wo69c41x07,http 403: /api/v1/loans/extensions;http 403: /api/v1/loans
+sweep,single108,/loans/1,/loans/1,128,1bg3l9js1fn,http 403: /api/v1/loans/1
+sweep,single108,/asset-returns,/asset-returns,194,262gf39cg1g,http 403: /api/v1/asset-returns
+sweep,single108,/asset-returns/new,/asset-returns/new,187,254o2dx371n,http 403: /api/v1/asset-returns/eligible-assets
+sweep,single108,/asset-returns/1,/asset-returns/1,130,1czdzfpm4xr,http 403: /api/v1/asset-returns/1
+sweep,single108,/transfers,/transfers,247,2ruo7274eh1,http 403: /api/v1/transfers;http 403: /api/v1/transfers/receipts/pending
+sweep,single108,/transfers/new,/transfers/new,327,452xj6cbcv6,http 403: /api/v1/transfers/eligible-assets
+sweep,single108,/transfers/1,/transfers/1,146,1lkoicmfbns,http 403: /api/v1/transfers/catalog/location;http 403: /api/v1/transfers/catalog/warehouse;http 403: /api/v1/transfers/catalog/organization
