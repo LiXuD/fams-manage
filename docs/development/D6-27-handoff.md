@@ -11,12 +11,14 @@
 ```sh
 rtk git rev-parse HEAD
 rtk git status --short --branch
+rtk proxy npm ci --no-audit --no-fund
 rtk proxy python3 -u scripts/verify-product-development.py
 ```
 
 ```sh
 PRIVATE="$(rtk proxy mktemp -d)" || exit 1
 rtk proxy printf '%s\n' "$PRIVATE"
+rtk proxy npm ci --no-audit --no-fund
 rtk proxy python3 scripts/test_d6_27_stack.py
 rtk proxy ./mvnw -pl backend -DskipTests package
 rtk proxy env FAMS_ARCH_NODE_BIN="$(rtk proxy dirname "$(rtk proxy which node)")" python3 scripts/run-arch-ui-stack.py --backend-port 18287 --web-port 5287 --info-file "$PRIVATE/stack.json"
@@ -64,3 +66,9 @@ rtk proxy python3 scripts/verify-d6-27-recovery.py --directory "$PRIVATE/backup"
 ## 隔离端口复演
 
 产品候选 2ae87389 配合端口修正后的工具，使用独立的 18287 和 5287。先创建 [26 个样本标识](../../output/d6-26/2026-12-13-2ae87389/qa/seed.json)，无失败，再做 [200 次请求](../../output/d6-26/2026-12-13-2ae87389/qa/workload.json)，40 条新增草稿全部落库。负载停止后在加入巡检账号前[离线恢复](../../output/d6-26/2026-12-13-2ae87389/qa/recovery.log)，5 个账号、7 个角色关联、47 张资产卡、173 个表和视图及 6 个附件验证通过，恢复耗时 15.77 秒。这是本机小样本，不能推算正式负载表现。
+
+## 干净工作树复现注意事项
+
+每个专用工作树分别安装锁定依赖。完整门禁退出时清理 Maven 生成物。只补跑前端检查时先在专用工作树执行 `rtk proxy ./mvnw -pl backend -DskipTests package` 生成契约类型。再次运行完整门禁前换回没有生成目录的干净工作树。
+
+c2e0a52c 的 [Java 检查和首次中断](../../output/d6-26/2026-12-13-c2e0a52c/gate.log)记录质量报告 588 项，行 93.81%，分支 75.52%，Checkstyle、SpotBugs 均为零。该工作树没有安装 ESLint，lint 退出 127。安装依赖后[缺生成类型](../../output/d6-26/2026-12-13-c2e0a52c/no-generated-types.log)，重新生成后[前端、依赖与重启恢复补测](../../output/d6-26/2026-12-13-c2e0a52c/remainder.log)通过。保留分段结果，整体门禁以最终候选为准。与 2ae87389 相同的 npm 锁文件[全量审计](../../output/d6-26/2026-12-13-c2e0a52c/npm-audit.json)有 15 项中风险，排除开发依赖为零。未更改依赖版本，后续按工具链升级计划处理并复跑。

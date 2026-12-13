@@ -1,0 +1,4 @@
+[clean worktree preflight] exit=0
+[generated output tracking preflight] exit=0
+[TypeScript lint] exit=0
+[TypeScript compile] exit=2

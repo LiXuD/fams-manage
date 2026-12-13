@@ -1,0 +1,37 @@
+[clean worktree preflight] exit=0
+[generated output tracking preflight] exit=0
+[Compose policy model] exit=0
+[Compose static policy] pinned MySQL, loopback port, required task variables, healthcheck, named volume
+[Compose first startup] exit=0
+[Compose repeated startup] exit=0
+[D6-04 authentication database provisioning] exit=0
+[pinned MySQL image metadata] exit=0
+[resolved Node runtime] exit=0
+[regenerate types and package] exit=0
+[INFO] Finished at: 2026-12-13T19:22:34+08:00
+[TypeScript lint] exit=0
+[TypeScript compile] exit=0
+[Web component tests] exit=0
+[Web production build] exit=0
+[Mini session transport tests] exit=0
+[Native mini package] exit=0
+[TypeScript negative fixture] no-unused-vars and no-explicit-any rejected the temporary source
+[TypeScript post-fixture lint] exit=0
+[npm dependency tree] exit=0
+[npm high-severity audit] exit=0
+15 moderate severity vulnerabilities
+[Maven runtime dependency tree] exit=0
+[INFO] Finished at: 2026-12-13T19:24:17+08:00
+[dependency integrity] locked npm tree, high-severity audit, Enforcer, and runtime dependency markers passed
+[management listener] exit=0
+[restricted metrics HTTP] business=404, management health=UP, Prometheus JVM metrics present, loopback listener
+[application restart recovery] task probe remained readable after a clean application restart
+[database restart] exit=0
+[database restart health] exit=0
+[management listener] exit=0
+[restricted metrics HTTP] business=404, management health=UP, Prometheus JVM metrics present, loopback listener
+[database restart recovery] same-volume data and application health recovered after MySQL restart
+[Compose cleanup] exit=0
+[Compose cleanup] task container, network, and named volume removed
+[git diff check] exit=0
+[clean worktree postflight] exit=0
