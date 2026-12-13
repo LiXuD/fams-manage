@@ -20,6 +20,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @Profile("fams-product")
 @RestControllerAdvice
@@ -106,6 +107,13 @@ final class AuthErrorHandler {
                 "The account or authorization write conflicted with current state.",
                 AuthRequestContext.requestId(request),
                 Map.of()));
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    ResponseEntity<ErrorResponse> handleMissingResource(HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(error(
+                "NOT_FOUND", "The requested resource was not found.",
+                AuthRequestContext.requestId(request), Map.of()));
     }
 
     @ExceptionHandler(Exception.class)

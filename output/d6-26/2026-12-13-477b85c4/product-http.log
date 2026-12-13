@@ -1,0 +1,8 @@
+Tests run: 8, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 19.06 s <<< FAILURE! -- in com.fams.auth.AuthHttpTest
+com.fams.auth.AuthHttpTest.managementMetricsStayAbsentOnTheProductBusinessPort -- Time elapsed: 0.042 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: expected: <404> but was: <500>
+After fix
+[INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[Compose cleanup] exit=0
+[Compose cleanup] task container, network, and named volume removed
