@@ -23,6 +23,11 @@ public class RepairCostAccess {
         if (!current.has(Role.ASSET_ADMIN)) {
             throw AuthOperationException.forbidden();
         }
+        return mayRead(current);
+    }
+
+    /** Called after the repair owner locks and revalidates the current business identity. */
+    public boolean mayRead(RequisitionActorContext.Current current) {
         return accounts.loadPermissions(current.id()).fieldPermissions().contains("REPAIR_COST");
     }
 }

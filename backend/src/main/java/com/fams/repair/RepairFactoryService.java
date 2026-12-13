@@ -5,6 +5,7 @@ import com.fams.attachment.AttachmentEvidencePort;
 import com.fams.attachment.AttachmentIntake;
 import com.fams.attachment.AttachmentRegistry;
 import com.fams.attachment.MalwareScanner;
+import com.fams.auth.RepairCostAccess;
 import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
@@ -50,6 +51,7 @@ public class RepairFactoryService {
             @JsonProperty("attachment_ids_json") JsonNode attachmentIdsJson,
             @JsonProperty("actor_account_id") long actorAccountId) {}
 
+    private final RepairCostAccess costAccess;
     private final JdbcTemplate db;
     private final RepairFactoryFactsRepository facts;
     private final RepairReadRepository repairsRead;
@@ -69,6 +71,7 @@ public class RepairFactoryService {
     private final com.fams.inbound.FactoryReplacementInboundPort replacementInbound;
 
     public RepairFactoryService(
+            RepairCostAccess costAccess,
             JdbcTemplate db,
             RepairFactoryFactsRepository facts,
             RepairReadRepository repairsRead,
@@ -86,6 +89,7 @@ public class RepairFactoryService {
             ObjectProvider<AttachmentRegistry> attachments,
             com.fams.asset.AssetFactoryReplacementPort replacements,
             com.fams.inbound.FactoryReplacementInboundPort replacementInbound) {
+        this.costAccess = costAccess;
         this.db = db;
         this.facts = facts;
         this.repairsRead = repairsRead;
@@ -125,6 +129,9 @@ public class RepairFactoryService {
             throw new RepairFailure(403, "REPAIR_FACTORY_ADMIN_REQUIRED");
         }
         var row = header(id);
+        if (!"NO_COST".equals(policy.mode())) {
+            requireCost(current);
+        }
         if (row.version() != beforeVersion + 1
                 || !"INTERNAL_OR_FACTORY".equals(row.allowedMethod())
                 || row.approvalSnapshotJson() == null
@@ -188,7 +195,13 @@ public class RepairFactoryService {
         var approvedScope = approved == null ? null : RepairViews.factoryScope(json, approved);
         var activeRound = active == null ? null : roundView(active);
         var summary = factory.summary(id);
-        var costSummary = costs().summary(id);
+        boolean visible = costAccess.mayRead(current);
+        if (!visible) {
+            pendingScope = RepairFactoryRedaction.scope(pendingScope);
+            approvedScope = RepairFactoryRedaction.scope(approvedScope);
+            activeRound = RepairFactoryRedaction.round(activeRound);
+        }
+        var costSummary = visible ? costs().summary(id) : null;
         return RepairViews.factoryDetail(
                 row,
                 lockVersion,
@@ -206,7 +219,8 @@ public class RepairFactoryService {
                                 && active == null
                                 && handled(id)
                                 && !outstanding(id),
-                        current.has(Role.ASSET_ADMIN) && processing && pending != null,
+                        current.has(Role.ASSET_ADMIN) && processing && pending != null
+                                && (visible || "NO_COST".equals(pending.costPolicy())),
                         processing && pending != null,
                         owner
                                 && processing
@@ -229,7 +243,7 @@ public class RepairFactoryService {
                                 && "DISPATCHED".equals(active.roundStatus())
                                 && !originalDestroyed(id, active.id()),
                         owner && processing && active != null,
-                        owner
+                        visible && owner
                                 && processing
                                 && pending == null
                                 && handled(id)
@@ -241,9 +255,11 @@ public class RepairFactoryService {
             Actor actor, long id, int page, int size) {
         var current = reader(actor);
         readable(current, header(id));
+        boolean visible = costAccess.mayRead(current);
         return new RepairViews.Page<>(
                 factoryRounds.list(id, size, ((long) page - 1) * size).stream()
                         .map(this::roundView)
+                        .map(item -> visible ? item : RepairFactoryRedaction.round(item))
                         .toList(),
                 count("fams_repair_factory_round", id),
                 page,
@@ -267,12 +283,13 @@ public class RepairFactoryService {
                         writable && selected.actualCost() == null);
         var evidenceRows = facts.evidence(id, round).stream().map(RepairViews::factoryEvidence).toList();
         var port = evidence.getIfAvailable();
-        return base.withRoundDetail(
+        var detail = base.withRoundDetail(
                 actions,
                 evidenceRows,
                 port == null
                         ? List.of()
                         : fileProjection(port.list("REPAIR_FACTORY", round)));
+        return costAccess.mayRead(current) ? detail : RepairFactoryRedaction.round(detail);
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
@@ -280,9 +297,11 @@ public class RepairFactoryService {
             Actor actor, long id, int page, int size) {
         var current = reader(actor);
         readable(current, header(id));
+        boolean visible = costAccess.mayRead(current);
         return new RepairViews.Page<>(
                 facts.history(id, size, ((long) page - 1) * size).stream()
-                        .map(event -> RepairViews.factoryEvent(json, event)).toList(),
+                        .map(event -> RepairViews.factoryEvent(json, event))
+                        .map(item -> visible ? item : RepairFactoryRedaction.event(item)).toList(),
                 count("fams_repair_factory_event", id),
                 page,
                 size);
@@ -297,9 +316,12 @@ public class RepairFactoryService {
         var current = warehouse(actor);
         var row = header(id);
         requireOwner(current, row);
+        if (input.costPolicy() != null) {
+            requireCost(current);
+        }
         String operation = "FACTORY_SCOPE_REQUEST:" + id;
         String fingerprint = hash(operation, version, input);
-        var prior = replay(actor, current, row, operation, key, fingerprint, RepairViews.FactoryReply.class);
+        var prior = replay(actor, current, row, operation, key, fingerprint);
         if (prior != null) {
             return prior;
         }
@@ -360,7 +382,7 @@ public class RepairFactoryService {
         var row = header(id);
         String operation = "FACTORY_SCOPE_DECIDE:" + id;
         String fingerprint = hash(operation, version, input);
-        var prior = replay(actor, current, row, operation, key, fingerprint, RepairViews.FactoryReply.class);
+        var prior = replay(actor, current, row, operation, key, fingerprint);
         if (prior != null) {
             return prior;
         }
@@ -381,7 +403,7 @@ public class RepairFactoryService {
         }
         String operation = "FACTORY_SCOPE_WITHDRAW:" + id;
         String fingerprint = hash(operation, version, input);
-        var prior = replay(actor, current, row, operation, key, fingerprint, RepairViews.FactoryReply.class);
+        var prior = replay(actor, current, row, operation, key, fingerprint);
         if (prior != null) {
             return prior;
         }
@@ -404,6 +426,9 @@ public class RepairFactoryService {
                 || pending.id() != input.scopeId()
                 || pending.version() != input.scopeVersion()) {
             conflict(actor, current, row, "REPAIR_FACTORY_SCOPE_CHANGED");
+        }
+        if (!withdrawing && !"NO_COST".equals(pending.costPolicy())) {
+            requireCost(current);
         }
         if (!withdrawing && !List.of("APPROVE", "REJECT").contains(input.result())) {
             throw new RepairFailure(400, "REPAIR_FACTORY_SCOPE_RESULT_INVALID");
@@ -490,8 +515,7 @@ public class RepairFactoryService {
                         row,
                         operation,
                         key,
-                        fingerprint,
-                        RepairViews.FactoryReply.class);
+                        fingerprint);
         if (prior != null) {
             return prior;
         }
@@ -580,8 +604,7 @@ public class RepairFactoryService {
                         row,
                         operation,
                         key,
-                        fingerprint,
-                        RepairViews.FactoryReply.class);
+                        fingerprint);
         if (prior != null) {
             return prior;
         }
@@ -638,8 +661,7 @@ public class RepairFactoryService {
                         row,
                         operation,
                         key,
-                        fingerprint,
-                        RepairViews.FactoryReply.class);
+                        fingerprint);
         if (prior != null) {
             return prior;
         }
@@ -862,8 +884,7 @@ public class RepairFactoryService {
                         row,
                         operation,
                         key,
-                        fingerprint,
-                        RepairViews.FactoryReply.class);
+                        fingerprint);
         if (prior != null) {
             return prior;
         }
@@ -887,13 +908,21 @@ public class RepairFactoryService {
                         ? null
                         : RepairFactoryCostPolicy.amount(input.actualCost());
         BigDecimal recordedCost = round.actualCost();
-        if (actualCost == null && !Boolean.TRUE.equals(input.costUnassessed())
-                || actualCost != null && Boolean.TRUE.equals(input.costUnassessed())) {
-            throw new RepairFailure(400, "REPAIR_FACTORY_COST_ASSESSMENT_REQUIRED");
-        }
-        if (recordedCost != null && (actualCost == null || recordedCost.compareTo(actualCost) != 0)
-                || actualCost != null && actualCost.signum() > 0 && recordedCost == null) {
-            throw new RepairFailure(409, "REPAIR_FACTORY_COST_SCOPE_REQUIRED");
+        if (!costAccess.mayRead(current)) {
+            if (actualCost != null || !Boolean.TRUE.equals(input.costUnassessed())) {
+                throw new RepairFailure(403, "REPAIR_FACTORY_COST_PERMISSION_REQUIRED");
+            }
+            // Physical custody can change without changing a previously assessed amount.
+            actualCost = recordedCost;
+        } else {
+            if (actualCost == null && !Boolean.TRUE.equals(input.costUnassessed())
+                    || actualCost != null && Boolean.TRUE.equals(input.costUnassessed())) {
+                throw new RepairFailure(400, "REPAIR_FACTORY_COST_ASSESSMENT_REQUIRED");
+            }
+            if (recordedCost != null && (actualCost == null || recordedCost.compareTo(actualCost) != 0)
+                    || actualCost != null && actualCost.signum() > 0 && recordedCost == null) {
+                throw new RepairFailure(409, "REPAIR_FACTORY_COST_SCOPE_REQUIRED");
+            }
         }
         physicalTime(input.occurredAt(), round.dispatchedAt());
         selected(current, id, roundId, input.evidenceIds(), "RECEIPT");
@@ -1000,8 +1029,7 @@ public class RepairFactoryService {
                         row,
                         operation,
                         key,
-                        fingerprint,
-                        RepairViews.FactoryReply.class);
+                        fingerprint);
         if (prior != null) { return prior; }
         if (!Boolean.TRUE.equals(input.replacementPhysicalIdentityChecked())) {
             throw new RepairFailure(400, "REPAIR_FACTORY_REPLACEMENT_IDENTITY_REQUIRED");
@@ -1049,7 +1077,7 @@ public class RepairFactoryService {
                         inbound.id(),
                         null);
         save(current, operation, key, fingerprint, id, result);
-        return result;
+        return visibleReply(current, result);
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
@@ -1118,8 +1146,7 @@ public class RepairFactoryService {
                         row,
                         operation,
                         key,
-                        fingerprint,
-                        RepairViews.FactoryReply.class);
+                        fingerprint);
         if (prior != null) {
             return prior;
         }
@@ -1217,7 +1244,7 @@ public class RepairFactoryService {
                         null,
                         null);
         save(current, operation, key, fingerprint, id, result);
-        return result;
+        return visibleReply(current, result);
     }
 
     @Transactional(
@@ -1259,6 +1286,7 @@ public class RepairFactoryService {
         var current = warehouse(actor);
         var row = header(id);
         requireOwner(current, row);
+        requireCost(current);
         String operation = (actual ? "FACTORY_COST:" : "FACTORY_QUOTE:") + id + ":" + roundId;
         String fingerprint = hash(operation, version, input);
         var prior =
@@ -1268,8 +1296,7 @@ public class RepairFactoryService {
                         row,
                         operation,
                         key,
-                        fingerprint,
-                        RepairViews.FactoryReply.class);
+                        fingerprint);
         if (prior != null) {
             return prior;
         }
@@ -1368,14 +1395,15 @@ public class RepairFactoryService {
         var current = reader(actor);
         readable(current, header(id));
         round(id, roundId);
-        if (db.queryForList(
-                        "SELECT object_id FROM fams_repair_factory_evidence WHERE repair_id=?"
-                                + " AND round_id=? AND object_id=?",
-                        String.class, id,
-                        roundId,
-                        object.toString())
-                .isEmpty()) {
+        var purposes = db.queryForList("""
+                SELECT purpose FROM fams_repair_factory_evidence
+                WHERE repair_id=? AND round_id=? AND object_id=?
+                """, String.class, id, roundId, object.toString());
+        if (purposes.isEmpty()) {
             throw new RepairFailure(404, "REPAIR_FACTORY_EVIDENCE_NOT_FOUND");
+        }
+        if (purposes.stream().anyMatch(RepairFactoryRedaction::financial)) {
+            requireCost(current);
         }
         return current;
     }
@@ -1406,6 +1434,9 @@ public class RepairFactoryService {
         var current = warehouse(actor);
         var row = header(id);
         requireOwner(current, row);
+        if (RepairFactoryRedaction.financial(purpose)) {
+            requireCost(current);
+        }
         String operation = "FACTORY_EVIDENCE:" + id + ":" + roundId;
         var metadata = new LinkedHashMap<String, Object>();
         metadata.put("roundVersion", roundVersion);
@@ -1425,8 +1456,7 @@ public class RepairFactoryService {
                         row,
                         operation,
                         key,
-                        fingerprint,
-                        RepairViews.FactoryReply.class);
+                        fingerprint);
         if (prior != null) {
             return prior;
         }
@@ -1435,7 +1465,7 @@ public class RepairFactoryService {
         if (round.version() != roundVersion) {
             conflict(actor, current, row, "REPAIR_FACTORY_ROUND_CHANGED");
         }
-        boolean financial = "QUOTE".equals(purpose) || "COST_RECEIPT".equals(purpose);
+        boolean financial = RepairFactoryRedaction.financial(purpose);
         boolean parts = "PARTS_CHANGE".equals(purpose);
         boolean replacement = "REPLACEMENT".equals(purpose);
         if (replacement && !replacementPhase(id, round)) {
@@ -1497,7 +1527,7 @@ public class RepairFactoryService {
                         null,
                         attachment.file().id().toString());
         save(current, operation, key, fingerprint, id, result);
-        return result;
+        return visibleReply(current, result);
     }
 
     private Current reader(Actor actor) {
@@ -1669,14 +1699,23 @@ public class RepairFactoryService {
         }
     }
 
-    private <T> T replay(
+    private void requireCost(Current current) {
+        if (!costAccess.mayRead(current)) {
+            throw new RepairFailure(403, "REPAIR_FACTORY_COST_PERMISSION_REQUIRED");
+        }
+    }
+
+    private RepairViews.FactoryReply visibleReply(Current current, RepairViews.FactoryReply result) {
+        return costAccess.mayRead(current) ? result : RepairFactoryRedaction.reply(result);
+    }
+
+    private RepairViews.FactoryReply replay(
             Actor actor,
             Current current,
             Header row,
             String operation,
             UUID key,
-            String fingerprint,
-            Class<T> type) {
+            String fingerprint) {
         var receipt = repairsRead.lockedReceipt(current.id(), operation, key);
         if (receipt == null) {
             return null;
@@ -1684,7 +1723,7 @@ public class RepairFactoryService {
         if (receipt.repairId() != row.id() || !fingerprint.equals(receipt.payloadSha256())) {
             conflict(actor, current, row, "REPAIR_FACTORY_IDEMPOTENCY_CONFLICT");
         }
-        return json.readValue(receipt.responseJson(), type);
+        return visibleReply(current, json.readValue(receipt.responseJson(), RepairViews.FactoryReply.class));
     }
 
     private RepairViews.FactoryReply remember(
@@ -1697,7 +1736,7 @@ public class RepairFactoryService {
             Long round) {
         var result = reply(header(id), scope, round);
         save(current, operation, key, fingerprint, id, result);
-        return result;
+        return visibleReply(current, result);
     }
 
     private void save(

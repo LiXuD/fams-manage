@@ -162,3 +162,28 @@ it("factory loss keeps the original guarded request after a lost reply", async (
   expect(wrapper.text()).toContain("已建立待审批报失");
   wrapper.unmount();
 });
+
+it("缺少费用授权时只能登记实物收回，不以零元覆盖已有费用", async () => {
+  const current = round(true), writes: RequestInit[] = [];
+  wire(() => ({ ...detail({ receive: true }, current), costSummary: null }),
+    () => current, async input => { writes.push(input); return response({}); });
+  const wrapper = page();
+  await open(wrapper);
+  expect(wrapper.text()).toContain("未授权查看维修费用");
+  expect(wrapper.text()).not.toContain("已核实本轮实际没有费用");
+  await field(wrapper, "现场核对的资产编码", "FACTORY-ORIGINAL");
+  await field(wrapper, "现场核对的原机序列号", "SERIAL-OLD");
+  await field(wrapper, "实际办理日期", "2026-10-22");
+  await field(wrapper, "实际办理时刻", "15:16:17");
+  await field(wrapper, "已核实是本轮原实物", true);
+  await field(wrapper, "选用本轮", true);
+  await button(wrapper, "查询有效收回地点").trigger("click");
+  await flushPromises();
+  await field(wrapper, "实际收回房间", true);
+  await field(wrapper, "实际收回状况与处理结果", "已核实原实物和实际办理情况。");
+  await button(wrapper, "核对原实物已实际收回").trigger("click");
+  await button(wrapper, "确认保存本次返厂办理").trigger("click");
+  await flushPromises();
+  expect(JSON.parse(writes[0]!.body as string)).toMatchObject({ actualCost: null, costUnassessed: true });
+  wrapper.unmount();
+});

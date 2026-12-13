@@ -1,7 +1,7 @@
 export type FactoryCostPolicy = "NO_COST" | "LIMITED" | "UNLIMITED";
 export interface FactoryCostSummary { costPolicy: FactoryCostPolicy; costLimit: string | null; confirmedTotal: string; unassessedCount: number; overrun: boolean; followupOpen: boolean }
 export interface FactoryMoneyFact { amount: string; evidenceIds: string[]; rowKey?: string }
-export interface FactoryScope { costPolicy?: FactoryCostPolicy; costLimit?: string | null; id: string; scopeStatus: string; version: number; requestReason: string; decisionReason: string | null }
+export interface FactoryScope { costPolicy?: FactoryCostPolicy | null; costLimit?: string | null; id: string; scopeStatus: string; version: number; requestReason: string | null; decisionReason: string | null }
 export interface FactoryRound {
     quotes?: FactoryMoneyFact[]; costFact?: FactoryMoneyFact | null; dispatchScopeId?: string | null;
     id: string; roundNumber: number; roundStatus: string; version: number;
@@ -17,7 +17,7 @@ export interface FactorySummary {
 export interface FactoryDetail {
     repairId: string; version: number; assetVersion: number; ownershipVersion: number; lockVersion: number | null; status: string;
     pendingScope: FactoryScope | null; approvedScope: FactoryScope | null; activeRound: FactoryRound | null;
-    summary: FactorySummary | null; photosAvailable: boolean; costSummary?: FactoryCostSummary;
+    summary: FactorySummary | null; photosAvailable: boolean; costSummary?: FactoryCostSummary | null;
     actions: Record<string, boolean>;
 }
 export interface FactoryFile { objectId: string; filename: string; contentType: string; sizeBytes: number; scanStatus: string }
