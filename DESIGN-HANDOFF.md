@@ -2,9 +2,9 @@
 
 ## 当前开发接续（2026-12-13）
 
-第 1～5 阶段已完成，第 6 阶段正在收口。当前开发使用 `.worktrees/backend-persistence-refactor` 中的 `codex/backend-persistence-refactor`。原 77 个提交及本轮实查的远端 `main` 均已包含。状态以[开发台账 §四.5](docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md)为准。
+第 1～5 阶段已完成。第 6 阶段内部功能及开发自验完成，当前进入交接准备。工作树为 `.worktrees/backend-persistence-refactor`，分支 `codex/backend-persistence-refactor`。状态以[开发台账 §四.5](docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md)为准。
 
-固定产品候选 `2ae87389ae2e35e995c625dd8dc6cec26a9c1aa8` 已通过完整产品开发门禁。开发阶段按用户授权由开发负责人自行验证。[40 页、10 流程和 53 AC](docs/development/D6-26-coverage.md#固定候选开发门禁)均已匹配。下一步核对 D6-26C 缺陷与开发阻断项，完成 [D6-27 交接](docs/development/D6-27-handoff.md)。
+产品候选 `2ae87389ae2e35e995c625dd8dc6cec26a9c1aa8` 已通过[完整产品门禁和开发自验](docs/development/D6-26-coverage.md#固定候选开发门禁)。下一步按 [D6-27 交接单](docs/development/D6-27-handoff.md)准备独立 QA 环境及[业务验证](docs/development/D6-27-business-verification.csv)，安排微信、短信、实际存储和真机联调。尚未完成正式 QA、业务签收或生产验收。
 
 > 2026-11-18 分支统一：全部本地及 origin 分支历史已整合到根工作树 `main`，后续从本工作树接续。旧分支名、工作树及下文候选为历史证据定位，不再是现役开发入口。完整来源及取舍见[分支整合记录](docs/development/2026-11-18-branch-consolidation.md)。功能基线为 `f204c8e`（含 `05216ed` 与 ARCH-01～21），根归档的代码已由现役历史吸收，保留其独有文档和忽略规则。任务状态及后续设置页面、D6-24/25、依赖门禁、D6-26/27 按现役计划和[11月18日功能交接](docs/development/2026-11-18-current-progress-handoff.md)继续；本次整合不扩大历史验收范围。
 
