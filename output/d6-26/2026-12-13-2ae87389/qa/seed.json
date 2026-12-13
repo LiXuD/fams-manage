@@ -1,0 +1,32 @@
+{
+  "stack_port": 18287,
+  "seeded_ids": {
+    "inboundA": "1",
+    "asset": "10",
+    "inboundB": "2",
+    "repair": "1",
+    "repair2": "2",
+    "requisition": "1",
+    "borrow": "2",
+    "loan": "1",
+    "inventoryTask": "1",
+    "transfer": "1",
+    "assetReturn": "1",
+    "lossPending": "1",
+    "lossSearching": "2",
+    "loss": "3",
+    "scrap": "1",
+    "scrapProcessing": "2",
+    "scrapExecuted": "3",
+    "scrapRejected": "4",
+    "scrapLoss": "5",
+    "lossScrapPending": "4",
+    "scrapLossProcessing": "6",
+    "lossScrapProcessing": "5",
+    "lossScrapEntry": "6",
+    "repairScrapEntry": "3",
+    "repairScrap": "4",
+    "scrapRepair": "7"
+  },
+  "http_success_steps": 85
+}

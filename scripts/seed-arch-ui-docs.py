@@ -20,7 +20,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-BASE = "http://127.0.0.1:8080/api/v1"
 # 1x1 真实 PNG：报失批准要求至少一张扫描 CLEAN 的原件，用它能走通产品自己的上传通道。
 PNG_1PX = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
@@ -32,7 +31,10 @@ class Session:
     Chrome 把 127.0.0.1 视为可信来源，所以浏览器端登录不受影响；这里只是复刻它做的的事。
     """
 
-    def __init__(self, username: str, password: str) -> None:
+    def __init__(self, username: str, password: str, backend_port: int) -> None:
+        if type(backend_port) is not int or not 1 <= backend_port <= 65535:
+            raise ValueError("Invalid development backend port")
+        self.base = f"http://127.0.0.1:{backend_port}/api/v1"
         self.username = username
         self.csrf: str | None = None
         self.cookie: str | None = None
@@ -54,7 +56,7 @@ class Session:
         if version is not None:
             headers["If-Match-Version"] = str(version)
         request = urllib.request.Request(
-            BASE + path, data=None if payload is None else json.dumps(payload).encode(),
+            self.base + path, data=None if payload is None else json.dumps(payload).encode(),
             method=method, headers=headers)
         try:
             with urllib.request.urlopen(request, timeout=20) as response:
@@ -82,7 +84,7 @@ class Session:
             headers["Cookie"] = self.cookie
         if version is not None:
             headers["If-Match-Version"] = str(version)
-        request = urllib.request.Request(BASE + path, data=body, method="POST", headers=headers)
+        request = urllib.request.Request(self.base + path, data=body, method="POST", headers=headers)
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
                 return response.status, response.read().decode()
@@ -103,11 +105,11 @@ def main() -> int:
     parser.add_argument("--only-scrap", action="store_true",
                         help="只跑报废线：其它 step 直接返回 None，沿用上一轮已造好的单据")
     args = parser.parse_args()
-    password = json.loads(args.info.read_text())["password"]
+    info = json.loads(args.info.read_text())
 
-    admin = Session("admin", password)
-    warehouse = Session("warehouse", password)
-    employee = Session("employee", password)
+    admin = Session("admin", info["password"], info["backendPort"])
+    warehouse = Session("warehouse", info["password"], info["backendPort"])
+    employee = Session("employee", info["password"], info["backendPort"])
     created: dict[str, str] = {}
     failures: list[str] = []
     business_date = datetime.now(ZoneInfo("Asia/Shanghai")).date()

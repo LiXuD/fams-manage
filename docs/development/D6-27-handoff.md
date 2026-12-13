@@ -6,7 +6,7 @@
 
 使用 Java 21、Node 24.18.0、npm 11.16.0、Python 3.12、Docker、本机 Chrome。MySQL 8.4.11 和 ClamAV 使用项目脚本的固定镜像。构造数据只用于隔离开发栈。不要复用正式身份、外部通知凭证或生产存储。保留实际提交号、工具版本、时区、配置摘要、命令、退出码和脱敏结果。开发样本曾并行运行产品构建，延迟受本机负载影响。
 
-在干净的候选工作树根目录先运行完整产品门禁。它要求两个 Maven 生成目录在开始时不存在。另用同提交的开发工作树启动可丢弃运行栈。将以下命令中的私有目录设为仓库外受限路径。第二个终端使用相同路径。
+在干净的候选工作树根目录先运行完整产品门禁。它要求两个 Maven 生成目录在开始时不存在。另用同提交的开发工作树启动可丢弃运行栈。将以下命令中的私有目录设为仓库外受限路径。第二个终端使用相同路径。按本机空闲情况选择端口。启动成功后再运行第二组终端命令。造数和负载都从该次 stack.json 获取本机后端端口。造数输出若有 failures，保留明细并排查，不能只看退出码。
 
 ```sh
 rtk git rev-parse HEAD
@@ -17,8 +17,9 @@ rtk proxy python3 -u scripts/verify-product-development.py
 ```sh
 PRIVATE="$(rtk proxy mktemp -d)" || exit 1
 rtk proxy printf '%s\n' "$PRIVATE"
+rtk proxy python3 scripts/test_d6_27_stack.py
 rtk proxy ./mvnw -pl backend -DskipTests package
-rtk proxy env FAMS_ARCH_NODE_BIN="$(rtk proxy dirname "$(rtk proxy which node)")" python3 scripts/run-arch-ui-stack.py --backend-port 8080 --web-port 5173 --info-file "$PRIVATE/stack.json"
+rtk proxy env FAMS_ARCH_NODE_BIN="$(rtk proxy dirname "$(rtk proxy which node)")" python3 scripts/run-arch-ui-stack.py --backend-port 18287 --web-port 5287 --info-file "$PRIVATE/stack.json"
 ```
 
 ```sh
@@ -59,3 +60,7 @@ rtk proxy python3 scripts/verify-d6-27-recovery.py --directory "$PRIVATE/backup"
 | 消息与外部服务 | 站内按人已读、无人处理升级、投递去重、结果未知与恢复。外部适配另用正式联调资源确认，不在开发栈发信 |
 | 门禁与变更 | 核对依赖审计、构建、CI、数据库版本、回退方案、操作审计及日志脱敏。按严重度记录未闭环缺陷 |
 | 业务验证 | 对照 40 页、10 流程和 53 项 AC，保留业务操作人、样本、预期、实际、失败与复验记录。真实设备、正式 QA 及生产验收各自签收 |
+
+## 隔离端口复演
+
+产品候选 2ae87389 配合端口修正后的工具，使用独立的 18287 和 5287。先创建 [26 个样本标识](../../output/d6-26/2026-12-13-2ae87389/qa/seed.json)，无失败，再做 [200 次请求](../../output/d6-26/2026-12-13-2ae87389/qa/workload.json)，40 条新增草稿全部落库。负载停止后在加入巡检账号前[离线恢复](../../output/d6-26/2026-12-13-2ae87389/qa/recovery.log)，5 个账号、7 个角色关联、47 张资产卡、173 个表和视图及 6 个附件验证通过，恢复耗时 15.77 秒。这是本机小样本，不能推算正式负载表现。

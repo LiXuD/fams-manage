@@ -29,7 +29,6 @@ def run(info, users, cycles, duration):
     database = "fams_arch_ui_" + container[-12:]
     if database != info["database"] or not 0 < int(info["backendPort"]) <= 65535:
         raise ValueError("Wrong stack identity")
-    Session.call.__globals__["BASE"] = f"http://127.0.0.1:{int(info['backendPort'])}/api/v1"
 
     def database_stats():
         sql = """SELECT @@version,@@innodb_buffer_pool_size,@@max_connections,
@@ -51,7 +50,7 @@ def run(info, users, cycles, duration):
     def exercise(index):
         user = users[index]
         try:
-            client = Session(user["username"], user.get("password", info["password"]))
+            client = Session(user["username"], user.get("password", info["password"]), info["backendPort"])
         except Exception:
             barrier.abort()
             raise RuntimeError("Development user login failed") from None
