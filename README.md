@@ -2,7 +2,7 @@
 
 面向企业的固定资产管理项目，包含 PC 管理端、原生微信小程序和 Java 后端。覆盖资产台账、入库、领退、借还、调拨、盘点、维修、报失与报废，提供身份权限、附件和审计能力。
 
-> 项目正在第六阶段「技术开发与实现」。本地开发验证及独立复核按交付候选记录。远端 CI、正式 QA、生产验收及真实短信、微信和真机联调尚未完成。当前状态与下一步见[项目交接入口](DESIGN-HANDOFF.md)和[第六阶段检查点及接续顺序](docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md#2-当前检查点)。
+> 从[阶段交接](DESIGN-HANDOFF.md)查看当前版本、未完成事项和下一步。按任务查阅[文档索引](docs/README.md)，准备业务验证与 QA 请使用 [D6-27 交接单](docs/development/D6-27-handoff.md)。
 
 ## 当前能力
 
@@ -12,11 +12,11 @@
 - 附件隔离存储、扫描、受控下载与审计。
 - 小程序身份会话、短信绑定与换绑的内部实现。
 - 领用申请与审批、交出接收、借用归还、调拨和人员交接。
-
 - 盘点任务、离线采集、差异复核与封存，内部维修、返厂、报失找回与报废处置。
-- 双端消息中心与异常清单，以及配置异常、停用转派、部分短信兜底和资产管理员工作台报表。
+- 双端消息中心、配置异常和转派提醒，通知通道设置及系统操作日志。
+- 资产管理员与库管工作台、运营报表、明细下钻和授权导出。
 
-当前统一开发分支为 `main`，原分支历史及整合依据见[分支整合记录](docs/development/2026-11-18-branch-consolidation.md)。
+真实短信、微信、外部存储与真机的验收范围见[交接单](docs/development/D6-27-handoff.md#版本与验证顺序)。
 
 ## 技术栈
 
@@ -55,17 +55,17 @@ compose.yaml          本地 MySQL 服务
 | Node.js | 24.18.0 |
 | npm | 11.16.0 |
 | Maven | Wrapper 固定 3.9.16，无需另装同版本 Maven |
-| Python | Python 3，运行校验与开发脚本 |
+| Python | 建议 Python 3.12，与交接复验环境一致 |
 | Docker | 支持 Compose，执行数据库与真实运行态验证时需启动 Docker |
 | RTK | 现有 npm 脚本和验证入口依赖 `rtk` 命令 |
 
-克隆项目并安装锁定依赖：
+先克隆项目。
 
 ```sh
 rtk git clone https://github.com/LiXuD/fams-manage.git
 ```
 
-在终端执行 `cd fams-manage` 进入仓库目录，再安装依赖并启用提交检查：
+进入 `fams-manage` 仓库根目录，安装锁定依赖并启用提交检查。
 
 ```sh
 rtk npm ci
@@ -74,13 +74,13 @@ rtk git config --local core.hooksPath .githooks
 rtk ./mvnw --version
 ```
 
-macOS 可通过系统 JDK 选择器配置 Java 21；其他系统使用对应的 JDK 安装路径。删除本机 `.java-version` 不会取消项目对 Java 21 的要求。
+macOS 可通过系统 JDK 选择器配置 Java 21；其他系统使用对应的 JDK 安装路径。用 `rtk ./mvnw --version` 确认实际运行的是 Java 21。
 
 ## 本地开发
 
 ### 后端
 
-先检查契约并构建服务：
+先检查契约并构建服务，同时生成双端需要的契约类型。只运行前端检查时也要先生成类型。
 
 ```sh
 rtk ./mvnw -pl backend validate -DskipTests
@@ -89,7 +89,15 @@ rtk ./mvnw -pl backend -DskipTests package
 
 产品服务需要显式启用 `fams-product` profile，并连接真实 MySQL。默认 profile 用于契约与传输验证，不提供完整产品运行环境。
 
-启动前，在本地运行环境中设置以下配置：
+若使用仓库的 `compose.yaml`，需提供 `FAMS_MYSQL_DATABASE`、`FAMS_MYSQL_USER`、`FAMS_MYSQL_PASSWORD`、`FAMS_MYSQL_ROOT_PASSWORD`，然后启动：
+
+```sh
+rtk docker compose up -d mysql
+```
+
+MySQL 默认绑定 `127.0.0.1:33306`，可用 `FAMS_MYSQL_PORT` 覆盖。数据库数据保存在命名卷中。Compose 可读取本地 `.env`；Java 进程不会自动读取该文件，应用所需配置必须单独导入运行环境。
+
+数据库就绪后，在 Java 进程的运行环境中设置以下配置。
 
 | 环境变量 | 用途 |
 |---|---|
@@ -107,21 +115,13 @@ rtk ./mvnw -pl backend spring-boot:run -Dspring-boot.run.profiles=fams-product
 
 后端默认端口为 `8080`。Flyway 按产品 profile 执行版本化迁移，不提供默认管理员账号；数据库初始化、账号与权限应按实际环境准备。附件扫描需另行配置 clamd，当前 Compose 文件只包含 MySQL。
 
-若使用仓库的 `compose.yaml`，需提供 `FAMS_MYSQL_DATABASE`、`FAMS_MYSQL_USER`、`FAMS_MYSQL_PASSWORD`、`FAMS_MYSQL_ROOT_PASSWORD`，然后启动：
-
-```sh
-rtk docker compose up -d mysql
-```
-
-MySQL 默认绑定 `127.0.0.1:33306`，可用 `FAMS_MYSQL_PORT` 覆盖。数据库数据保存在命名卷中。Compose 可读取本地 `.env`；Java 进程不会自动读取该文件，应用所需配置必须单独导入运行环境。
-
 ### PC 管理端
 
 ```sh
 rtk npm run dev --workspace @fams/web
 ```
 
-开发入口为 `http://127.0.0.1:5173`，Vite 将 `/api` 代理到 `http://127.0.0.1:8080`。页面依赖真实后端、有效账号和对应权限。会话使用 HttpOnly、Secure Cookie；共享或部署环境需要正确的 HTTPS 入口。
+开发入口为 `http://127.0.0.1:5173`，Vite 默认将 `/api` 代理到 `http://127.0.0.1:8080`。若后端使用其他端口，启动 Vite 前设置 `FAMS_ARCH_BACKEND_PORT`。页面依赖真实后端、有效账号和对应权限。会话使用 HttpOnly、Secure Cookie；共享或部署环境需要正确的 HTTPS 入口。
 
 ### 微信小程序
 
@@ -144,34 +144,28 @@ rtk npm run test:mini
 rtk npm run build:web
 ```
 
-当前产品的统一开发门禁：
+### 完整产品门禁
+
+在**单独的干净工作树**运行。启动 Docker，确认 `backend/target` 和 `packages/api-types/target` 均不存在。每份工作树单独安装锁定依赖，直接运行门禁，跳过上面的手动构建步骤。
 
 ```sh
-rtk python3 scripts/verify-product-development.py
+rtk git status --short --branch
+rtk proxy npm ci --no-audit --no-fund
+rtk proxy python3 -u scripts/verify-product-development.py
 ```
 
-该门禁要求工作区干净、锁定工具链可用且 Docker 已启动；脚本创建独有数据库运行环境，执行 Java / TypeScript 质量、依赖完整性及服务恢复验证，并在结束时清理其创建的资源。本地通过仅表示对应候选的开发验证结果，不替代远端 CI、正式 QA 或生产验收。
+门禁创建隔离数据库，执行 Java 和双端检查、依赖审计及重启恢复，结束时清理本次运行资源与生成目录。后续单跑前端检查前需要重新生成类型。本地结果只覆盖对应候选，远端 CI、正式 QA 和生产验收各自留证。
 
-调拨与交接可单独运行真实数据库和 HTTP 检查。其他业务的验证入口及证据见[开发计划执行记录](docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md)。
+### 核对已提交的开发证据
+
+在包含交接工具和证据的版本执行以下命令，无需启动应用。脚本核对页面、流程、验收项及已记录的测试结果，不会重新执行业务用例。
 
 ```sh
-rtk python3 scripts/verify-d6-14-runtime.py
+rtk proxy python3 scripts/verify-d6-26-evidence.py --index output/d6-26/2026-12-13-2ae87389 --cases output/d6-26/2026-12-13-2ae87389/cases.json
 ```
-
-专项脚本当前使用 macOS JDK 选择器，其他平台需先适配工具链选择。浏览器、权限、持久化和重启证据见 [D6-14 任务卡](docs/development/D6-14-task-card.md)。
 
 ## 提交规范与本地文件
 
-提交信息使用 `<type>(<scope>): <summary>`，并附背景、主要变化及四个独立字段：`Agent-Task`、`Agent-Model`、`Agent-Decision`、`Agent-Limitation`。规则详见开发计划 §四.4。
+提交信息遵守[开发计划 §四.4](docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md#4-git-commit-强制格式)。安装 `tools/git` 依赖、设置 `core.hooksPath` 后，本地 [commit-msg](.githooks/commit-msg) 才会生效。远端检查见 [GitHub Actions](.github/workflows/required-ci.yml)，分支保护需另行核实。
 
-`.githooks/` 与 `tools/git/` 是共享的提交校验工具，应纳入版本控制。克隆后需安装其锁定依赖并配置 `core.hooksPath`，本地 hook 才会生效；本地 hook 不代表远端已配置强制检查。
-
-`.aoci/`、AOCI 索引、`.claude/`、`CLAUDE.md`、`.java-version`、依赖目录、构建产物、运行日志和凭据仅留本地，由 `.gitignore` 排除。Maven Wrapper 的 `mvnw`、`mvnw.cmd` 和 `.mvn/wrapper/` 为共享构建入口，继续版本化。
-
-## 项目文档
-
-- [项目阶段、开发基线与未完成任务](DESIGN-HANDOFF.md)
-- [产品需求 PRD V1.5](docs/superpowers/specs/2026-09-03-fixed-asset-product-design.md)
-- [信息架构与交互设计](docs/superpowers/specs/2026-09-06-fixed-asset-ia-interaction-design.md)
-- [第六阶段开发计划与任务台账](docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md)
-- [D0.4 视觉设计交接](docs/superpowers/designs/2026-09-06-fams-ui/HANDOFF-D0.4.md)
+运行日志、凭证、个人工具配置及构建产物按 [.gitignore](.gitignore) 留在本机。`output/` 默认忽略，已跟踪的脱敏验收证据随仓库提供。勿提交运行栈身份文件、数据库备份或业务附件。

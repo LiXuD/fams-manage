@@ -1,5 +1,7 @@
 # 后端持久层整改执行记录
 
+> 整改成果已随 `6636235e` 合入 `main`。下文的工作树、复验顺序和阻断均为分批记录。接手请看[阶段交接](../../DESIGN-HANDOFF.md)。
+
 ## 基线与工作树
 
 2026-11-25，从刷新后的 `origin/main` 建立 `codex/backend-persistence-refactor`。基线为 `d947f397f3b6627da36e350cc58aadc0df255bf3`，与根工作树 `main` 的共同祖先为 `6a273bf1ba3c9e83debd29e92b267312da009632`。已用祖先检查验证原 77 个提交和当前远端主线均在整改分支历史中。

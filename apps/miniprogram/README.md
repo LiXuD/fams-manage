@@ -2,10 +2,11 @@
 
 小程序提供微信登录与短信绑定、领用借用与实物接收、调拨、盘点采集和离线回执、维修返厂、报失找回、报废及消息中心。页面注册见 [native/app.json](native/app.json)，各功能的候选和验收范围见[项目交接入口](../../DESIGN-HANDOFF.md)。
 
-在仓库根目录执行：
+先按[环境准备](../../README.md#环境准备)配置 Java 21 和 Node.js。新工作树需生成共享契约类型，在仓库根目录执行以下命令。
 
 ```sh
 rtk npm ci
+rtk proxy ./mvnw -pl backend -DskipTests package
 rtk npm run test:mini
 rtk proxy env FAMS_MINI_API_ORIGIN=https://your-corporate-api.example rtk npm run build --workspace @fams/miniprogram
 ```
@@ -18,4 +19,4 @@ rtk proxy env FAMS_MINI_API_ORIGIN=https://your-corporate-api.example rtk npm ru
 
 验证码有效 5 分钟、发送间隔 60 秒、按 UTC 日期每人/设备最多 10 次；连续 5 次验证错误锁绑定 30 分钟。验证码、工号输入和手机号仅留页面内存，不保存到缓存；离开页面销毁验证上下文。确认丢失时在当前页面以原幂等键重试。换绑撤销原绑定及所有旧会话，号码更正推进员工版本并使旧验证码失效，但保留既有绑定。
 
-`test/binding.test.mjs` 验证同一原生页面处理器与 wx 端口；`test/runtime-binding-http.mjs` 只由真实 MySQL/HTTP 测试启动，驱动页面处理器访问真实 Spring 服务并核对持久化效果。该测试的微信身份、短信捕获和 loopback 传输均是明确替身，不是 WXML 渲染、真实短信、HTTPS 或真机证据。外部通道及真机归 D6-10B。
+`test/binding.test.mjs` 验证同一原生页面处理器与 wx 端口；`test/runtime-binding-http.mjs` 只由真实 MySQL/HTTP 测试启动，驱动页面处理器访问真实 Spring 服务并核对持久化效果。该测试的微信身份、短信捕获和 loopback 传输均是明确替身，不是 WXML 渲染、真实短信、HTTPS 或真机证据。真实绑定按 D6-10B 验证，其余设备与通道检查见 [D6-27 交接单](../../docs/development/D6-27-handoff.md#版本与验证顺序)。

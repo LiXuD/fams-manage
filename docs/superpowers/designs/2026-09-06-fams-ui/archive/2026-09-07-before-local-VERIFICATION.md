@@ -14,20 +14,20 @@
 - 盘点检查：切换房间后主动作变为“保存位置差异”，保存后增加待上传；已封存后迟到证据不改报告；72 小时过期提示补盘；身份失效不展示会议打印机证据。
 - 控制台存在原型 P01 密码输入不在 form 内的浏览器建议，没有新增运行错误。该低保真登录并未实现真实认证。
 
-可复核证据：
+以下为当次验证的本机路径，未随仓库分发。
 
-- [页面与视口检查输出](../../../../output/playwright/fams-ui/browser-check.txt)
-- [静态检查 JSON](../../../../output/playwright/fams-ui/static-audit.json)
-- [规范页视口与计算样式](../../../../output/playwright/fams-ui/gallery-check.txt)
-- [组件示例截图](../../../../output/playwright/fams-ui/components.png)
-- [接收交互输出](../../../../output/playwright/fams-ui/receive-check.txt)
-- [盘点交互输出](../../../../output/playwright/fams-ui/inventory-check.txt)
-- [规范截图](../../../../output/playwright/fams-ui/design-system.png)
-- [台账截图](../../../../output/playwright/fams-ui/P03.png)
-- [交接截图](../../../../output/playwright/fams-ui/P12.png)
-- [接收截图](../../../../output/playwright/fams-ui/M09.png)
-- [房间差异截图](../../../../output/playwright/fams-ui/M11-room-difference.png)
-- [过期回执截图](../../../../output/playwright/fams-ui/M12-expired.png)
+- 页面与视口检查输出（本机 `output/playwright/fams-ui/browser-check.txt`）
+- 静态检查 JSON（本机 `output/playwright/fams-ui/static-audit.json`）
+- 规范页视口与计算样式（本机 `output/playwright/fams-ui/gallery-check.txt`）
+- 组件示例截图（本机 `output/playwright/fams-ui/components.png`）
+- 接收交互输出（本机 `output/playwright/fams-ui/receive-check.txt`）
+- 盘点交互输出（本机 `output/playwright/fams-ui/inventory-check.txt`）
+- 规范截图（本机 `output/playwright/fams-ui/design-system.png`）
+- 台账截图（本机 `output/playwright/fams-ui/P03.png`）
+- 交接截图（本机 `output/playwright/fams-ui/P12.png`）
+- 接收截图（本机 `output/playwright/fams-ui/M09.png`）
+- 房间差异截图（本机 `output/playwright/fams-ui/M11-room-difference.png`）
+- 过期回执截图（本机 `output/playwright/fams-ui/M12-expired.png`）
 
 ## Figma 与工具访问
 

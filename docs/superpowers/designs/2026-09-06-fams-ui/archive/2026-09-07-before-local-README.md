@@ -6,7 +6,7 @@
 
 [Figma 设计文件](https://www.figma.com/design/N4BgxhOTtSFpsoxcN7t4XD)
 
-[打开视觉规范与组件示例](index.html) · [40 页视觉原型](prototype.html) · [完整规范](SPECIFICATION.md) · [验证记录](VERIFICATION.md)
+[打开视觉规范与组件示例](../index.html) · [40 页视觉原型](../prototype.html) · [完整规范](../SPECIFICATION.md) · [验证记录](2026-09-07-before-local-VERIFICATION.md)
 
 ## 当前交付状态（2026-09-07）
 

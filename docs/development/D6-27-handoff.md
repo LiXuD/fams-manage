@@ -1,6 +1,8 @@
 # D6-27 开发候选交接
 
-内部功能开发和开发自验已完成，D6-26 已按开发模式关闭。当前具备提交业务验证的条件。正式 QA 环境和资源尚未确认，签收待办。状态见[现役台账](../superpowers/plans/2026-09-12-fams-stage6-development-plan.md)。
+内部功能开发和开发自验已完成，D6-26 已按开发模式关闭。当前具备提交业务验证的条件。正式 QA 环境和资源尚未确认，签收待办。状态见[现役台账](../superpowers/plans/2026-09-12-fams-stage6-development-plan.md#5-里程碑与任务台账)。
+
+> 合并提交 `6636235e` 的远端 CI 失败。交接前复查[失败步骤和原比较基线](../superpowers/plans/2026-09-12-fams-stage6-development-plan.md#2026-12-14-主线交接与远端检查)，记录修复版本和复跑结果。
 
 ## 版本与验证顺序
 
@@ -14,7 +16,7 @@
 
 使用 Java 21、Node 24.18.0、npm 11.16.0、Python 3.12、Docker、本机 Chrome。MySQL 8.4.11 和 ClamAV 使用项目脚本的固定镜像。构造数据只用于隔离开发栈。不要复用正式身份、外部通知凭证或生产存储。保留实际提交号、工具版本、时区、配置摘要、命令、退出码和脱敏结果。开发样本曾并行运行产品构建，延迟受本机负载影响。
 
-在干净的候选工作树根目录先运行完整产品门禁。它要求两个 Maven 生成目录在开始时不存在。另用同提交的开发工作树启动可丢弃运行栈。将以下命令中的私有目录设为仓库外受限路径。第二个终端使用相同路径。按本机空闲情况选择端口。启动成功后再运行第二组终端命令。造数和负载都从该次 stack.json 获取本机后端端口。造数输出若有 failures，保留明细并排查，不能只看退出码。
+在干净的候选工作树根目录先运行完整产品门禁。开始前确认 `backend/target` 和 `packages/api-types/target` 不存在。另用包含 `46637dae` 工具修正的交接版本启动可丢弃运行栈。将以下命令中的私有目录设为仓库外受限路径。
 
 ```sh
 rtk git rev-parse HEAD
@@ -22,6 +24,8 @@ rtk git status --short --branch
 rtk proxy npm ci --no-audit --no-fund
 rtk proxy python3 -u scripts/verify-product-development.py
 ```
+
+在启动终端选择空闲端口，运行以下命令，记下打印的私有目录。
 
 ```sh
 PRIVATE="$(rtk proxy mktemp -d)" || exit 1
@@ -32,6 +36,8 @@ rtk proxy ./mvnw -pl backend -DskipTests package
 rtk proxy env FAMS_ARCH_NODE_BIN="$(rtk proxy dirname "$(rtk proxy which node)")" python3 scripts/run-arch-ui-stack.py --backend-port 18287 --web-port 5287 --info-file "$PRIVATE/stack.json"
 ```
 
+等本轮栈显示 `READY` 后，在第二个终端将 `PRIVATE` 设为上一步打印的目录，使用同一交接版本执行以下命令。造数与负载从 `stack.json` 的 `backendPort` 读取端口，示例使用 18287。
+
 ```sh
 rtk proxy test -d "${PRIVATE:?请先设置为启动终端打印的目录}" || exit 1
 rtk proxy python3 scripts/seed-arch-ui-docs.py --info "$PRIVATE/stack.json" --out "$PRIVATE/ids.json"
@@ -39,7 +45,7 @@ rtk proxy python3 scripts/verify-d6-27-workload.py --info "$PRIVATE/stack.json" 
 rtk proxy python3 scripts/verify-d6-08.py --capacity
 ```
 
-造单脚本默认访问本机 8080，启动前确认该端口空闲，等本轮栈显示 READY 再运行。核对生成的业务 ID 和失败清单。运行栈的身份文件含一次性凭据，仅保存在受限目录。运行期间保留进程，结束后在原终端中断，核实它已清理本轮容器、卷和附件。
+核对生成的业务 ID 和 `failures`，即使退出码为 0 也要排查失败明细。运行栈的身份文件含一次性凭据，仅保存在受限目录。运行期间保留进程，结束后在原终端中断，核实它已清理本轮容器、卷和附件。
 
 ## 性能与容量
 

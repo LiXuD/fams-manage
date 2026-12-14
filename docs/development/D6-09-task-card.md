@@ -2,7 +2,7 @@
 
 > 状态：`IN_PROGRESS` · 更新：2026-09-27 · 分支：`codex/d6-09-attachments`
 > D6-09A：`DEV_VERIFIED`；D6-09B 未开始，父任务保持进行中。
-> D6-09A 可在 D6-07 独立复核等待期间按现役依赖并行推进；未将 D6-07 标记为关闭。
+> 以上为 2026-09-27 的记录。任务状态见[开发计划 §四.5](../superpowers/plans/2026-09-12-fams-stage6-development-plan.md#5-里程碑与任务台账)，实际存储与扫描联调见[D6-27 交接单](D6-27-handoff.md#版本与验证顺序)。
 
 ## 当前实现
 

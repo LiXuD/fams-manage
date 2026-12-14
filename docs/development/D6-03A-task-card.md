@@ -69,4 +69,4 @@
 
 历史 D6-03A 已验证证据保留，后继固定 `ea93e29` 和 `e878a7f` 均在 npm 高危审计退出 1，不能据此宣称当前开发 HEAD 全量通过。`e878a7f` 与 `7d92dc0` 文件树一致；Java 553 项、Web 267 项、小程序 347 项、类型/lint/双端构建通过，Checkstyle/SpotBugs 均为 0，行覆盖率 93.01%、分支 75.81%。审计之后的通用同卷恢复未执行，最终 Compose 清理和干净工作树后检通过。
 
-后继 `ea13045` 编号规则仅有定向验证，尚待新固定候选完整复跑及独立复核。接续时重新核对 picomatch 修复发布，不降低高危审计阻断。原始日志留在对应隔离工作树 output，推送的摘要、原始文件摘要及精确候选见 [证据摘要](evidence/stage6-handoff-20261118.json)；恢复顺序见 [当前交接](2026-11-18-current-progress-handoff.md)。D6-03 父项保持 IN_PROGRESS。
+当时 `ea13045` 只完成定向验证。原始日志保存在对应隔离工作树的 `output/`，详见[证据摘要](evidence/stage6-handoff-20261118.json)及[历史交接](2026-11-18-current-progress-handoff.md)。后续 picomatch 审计阻断的解决记录见[开发计划 §四.5](../superpowers/plans/2026-09-12-fams-stage6-development-plan.md#5-里程碑与任务台账)。固定产品的[开发门禁](D6-26-coverage.md#固定候选开发门禁)与[主线 CI](../superpowers/plans/2026-09-12-fams-stage6-development-plan.md#2-当前检查点)分别核对。

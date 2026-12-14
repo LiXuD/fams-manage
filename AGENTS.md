@@ -1,64 +1,47 @@
-# AGENTS.md
+# FAMS 项目协作规则
 
-## 项目入口
+## 开工前
 
-- 先读 `DESIGN-HANDOFF.md`；它是项目阶段、当前进度和下一步的唯一现役入口。
-- 第 1～5 步完成，第 6 步进行中。执行依据为[开发计划 V1.2](docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md)。开工先核对 `git status --short --branch` 和 `git worktree list`，按交接入口识别主线、当前工作区与已交付候选。
-- 远端为用户指定的 `https://github.com/LiXuD/fams-manage.git`。远端协作设置和 CI 依 D6-01B/03B 验收。2026-12-04 用户授权 AI 自主完成开发和开发验收。真实短信、微信、真机和业务人员功能验证在功能开发完成后安排，均按实际证据记录。
-- 开发任务以计划 §四.5 的 D6-01～D6-27 及其必需子任务台账为唯一进度明细；每次任务开始、受阻、验证及验收时同步更新状态、证据和 §六 执行记录，交接入口只维护阶段与下一步。所有必需开发子任务都须通过相应检查，才能将父任务记为 DEV_VERIFIED。开发验收由 AI 自审并保留证据，阶段内无需指定其他核验或复核人员。
-- Git 提交必须遵守计划 §四.4：`<type>(<scope>): <summary>`，空行后写背景/动机/主要变化正文，再空行写各占一行的 `Agent-Task`、`Agent-Model`、`Agent-Decision`、`Agent-Limitation`。字段均必填；模型必须真实，无法核实写“无法核实”；无局限写“无”。本地 hook、CI 和最终合并提交均按计划校验，尚未配置不得声称已生效。
-- 不恢复15～22人招募或R0/R1/R2测试方案；流程体验优化留到上线后的二期、三期。第6步执行契约、权限、并发、恢复检查及开发性能冒烟；完整接口、性能、安全专项与正式验收属于第7步QA。
-- 需求以 `docs/superpowers/specs/2026-09-03-fixed-asset-product-design.md` 的 PRD V1.5 为准；页面流程以 IA D0.2 为准；视觉基线为 D0.4。
-- 所有 shell 命令使用 `rtk` 前缀。历史计划和评审只作证据，不从其中恢复已完成任务。
+1. 先读 [DESIGN-HANDOFF.md](DESIGN-HANDOFF.md)，确认阶段、已验证候选和下一步。分支、版本、完成度随交接更新，不在本文件另记。
+2. 所有 shell 命令使用 `rtk` 前缀。需要原始输出时使用 `rtk proxy`。在项目根目录核对工作区，保留他人的改动。
 
-## 核心原则
+   ```sh
+   rtk git status --short --branch
+   rtk git worktree list
+   rtk git remote -v
+   rtk git rev-parse HEAD
+   ```
 
-1. **Think Before Coding** — 不确定就问，不要假设
-2. **Simplicity First** — 最小代码解决问题，不造轮子
-3. **Surgical Changes** — 只改必须改的，匹配已有风格
-4. **Goal-Driven** — 定义可验证的成功标准
+3. 主线为 `main`，指定远端为 `https://github.com/LiXuD/fams-manage.git`。先确认当前工作树与任务归属。旧分支名、历史交接和本地远端跟踪引用都不能证明远端现状。
+4. 从[开发计划 §四.5](docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md#5-里程碑与任务台账)选取任务，核对必需子项、依赖、任务卡和证据。历史计划和旧评审仅供追溯，不据此恢复已完成任务。
 
-<!-- gitnexus:start -->
-# GitNexus — Code Intelligence
+## 范围与实现
 
-This project is indexed by GitNexus as **fams-manage** (24028 symbols, 58404 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+- 需求以 [PRD V1.5](docs/superpowers/specs/2026-09-03-fixed-asset-product-design.md) 为准，流程看 [IA D0.2](docs/superpowers/specs/2026-09-06-fixed-asset-ia-interaction-design.md)，视觉看 [D0.4](docs/superpowers/designs/2026-09-06-fams-ui/HANDOFF-D0.4.md)。其余材料查[文档索引](docs/README.md)。
+- 先明确可验证的结果，针对一个业务边界做最小改动，沿用现有实现与风格。事实不清先查源码与证据，仍有影响范围或验收的歧义再向用户确认。默认顺序实施，未经授权不并行派发。
+- 改接口先核对 [OpenAPI](contracts/fams-core-v1.yaml) 和双端调用方，通过生成流程更新类型。数据库使用前向迁移，保留既有版本和历史数据。
+- 用户决定范围、阶段切换、业务验收和合并。按 2026-12-04 授权，AI 自主完成开发与开发自验，保留证据，不另设开发复核人。不得代签业务验收。
+- 第 5 步仅核对设计覆盖，不恢复 15～22 人招募或 R0/R1/R2 方案。流程体验优化留到上线后的二期、三期。
 
-> Index stale? Run `node .gitnexus/run.cjs analyze` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? `npx gitnexus analyze` (npm 11 crash → `npm i -g gitnexus`; #1939).
+## GitNexus
 
-## Always Do
+- 用 `list_repos` 按工作树绝对路径选择索引，核对 `lastCommit` 和 `HEAD`。不要按仓库简称猜测。索引过期时，若有本地入口，运行 `rtk proxy node .gitnexus/run.cjs analyze --index-only`。新克隆无入口时使用 `rtk proxy npx gitnexus analyze --index-only`。
+- 探索陌生代码用 `query({search_query: "业务概念"})`，查调用方和执行流程用 `context({name: "符号名"})`。安全审查可在有 PDG 索引时用 `explain`。结果须与当前源码及实际验证相互印证。
+- **修改函数、类或方法前必须先执行** `impact({target: "符号名", direction: "upstream"})`，向用户报告直接调用方、受影响流程与风险等级。遇到 HIGH 或 CRITICAL 必须在修改前明确警告。无结果不能当作低风险。
+- 符号改名使用 `rename`，禁止全局文本替换。**提交前必须运行** `detect_changes({scope: "all"})`，确认变更范围与预期一致。分支回归对比使用 `detect_changes({scope: "compare", base_ref: "main"})`。
 
-- **MUST run impact analysis before editing any symbol.** Before modifying a function, class, or method, run `impact({target: "symbolName", direction: "upstream"})` and report the blast radius (direct callers, affected processes, risk level) to the user.
-- **MUST run `detect_changes()` before committing** to verify your changes only affect expected symbols and execution flows. For regression review, compare against the default branch: `detect_changes({scope: "compare", base_ref: "main"})`.
-- **MUST warn the user** if impact analysis returns HIGH or CRITICAL risk before proceeding with edits.
-- When exploring unfamiliar code, use `query({search_query: "concept"})` to find execution flows instead of grepping. It returns process-grouped results ranked by relevance.
-- When you need full context on a specific symbol — callers, callees, which execution flows it participates in — use `context({name: "symbolName"})`.
-- For security review, `explain({target: "fileOrSymbol"})` lists taint findings (source→sink flows; needs `analyze --pdg`).
+## 验证与交接
 
-## Never Do
+- 环境、构建和门禁见 [README](README.md#开发验证)。第 6 步按改动核验契约、权限及拒绝路径、并发、恢复和开发性能冒烟。涉及业务写入时核对实际 HTTP、数据库结果和相关客户端行为。完整接口、性能、安全专项与正式验收归第 7 步 QA。
+- 开发任务开始、受阻、验证或验收时同步更新计划 §四.5 与 [§六执行记录](docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md#3-执行记录)。记录候选、环境、命令、退出码、脱敏证据、限制和恢复动作。具体过程放任务卡，阶段或下一步变化才改根交接页。
+- 全部必需开发子项通过后，父项才可记 `DEV_VERIFIED`。按[交接单](docs/development/D6-27-handoff.md)另记开发完成后的真实短信、微信、存储、真机和业务人员验证。区分替身、实测、失败、跳过、未执行及签收。
+- 本地 hook、远端 `required-ci` 和分支保护分别核验，按 D6-01B/03B 记录实际结果。旧候选的成功不转移给新提交。勿提交密钥、运行栈身份文件、原始业务数据或未脱敏日志。
 
-- NEVER edit a function, class, or method without first running `impact` on it.
-- NEVER ignore HIGH or CRITICAL risk warnings from impact analysis.
-- NEVER rename symbols with find-and-replace — use `rename` which understands the call graph.
-- NEVER commit changes without running `detect_changes()` to check affected scope.
+## 提交
 
-## Resources
+遵守[计划 §四.4](docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md#4-git-commit-强制格式)，包括最终合并提交。标题为 `<type>(<scope>): <summary>`，空一行写背景、动机和主要变化，再空一行依次写四个必填字段，每项独占一行。
 
-| Resource | Use for |
-|----------|---------|
-| `gitnexus://repo/fams-manage/context` | Codebase overview, check index freshness |
-| `gitnexus://repo/fams-manage/clusters` | All functional areas |
-| `gitnexus://repo/fams-manage/processes` | All execution flows |
-| `gitnexus://repo/fams-manage/process/{name}` | Step-by-step execution trace |
-
-## CLI
-
-| Task | Read this skill file |
-|------|---------------------|
-| Understand architecture / "How does X work?" | `.claude/skills/gitnexus/gitnexus-exploring/SKILL.md` |
-| Blast radius / "What breaks if I change X?" | `.claude/skills/gitnexus/gitnexus-impact-analysis/SKILL.md` |
-| Trace bugs / "Why is X failing?" | `.claude/skills/gitnexus/gitnexus-debugging/SKILL.md` |
-| Rename / extract / split / refactor | `.claude/skills/gitnexus/gitnexus-refactoring/SKILL.md` |
-| Tools, resources, schema reference | `.claude/skills/gitnexus/gitnexus-guide/SKILL.md` |
-| Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus/gitnexus-cli/SKILL.md` |
-
-<!-- gitnexus:end -->
+- `Agent-Task` 填任务编号或原始请求。
+- `Agent-Model` 填真实模型，无法核实时写“无法核实”。
+- `Agent-Decision` 说明关键决策及理由。
+- `Agent-Limitation` 说明局限和遗留事项，没有则写“无”。

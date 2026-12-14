@@ -33,11 +33,11 @@
 |E02|[visual.css](visual.css) 第 28 行及 [components.css](library/components.css) 第 21 行：表格实际 13px；[原生文字映射](scripts/native-renderer.mjs) 第 15–16 行将不足 14px 的中文选到 12px 层级|
 |E03|[P03 节点](figma-native/screen-P03.json)：28:2024 资产编码、28:2033 保管责任等正文为 12px；[P23 节点](figma-native/screen-P23.json)：28:4641 阶段、28:4644 数量为 12px。按钮文字为 14px|
 |E04|[visual.js](visual.js) 第 2–12 行：在库/在用/借出均 Info，按完整文案匹配，未匹配回落 Neutral；[manifest 状态维度](library/manifest.json) 与其还有映射差异，例如库管处理中|
-|E05|[Danger 真实确认框](figma-native/final-compositions/dialog-danger.png)、[Button 映射](figma-native/component-map.json)：PC/Danger/Default 为 25:2；[按钮样式](library/components.css) 第 11–13 行：默认描边，Pressed 才红底|
-|E06|[组件映射](figma-native/component-map.json)：Notice Empty 25:804、NoAccess 25:821、Conflict 25:838；[筛选无结果实图](figma-native/final-compositions/composition-7.png)；[组件文案与示例](library/catalog.js)|
-|E07|[P04 实图](figma-native/28-2109-0.png)：宽卡片内信息偏左，九页签及跨业务履历已经存在；[P23 实图](figma-native/28-4551-0.png)：四个查看动作对应不同业务阶段|
-|E08|[M02 实图](figma-native/26-1804-0.png)、[M05 实图](figma-native/28-5345-0.png)、[M14 实图](figma-native/28-5966-0.png)：已有卡片边界，存在文字导航、占位状态栏和按钮堆叠|
-|E09|[M11 实图](figma-native/28-5772-0.png)：一项蓝色主动作、两项次动作；[prototype.html](prototype.html) 第 206、209–218 行：M08 已有编码查询结构，M11 有身份失效、封存和识别差异情境|
+|E05|Danger 真实确认框（本机 `figma-native/final-compositions/dialog-danger.png`）、[Button 映射](figma-native/component-map.json)：PC/Danger/Default 为 25:2；[按钮样式](library/components.css) 第 11–13 行：默认描边，Pressed 才红底|
+|E06|[组件映射](figma-native/component-map.json)：Notice Empty 25:804、NoAccess 25:821、Conflict 25:838；筛选无结果实图（本机 `figma-native/final-compositions/composition-7.png`）；[组件文案与示例](library/catalog.js)|
+|E07|P04 实图（本机 `figma-native/28-2109-0.png`）：宽卡片内信息偏左，九页签及跨业务履历已经存在；P23 实图（本机 `figma-native/28-4551-0.png`）：四个查看动作对应不同业务阶段|
+|E08|M02 实图（本机 `figma-native/26-1804-0.png`）、M05 实图（本机 `figma-native/28-5345-0.png`）、M14 实图（本机 `figma-native/28-5966-0.png`）：已有卡片边界，存在文字导航、占位状态栏和按钮堆叠|
+|E09|M11 实图（本机 `figma-native/28-5772-0.png`）：一项蓝色主动作、两项次动作；[prototype.html](prototype.html) 第 206、209–218 行：M08 已有编码查询结构，M11 有身份失效、封存和识别差异情境|
 |E10|[VERIFICATION.md](VERIFICATION.md) 的既有 13 项交互记录：取消默认焦点、Escape 与焦点返回、危险确认，以及 M12 迟到/过期/身份失效情境|
 
 ## 3. 逐项裁决

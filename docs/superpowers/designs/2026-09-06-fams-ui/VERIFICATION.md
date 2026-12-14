@@ -1,6 +1,6 @@
 # D0.3 本地 UI 验证记录
 
-> 版本边界（2026-09-12）：本文保留D0.3规范/交付记录。D0.4本地回归证据另见 [local-verification.json](../../../../output/playwright/fams-ui/local-verification.json)、[static-audit.json](../../../../output/playwright/fams-ui/static-audit.json)、`d04-states-1440/390/320.png` 和 [视觉比选证据](d04-work/visual-comparison-evidence.json)；D0.4 Figma逐页读回另见 [d04-native-live-verification.json](figma-native/d04-native-live-verification.json) 与 [D0.4导出索引](figma-native/d04-index.html)。第4步设计和第5步轻量功能覆盖核对均已关闭，阶段状态见[根交接入口](../../../../DESIGN-HANDOFF.md)。
+> 版本边界（2026-09-12）：本文保留D0.3规范/交付记录。D0.4本地回归证据另见 local-verification.json（本机 `output/playwright/fams-ui/local-verification.json`）、static-audit.json（本机 `output/playwright/fams-ui/static-audit.json`）、`d04-states-1440/390/320.png` 和 [视觉比选证据](d04-work/visual-comparison-evidence.json)；D0.4 Figma逐页读回另见 [d04-native-live-verification.json](figma-native/d04-native-live-verification.json) 与 [D0.4导出索引](figma-native/d04-index.html)。第4步设计和第5步轻量功能覆盖核对均已关闭，阶段状态见[根交接入口](../../../../DESIGN-HANDOFF.md)。
 
 2026-09-08 新增的原生 Figma 交付已完成结构与导出核对，见 [原生稿验证](NATIVE-FIGMA-VERIFICATION.md)。下文保留 2026-09-07 本地浏览器验收结果。
 
@@ -54,9 +54,9 @@
 ## 证据位置
 
 - 默认页面截图：[screens.html](screens.html) / `screens/P01.png` 至 `P26.png`、`M01.png` 至 `M14.png`。
-- [浏览器检查 JSON](../../../../output/playwright/fams-ui/local-verification.json)
-- [完整 CLI 输出](../../../../output/playwright/fams-ui/local-verification-output.txt)
-- [静态结构与对比度报告](../../../../output/playwright/fams-ui/static-audit.json)
+- 浏览器检查 JSON（本机 `output/playwright/fams-ui/local-verification.json`）
+- 完整 CLI 输出（本机 `output/playwright/fams-ui/local-verification-output.txt`）
+- 静态结构与对比度报告（本机 `output/playwright/fams-ui/static-audit.json`）
 - `output/playwright/fams-ui/` 中的 `library-button/field/asset/compositions.png`、`component-danger-dialog.png` 与 `M09-received-local.png`、`M11-room-local.png`、`M12-*-local.png`。
 
 ## 适用边界
@@ -71,4 +71,4 @@
 
 来源对照页在 1440/390/320 下均无页面横向溢出，3 张原图全部正常载入。校准后重新运行完整验收，86 组视口、13 项交互通过，40 张页面截图已刷新，0 pageerror / 0 请求失败。
 
-证据：[Framelink 专项报告](../../../../output/playwright/fams-ui/framelink-verification.json)、[来源对照页](figma-reference/index.html)、`scripts/verify-framelink.js`。此次只校准本地文件，未写入云端。
+证据：Framelink 专项报告（本机 `output/playwright/fams-ui/framelink-verification.json`）、[来源对照页](figma-reference/index.html)、`scripts/verify-framelink.js`。此次只校准本地文件，未写入云端。

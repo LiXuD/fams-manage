@@ -38,4 +38,4 @@ rtk proxy python3 -m http.server 8765 --bind 127.0.0.1 --directory docs/superpow
 
 ## 验证记录
 
-最终检查结果见 [D0.2 原型走查记录](../../../../output/playwright/fams-ia/d02-verification.md)。截图为低保真画布，不是生产系统截图。
+最终检查结果见 D0.2 原型走查记录（本机 `output/playwright/fams-ia/d02-verification.md`）。截图为低保真画布，不是生产系统截图。
