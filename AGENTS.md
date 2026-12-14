@@ -2,8 +2,8 @@
 
 ## 开工前
 
-1. 先读 [DESIGN-HANDOFF.md](DESIGN-HANDOFF.md)，确认阶段、已验证候选和下一步。分支、版本、完成度随交接更新，不在本文件另记。
-2. 所有 shell 命令使用 `rtk` 前缀。需要原始输出时使用 `rtk proxy`。在项目根目录核对工作区，保留他人的改动。
+1. 涉及阶段、候选、开发、评审或交接时，先读 [DESIGN-HANDOFF.md](DESIGN-HANDOFF.md)。分支、版本和完成度以现有证据为准。
+2. 所有 shell 命令使用 `rtk` 前缀，原始输出用 `rtk proxy`。依赖仓库状态或准备写入时，在根目录核对以下信息，保留他人改动。
 
    ```sh
    rtk git status --short --branch
@@ -13,7 +13,7 @@
    ```
 
 3. 主线为 `main`，指定远端为 `https://github.com/LiXuD/fams-manage.git`。先确认当前工作树与任务归属。旧分支名、历史交接和本地远端跟踪引用都不能证明远端现状。
-4. 从[开发计划 §四.5](docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md#5-里程碑与任务台账)选取任务，核对必需子项、依赖、任务卡和证据。历史计划和旧评审仅供追溯，不据此恢复已完成任务。
+4. 续接开发时，从[开发计划 §四.5](docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md#5-里程碑与任务台账)选取任务，核对必需子项、依赖、任务卡和证据。历史计划和旧评审仅供追溯，不据此恢复已完成任务。
 
 ## 范围与实现
 
