@@ -1,15 +1,21 @@
 package com.fams.requisition;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
 import com.fams.masterdata.RequisitionMasterDataPort;
+import com.fams.masterdata.RequisitionMasterDataPort.MasterReference;
+import com.fams.requisition.RequisitionWorkflowRepository.DemandRow;
 import com.fams.requisition.RequisitionInput.Allocation;
 import com.fams.requisition.RequisitionInput.Demand;
 import com.fams.requisition.RequisitionInput.Draft;
 import com.fams.requisition.RequisitionInput.Reference;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -20,6 +26,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -31,8 +38,9 @@ import java.util.UUID;
 /** Short transactions: credential/account, request, references, then sorted asset locks. */
 @Service
 @Profile("fams-product")
-@Transactional(isolation = Isolation.READ_COMMITTED)
 class RequisitionService {
+    private static final Logger LOG = LoggerFactory.getLogger(RequisitionService.class);
+
     private static final List<String> STATUSES =
             List.of(
                     "DRAFT",
@@ -46,6 +54,8 @@ class RequisitionService {
                     "UNFULFILLABLE",
                     "CANCELLED");
     private final JdbcTemplate db;
+    private final RequisitionReadRepository read;
+    private final RequisitionWorkflowRepository workflow;
     private final ObjectMapper json;
     private final Clock clock;
     private final RequisitionActorContext actors;
@@ -53,18 +63,24 @@ class RequisitionService {
 
     RequisitionService(
             JdbcTemplate db,
+            RequisitionReadRepository read,
+            RequisitionWorkflowRepository workflow,
             ObjectMapper json,
             Clock clock,
             RequisitionActorContext actors,
             RequisitionMasterDataPort references) {
         this.db = db;
+        this.read = read;
+        this.workflow = workflow;
         this.json = json;
         this.clock = clock;
         this.actors = actors;
         this.references = references;
     }
 
-    Map<String, Object> catalog(Actor actor, String kind, int page, int size) {
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public RequisitionViews.CatalogPage catalog(Actor actor, String kind, int page, int size) {
+        LOG.debug("Reading requisition catalog actor={} kind={} page={} size={}", actor.id(), kind, page, size);
         Current current = actors.revalidateLocked(actor);
         if (!List.of("category", "organization", "employee", "location").contains(kind)) {
             throw RequisitionFailure.invalid("REQUISITION_CATALOG_INVALID");
@@ -74,67 +90,50 @@ class RequisitionService {
                 current.globalApplicant() || current.has(Role.DEPARTMENT_ASSET_MANAGER)
                         ? null
                         : current.employeeId();
-        var items =
-                references.choices(kind, employee, org, page, size).stream()
-                        .map(this::clean)
-                        .toList();
-        return Map.of(
-                "items",
+        var items = references.choices(kind, employee, org, page, size);
+        return new RequisitionViews.CatalogPage(
                 items,
-                "page",
                 page,
-                "pageSize",
                 size,
-                "employeeId",
                 Long.toString(current.employeeId()),
-                "organizationId",
                 Long.toString(current.organizationId()),
-                "canApplyShared",
                 current.globalApplicant() || current.has(Role.DEPARTMENT_ASSET_MANAGER));
     }
 
-    Map<String, Object> list(Actor actor, int page, int size, String status) {
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public RequisitionViews.Page<RequisitionViews.Summary> list(Actor actor, int page, int size, String status) {
+        LOG.debug("Listing requisitions actor={} page={} size={} status={}", actor.id(), page, size, status);
         Current current = actors.revalidateLocked(actor);
         if (status != null && !STATUSES.contains(status)) {
             throw RequisitionFailure.invalid("REQUISITION_FILTER_INVALID");
         }
-        var args = new ArrayList<Object>();
-        String scope = scope(current, args);
-        args.add(status);
-        args.add(status);
-        String from =
-                " FROM fams_requisition r WHERE ("
-                        + scope
-                        + ") AND (? IS NULL OR request_status=?)";
-        long total =
-                Objects.requireNonNull(
-                        db.queryForObject("SELECT COUNT(*)" + from, Long.class, args.toArray()));
-        args.add(size);
-        args.add((page - 1) * size);
-        var items =
-                db.queryForList(
-                        "SELECT r.*"
-                                + from
-                                + " ORDER BY updated_at DESC,r.id DESC LIMIT ? OFFSET ?",
-                        args.toArray());
-        return Map.of(
-                "items",
-                items.stream().map(this::clean).toList(),
-                "total",
+        long total = read.countSummaries(current, status);
+        var items = read.summaries(current, status, size, (page - 1) * size);
+        return new RequisitionViews.Page<>(
+                items.stream().map(row -> RequisitionViews.summary(json, row)).toList(),
                 total,
-                "page",
                 page,
-                "pageSize",
                 size);
     }
 
-    Map<String, Object> get(Actor actor, long id) {
+    /**
+     * Typed detail for HTTP exits and idempotency receipts (JAVA-14b1/14c).
+     *
+     * <p>Single assembly source for every detail-shaped exit, including the reassignment
+     * declareUnavailable/reassign receipts, so responses and stored receipts stay tree-identical
+     * by construction. The former {@code Map}-facade {@code get} compatibility wrapper was
+     * removed in JAVA-14c once RequisitionReassignmentService moved to this typed exit.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public RequisitionViews.Detail getDetail(Actor actor, long id) {
+        LOG.debug("Reading requisition detail actor={} requestId={}", actor.id(), id);
         Current current = actors.revalidateLocked(actor);
         requireVisible(current, id);
-        return detail(id);
+        return detailView(id);
     }
 
-    Map<String, Object> create(Actor actor, String key, Draft input) {
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public RequisitionViews.Detail create(Actor actor, String key, Draft input) {
         Current current = actors.revalidateLocked(actor);
         String hash = digest("create", input);
         var replay = replay(current, "create", key, hash);
@@ -143,10 +142,12 @@ class RequisitionService {
         }
         long id = createDraft(current, input, null, null, null);
         audit(actor, current, "REQUISITION_CREATED", id, null, 0L, Map.of());
+        LOG.info("Created requisition draft actor={} requestId={}", current.id(), id);
         return finish(current, "create", key, hash, id, 201);
     }
 
-    Map<String, Object> revise(Actor actor, long id, long version, String key, Draft input) {
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public RequisitionViews.Detail revise(Actor actor, long id, long version, String key, Draft input) {
         Current current = actors.revalidateLocked(actor);
         requireVisible(current, id);
         String hash = digest("revise:" + id + ":" + version, input);
@@ -157,11 +158,11 @@ class RequisitionService {
         var header = header(id);
         checkVersion(header, version);
         creator(current, header);
-        if (!List.of("DRAFT", "REJECTED").contains(text(header, "request_status"))) {
+        if (!List.of("DRAFT", "REJECTED").contains(header.requestStatus())) {
             throw RequisitionFailure.conflict("REQUISITION_APPROVED_SCOPE_IMMUTABLE");
         }
         var resolved = resolve(current, input);
-        borrowDate(input, text(header, "parameter_snapshot_json"));
+        borrowDate(input, header.parameterSnapshotJson());
         checkSource(header, input);
         // Only pre-execution rows can be revised;
         // Previous decisions keep their immutable JSON snapshot.
@@ -169,17 +170,20 @@ class RequisitionService {
         insertDemands(id, resolved);
         db.update(
                 "UPDATE fams_requisition SET"
-                    + " request_version=request_version+1,request_status='DRAFT',version=version+1,request_type=?,expected_return_date=?,updated_at=?"
+                    + " request_version=request_version+1,request_status='DRAFT',version=version+1,"
+                    + "request_type=?,expected_return_date=?,updated_at=?"
                     + " WHERE id=?",
                 input.requestType(),
                 input.expectedReturnDate(),
                 now(),
                 id);
         audit(actor, current, "REQUISITION_REVISED", id, version, version + 1, Map.of());
+        LOG.info("Revised requisition draft actor={} requestId={} version={}", current.id(), id, version);
         return finish(current, "revise", key, hash, id, 200);
     }
 
-    Map<String, Object> submit(Actor actor, long id, long version, String key) {
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public RequisitionViews.Detail submit(Actor actor, long id, long version, String key) {
         Current current = actors.revalidateLocked(actor);
         requireVisible(current, id);
         String hash = digest("submit:" + id + ":" + version, Map.of());
@@ -190,21 +194,23 @@ class RequisitionService {
         var header = header(id);
         checkVersion(header, version);
         creator(current, header);
-        if (!"DRAFT".equals(text(header, "request_status"))) {
+        if (!"DRAFT".equals(header.requestStatus())) {
             throw RequisitionFailure.conflict("REQUISITION_STATE_CONFLICT");
         }
         Draft input = draftFromRows(header, demands(id));
-        borrowDate(input, text(header, "parameter_snapshot_json"));
+        borrowDate(input, header.parameterSnapshotJson());
         resolve(current, input);
         checkSource(header, input);
         changeStatus(id, "PENDING_ADMIN_DECISION");
         db.update("UPDATE fams_requisition SET submitted_at=? WHERE id=?", now(), id);
         todo(id, "ADMIN_DECISION", "ASSET_ADMIN", null);
         audit(actor, current, "REQUISITION_SUBMITTED", id, version, version + 1, Map.of());
+        LOG.info("Submitted requisition actor={} requestId={} version={}", current.id(), id, version);
         return finish(current, "submit", key, hash, id, 200);
     }
 
-    Map<String, Object> decide(
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public RequisitionViews.Detail decide(
             Actor actor, long id, long version, String key, RequisitionInput.Decision input) {
         Current current = actors.revalidateLocked(actor);
         role(current, Role.ASSET_ADMIN);
@@ -216,25 +222,20 @@ class RequisitionService {
         }
         var header = header(id);
         checkVersion(header, version);
-        if (!"PENDING_ADMIN_DECISION".equals(text(header, "request_status"))) {
+        if (!"PENDING_ADMIN_DECISION".equals(header.requestStatus())) {
             throw RequisitionFailure.conflict("REQUISITION_ALREADY_DECIDED");
         }
         if (!List.of("APPROVED", "REJECTED").contains(input.result())
                 || "REJECTED".equals(input.result()) && blank(input.comment())) {
             throw RequisitionFailure.invalid("REQUISITION_DECISION_INVALID");
         }
-        var proposal =
-                one(
-                        "SELECT * FROM fams_requisition_change_proposal WHERE request_id=? "
-                                + "AND request_version=? AND proposal_status='PENDING' FOR UPDATE",
-                        id,
-                        number(header, "request_version"));
+        var proposal = workflow.lockPendingProposal(id, header.requestVersion());
         if (proposal != null) {
             return decideChange(actor, current, header, proposal, version, key, hash, input);
         }
         var demandRows = demands(id);
         if ("APPROVED".equals(input.result())) {
-            borrowDate(draftFromRows(header, demandRows), text(header, "parameter_snapshot_json"));
+            borrowDate(draftFromRows(header, demandRows), header.parameterSnapshotJson());
             revalidateTargets(demandRows);
         }
         long audit =
@@ -248,12 +249,13 @@ class RequisitionService {
                         Map.of());
         db.update(
                 "INSERT INTO fams_requisition_decision"
-                    + " (request_id,request_version,decision_result,approved_scope_json,comment_text,decided_by_account_id,decided_at,audit_event_id)"
+                    + " (request_id,request_version,decision_result,approved_scope_json,comment_text,"
+                    + "decided_by_account_id,decided_at,audit_event_id)"
                     + " VALUES (?,?,?,?,?,?,?,?)",
                 id,
-                number(header, "request_version"),
+                header.requestVersion(),
                 input.result(),
-                encode(cleanRows(demandRows)),
+                encode(demandRows.stream().map(row -> demandSnapshot(json, row)).toList()),
                 input.comment(),
                 current.id(),
                 now(),
@@ -264,10 +266,13 @@ class RequisitionService {
         if ("APPROVED".equals(input.result())) {
             todo(id, "WAREHOUSE_CLAIM", "WAREHOUSE_OPERATOR", null);
         }
+        LOG.info("Decided requisition actor={} requestId={} result={} version={}",
+                current.id(), id, input.result(), version);
         return finish(current, "decide", key, hash, id, 200);
     }
 
-    Map<String, Object> proposeChange(Actor actor, long id, long version, String key, Draft input) {
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public RequisitionViews.Detail proposeChange(Actor actor, long id, long version, String key, Draft input) {
         Current current = actors.revalidateLocked(actor);
         requireVisible(current, id);
         String hash = digest("change:" + id + ":" + version, input);
@@ -280,7 +285,7 @@ class RequisitionService {
         if (!approved(header)) {
             throw RequisitionFailure.conflict("REQUISITION_NOT_APPROVED");
         }
-        if (number(header, "creator_account_id") != current.id()) {
+        if (header.creatorAccountId() != current.id()) {
             role(current, Role.WAREHOUSE_OPERATOR);
             owner(current, header, false);
         }
@@ -305,12 +310,13 @@ class RequisitionService {
                         Map.of());
         db.update(
                 "INSERT INTO fams_requisition_change_proposal"
-                    + " (request_id,request_version,previous_request_version,previous_request_status,proposal_json,proposal_status,proposed_by_account_id,proposed_at,audit_event_id)"
+                    + " (request_id,request_version,previous_request_version,previous_request_status,"
+                    + "proposal_json,proposal_status,proposed_by_account_id,proposed_at,audit_event_id)"
                     + " VALUES (?,?,?,?,?,'PENDING',?,?,?)",
                 id,
                 revision,
-                number(header, "request_version"),
-                text(header, "request_status"),
+                header.requestVersion(),
+                header.requestStatus(),
                 encode(input),
                 current.id(),
                 now(),
@@ -318,13 +324,14 @@ class RequisitionService {
         db.update("UPDATE fams_requisition SET request_version=? WHERE id=?", revision, id);
         changeStatus(id, "PENDING_ADMIN_DECISION");
         todo(id, "ADMIN_DECISION", "ASSET_ADMIN", null);
+        LOG.info("Proposed requisition change actor={} requestId={} revision={}", current.id(), id, revision);
         return finish(current, "change", key, hash, id, 200);
     }
 
     private void validateChange(long id, Draft input) {
         var header = header(id);
-        if (!input.requestType().equals(text(header, "request_type"))
-                || !Objects.equals(input.expectedReturnDate(), date(header, "expected_return_date"))) {
+        if (!input.requestType().equals(header.requestType())
+                || !Objects.equals(input.expectedReturnDate(), header.expectedReturnDate())) {
             throw RequisitionFailure.conflict("LOAN_DATE_REQUIRES_EXTENSION");
         }
         var rows = demands(id);
@@ -335,11 +342,11 @@ class RequisitionService {
             var old = rows.get(i);
             Demand next = input.demands().get(i);
             long immutable =
-                    number(old, "pending_handover_quantity")
-                            + number(old, "completed_quantity")
-                            + number(old, "unfulfillable_quantity")
-                            + number(old, "cancelled_quantity");
-            Demand prior = inputFromRow(old, (int) number(old, "requested_quantity"));
+                    old.pendingHandoverQuantity()
+                            + old.completedQuantity()
+                            + old.unfulfillableQuantity()
+                            + old.cancelledQuantity();
+            Demand prior = inputFromRow(old, (int) old.requestedQuantity());
             boolean sameTarget =
                     next.category().id() == prior.category().id()
                             && next.organization().id() == prior.organization().id()
@@ -352,17 +359,17 @@ class RequisitionService {
         }
     }
 
-    private Map<String, Object> decideChange(
+    private RequisitionViews.Detail decideChange(
             Actor actor,
             Current current,
-            Map<String, Object> header,
-            Map<String, Object> proposal,
+            RequisitionWorkflowRepository.Header header,
+            RequisitionWorkflowRepository.Proposal proposal,
             long version,
             String key,
             String hash,
             RequisitionInput.Decision input) {
-        long id = number(header, "id");
-        Draft draft = json.readValue(text(proposal, "proposal_json"), Draft.class);
+        long id = header.id();
+        Draft draft = json.readValue(proposal.proposalJson(), Draft.class);
         if ("APPROVED".equals(input.result())) {
             var resolved = resolve(current, draft);
             validateChange(id, draft);
@@ -373,22 +380,25 @@ class RequisitionService {
                 var row = resolved.get(i);
                 Demand next = draft.demands().get(i);
                 long immutable =
-                        number(old, "pending_handover_quantity")
-                                + number(old, "completed_quantity")
-                                + number(old, "unfulfillable_quantity")
-                                + number(old, "cancelled_quantity");
-                @SuppressWarnings("unchecked")
-                var category = (Map<String, Object>) row.get("category");
+                        old.pendingHandoverQuantity()
+                                + old.completedQuantity()
+                                + old.unfulfillableQuantity()
+                                + old.cancelledQuantity();
+                var category = row.category();
                 db.update(
                         "UPDATE fams_requisition_demand SET"
                             + " category_id=?,category_version_snapshot=?,category_name_snapshot=?,"
-                            + "specification=?,preferred_brand=?,preferred_model=?,purpose=?,expected_date=?,custody_type=?,"
-                            + "target_organization_id=?,organization_version_snapshot=?,target_employee_id=?,target_department_employee_id=?,"
-                            + "employee_version_snapshot=?,target_location_id=?,location_version_snapshot=?,target_snapshot_json=?,requested_quantity=?,pending_allocation_quantity=?,version=version+1"
+                            + "specification=?,preferred_brand=?,preferred_model=?,purpose=?,"
+                            + "expected_date=?,custody_type=?,"
+                            + "target_organization_id=?,organization_version_snapshot=?,target_employee_id=?,"
+                            + "target_department_employee_id=?,"
+                            + "employee_version_snapshot=?,target_location_id=?,location_version_snapshot=?,"
+                            + "target_snapshot_json=?,requested_quantity=?,pending_allocation_quantity=?,"
+                            + "version=version+1"
                             + " WHERE id=?",
                         next.category().id(),
                         next.category().version(),
-                        text(category, "name"),
+                        category.name(),
                         next.specification(),
                         next.preferredBrand(),
                         next.preferredModel(),
@@ -405,14 +415,14 @@ class RequisitionService {
                         encode(
                                 Map.of(
                                         "employee",
-                                        row.get("employee"),
+                                        row.employee(),
                                         "organization",
-                                        row.get("organization"),
+                                        row.organization(),
                                         "location",
-                                        row.get("location"))),
+                                        row.location())),
                         next.quantity(),
                         next.quantity() - immutable,
-                        number(old, "id"));
+                        old.id());
             }
         }
         long audit =
@@ -426,12 +436,13 @@ class RequisitionService {
                         Map.of());
         db.update(
                 "INSERT INTO fams_requisition_decision"
-                    + " (request_id,request_version,decision_result,approved_scope_json,comment_text,decided_by_account_id,decided_at,audit_event_id)"
+                    + " (request_id,request_version,decision_result,approved_scope_json,comment_text,"
+                    + "decided_by_account_id,decided_at,audit_event_id)"
                     + " VALUES (?,?,?,?,?,?,?,?)",
                 id,
-                number(header, "request_version"),
+                header.requestVersion(),
                 input.result(),
-                encode(cleanRows(demands(id))),
+                encode(demands(id).stream().map(row -> demandSnapshot(json, row)).toList()),
                 input.comment(),
                 current.id(),
                 now(),
@@ -441,28 +452,26 @@ class RequisitionService {
                         + " id=?",
                 input.result(),
                 now(),
-                number(proposal, "id"));
+                proposal.id());
         if ("REJECTED".equals(input.result())) {
             db.update(
                     "UPDATE fams_requisition SET request_version=? WHERE id=?",
-                    number(proposal, "previous_request_version"),
+                    proposal.previousRequestVersion(),
                     id);
         }
-        boolean claimed =
-                one(
-                                "SELECT id FROM fams_requisition_ownership WHERE request_id=? AND"
-                                        + " archived_at IS NULL",
-                                id)
-                        != null;
+        boolean claimed = workflow.hasActiveOwnership(id);
         changeStatus(id, claimed ? state(id) : "WAITING_WAREHOUSE_CLAIM");
         closeTodo(id, "ADMIN_DECISION");
         if (!claimed) {
             todo(id, "WAREHOUSE_CLAIM", "WAREHOUSE_OPERATOR", null);
         }
+        LOG.info("Decided requisition change proposal actor={} requestId={} result={} version={}",
+                current.id(), id, input.result(), version);
         return finish(current, "decide", key, hash, id, 200);
     }
 
-    Map<String, Object> cancel(
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public RequisitionViews.Detail cancel(
             Actor actor, long id, long version, String key, RequisitionInput.Reason input) {
         Current current = actors.revalidateLocked(actor);
         requireVisible(current, id);
@@ -475,14 +484,10 @@ class RequisitionService {
         checkVersion(header, version);
         creator(current, header);
         if (!List.of("DRAFT", "REJECTED", "PENDING_ADMIN_DECISION")
-                .contains(text(header, "request_status"))) {
+                .contains(header.requestStatus())) {
             throw RequisitionFailure.conflict("REQUISITION_STATE_CONFLICT");
         }
-        if (one(
-                        "SELECT id FROM fams_requisition_change_proposal WHERE request_id=? AND"
-                                + " proposal_status='PENDING'",
-                        id)
-                != null) {
+        if (workflow.hasPendingChange(id)) {
             throw RequisitionFailure.conflict("REQUISITION_APPROVED_CHANGE_PENDING");
         }
         db.update(
@@ -499,10 +504,12 @@ class RequisitionService {
                 version,
                 version + 1,
                 Map.of("reason", input.reason()));
+        LOG.info("Cancelled requisition actor={} requestId={} version={}", current.id(), id, version);
         return finish(current, "cancel", key, hash, id, 200);
     }
 
-    Map<String, Object> claim(Actor actor, long id, long version, String key) {
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public RequisitionViews.Detail claim(Actor actor, long id, long version, String key) {
         Current current = actors.revalidateLocked(actor);
         role(current, Role.WAREHOUSE_OPERATOR);
         requireVisible(current, id);
@@ -517,10 +524,16 @@ class RequisitionService {
         changeStatus(id, state(id));
         closeTodo(id, "WAREHOUSE_CLAIM");
         audit(actor, current, "REQUISITION_CLAIMED", id, version, version + 1, Map.of());
+        LOG.info("Claimed requisition for warehouse processing actor={} requestId={} version={}",
+                current.id(), id, version);
         return finish(current, "claim", key, hash, id, 200);
     }
 
-    Map<String, Object> inventory(Actor actor, long id, long demandId, int page, int size) {
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public RequisitionViews.Page<RequisitionViews.InventoryAsset> inventory(Actor actor, long id, long demandId,
+            int page, int size) {
+        LOG.debug("Listing inventory for requisition demand actor={} requestId={} demandId={} page={} size={}",
+                actor.id(), id, demandId, page, size);
         Current current = actors.revalidateLocked(actor);
         role(current, Role.WAREHOUSE_OPERATOR);
         requireVisible(current, id);
@@ -529,27 +542,16 @@ class RequisitionService {
         if (!approved(header)) {
             throw RequisitionFailure.conflict("REQUISITION_NOT_APPROVED");
         }
-        var values =
-                db.queryForList(
-                        "SELECT a.id,a.asset_code,a.name,a.brand_id,a.model,a.version,a.category_id"
-                                + " FROM fams_asset a WHERE "
-                                + inventoryPredicate()
-                                + " ORDER BY a.id LIMIT ? OFFSET ?",
-                        number(demand, "category_id"),
-                        size,
-                        (page - 1) * size);
-        return Map.of(
-                "items",
-                cleanRows(values),
-                "total",
-                available(number(demand, "category_id")),
-                "page",
+        var values = read.inventory(demand.categoryId(), size, (page - 1) * size);
+        return new RequisitionViews.Page<>(
+                values.stream().map(RequisitionViews::inventoryAsset).toList(),
+                read.available(demand.categoryId()),
                 page,
-                "pageSize",
                 size);
     }
 
-    Map<String, Object> allocate(
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public RequisitionViews.Detail allocate(
             Actor actor, long id, long demandId, long version, String key, Allocation input) {
         Current current = actors.revalidateLocked(actor);
         role(current, Role.WAREHOUSE_OPERATOR);
@@ -565,48 +567,38 @@ class RequisitionService {
         var demand = demand(id, demandId);
         revalidateTargets(List.of(demand));
         requireApprovedScope(header, demand);
-        Map<String, Object> predecessor = null;
+        RequisitionWorkflowRepository.Predecessor predecessor = null;
         if (input.predecessorAllocationId() != null) {
-            predecessor =
-                    one(
-                            "SELECT * FROM fams_requisition_allocation WHERE id=? AND request_id=? "
-                                    + "AND demand_id=? FOR UPDATE",
-                            input.predecessorAllocationId(),
-                            id,
-                            demandId);
+            predecessor = workflow.lockPredecessor(input.predecessorAllocationId(), id, demandId);
             if (predecessor == null
-                    || !"WAITING_DELIVERY".equals(text(predecessor, "allocation_status"))
+                    || !"WAITING_DELIVERY".equals(predecessor.allocationStatus())
                     || blank(input.replacementReason())) {
                 throw RequisitionFailure.conflict("REQUISITION_REPLACEMENT_INVALID");
             }
-        } else if (number(demand, "pending_allocation_quantity") < 1) {
+        } else if (demand.pendingAllocationQuantity() < 1) {
             throw RequisitionFailure.conflict("REQUISITION_QUANTITY_EXCEEDED");
         }
         var assetIds = new java.util.TreeSet<Long>();
         assetIds.add(input.asset().id());
         if (predecessor != null) {
-            assetIds.add(number(predecessor, "asset_id"));
+            assetIds.add(predecessor.assetId());
         }
-        Map<String, Object> asset = null;
+        RequisitionWorkflowRepository.Asset asset = null;
         for (long assetId : assetIds) {
-            var row = one("SELECT * FROM fams_asset WHERE id=? FOR UPDATE", assetId);
+            var row = workflow.lockAsset(assetId);
             if (assetId == input.asset().id()) {
                 asset = row;
             }
         }
         if (asset == null
-                || number(asset, "version") != input.asset().version()
-                || number(asset, "category_id") != number(demand, "category_id")
-                || !"ACTIVE".equals(text(asset, "card_stage"))
-                || !"IN_STOCK".equals(text(asset, "lifecycle_status"))
-                || !"NORMAL".equals(text(asset, "exception_status"))) {
+                || asset.version() != input.asset().version()
+                || asset.categoryId() != demand.categoryId()
+                || !"ACTIVE".equals(asset.cardStage())
+                || !"IN_STOCK".equals(asset.lifecycleStatus())
+                || !"NORMAL".equals(asset.exceptionStatus())) {
             throw RequisitionFailure.conflict("REQUISITION_ASSET_UNAVAILABLE");
         }
-        if (one(
-                        "SELECT id FROM fams_asset_business_lock WHERE asset_id=? AND released_at"
-                                + " IS NULL FOR UPDATE",
-                        input.asset().id())
-                != null) {
+        if (workflow.hasActiveAssetLink(input.asset().id())) {
             throw RequisitionFailure.conflict("REQUISITION_ASSET_LOCKED");
         }
         long audit =
@@ -623,13 +615,13 @@ class RequisitionService {
                                 "demandId",
                                 Long.toString(demandId)));
         if (predecessor != null) {
-            long oldLock = number(predecessor, "business_lock_id");
-            var lock = one("SELECT * FROM fams_asset_business_lock WHERE id=? FOR UPDATE", oldLock);
+            long oldLock = predecessor.businessLockId();
+            var lock = workflow.lockAssetLink(oldLock);
             if (lock == null
-                    || lock.get("released_at") != null
-                    || !"REQUISITION".equals(text(lock, "business_type"))
-                    || number(lock, "business_id") != id
-                    || number(lock, "business_item_id") != demandId) {
+                    || lock.releasedAt() != null
+                    || !"REQUISITION".equals(lock.businessType())
+                    || lock.businessId() != id
+                    || lock.businessItemId() != demandId) {
                 throw RequisitionFailure.conflict("REQUISITION_LOCK_CONFLICT");
             }
             db.update(
@@ -658,7 +650,8 @@ class RequisitionService {
         db.update(
                 "INSERT INTO fams_requisition_allocation"
                     + " (request_id,demand_id,ownership_id,asset_id,"
-                    + "asset_version_snapshot,asset_snapshot_json,business_lock_id,allocation_status,predecessor_allocation_id,allocated_at,audit_event_id)"
+                    + "asset_version_snapshot,asset_snapshot_json,business_lock_id,allocation_status,"
+                    + "predecessor_allocation_id,allocated_at,audit_event_id)"
                     + " VALUES (?,?,?,?,?,?,?,'WAITING_DELIVERY',?,?,?)",
                 id,
                 demandId,
@@ -673,17 +666,21 @@ class RequisitionService {
         if (predecessor == null) {
             db.update(
                     "UPDATE fams_requisition_demand SET"
-                        + " pending_allocation_quantity=pending_allocation_quantity-1,pending_handover_quantity=pending_handover_quantity+1,version=version+1"
+                        + " pending_allocation_quantity=pending_allocation_quantity-1,"
+                        + "pending_handover_quantity=pending_handover_quantity+1,version=version+1"
                         + " WHERE id=?",
                     demandId);
         }
         changeStatus(id, state(id));
         closeTodo(id, "WAREHOUSE_CLAIM");
         todo(id, "WAREHOUSE_HANDOVER", "WAREHOUSE_OPERATOR", current.id());
+        LOG.info("Allocated asset to requisition actor={} requestId={} demandId={} assetId={}",
+                current.id(), id, demandId, input.asset().id());
         return finish(current, "allocate", key, hash, id, 200);
     }
 
-    Map<String, Object> unfulfillable(
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public RequisitionViews.Detail unfulfillable(
             Actor actor,
             long id,
             long demandId,
@@ -703,7 +700,7 @@ class RequisitionService {
         owner(current, header, true);
         var demand = demand(id, demandId);
         requireApprovedScope(header, demand);
-        if (input.quantity() > number(demand, "pending_allocation_quantity")
+        if (input.quantity() > demand.pendingAllocationQuantity()
                 || !List.of(
                                 "STOCK_SHORTAGE",
                                 "SPECIFICATION_MISMATCH",
@@ -725,40 +722,46 @@ class RequisitionService {
         var summary =
                 Map.of(
                         "categoryId",
-                        Long.toString(number(demand, "category_id")),
+                        Long.toString(demand.categoryId()),
                         "availableCount",
-                        available(number(demand, "category_id")),
+                        read.available(demand.categoryId()),
                         "queriedAt",
                         clock.instant().toString(),
                         "criteria",
                         "ACTIVE / IN_STOCK / NORMAL / no active business lock");
         db.update(
                 "INSERT INTO fams_requisition_unfulfillable"
-                    + " (request_id,demand_id,quantity,reason_code,reason_description,requirement_snapshot_json,inventory_query_summary_json,recorded_by_account_id,recorded_at,audit_event_id)"
+                    + " (request_id,demand_id,quantity,reason_code,reason_description,"
+                    + "requirement_snapshot_json,inventory_query_summary_json,recorded_by_account_id,"
+                    + "recorded_at,audit_event_id)"
                     + " VALUES (?,?,?,?,?,?,?,?,?,?)",
                 id,
                 demandId,
                 input.quantity(),
                 input.reason(),
                 input.description(),
-                encode(clean(demand)),
+                encode(demandSnapshot(json, demand)),
                 encode(summary),
                 current.id(),
                 now(),
                 audit);
         db.update(
                 "UPDATE fams_requisition_demand SET"
-                    + " pending_allocation_quantity=pending_allocation_quantity-?,unfulfillable_quantity=unfulfillable_quantity+?,version=version+1"
+                    + " pending_allocation_quantity=pending_allocation_quantity-?,"
+                    + "unfulfillable_quantity=unfulfillable_quantity+?,version=version+1"
                     + " WHERE id=?",
                 input.quantity(),
                 input.quantity(),
                 demandId);
         changeStatus(id, state(id));
         closeTodo(id, "WAREHOUSE_CLAIM");
+        LOG.info("Recorded unfulfillable demand actor={} requestId={} demandId={} quantity={}",
+                current.id(), id, demandId, input.quantity());
         return finish(current, "unfulfillable", key, hash, id, 200);
     }
 
-    Map<String, Object> dispute(
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public RequisitionViews.Detail dispute(
             Actor actor, long id, long version, String key, RequisitionInput.Reason input) {
         Current current = actors.revalidateLocked(actor);
         requireVisible(current, id);
@@ -770,7 +773,7 @@ class RequisitionService {
         var header = header(id);
         checkVersion(header, version);
         creator(current, header);
-        if (demands(id).stream().noneMatch(d -> number(d, "unfulfillable_quantity") > 0)) {
+        if (demands(id).stream().noneMatch(d -> d.unfulfillableQuantity() > 0)) {
             throw RequisitionFailure.conflict("REQUISITION_NO_UNFULFILLED_DEMAND");
         }
         todo(id, "UNFULFILLABLE_REVIEW", "ASSET_ADMIN", null);
@@ -782,10 +785,12 @@ class RequisitionService {
                 version,
                 version,
                 Map.of("reason", input.reason()));
+        LOG.info("Disputed unfulfillable requisition actor={} requestId={} version={}", current.id(), id, version);
         return finish(current, "dispute", key, hash, id, 200);
     }
 
-    Map<String, Object> followup(Actor actor, long id, long demandId, long version, String key) {
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public RequisitionViews.Detail followup(Actor actor, long id, long demandId, long version, String key) {
         Current current = actors.revalidateLocked(actor);
         requireVisible(current, id);
         String hash = digest("followup:" + id + ":" + demandId + ":" + version, Map.of());
@@ -796,26 +801,19 @@ class RequisitionService {
         var header = header(id);
         creator(current, header);
         var source = demand(id, demandId);
-        if (number(source, "unfulfillable_quantity") < 1) {
+        if (source.unfulfillableQuantity() < 1) {
             throw RequisitionFailure.conflict("REQUISITION_NO_UNFULFILLED_DEMAND");
         }
-        var link =
-                one(
-                        "SELECT * FROM fams_requisition_followup WHERE source_demand_id=? FOR"
-                                + " UPDATE",
-                        demandId);
-        if (link != null) {
-            long latestId = number(link, "latest_request_id");
+        Long latestId = workflow.lockLatestFollowup(demandId);
+        if (latestId != null) {
             var latest = header(latestId);
             boolean failed =
-                    List.of("REJECTED", "CANCELLED").contains(text(latest, "request_status"))
+                    List.of("REJECTED", "CANCELLED").contains(latest.requestStatus())
                             && demands(latestId).stream()
                                     .allMatch(
                                             d ->
-                                                    number(d, "completed_quantity") == 0
-                                                            && number(
-                                                                            d,
-                                                                            "pending_handover_quantity")
+                                                    d.completedQuantity() == 0
+                                                            && d.pendingHandoverQuantity()
                                                                     == 0);
             if (!failed) {
                 requireVisible(current, latestId);
@@ -823,42 +821,35 @@ class RequisitionService {
             }
         }
         checkVersion(header, version);
-        var reasons =
-                cleanRows(
-                        db.queryForList(
-                                "SELECT reason_code,reason_description,quantity,recorded_at FROM"
-                                        + " fams_requisition_unfulfillable WHERE request_id=? AND"
-                                        + " demand_id=? ORDER BY id",
-                                id,
-                                demandId));
-        Map<String, Object> refreshed = new LinkedHashMap<>(source);
-        for (var field :
-                Map.of(
-                                "category",
-                                "category_id",
-                                "organization",
-                                "target_organization_id",
-                                "employee",
-                                source.get("target_employee_id") != null
-                                        ? "target_employee_id"
-                                        : "target_department_employee_id",
-                                "location",
-                                "target_location_id")
-                        .entrySet()) {
-            var row = references.current(field.getKey(), number(source, field.getValue()), true);
-            if (row.isEmpty() || !"ACTIVE".equals(text(row, "status"))) {
+        var reasons = read.followupReasons(id, demandId).stream()
+                .map(row -> new FollowupReasonSnapshot(row.reasonCode(), row.reasonDescription(),
+                        row.quantity(), row.recordedAt().toInstant(ZoneOffset.UTC).toString()))
+                .toList();
+        Demand original = inputFromRow(source, (int) source.unfulfillableQuantity());
+        Reference category = original.category();
+        Reference organization = original.organization();
+        Reference employee = original.employee();
+        Reference location = original.location();
+        // Keep the reference traversal used by the previous follow-up request.
+        for (var field : Map.of("category", category, "organization", organization,
+                "employee", employee, "location", location).entrySet()) {
+            var row = references.current(field.getKey(), field.getValue().id(), true);
+            if (row == null || !"ACTIVE".equals(row.status())) {
                 throw RequisitionFailure.conflict("REQUISITION_REFERENCE_CHANGED");
             }
-            refreshed.put(field.getKey() + "_version_snapshot", number(row, "version"));
+            var currentReference = new Reference(field.getValue().id(), row.version());
+            switch (field.getKey()) {
+                case "category" -> category = currentReference;
+                case "organization" -> organization = currentReference;
+                case "employee" -> employee = currentReference;
+                case "location" -> location = currentReference;
+                default -> throw new IllegalStateException("Unknown reference type");
+            }
         }
-        Draft copied =
-                new Draft(
-                        List.of(
-                                inputFromRow(
-                                        refreshed,
-                                        (int) number(source, "unfulfillable_quantity"))),
-                        text(header, "request_type"),
-                        date(header, "expected_return_date"));
+        var refreshed = new Demand(category, original.specification(), original.preferredBrand(),
+                original.preferredModel(), original.purpose(), original.expectedDate(), original.custodyType(),
+                organization, employee, location, original.quantity());
+        Draft copied = new Draft(List.of(refreshed), header.requestType(), header.expectedReturnDate());
         long next = createDraft(current, copied, id, demandId, encode(reasons));
         db.update(
                 "INSERT INTO fams_requisition_followup"
@@ -883,31 +874,30 @@ class RequisitionService {
                         Long.toString(id),
                         "sourceDemandId",
                         Long.toString(demandId)));
+        LOG.info("Created follow-up requisition actor={} sourceRequestId={} nextRequestId={}",
+                current.id(), id, next);
         return finish(current, "followup", key, hash, next, 200);
     }
 
     private long createDraft(
             Current current, Draft input, Long sourceId, Long sourceDemand, String reasons) {
         var resolved = resolve(current, input);
-        var parameters =
-                one(
-                        "SELECT v.id,v.snapshot_json FROM fams_business_parameter_state s JOIN"
-                                + " fams_business_parameter_version v ON v.id=s.current_version_id"
-                                + " WHERE s.singleton_id=1");
+        var parameters = workflow.parameters();
         if (parameters == null) {
             throw RequisitionFailure.conflict("REQUISITION_PARAMETERS_UNAVAILABLE");
         }
-        borrowDate(input, text(parameters, "snapshot_json"));
+        borrowDate(input, parameters.snapshotJson());
         db.update(
                 "INSERT INTO fams_requisition"
                     + " (request_no,creator_account_id,creator_username_snapshot,request_status,"
-                    + "parameter_version_id,parameter_snapshot_json,request_type,expected_return_date,source_request_id,source_demand_id,source_reason_snapshot_json,created_at,updated_at)"
+                    + "parameter_version_id,parameter_snapshot_json,request_type,expected_return_date,"
+                    + "source_request_id,source_demand_id,source_reason_snapshot_json,created_at,updated_at)"
                     + " VALUES (?,?,?,'DRAFT',?,?,?,?,?,?,?,?,?)",
                 "REQ-" + UUID.randomUUID(),
                 current.id(),
                 current.username(),
-                number(parameters, "id"),
-                text(parameters, "snapshot_json"),
+                parameters.id(),
+                parameters.snapshotJson(),
                 input.requestType(),
                 input.expectedReturnDate(),
                 sourceId,
@@ -920,7 +910,10 @@ class RequisitionService {
         return id;
     }
 
-    private List<Map<String, Object>> resolve(Current current, Draft input) {
+    private record ResolvedDemand(Demand input, MasterReference category, MasterReference organization,
+            MasterReference employee, MasterReference location) {}
+
+    private List<ResolvedDemand> resolve(Current current, Draft input) {
         if (input == null
                 || input.demands() == null
                 || input.demands().isEmpty()
@@ -932,7 +925,7 @@ class RequisitionService {
                 || "BORROW".equals(input.requestType()) && input.expectedReturnDate() == null) {
             throw RequisitionFailure.invalid("LOAN_RETURN_DATE_INVALID");
         }
-        List<Map<String, Object>> result = new ArrayList<>();
+        List<ResolvedDemand> result = new ArrayList<>();
         for (Demand d : input.demands()) {
             if (d.quantity() < 1
                     || d.quantity() > 10000
@@ -947,7 +940,7 @@ class RequisitionService {
             var organization = reference("organization", d.organization());
             var employee = reference("employee", d.employee());
             var location = reference("location", d.location());
-            if (number(employee, "organization_id") != d.organization().id()) {
+            if (employee.organizationId() != d.organization().id()) {
                 throw RequisitionFailure.conflict("REQUISITION_TARGET_ORGANIZATION_MISMATCH");
             }
             if (!current.globalApplicant()
@@ -957,53 +950,44 @@ class RequisitionService {
                                     || d.employee().id() != current.employeeId())) {
                 throw RequisitionFailure.forbidden();
             }
-            result.add(
-                    Map.of(
-                            "input",
-                            d,
-                            "category",
-                            category,
-                            "organization",
-                            organization,
-                            "employee",
-                            employee,
-                            "location",
-                            location));
+            result.add(new ResolvedDemand(d, category, organization, employee, location));
         }
         return result;
     }
 
-    private Map<String, Object> reference(String kind, Reference reference) {
+    private RequisitionMasterDataPort.MasterReference reference(String kind, Reference reference) {
         if (reference == null) {
             throw RequisitionFailure.invalid("REQUISITION_REFERENCE_REQUIRED");
         }
         var row = references.current(kind, reference.id(), true);
-        if (row.isEmpty()
-                || !"ACTIVE".equals(text(row, "status"))
-                || number(row, "version") != reference.version()) {
+        if (row == null
+                || !"ACTIVE".equals(row.status())
+                || row.version() != reference.version()) {
             throw RequisitionFailure.conflict("REQUISITION_REFERENCE_CHANGED");
         }
         return row;
     }
 
-    private void insertDemands(long id, List<Map<String, Object>> resolved) {
+    private void insertDemands(long id, List<ResolvedDemand> resolved) {
         int line = 0;
         for (var row : resolved) {
-            Demand d = (Demand) row.get("input");
-            @SuppressWarnings("unchecked")
-            var category = (Map<String, Object>) row.get("category");
+            Demand d = row.input();
+            var category = row.category();
             db.update(
                     "INSERT INTO fams_requisition_demand"
                         + " (request_id,line_no,category_id,category_version_snapshot,"
-                        + "category_name_snapshot,specification,preferred_brand,preferred_model,purpose,expected_date,custody_type,"
-                        + "target_organization_id,organization_version_snapshot,target_employee_id,target_department_employee_id,"
-                        + "employee_version_snapshot,target_location_id,location_version_snapshot,target_snapshot_json,requested_quantity,pending_allocation_quantity)"
+                        + "category_name_snapshot,specification,preferred_brand,preferred_model,"
+                        + "purpose,expected_date,custody_type,"
+                        + "target_organization_id,organization_version_snapshot,target_employee_id,"
+                        + "target_department_employee_id,"
+                        + "employee_version_snapshot,target_location_id,location_version_snapshot,"
+                        + "target_snapshot_json,requested_quantity,pending_allocation_quantity)"
                         + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     id,
                     ++line,
                     d.category().id(),
                     d.category().version(),
-                    text(category, "name"),
+                    category.name(),
                     d.specification(),
                     d.preferredBrand(),
                     d.preferredModel(),
@@ -1020,27 +1004,23 @@ class RequisitionService {
                     encode(
                             Map.of(
                                     "organization",
-                                    row.get("organization"),
+                                    row.organization(),
                                     "employee",
-                                    row.get("employee"),
+                                    row.employee(),
                                     "location",
-                                    row.get("location"))),
+                                    row.location())),
                     d.quantity(),
                     d.quantity());
         }
     }
 
-    private Draft draftFromRows(Map<String, Object> header, List<Map<String, Object>> rows) {
+    private Draft draftFromRows(RequisitionWorkflowRepository.Header header, List<DemandRow> rows) {
         return new Draft(
                 rows.stream()
-                        .map(d -> inputFromRow(d, (int) number(d, "requested_quantity")))
+                        .map(d -> inputFromRow(d, (int) d.requestedQuantity()))
                         .toList(),
-                text(header, "request_type"),
-                date(header, "expected_return_date"));
-    }
-
-    private java.time.LocalDate date(Map<String, Object> row, String field) {
-        return row.get(field) == null ? null : java.time.LocalDate.parse(row.get(field).toString());
+                header.requestType(),
+                header.expectedReturnDate());
     }
 
     private void borrowDate(Draft input, String snapshot) {
@@ -1053,77 +1033,64 @@ class RequisitionService {
         }
     }
 
-    private Demand inputFromRow(Map<String, Object> d, int quantity) {
-        long employee =
-                d.get("target_employee_id") != null
-                        ? number(d, "target_employee_id")
-                        : number(d, "target_department_employee_id");
+    private Demand inputFromRow(DemandRow d, int quantity) {
         return new Demand(
-                new Reference(number(d, "category_id"), number(d, "category_version_snapshot")),
-                text(d, "specification"),
-                text(d, "preferred_brand"),
-                text(d, "preferred_model"),
-                text(d, "purpose"),
-                java.time.LocalDate.parse(d.get("expected_date").toString()),
-                text(d, "custody_type"),
+                new Reference(d.categoryId(), d.categoryVersionSnapshot()),
+                d.specification(),
+                d.preferredBrand(),
+                d.preferredModel(),
+                d.purpose(),
+                d.expectedDate(),
+                d.custodyType(),
                 new Reference(
-                        number(d, "target_organization_id"),
-                        number(d, "organization_version_snapshot")),
-                new Reference(employee, number(d, "employee_version_snapshot")),
+                        d.targetOrganizationId(),
+                        d.organizationVersionSnapshot()),
+                new Reference(d.employeeId(), d.employeeVersionSnapshot()),
                 new Reference(
-                        number(d, "target_location_id"), number(d, "location_version_snapshot")),
+                        d.targetLocationId(), d.locationVersionSnapshot()),
                 quantity);
     }
 
-    private void revalidateTargets(List<Map<String, Object>> rows) {
+    private void revalidateTargets(List<DemandRow> rows) {
         for (var d : rows) {
-            var input = inputFromRow(d, (int) number(d, "requested_quantity"));
+            var input = inputFromRow(d, (int) d.requestedQuantity());
             reference("category", input.category());
             reference("organization", input.organization());
             var employee = reference("employee", input.employee());
             reference("location", input.location());
-            if (number(employee, "organization_id") != input.organization().id()) {
+            if (employee.organizationId() != input.organization().id()) {
                 throw RequisitionFailure.conflict("REQUISITION_TARGET_ORGANIZATION_MISMATCH");
             }
         }
     }
 
-    private void checkSource(Map<String, Object> header, Draft input) {
-        if (header.get("source_demand_id") == null) {
+    private void checkSource(RequisitionWorkflowRepository.Header header, Draft input) {
+        if (header.sourceDemandId() == null) {
             return;
         }
         var source =
-                demand(number(header, "source_request_id"), number(header, "source_demand_id"));
+                demand(header.sourceRequestId(), header.sourceDemandId());
         long quantity = input.demands().stream().mapToLong(Demand::quantity).sum();
-        if (input.demands().size() != 1 || quantity > number(source, "unfulfillable_quantity")) {
+        if (input.demands().size() != 1 || quantity > source.unfulfillableQuantity()) {
             throw RequisitionFailure.conflict("REQUISITION_SOURCE_QUANTITY_EXCEEDED");
         }
-        var link =
-                one(
-                        "SELECT latest_request_id FROM fams_requisition_followup WHERE"
-                                + " source_demand_id=? FOR UPDATE",
-                        number(header, "source_demand_id"));
-        if (link == null || number(link, "latest_request_id") != number(header, "id")) {
+        Long link = workflow.lockLatestFollowup(header.sourceDemandId());
+        if (link == null || link != header.id()) {
             throw RequisitionFailure.conflict("REQUISITION_FOLLOWUP_SUPERSEDED");
         }
     }
 
-    private void requireApprovedScope(Map<String, Object> header, Map<String, Object> demand) {
+    private void requireApprovedScope(RequisitionWorkflowRepository.Header header, DemandRow demand) {
         if (!approved(header)) {
             throw RequisitionFailure.conflict("REQUISITION_NOT_APPROVED");
         }
-        var decision =
-                one(
-                        "SELECT id FROM fams_requisition_decision WHERE request_id=? AND"
-                                + " request_version=? AND decision_result='APPROVED'",
-                        number(header, "id"),
-                        number(header, "request_version"));
-        if (decision == null || number(demand, "request_id") != number(header, "id")) {
+        if (!workflow.hasApprovedDecision(header.id(), header.requestVersion())
+                || demand.requestId() != header.id()) {
             throw RequisitionFailure.conflict("REQUISITION_APPROVAL_MISSING");
         }
     }
 
-    private boolean approved(Map<String, Object> header) {
+    private boolean approved(RequisitionWorkflowRepository.Header header) {
         return List.of(
                         "WAITING_WAREHOUSE_CLAIM",
                         "WAREHOUSE_PROCESSING",
@@ -1131,22 +1098,18 @@ class RequisitionService {
                         "PARTIALLY_COMPLETED",
                         "COMPLETED",
                         "UNFULFILLABLE")
-                .contains(text(header, "request_status"));
+                .contains(header.requestStatus());
     }
 
-    private long owner(Current current, Map<String, Object> header, boolean acquire) {
+    private long owner(Current current, RequisitionWorkflowRepository.Header header, boolean acquire) {
         if (!approved(header)) {
             throw RequisitionFailure.conflict("REQUISITION_NOT_APPROVED");
         }
-        long id = number(header, "id");
-        var owner =
-                one(
-                        "SELECT * FROM fams_requisition_ownership WHERE request_id=? AND"
-                                + " archived_at IS NULL FOR UPDATE",
-                        id);
+        long id = header.id();
+        var owner = workflow.lockOwner(id);
         if (owner == null && acquire) {
             if (!List.of("WAITING_WAREHOUSE_CLAIM", "WAREHOUSE_PROCESSING", "WAITING_HANDOVER")
-                    .contains(text(header, "request_status"))) {
+                    .contains(header.requestStatus())) {
                 throw RequisitionFailure.conflict("REQUISITION_ALREADY_FINISHED");
             }
             db.update(
@@ -1157,57 +1120,20 @@ class RequisitionService {
                     now());
             return lastId();
         }
-        if (owner == null || number(owner, "processor_account_id") != current.id()) {
+        if (owner == null || owner.processorAccountId() != current.id()) {
             throw RequisitionFailure.conflict("REQUISITION_OWNED_BY_ANOTHER");
         }
-        return number(owner, "id");
-    }
-
-    private String scope(Current current, List<Object> args) {
-        args.add(current.id());
-        String result = "r.creator_account_id=?";
-        if (current.has(Role.ASSET_ADMIN)) {
-            return result + " OR r.submitted_at IS NOT NULL";
-        }
-        if (current.has(Role.WAREHOUSE_OPERATOR)) {
-            args.add(current.id());
-            return result
-                    + " OR r.request_status IN"
-                    + " ('WAITING_WAREHOUSE_CLAIM','WAREHOUSE_PROCESSING','WAITING_HANDOVER','PARTIALLY_COMPLETED','COMPLETED','UNFULFILLABLE')"
-                    + " OR (r.request_status='PENDING_ADMIN_DECISION' AND EXISTS (SELECT 1 FROM"
-                    + " fams_requisition_change_proposal p WHERE p.request_id=r.id AND"
-                    + " p.proposal_status='PENDING')) OR (r.request_status='CANCELLED' AND EXISTS"
-                    + " (SELECT 1 FROM fams_requisition_ownership o WHERE o.request_id=r.id AND"
-                    + " o.processor_account_id=?))";
-        }
-        args.add(current.employeeId());
-        args.add(current.employeeId());
-        result +=
-                " OR EXISTS (SELECT 1 FROM fams_requisition_demand d WHERE d.request_id=r.id "
-                        + "AND (d.target_employee_id=? OR d.target_department_employee_id=?))";
-        if (current.has(Role.DEPARTMENT_ASSET_MANAGER)) {
-            args.add(current.organizationId());
-            result +=
-                    " OR EXISTS (SELECT 1 FROM fams_requisition_demand d WHERE d.request_id=r.id"
-                            + " AND d.target_organization_id=?)";
-        }
-        return result;
+        return owner.id();
     }
 
     private void requireVisible(Current current, long id) {
-        List<Object> args = new ArrayList<>();
-        String scope = scope(current, args);
-        args.add(id);
-        if (one(
-                        "SELECT r.id FROM fams_requisition r WHERE (" + scope + ") AND r.id=?",
-                        args.toArray())
-                == null) {
+        if (!read.isVisible(current, id)) {
             throw RequisitionFailure.unavailable();
         }
     }
 
-    private void creator(Current current, Map<String, Object> header) {
-        if (number(header, "creator_account_id") != current.id()) {
+    private void creator(Current current, RequisitionWorkflowRepository.Header header) {
+        if (header.creatorAccountId() != current.id()) {
             throw RequisitionFailure.forbidden();
         }
     }
@@ -1218,46 +1144,40 @@ class RequisitionService {
         }
     }
 
-    private void checkVersion(Map<String, Object> header, long version) {
-        if (number(header, "version") != version) {
+    private void checkVersion(RequisitionWorkflowRepository.Header header, long version) {
+        if (header.version() != version) {
             throw RequisitionFailure.conflict("REQUISITION_VERSION_CONFLICT");
         }
     }
 
-    private Map<String, Object> header(long id) {
-        var value = one("SELECT * FROM fams_requisition WHERE id=? FOR UPDATE", id);
+    private RequisitionWorkflowRepository.Header header(long id) {
+        var value = workflow.lockHeader(id);
         if (value == null) {
             throw RequisitionFailure.unavailable();
         }
         return value;
     }
 
-    private Map<String, Object> demand(long id, long demandId) {
-        var value =
-                one(
-                        "SELECT * FROM fams_requisition_demand WHERE request_id=? AND id=? FOR"
-                                + " UPDATE",
-                        id,
-                        demandId);
+    private DemandRow demand(long id, long demandId) {
+        var value = workflow.lockDemand(id, demandId);
         if (value == null) {
             throw RequisitionFailure.unavailable();
         }
         return value;
     }
 
-    private List<Map<String, Object>> demands(long id) {
-        return db.queryForList(
-                "SELECT * FROM fams_requisition_demand WHERE request_id=? ORDER BY line_no", id);
+    private List<DemandRow> demands(long id) {
+        return workflow.demands(id);
     }
 
     private String state(long id) {
         long pending = 0, handover = 0, completed = 0, requested = 0, cancelled = 0;
         for (var d : demands(id)) {
-            pending += number(d, "pending_allocation_quantity");
-            handover += number(d, "pending_handover_quantity");
-            completed += number(d, "completed_quantity");
-            requested += number(d, "requested_quantity");
-            cancelled += number(d, "cancelled_quantity");
+            pending += d.pendingAllocationQuantity();
+            handover += d.pendingHandoverQuantity();
+            completed += d.completedQuantity();
+            requested += d.requestedQuantity();
+            cancelled += d.cancelledQuantity();
         }
         if (handover > 0) {
             return "WAITING_HANDOVER";
@@ -1293,113 +1213,59 @@ class RequisitionService {
         }
     }
 
-    private Map<String, Object> detail(long id) {
-        var value =
-                new LinkedHashMap<>(
-                        clean(
-                                Objects.requireNonNull(
-                                        one("SELECT * FROM fams_requisition WHERE id=?", id))));
-        value.put("demands", cleanRows(demands(id)));
-        value.put(
-                "handovers",
-                cleanRows(
-                        db.queryForList(
-                                "SELECT h.* FROM fams_requisition_handover h JOIN"
-                                    + " fams_requisition_allocation a ON a.id=h.allocation_id WHERE"
-                                    + " a.request_id=? ORDER BY a.id",
-                                id)));
-        value.put(
-                "handoverEvents",
-                cleanRows(
-                        db.queryForList(
-                                "SELECT e.* FROM fams_requisition_handover_event e JOIN"
-                                    + " fams_requisition_allocation a ON a.id=e.allocation_id WHERE"
-                                    + " a.request_id=? ORDER BY e.id",
-                                id)));
-
-        value.put(
-                "decisions",
-                cleanRows(
-                        db.queryForList(
-                                "SELECT * FROM fams_requisition_decision WHERE request_id=? ORDER"
-                                        + " BY id",
-                                id)));
-        value.put(
-                "allocations",
-                cleanRows(
-                        db.queryForList(
-                                "SELECT a.*,l.lock_version FROM fams_requisition_allocation a JOIN"
-                                    + " fams_asset_business_lock l ON l.id=a.business_lock_id WHERE"
-                                    + " a.request_id=? ORDER BY a.id",
-                                id)));
-        value.put(
-                "unfulfillable",
-                cleanRows(
-                        db.queryForList(
-                                "SELECT * FROM fams_requisition_unfulfillable WHERE request_id=?"
-                                        + " ORDER BY id",
-                                id)));
-        value.put(
-                "ownership",
-                cleanRows(
-                        db.queryForList(
-                                "SELECT * FROM fams_requisition_ownership WHERE request_id=? ORDER"
-                                        + " BY id",
-                                id)));
-        value.put(
-                "changes",
-                cleanRows(
-                        db.queryForList(
-                                "SELECT * FROM fams_requisition_change_proposal WHERE request_id=?"
-                                        + " ORDER BY id",
-                                id)));
-        value.put(
-                "followups",
-                cleanRows(
-                        db.queryForList(
-                                "SELECT * FROM fams_requisition_followup WHERE source_request_id=?",
-                                id)));
-        return value;
+    private RequisitionViews.Detail detailView(long id) {
+        return RequisitionViews.detail(json, Objects.requireNonNull(read.summary(id)), demands(id),
+                read.handovers(id), read.events(id), read.decisions(id), read.allocations(id), read.unfulfillable(id),
+                read.ownership(id), read.changes(id), read.followups(id));
     }
 
-    private String inventoryPredicate() {
-        return "a.category_id=? AND a.card_stage='ACTIVE' AND a.lifecycle_status='IN_STOCK' AND"
-                + " a.exception_status='NORMAL' AND NOT EXISTS (SELECT 1 FROM"
-                + " fams_asset_business_lock l WHERE l.asset_id=a.id AND l.released_at IS NULL)";
-    }
-
-    private long available(long category) {
-        return Objects.requireNonNull(
-                db.queryForObject(
-                        "SELECT COUNT(*) FROM fams_asset a WHERE " + inventoryPredicate(),
-                        Long.class,
-                        category));
-    }
-
-    private Map<String, Object> assetSnapshot(Map<String, Object> row) {
+    static Map<String, Object> demandSnapshot(ObjectMapper json, DemandRow row) {
         Map<String, Object> snapshot = new LinkedHashMap<>();
-        for (String field :
-                List.of(
-                        "id",
-                        "asset_code",
-                        "name",
-                        "category_id",
-                        "brand_id",
-                        "model",
-                        "version")) {
-            snapshot.put(field, row.get(field));
-        }
-        return clean(snapshot);
+        snapshot.put("id", Long.toString(row.id()));
+        snapshot.put("requestId", Long.toString(row.requestId()));
+        snapshot.put("lineNo", row.lineNo());
+        snapshot.put("categoryId", Long.toString(row.categoryId()));
+        snapshot.put("categoryVersionSnapshot", row.categoryVersionSnapshot());
+        snapshot.put("categoryNameSnapshot", row.categoryNameSnapshot());
+        snapshot.put("specification", row.specification());
+        snapshot.put("preferredBrand", row.preferredBrand());
+        snapshot.put("preferredModel", row.preferredModel());
+        snapshot.put("purpose", row.purpose());
+        snapshot.put("expectedDate", row.expectedDate().toString());
+        snapshot.put("custodyType", row.custodyType());
+        snapshot.put("targetOrganizationId", Long.toString(row.targetOrganizationId()));
+        snapshot.put("organizationVersionSnapshot", row.organizationVersionSnapshot());
+        snapshot.put("targetEmployeeId", Objects.toString(row.targetEmployeeId(), null));
+        snapshot.put("targetDepartmentEmployeeId", Objects.toString(row.targetDepartmentEmployeeId(), null));
+        snapshot.put("employeeVersionSnapshot", row.employeeVersionSnapshot());
+        snapshot.put("targetLocationId", Long.toString(row.targetLocationId()));
+        snapshot.put("locationVersionSnapshot", row.locationVersionSnapshot());
+        snapshot.put("targetSnapshotJson", json.readValue(row.targetSnapshotJson(), Object.class));
+        snapshot.put("requestedQuantity", row.requestedQuantity());
+        snapshot.put("pendingAllocationQuantity", row.pendingAllocationQuantity());
+        snapshot.put("pendingHandoverQuantity", row.pendingHandoverQuantity());
+        snapshot.put("completedQuantity", row.completedQuantity());
+        snapshot.put("unfulfillableQuantity", row.unfulfillableQuantity());
+        snapshot.put("cancelledQuantity", row.cancelledQuantity());
+        snapshot.put("version", row.version());
+        return snapshot;
     }
 
-    private Map<String, Object> replay(Current current, String operation, String key, String hash) {
-        var row =
-                one(
-                        "SELECT * FROM fams_idempotency_record WHERE actor_account_id=? AND"
-                                + " operation_id=? AND idempotency_key=? FOR UPDATE",
-                        current.id(),
-                        "requisition:" + operation,
-                        key);
+    private Map<String, Object> assetSnapshot(RequisitionWorkflowRepository.Asset row) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("id", Long.toString(row.id()));
+        snapshot.put("assetCode", row.assetCode());
+        snapshot.put("name", row.name());
+        snapshot.put("categoryId", Long.toString(row.categoryId()));
+        snapshot.put("brandId", Objects.toString(row.brandId(), null));
+        snapshot.put("model", row.model());
+        snapshot.put("version", row.version());
+        return snapshot;
+    }
+
+    private RequisitionViews.Detail replay(
+            Current current, String operation, String key, String hash) {
+        var row = workflow.lockReplay(current.id(), "requisition:" + operation, key);
         if (row == null) {
             return null;
         }
@@ -1407,27 +1273,28 @@ class RequisitionService {
                         db.queryForObject(
                                 "SELECT expires_at FROM fams_idempotency_record WHERE id=?",
                                 Timestamp.class,
-                                number(row, "id")))
+                                row.id()))
                 .toInstant()
                 .isAfter(clock.instant())) {
-            db.update("DELETE FROM fams_idempotency_record WHERE id=?", number(row, "id"));
+            db.update("DELETE FROM fams_idempotency_record WHERE id=?", row.id());
             return null;
         }
-        if (!hash.equals(text(row, "payload_sha256"))) {
+        if (!hash.equals(row.payloadSha256())) {
             throw RequisitionFailure.conflict("REQUISITION_IDEMPOTENCY_CONFLICT");
         }
-        requireVisible(current, number(row, "resource_id"));
+        requireVisible(current, row.resourceId());
         return json.readValue(
-                text(row, "response_body_json"),
-                new tools.jackson.core.type.TypeReference<Map<String, Object>>() {});
+                row.responseBodyJson(), RequisitionViews.Detail.class);
     }
 
-    private Map<String, Object> finish(
+    private RequisitionViews.Detail finish(
             Current current, String operation, String key, String hash, long id, int status) {
-        var result = detail(id);
+        var result = detailView(id);
         db.update(
                 "INSERT INTO fams_idempotency_record"
-                    + " (actor_account_id,operation_id,idempotency_key,payload_sha256,result_status,http_status,response_body_json,resource_type,resource_id,resource_version,created_at,completed_at,expires_at)"
+                    + " (actor_account_id,operation_id,idempotency_key,payload_sha256,result_status,http_status,"
+                    + "response_body_json,resource_type,resource_id,resource_version,created_at,completed_at,"
+                    + "expires_at)"
                     + " VALUES (?,?,?,?,'SUCCEEDED',?,?,'REQUISITION',?,?,?,?,?)",
                 current.id(),
                 "requisition:" + operation,
@@ -1436,7 +1303,7 @@ class RequisitionService {
                 status,
                 encode(result),
                 id,
-                ((Number) result.get("version")).longValue(),
+                result.version(),
                 now(),
                 now(),
                 Timestamp.from(clock.instant().plusSeconds(86400)));
@@ -1476,7 +1343,8 @@ class RequisitionService {
         String role = current.roles().stream().map(Enum::name).sorted().findFirst().orElseThrow();
         db.update(
                 "INSERT INTO fams_audit_event"
-                    + " (request_id,actor_account_id,actor_role,action,resource_type,resource_id,before_version,after_version,occurred_at,detail_json)"
+                    + " (request_id,actor_account_id,actor_role,action,resource_type,resource_id,"
+                    + "before_version,after_version,occurred_at,detail_json)"
                     + " VALUES (?,?,?,?,'REQUISITION',?,?,?,?,?)",
                 actor.requestId().toString(),
                 current.id(),
@@ -1490,10 +1358,9 @@ class RequisitionService {
         return lastId();
     }
 
-    private Map<String, Object> one(String sql, Object... args) {
-        var values = db.queryForList(sql, args);
-        return values.isEmpty() ? null : values.getFirst();
-    }
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    @JsonPropertyOrder({"reasonCode", "reasonDescription", "quantity", "recordedAt"})
+    private record FollowupReasonSnapshot(String reasonCode, String reasonDescription, int quantity, String recordedAt) {}
 
     private long lastId() {
         return Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
@@ -1501,14 +1368,6 @@ class RequisitionService {
 
     private Timestamp now() {
         return Timestamp.from(clock.instant());
-    }
-
-    private long number(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
-    }
-
-    private String text(Map<String, Object> row, String key) {
-        return row.get(key) == null ? null : row.get(key).toString();
     }
 
     private boolean blank(String value) {
@@ -1534,36 +1393,4 @@ class RequisitionService {
         }
     }
 
-    private List<Map<String, Object>> cleanRows(List<Map<String, Object>> values) {
-        return values.stream().map(this::clean).toList();
-    }
-
-    private Map<String, Object> clean(Map<String, Object> value) {
-        var result = new LinkedHashMap<String, Object>();
-        value.forEach(
-                (key, raw) -> {
-                    String[] parts = key.split("_");
-                    StringBuilder name = new StringBuilder(parts[0]);
-                    for (int i = 1; i < parts.length; i++) {
-                        name.append(Character.toUpperCase(parts[i].charAt(0)))
-                                .append(parts[i].substring(1));
-                    }
-                    String field = name.toString();
-                    Object cleaned = raw;
-                    if (raw instanceof Timestamp time) {
-                        cleaned = time.toInstant().toString();
-                    } else if (raw instanceof java.time.LocalDateTime time) {
-                        cleaned = time.toInstant(java.time.ZoneOffset.UTC).toString();
-                    } else if (raw instanceof java.sql.Date date) {
-                        cleaned = date.toLocalDate().toString();
-                    } else if (raw instanceof Number
-                            && (field.equals("id") || field.endsWith("Id"))) {
-                        cleaned = raw.toString();
-                    } else if (field.endsWith("Json") && raw != null) {
-                        cleaned = json.readValue(raw.toString(), Object.class);
-                    }
-                    result.put(field, cleaned);
-                });
-        return result;
-    }
 }

@@ -30,7 +30,7 @@ const reason = shallowRef(""), provider = shallowRef(""), contact = shallowRef("
 const observedCode = shallowRef(""), serial = shallowRef(""), actualDate = shallowRef(""), actualTime = shallowRef(""), evidence = shallowRef("");
 const costPolicy = shallowRef("NO_COST"), costLimit = shallowRef(""), moneyAmount = shallowRef(""), moneyReason = shallowRef(""), moneyChecked = shallowRef(false), moneyEvidence = ref<string[]>([]), costUnassessed = shallowRef(false);
 const moneyPattern = /^(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?$/;
-const costText = (policy?: string, limit?: string | null) => policy === "UNLIMITED" ? "费用不限" : policy === "LIMITED" ? `所有轮次累计限额 ${limit ?? "待核对"} 元` : "无费用";
+const costText = (policy?: string | null, limit?: string | null) => policy === null ? "未授权查看维修费用" : policy === "UNLIMITED" ? "费用不限" : policy === "LIMITED" ? `所有轮次累计限额 ${limit ?? "待核对"} 元` : "无费用";
 const lossSeenAt = shallowRef(""), lossLastLocation = shallowRef(""), lossCircumstances = shallowRef(""), linkedLoss = shallowRef("");
 const originalChecked = shallowRef(false), noCostChecked = shallowRef(false), condition = ref("RESTORED");
 const locationId = shallowRef(""), locations = ref<{ id: string; name: string; version: number }[]>([]), locationPage = shallowRef(1), locationTotal = shallowRef(0);
@@ -61,7 +61,7 @@ const locationNextDisabled = computed(() => locationPage.value * 20 >= locationT
 const dispatchText = computed(() => selected.value?.dispatchedAt || "尚未记录");
 const receivedText = computed(() => selected.value?.receivedAt || "尚未记录");
 const conditionText = computed(() => selected.value?.conditionResult === "RESTORED" ? "已恢复" : "仍有故障，继续维修");
-const actualCostText = computed(() => { const cost = selected.value?.actualCost; return cost === null || cost === undefined ? "待核实" : `${cost} 元`; });
+const actualCostText = computed(() => { if (data.value?.costSummary === null) return "未授权查看"; const cost = selected.value?.actualCost; return cost === null || cost === undefined ? "待核实" : `${cost} 元`; });
 const receivedText2 = computed(() => { const row = selected.value; return row ? `实际状况：${conditionText.value}；${row.treatmentResult ?? ""}；本轮实际费用 ${actualCostText.value}。` : ""; });
 const fileNames = computed<Record<string, string>>(() => Object.fromEntries((selected.value?.files ?? []).map(item => [item.objectId, item.filename])));
 const uploadSectionShown = computed(() => !!(activeSelected.value && data.value?.actions.uploadEvidence || selected.value?.actions?.uploadFinancialEvidence));
@@ -216,8 +216,9 @@ function prepare(action: Action) {
       if (action === "dispatch") { path += "/dispatch"; body = { ...physical, evidence: evidence.value.trim() }; label = "登记原实物已实际寄出"; }
       else {
         const location = locations.value.find(item => item.id === locationId.value);
-        if (!location || !noCostChecked.value && !costUnassessed.value || noCostChecked.value && costUnassessed.value || costUnassessed.value && row.actualCost != null) { error.value = "请选择实际地点，并核对已记录费用、实际无费用或费用待核实；整机换新不能按原机收回。"; return; }
-        path += "/receive-original"; body = { ...physical, originalPhysicalIdentityChecked: true, actualLocationId: location.id, locationVersion: location.version, conditionResult: condition.value, actualCost: costUnassessed.value ? null : row.actualCost ?? "0.00", ...(costUnassessed.value ? { costUnassessed: true } : {}), treatmentResult: evidence.value.trim() }; label = "登记原实物已核实收回，维修继续持锁";
+        const hidden = state.costSummary === null;
+        if (!location || !hidden && (!noCostChecked.value && !costUnassessed.value || noCostChecked.value && costUnassessed.value || costUnassessed.value && row.actualCost != null)) { error.value = "请选择实际地点，并核对已记录费用、实际无费用或费用待核实；整机换新不能按原机收回。"; return; }
+        path += "/receive-original"; body = { ...physical, originalPhysicalIdentityChecked: true, actualLocationId: location.id, locationVersion: location.version, conditionResult: condition.value, actualCost: hidden || costUnassessed.value ? null : row.actualCost ?? "0.00", ...(hidden || costUnassessed.value ? { costUnassessed: true } : {}), treatmentResult: evidence.value.trim() }; label = "登记原实物已核实收回，维修继续持锁";
       }
     }
   }
@@ -418,8 +419,9 @@ onBeforeUnmount(() => { reset(); });
                   <button class="fams-button" data-kind="secondary" data-size="sm" type="button" :disabled="locationNextDisabled" @click="loadLocations(1)">下一页收回地点</button>
                 </div>
               </div>
-              <label class="fams-selection"><input v-model="noCostChecked" type="checkbox">{{ noCostLabel }}</label>
-              <label v-if="costUnassessedShown" class="fams-selection"><input v-model="costUnassessed" type="checkbox">费用尚待核实，先记录原机实际收回</label>
+              <p v-if="data.costSummary === null">未授权查看维修费用，本次只登记实物收回，保留原费用记录。</p>
+              <label v-else class="fams-selection"><input v-model="noCostChecked" type="checkbox">{{ noCostLabel }}</label>
+              <label v-if="data.costSummary !== null && costUnassessedShown" class="fams-selection"><input v-model="costUnassessed" type="checkbox">费用尚待核实，先记录原机实际收回</label>
             </template>
             <label class="fams-field fams-field-wide"><span class="fams-field-label">{{ receiveFieldLabel }}</span><textarea class="fams-control" v-model="evidence" maxlength="2000" /></label>
             <div class="fams-inline">

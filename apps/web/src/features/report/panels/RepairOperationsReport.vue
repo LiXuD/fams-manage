@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportCsvLink from "./ReportCsvLink.vue";
 import { computed, ref, shallowRef } from "vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import { reportRequest } from "@/features/report/api";
@@ -19,7 +20,7 @@ interface Row {
   actualCost: number | null;
 }
 interface Page {
-  totals: { count: number; confirmedCostCount: number; actualCost: number | null };
+  totals: { count: number; confirmedCostCount: number | null; actualCost: number | null };
   items: Row[];
   nextBefore: string | null;
 }
@@ -38,11 +39,14 @@ const showFactory = computed(() => kind.value === "FACTORY");
 const csvHref = computed(() => `/api/v1/operations-reports/repair-operations.csv?${applied.value}`);
 const hasNoRows = computed(() => visible.value?.items.length === 0);
 const totalsText = computed(() => `记录 ${visible.value?.totals.count ?? 0} 条`);
-const factoryTotalsText = computed(() => `费用已确认 ${visible.value?.totals.confirmedCostCount ?? 0} 轮 · 已确认费用合计 ${money(visible.value?.totals.actualCost ?? null)}`);
+const costsHidden = computed(() => visible.value?.totals.confirmedCostCount === null);
+const factoryTotalsText = computed(() => costsHidden.value
+  ? "未授权查看维修费用"
+  : `费用已确认 ${visible.value?.totals.confirmedCostCount ?? 0} 轮 · 已确认费用合计 ${money(visible.value?.totals.actualCost ?? null)}`);
 const repairRows = computed<RepairRow[]>(() => (visible.value?.items ?? []).map((row) => ({
   ...row,
   statusText: statuses[row.status] ?? row.status,
-  costText: money(row.actualCost),
+  costText: costsHidden.value ? "未授权" : money(row.actualCost),
 })));
 
 const liveness = useRequestLiveness();
@@ -97,7 +101,7 @@ function money(cost: number | null) {
     <p v-if="busy" role="status">正在查询</p>
     <div v-if="visible">
       <p>{{ totalsText }}<template v-if="showFactory"> · {{ factoryTotalsText }}</template></p>
-      <a class="fams-button" data-kind="link" :href="csvHref">下载维修报表 CSV</a>
+      <ReportCsvLink :href="csvHref">下载维修报表 CSV</ReportCsvLink>
       <p v-if="hasNoRows">没有符合条件的维修记录。</p>
       <div v-else class="fams-table-scroll">
       <table class="fams-table">

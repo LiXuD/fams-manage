@@ -40,27 +40,20 @@ interface WarehouseMapper {
             """)
     Long findPlannedAssetReferenceIdForUpdate(@Param("id") long id);
 
-    @Select("""
-            SELECT i.id FROM fams_inbound_receipt_item i
-              JOIN fams_inbound_receipt r ON r.id = i.receipt_id
-             WHERE i.target_warehouse_id = #{id}
-               AND r.receipt_status IN ('DRAFT', 'PENDING_ADMIN_DECISION',
-                   'WAITING_WAREHOUSE_CLAIM', 'WAREHOUSE_PROCESSING')
-               AND i.execution_status = 'PENDING'
-             LIMIT 1 FOR UPDATE
-            """)
     Long findOpenInboundReferenceIdForUpdate(@Param("id") long id);
 
     @Select("SELECT COUNT(*) FROM fams_warehouse")
     long count();
 
-    @Select("SELECT id, code, name, description, status, version FROM fams_warehouse ORDER BY id LIMIT #{limit} OFFSET #{offset}")
+    @Select("SELECT id, code, name, description, status, version FROM fams_warehouse "
+            + "ORDER BY id LIMIT #{limit} OFFSET #{offset}")
     List<WarehouseRow> list(@Param("offset") int offset, @Param("limit") int limit);
 
     @Select("SELECT COUNT(*) FROM fams_warehouse WHERE status = 'ACTIVE'")
     long countActive();
 
-    @Select("SELECT id, code, name, description, status, version FROM fams_warehouse WHERE status = 'ACTIVE' ORDER BY id LIMIT #{limit} OFFSET #{offset}")
+    @Select("SELECT id, code, name, description, status, version FROM fams_warehouse "
+            + "WHERE status = 'ACTIVE' ORDER BY id LIMIT #{limit} OFFSET #{offset}")
     List<WarehouseRow> listActive(@Param("offset") int offset, @Param("limit") int limit);
 
     @Insert("""

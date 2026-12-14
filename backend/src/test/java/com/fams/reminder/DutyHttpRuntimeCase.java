@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fams.auth.MiniNotificationSmsPort;
+import com.fams.masterdata.NotificationChannelConfigPort;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -263,11 +264,15 @@ class DutyHttpRuntimeCase {
             return calls.size() == 1 ? MiniNotificationSmsPort.Result.UNKNOWN : MiniNotificationSmsPort.Result.ACCEPTED;
         });
         var adapters = provider.getBeanProvider(MiniNotificationSmsPort.class);
-        new NotificationDeliveryWorker(jobs, deliveries, adapters, "reminder-test").poll();
+        new NotificationDeliveryWorker(jobs, deliveries, adapters,
+                provider.getBeanProvider(WechatSubscriptionPort.class),
+                () -> new NotificationChannelConfigPort.Templates("reminder-test", "")).poll();
         assertEquals(1, calls.size());
         db.update("UPDATE fams_durable_job SET next_attempt_at=? WHERE id=?",
                 Timestamp.from(clock.instant().minusSeconds(1)), calls.getFirst());
-        new NotificationDeliveryWorker(jobs, deliveries, adapters, "reminder-test").poll();
+        new NotificationDeliveryWorker(jobs, deliveries, adapters,
+                provider.getBeanProvider(WechatSubscriptionPort.class),
+                () -> new NotificationChannelConfigPort.Templates("reminder-test", "")).poll();
         assertEquals(2, calls.size());
         assertEquals(calls.getFirst(), calls.getLast());
         assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM fams_notification_delivery"
@@ -294,10 +299,21 @@ class DutyHttpRuntimeCase {
         assertEquals(4, inventory.path("expected").asInt());
         assertEquals(3, inventory.path("accepted").asInt());
         assertEquals(1, inventory.path("notObserved").asInt());
+        assertEquals(403, code(get(restored, "/assets/export.csv?assetCode=REPORT-")));
+        assertEquals(403, code(get(restored, report.replace("?", "/inventory.csv?"))));
+        db.update("""
+                INSERT INTO fams_account_authorization (id,account_id,role_code,generation_no,
+                    authorization_status,change_reason,created_at)
+                VALUES (931003,931003,'ASSET_ADMIN',1,'ACTIVE','Ledger export fixture',NOW(3))
+                """);
+        db.update("""
+                INSERT INTO fams_account_field_permission (authorization_id,permission_code,granted_at)
+                VALUES (931003,'BULK_EXPORT',NOW(3))
+                """);
         var export = get(restored, report.replace("?", "/inventory.csv?"));
         assertEquals(200, code(export));
-        assertEquals("taskId,sealedAt,expected,accepted,notObserved\r\n931000,2026-11-13T09:00:00Z,4,3,1",
-                export.body());
+        assertEquals("taskId,sealedAt,expected,accepted,notObserved\r\n"
+                + "\"931000\",\"2026-11-13T09:00:00Z\",\"4\",\"3\",\"1\"", export.body());
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM fams_audit_event"
                 + " WHERE action='OPERATIONS_REPORT_EXPORTED'", Integer.class));
 
@@ -421,16 +437,6 @@ class DutyHttpRuntimeCase {
         assertEquals("REPORT-C", dueToday.path("items").get(0).path("assetCode").asText());
         var ledgerCsv = "/assets/export.csv?assetCode=REPORT-&borrowOverdue=true";
         assertEquals(403, code(get(login("duty4"), ledgerCsv)));
-        assertEquals(403, code(get(restored, ledgerCsv)));
-        db.update("""
-                INSERT INTO fams_account_authorization (id,account_id,role_code,generation_no,
-                    authorization_status,change_reason,created_at)
-                VALUES (931003,931003,'ASSET_ADMIN',1,'ACTIVE','Ledger export fixture',NOW(3))
-                """);
-        db.update("""
-                INSERT INTO fams_account_field_permission (authorization_id,permission_code,granted_at)
-                VALUES (931003,'BULK_EXPORT',NOW(3))
-                """);
         var eligibleCsv = get(restored, ledgerCsv);
         assertEquals(200, code(eligibleCsv), eligibleCsv.body());
         assertTrue(eligibleCsv.body().contains("REPORT-A"));
@@ -520,6 +526,56 @@ class DutyHttpRuntimeCase {
         verifySealedInventoryTasks(restored, reportWarehouse);
         verifyOverdueReassignment(restored);
         verifyExceptionDiscovery(restored, reportWarehouse);
+        verifyReportSummaryExports(restored, reportWarehouse);
+    }
+
+    private void verifyReportSummaryExports(Session administrator, Session warehouse) throws Exception {
+        String root = "/operations-reports/";
+        db.update("UPDATE fams_employee SET status='ACTIVE' WHERE id=?", ADMIN_ONE);
+        var queryOnly = login("duty2");
+        String window = "?from=2026-11-01&toExclusive=2026-12-01";
+        var files = java.util.List.of("inventory-detail.csv" + window, "inventory.csv" + window,
+                "inventory/931000/executors.csv", "assets.csv", "movements.csv" + window + "&kind=TRANSFER",
+                "overdue-loans.csv", "loss.csv", "scrap-dispositions.csv", "inbound-timing.csv?kind=APPROVAL",
+                "business-exceptions.csv?kind=PROXY_CONFIRMATION", "inventory-late.csv",
+                "asset-timeline.csv?assetId=9007199254740993", "repair-operations.csv" + window + "&kind=INTERNAL",
+                "inventory-traceability.csv" + window, "exception-discovery.csv" + window, "tag-coverage.csv");
+        for (String file : files) {
+            assertEquals(403, code(get(queryOnly, root + file)), file);
+        }
+        assertEquals(200, code(get(queryOnly, root + "assets")));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM fams_audit_event WHERE actor_account_id=? "
+                + "AND action='OPERATIONS_REPORT_EXPORTED'", Integer.class, ADMIN_ONE));
+        var endpoints = java.util.Map.of(
+                "inventory-progress", "taskId,name,status,dueAt,expected,accepted",
+                "asset-distribution", "dimension,key,name,count",
+                "movement-trend", "from,toExclusive,kind,count");
+        for (var entry : endpoints.entrySet()) {
+            String path = root + entry.getKey() + ".csv";
+            assertEquals(403, code(get(warehouse, path)));
+            assertEquals(200, code(get(queryOnly, root + entry.getKey())));
+            assertEquals(403, code(get(queryOnly, path)));
+            var exported = get(administrator, path);
+            assertEquals(200, code(exported), exported.body());
+            assertTrue(exported.headers().firstValue("Content-Disposition").orElseThrow().contains(entry.getKey()));
+            assertTrue(exported.body().startsWith("\uFEFF" + entry.getValue() + "\r\n"));
+        }
+        assertEquals(3, db.queryForObject("""
+                SELECT COUNT(*) FROM fams_audit_event WHERE actor_account_id = 931003
+                  AND action = 'OPERATIONS_REPORT_EXPORTED' AND resource_type IN (
+                    'INVENTORY_PROGRESS_REPORT','ASSET_DISTRIBUTION_REPORT','ASSET_MOVEMENT_TREND_REPORT')
+                """, Integer.class));
+        db.update("DELETE FROM fams_account_field_permission WHERE authorization_id=? AND permission_code='BULK_EXPORT'",
+                ADMIN_TWO);
+        try {
+            for (String file : files) {
+                assertEquals(403, code(get(administrator, root + file)), file);
+            }
+            assertEquals(200, code(get(administrator, root + "assets")));
+        } finally {
+            db.update("INSERT INTO fams_account_field_permission (authorization_id,permission_code,granted_at) "
+                    + "VALUES (?,'BULK_EXPORT',NOW(3))", ADMIN_TWO);
+        }
     }
 
     private void verifyExceptionDiscovery(Session administrator, Session warehouse) throws Exception {
@@ -600,7 +656,8 @@ class DutyHttpRuntimeCase {
         db.update("""
                 INSERT INTO fams_inventory_sealed_evidence (task_id,observation_id,snapshot_json,snapshot_sha256)
                 VALUES (931000,9007199254740993,
-                    '{"subjects":[{"dimension":"LOCATION"},{"dimension":"CONFLICT"}]}',REPEAT('0',64))
+                    '{"subjects":[{"dimension":"LOCATION"},{"dimension":"CONFLICT"}]}',REPEAT('0',64)),
+                    (931000,9007199254740994,'{"subjects":[{"dimension":"NORMAL"}]}',REPEAT('1',64))
                 """);
         db.update("UPDATE fams_inventory_task SET task_status='WAITING_REVIEW',expected_count=2 WHERE id=931001");
         db.update("""
@@ -1218,12 +1275,14 @@ class DutyHttpRuntimeCase {
                 VALUES
                     (9007199254740993,9007199254740993,'ASSET_UPDATED','ASSET',9007199254740993,
                      '2026-11-01',JSON_OBJECT('summary','=1+1','privateField','private fixture'),931004),
-                    (9007199254740994,9007199254740993,'REPAIR_ACCEPTED_IN_PLACE','REPAIR',931001,
-                     '2026-11-01',JSON_OBJECT('summary','Repair accepted'),931004),
+                    (9007199254740994,9007199254740993,'REPAIR_ACCEPTED','ASSET',9007199254740993,
+                     '2026-11-01',JSON_OBJECT('repairId','931001','summary','Repair accepted'),931004),
                     (9007199254740995,9007199254740994,'ASSET_DRAFT_CREATED','ASSET',9007199254740994,
                      '2026-11-01',JSON_OBJECT('summary','Draft'),931004),
                     (9007199254740996,9007199254740993,'REPAIR_FACTORY_DISPATCHED','ASSET',9007199254740993,
-                     '2026-11-01',JSON_OBJECT('repairId','931001','roundId','9007199254740995'),931004)
+                     '2026-11-01',JSON_OBJECT('repairId','931001','roundId','9007199254740995'),931004),
+                    (9007199254740997,9007199254740993,'REPAIR_ACCEPTED_AWAY','ASSET',9007199254740993,
+                     '2026-10-31',JSON_OBJECT('repairId','malformed'),931004)
                 """);
         var endpoint = "/operations-reports/asset-timeline";
         var asset = "?assetId=9007199254740993";
@@ -1242,7 +1301,15 @@ class DutyHttpRuntimeCase {
         var next = ok(get(administrator, endpoint + asset + "&beforeAt=" + cursor.path("occurredAt").asText()
                 + "&beforeId=" + cursor.path("eventId").asText()));
         assertEquals("9007199254740994", next.path("items").get(0).path("eventId").asText());
+        assertEquals("REPAIR", next.path("items").get(0).path("businessType").asText());
+        assertEquals("931001", next.path("items").get(0).path("businessId").asText());
+        assertTrue(next.path("items").get(0).path("factoryRoundId").isNull());
         assertEquals("=1+1", next.path("items").get(1).path("summary").asText());
+        assertEquals("ASSET", next.path("items").get(2).path("businessType").asText());
+        assertEquals("9007199254740993", next.path("items").get(2).path("businessId").asText());
+        var repairCsv = get(administrator, endpoint + ".csv" + asset + "&eventType=REPAIR_ACCEPTED");
+        assertEquals(200, code(repairCsv));
+        assertTrue(repairCsv.body().contains("\"REPAIR\",931001,"));
         assertEquals(0, ok(get(administrator, endpoint + "?assetId=9007199254740994")).path("items").size());
         var csv = get(administrator, endpoint + ".csv" + asset + "&eventType=ASSET_UPDATED");
         assertEquals(200, code(csv));
@@ -1301,7 +1368,17 @@ class DutyHttpRuntimeCase {
         assertEquals(403, code(get(warehouse, endpoint + window + "&kind=FACTORY")));
         assertEquals(403, code(get(warehouse, endpoint + ".csv" + window + "&kind=FACTORY")));
         assertEquals(400, code(get(administrator, endpoint + "?from=2026-11-04&toExclusive=2026-11-01&kind=FACTORY")));
-        var factory = ok(get(administrator, endpoint + window + "&kind=FACTORY&pageSize=1"));
+        var factoryUrl = endpoint + window + "&kind=FACTORY";
+        var masked = ok(get(administrator, factoryUrl));
+        assertEquals(3, masked.path("totals").path("count").asInt());
+        assertTrue(masked.path("totals").path("confirmedCostCount").isNull());
+        assertTrue(masked.path("totals").path("actualCost").isNull());
+        masked.path("items").forEach(item -> assertTrue(item.path("actualCost").isNull()));
+        db.update("""
+                INSERT INTO fams_account_field_permission(authorization_id,permission_code,granted_at)
+                VALUES (931003,'REPAIR_COST',NOW(3))
+                """);
+        var factory = ok(get(administrator, factoryUrl + "&pageSize=1"));
         assertEquals(3, factory.path("totals").path("count").asInt());
         assertEquals(2, factory.path("totals").path("confirmedCostCount").asInt());
         assertEquals("12.34", factory.path("totals").path("actualCost").asText());
@@ -1321,6 +1398,12 @@ class DutyHttpRuntimeCase {
                     AND JSON_EXTRACT(detail_json,'$.rows')=3
                     AND JSON_UNQUOTE(JSON_EXTRACT(detail_json,'$.kind'))='FACTORY'
                 """, Integer.class));
+        assertTrue(csv.body().contains(",12.34"));
+        db.update("DELETE FROM fams_account_field_permission WHERE authorization_id=931003 AND permission_code='REPAIR_COST'");
+        var revoked = get(administrator, endpoint + ".csv" + window + "&kind=FACTORY");
+        assertEquals(200, code(revoked));
+        assertEquals(3, revoked.body().lines().skip(1).filter(line -> line.endsWith(",")).count());
+        assertTrue(ok(get(administrator, factoryUrl)).path("totals").path("actualCost").isNull());
     }
 
     private void verifyScrapDispositionReport(Session administrator, Session warehouse) throws Exception {
@@ -1442,7 +1525,7 @@ class DutyHttpRuntimeCase {
         var sms = providers.getBeanProvider(MiniNotificationSmsPort.class);
         var wechat = providers.getBeanProvider(WechatSubscriptionPort.class);
         var check = new ConfigurationAnomalyService(db, java.time.Clock.systemUTC(), sms, wechat,
-                "reminder-test", "wechat-test");
+                () -> new NotificationChannelConfigPort.Templates("reminder-test", "wechat-test"));
         check.scan();
         assertEquals(2, openChannelAnomalies());
 
@@ -1634,6 +1717,36 @@ class DutyHttpRuntimeCase {
         var quality = ok(get(administrator, report)).path("importErrorQuality");
         assertEquals(2, quality.path("failedRows").asInt(-1));
         assertEquals(1, quality.path("locatedRows").asInt(-1));
+        verifyOpeningBatchReport(administrator, report);
+    }
+
+    private void verifyOpeningBatchReport(Session administrator, String report) throws Exception {
+        String occurredAt = "2026-11-15 00:00:00";
+        String insert = """
+                INSERT INTO fams_asset_import_batch (id,actor_account_id,upload_key,source_sha256,source_bytes,
+                    source_xlsx,batch_status,import_mode,created_at,updated_at)
+                VALUES (?,931004,?,REPEAT('0',64),1,X'00',?,?,?,?)
+                """;
+        String event = """
+                INSERT INTO fams_asset_import_event (batch_id,actor_account_id,action,detail_json,occurred_at)
+                VALUES (?,931004,?,'{}',?)
+                """;
+        for (String mode : List.of("INITIAL", "DAILY")) {
+            for (String state : List.of("PUBLISHED", "ROLLED_BACK")) {
+                String id = UUID.randomUUID().toString();
+                db.update(insert, id, "report-" + mode + "-" + state, state, mode, occurredAt, occurredAt);
+                db.update(event, id, "ASSET_IMPORT_PUBLISHED", occurredAt);
+                if ("ROLLED_BACK".equals(state)) {
+                    db.update(event, id, "ASSET_IMPORT_ROLLED_BACK", occurredAt);
+                }
+            }
+        }
+        var batches = ok(get(administrator, report)).path("openingBatches");
+        assertEquals(2, batches.size());
+        assertEquals("ASSET_IMPORT_PUBLISHED", batches.get(0).path("status").asText());
+        assertEquals(1, batches.get(0).path("count").asInt(-1));
+        assertEquals("ASSET_IMPORT_ROLLED_BACK", batches.get(1).path("status").asText());
+        assertEquals(1, batches.get(1).path("count").asInt(-1));
     }
 
     private HttpResponse<String> setAccountStatus(Session session, long id, long version, String action)

@@ -1,0 +1,87 @@
+{
+  "commit": "74cfc79f",
+  "browser": "158.0.8127.108",
+  "mode": "development",
+  "errors": [],
+  "origin": "?businessId=1&itemId=2",
+  "id": "1",
+  "upload": true,
+  "submitted": true,
+  "download": "development-receipt.png",
+  "approved": true,
+  "executed": true,
+  "read": true,
+  "objected": true,
+  "executorVisible": true,
+  "reviewEvidenceVisible": true,
+  "executorVisibleWith": "PC notice template follow-up to 74cfc79f",
+  "mysqlAfterApproval": {
+    "confirmation": "APPROVED",
+    "activeLocks": 1,
+    "notices": 0,
+    "asset": "IN_STOCK",
+    "responsibleEmployee": null
+  },
+  "mysqlAfterObjection": {
+    "confirmation": "EXECUTED",
+    "creator": 1,
+    "approver": 2,
+    "executor": 1,
+    "activeLocks": 0,
+    "asset": "IN_USE",
+    "responsibleEmployee": 3,
+    "notices": 1,
+    "read": true,
+    "openTodos": [
+      "PROXY_RECEIPT_REVIEW"
+    ],
+    "requested": 3,
+    "completed": 2,
+    "unfulfillable": 1,
+    "waiting": 0
+  },
+  "mixedFulfillment": {
+    "commit": "74cfc79f",
+    "browser": "158.0.8127.108",
+    "mode": "development",
+    "errors": [],
+    "request": "1",
+    "roles": [
+      {
+        "role": "employee",
+        "counts": [
+          "3",
+          "0",
+          "1",
+          "1",
+          "1",
+          "0"
+        ],
+        "target": "/requisitions/1"
+      },
+      {
+        "role": "admin",
+        "counts": [
+          "3",
+          "0",
+          "1",
+          "1",
+          "1",
+          "0"
+        ],
+        "target": "/requisitions/1"
+      },
+      {
+        "role": "warehouse",
+        "counts": [
+          "3",
+          "0",
+          "1",
+          "1",
+          "1",
+          "0"
+        ]
+      }
+    ]
+  }
+}

@@ -3,7 +3,6 @@ package com.fams.assetimport;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -16,17 +15,34 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Profile("fams-product")
 public class AssetInitializationWindowService {
+    /** Window projection: stringified id, OPEN/CLOSED status, assigned operator and UTC expiry. */
     public record Window(String id, String status, String assignedOperatorId, Instant expiresAt) { }
+    /** Assignable operator option: stringified account id and username. */
     public record EligibleOperator(String id, String username) { }
 
     private final JdbcTemplate db;
+    private final AssetImportIntakeRepository intake;
     private final Clock clock;
 
-    public AssetInitializationWindowService(JdbcTemplate db, Clock clock) {
+    /**
+     * Wires the service to the window tables and its expiry clock.
+     *
+     * @param db JDBC template for the window and account tables
+     * @param intake fixed upload, preview and workflow reads
+     * @param clock timestamp source for expiry validation
+     */
+    public AssetInitializationWindowService(JdbcTemplate db, AssetImportIntakeRepository intake, Clock clock) {
         this.db = db;
+        this.intake = intake;
         this.clock = clock;
     }
 
+    /**
+     * Lists the operators eligible for window assignment: enabled accounts holding the
+     * warehouse-operator role, ordered by username then account id.
+     *
+     * @return eligible operator options
+     */
     @Transactional(readOnly = true)
     public List<EligibleOperator> operators() {
         return db.query("SELECT a.id,a.username FROM fams_system_account a "
@@ -36,20 +52,42 @@ public class AssetInitializationWindowService {
                         Long.toString(result.getLong("id")), result.getString("username")));
     }
 
+    /**
+     * Loads the single currently usable window. An OPEN row whose expiry has passed is reported
+     * as absent rather than stale, so callers never act on an expired window.
+     *
+     * @return projection of the open, unexpired window
+     * @throws IllegalStateException with code {@code ASSET_IMPORT_WINDOW_NOT_FOUND} when no open
+     *         window exists or the open window has expired
+     */
     @Transactional(readOnly = true)
     public Window current() {
-        var rows = db.queryForList("SELECT id,assigned_operator_id,expires_at FROM "
-                + "fams_initialization_window WHERE window_status='OPEN'");
-        if (rows.isEmpty()) { throw new IllegalStateException("ASSET_IMPORT_WINDOW_NOT_FOUND"); }
-        var row = rows.getFirst();
-        Instant expiry = ((LocalDateTime) row.get("expires_at")).toInstant(ZoneOffset.UTC);
+        var row = intake.findOpenWindow();
+        if (row == null) { throw new IllegalStateException("ASSET_IMPORT_WINDOW_NOT_FOUND"); }
+        Instant expiry = row.expiresAt().toInstant(ZoneOffset.UTC);
         if (!expiry.isAfter(clock.instant())) {
             throw new IllegalStateException("ASSET_IMPORT_WINDOW_NOT_FOUND");
         }
-        return new Window(row.get("id").toString(), "OPEN",
-                row.get("assigned_operator_id").toString(), expiry);
+        return new Window(Long.toString(row.id()), "OPEN",
+                Long.toString(row.assignedOperatorId()), expiry);
     }
 
+    /**
+     * Opens a new initialization window for one eligible warehouse operator. At most one window
+     * may be alive: a still-unexpired open window blocks the call, while an expired one is
+     * closed first as part of the same transaction.
+     *
+     * @param administratorId system-admin account opening the window, recorded as opener
+     * @param operatorId warehouse operator the window is assigned to
+     * @param reason mandatory opening reason, at most 500 characters after trimming
+     * @param expiresAt expiry instant, strictly in the future and at most 30 days ahead
+     * @return projection of the newly opened window
+     * @throws IllegalArgumentException with code {@code ASSET_IMPORT_WINDOW_INVALID} for bad
+     *         ids, reason or expiry bounds, or {@code ASSET_IMPORT_OPERATOR_INVALID} when the
+     *         operator is not an enabled warehouse operator
+     * @throws IllegalStateException with code {@code ASSET_IMPORT_WINDOW_OPEN} when an unexpired
+     *         window is already open
+     */
     @Transactional
     public Window open(long administratorId, long operatorId, String reason, Instant expiresAt) {
         Instant now = clock.instant();
@@ -65,16 +103,13 @@ public class AssetInitializationWindowService {
         if (eligible == null || eligible != 1) {
             throw new IllegalArgumentException("ASSET_IMPORT_OPERATOR_INVALID");
         }
-        var current = db.queryForList("SELECT id,expires_at FROM fams_initialization_window "
-                + "WHERE window_status='OPEN' FOR UPDATE");
-        if (!current.isEmpty()) {
-            long id = ((Number) current.getFirst().get("id")).longValue();
-            LocalDateTime expiry = (LocalDateTime) current.getFirst().get("expires_at");
-            if (expiry.toInstant(ZoneOffset.UTC).isAfter(now)) {
+        var current = intake.lockOpenWindow();
+        if (current != null) {
+            if (current.expiresAt().toInstant(ZoneOffset.UTC).isAfter(now)) {
                 throw new IllegalStateException("ASSET_IMPORT_WINDOW_OPEN");
             }
             db.update("UPDATE fams_initialization_window SET window_status='CLOSED',"
-                    + "closed_by=?,closed_at=? WHERE id=?", administratorId, Timestamp.from(now), id);
+                    + "closed_by=?,closed_at=? WHERE id=?", administratorId, Timestamp.from(now), current.id());
         }
         db.update("INSERT INTO fams_initialization_window (window_status,assigned_operator_id,"
                 + "reason,opened_by,opened_at,expires_at) VALUES ('OPEN',?,?,?,?,?)",
@@ -84,23 +119,32 @@ public class AssetInitializationWindowService {
         return new Window(id.toString(), "OPEN", Long.toString(operatorId), expiresAt);
     }
 
+    /**
+     * Closes an open window ahead of its expiry, recording the closing administrator and time.
+     *
+     * @param administratorId system-admin account closing the window
+     * @param windowId window to close
+     * @return projection of the window with status CLOSED
+     * @throws IllegalArgumentException with code {@code ASSET_IMPORT_WINDOW_INVALID} for a bad
+     *         administrator or window id
+     * @throws IllegalStateException with code {@code ASSET_IMPORT_WINDOW_NOT_FOUND} when the
+     *         window does not exist, or {@code ASSET_IMPORT_WINDOW_CLOSED} when it is not open
+     */
     @Transactional
     public Window close(long administratorId, long windowId) {
         if (administratorId < 1 || windowId < 1) {
             throw new IllegalArgumentException("ASSET_IMPORT_WINDOW_INVALID");
         }
-        var rows = db.queryForList("SELECT assigned_operator_id,expires_at,window_status "
-                + "FROM fams_initialization_window WHERE id=? FOR UPDATE", windowId);
-        if (rows.isEmpty()) { throw new IllegalStateException("ASSET_IMPORT_WINDOW_NOT_FOUND"); }
-        var row = rows.getFirst();
-        if (!"OPEN".equals(row.get("window_status"))) {
+        var row = intake.lockWindow(windowId);
+        if (row == null) { throw new IllegalStateException("ASSET_IMPORT_WINDOW_NOT_FOUND"); }
+        if (!"OPEN".equals(row.windowStatus())) {
             throw new IllegalStateException("ASSET_IMPORT_WINDOW_CLOSED");
         }
         db.update("UPDATE fams_initialization_window SET window_status='CLOSED',"
                 + "closed_by=?,closed_at=? WHERE id=?", administratorId,
                 Timestamp.from(clock.instant()), windowId);
         return new Window(Long.toString(windowId), "CLOSED",
-                row.get("assigned_operator_id").toString(),
-                ((LocalDateTime) row.get("expires_at")).toInstant(ZoneOffset.UTC));
+                Long.toString(row.assignedOperatorId()),
+                row.expiresAt().toInstant(ZoneOffset.UTC));
     }
 }

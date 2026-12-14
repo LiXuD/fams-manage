@@ -35,6 +35,17 @@ function fixture() {
     return { page, row, calls, sessions, services };
 }
 const writes = fixture => fixture.calls.filter(item => item.method === "POST");
+test("department scrap preselects from the current eligible response and removes the focus on reset", async () => {
+    const f = fixture();
+    f.page.onLoad({ assetId: f.row.assetId });
+    await f.page.onShow();
+    assert.ok(f.calls.some(item => item.path.endsWith(`&assetId=${f.row.assetId}`)));
+    assert.equal(f.page.data.selectedAsset, f.row.assetId);
+    assert.equal(f.page.data.focusedAsset, true);
+    await f.page.onAssets();
+    assert.equal(f.page.data.focusedAsset, false);
+    assert.equal(f.page.data.selectedAsset, "");
+});
 test("native submit requires confirmation and preserves exact decimal asset id and source version", async () => {
     const f = fixture();
     await f.page.onShow();

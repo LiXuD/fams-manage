@@ -30,3 +30,7 @@
 ## 2026-09-25 签署后双门禁与本地关闭
 
 含用户回复记录的干净 HEAD `84b66f0` 上，`scripts/verify-d6-06.py` 退出 0（任务自有 MySQL 真实 HTTP 场景）；`scripts/verify-d6-03a.py` 退出 0（217 项阻断观察，Java 必需报告 56 项、行 90.34%、分支 75.08%、Checkstyle/SpotBugs 0，TypeScript、依赖、应用与数据库重启恢复及精确清理通过）。门禁前后工作树干净。D6-06 由 `IN_REVIEW → DEV_VERIFIED`，仅表示本地开发验证。远端 CI、独立真实浏览器验收、第七阶段 QA、共享/生产升级及生产就绪仍未验证；后续业务依赖筛选和附件仍按上文边界处理。
+
+## 2026-11-29 资产列表与 CSV 筛选输入复验
+
+列表和导出共用具名筛选请求，保留权限、筛选顺序、CSV 内容及审计。12 项通过，包括真实 MySQL HTTP。见[整改执行记录](2026-11-25-backend-persistence-remediation.md#资产列表与-csv-筛选输入)。

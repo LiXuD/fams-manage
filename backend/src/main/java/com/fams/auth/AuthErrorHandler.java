@@ -20,6 +20,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @Profile("fams-product")
 @RestControllerAdvice
@@ -36,6 +37,9 @@ final class AuthErrorHandler {
     ResponseEntity<ErrorResponse> handleAuthOperation(
             AuthOperationException exception,
             HttpServletRequest request) {
+        LOG.warn("Auth request rejected: path={} code={} status={} requestId={}",
+                request.getRequestURI(), exception.code(), exception.status(),
+                AuthRequestContext.requestId(request));
         if ("AUTH_FORBIDDEN".equals(exception.code())) {
             Object currentAccount = request.getAttribute(AuthRequestContext.ACCOUNT_ATTRIBUTE);
             Long accountId = currentAccount instanceof AuthAccount account ? account.id() : null;
@@ -44,6 +48,8 @@ final class AuthErrorHandler {
                     SecurityEventType.AUTHORIZATION_REJECTED,
                     AuthRequestContext.requestId(request),
                     exception.code());
+            LOG.warn("Auth authorization rejected for account {}: path={} requestId={}",
+                    accountId, request.getRequestURI(), AuthRequestContext.requestId(request));
         }
         return ResponseEntity.status(exception.status()).body(error(
                 exception.code(),
@@ -62,6 +68,8 @@ final class AuthErrorHandler {
                         fieldError -> fieldError.getDefaultMessage(),
                         (first, ignored) -> first,
                         LinkedHashMap::new));
+        LOG.warn("Auth request validation failed: path={} requestId={} fields={}",
+                request.getRequestURI(), AuthRequestContext.requestId(request), fieldErrors.keySet());
         return ResponseEntity.badRequest().body(error(
                 "INVALID_REQUEST",
                 "Request validation failed.",
@@ -79,6 +87,8 @@ final class AuthErrorHandler {
                         violation -> violation.getMessage(),
                         (first, ignored) -> first,
                         LinkedHashMap::new));
+        LOG.warn("Auth constraint violated: path={} requestId={} fields={}",
+                request.getRequestURI(), AuthRequestContext.requestId(request), fieldErrors.keySet());
         return ResponseEntity.badRequest().body(error(
                 "INVALID_REQUEST",
                 "Request validation failed.",
@@ -90,11 +100,20 @@ final class AuthErrorHandler {
     ResponseEntity<ErrorResponse> handleWriteConflict(
             RuntimeException exception,
             HttpServletRequest request) {
+        LOG.warn("Auth write conflict: path={} requestId={}",
+                request.getRequestURI(), AuthRequestContext.requestId(request));
         return ResponseEntity.status(HttpStatus.CONFLICT).body(error(
                 "AUTH_WRITE_CONFLICT",
                 "The account or authorization write conflicted with current state.",
                 AuthRequestContext.requestId(request),
                 Map.of()));
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    ResponseEntity<ErrorResponse> handleMissingResource(HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(error(
+                "NOT_FOUND", "The requested resource was not found.",
+                AuthRequestContext.requestId(request), Map.of()));
     }
 
     @ExceptionHandler(Exception.class)
@@ -113,6 +132,8 @@ final class AuthErrorHandler {
     ResponseEntity<ErrorResponse> handleMissingHeader(
             ServletRequestBindingException exception,
             HttpServletRequest request) {
+        LOG.warn("Auth required request headers missing or invalid: path={} requestId={}",
+                request.getRequestURI(), AuthRequestContext.requestId(request));
         return ResponseEntity.badRequest().body(error(
                 "INVALID_REQUEST", "Required request headers are missing or invalid.",
                 AuthRequestContext.requestId(request), Map.of()));

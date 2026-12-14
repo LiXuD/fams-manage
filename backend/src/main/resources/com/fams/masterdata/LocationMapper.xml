@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.fams.masterdata.LocationMapper">
+    <resultMap id="locationRow" type="com.fams.masterdata.LocationRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="code" javaType="java.lang.String"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="location_type" javaType="java.lang.String"/>
+            <arg column="parent_id" javaType="java.lang.Long"/>
+            <arg column="parent_version" javaType="java.lang.Long"/>
+            <arg column="parent_status" javaType="java.lang.String"/>
+            <arg column="warehouse_id" javaType="java.lang.Long"/>
+            <arg column="warehouse_version" javaType="java.lang.Long"/>
+            <arg column="warehouse_status" javaType="java.lang.String"/>
+            <arg column="description" javaType="java.lang.String"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="version" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="locationProjection">
+        SELECT l.id, l.code, l.name, l.location_type, l.parent_id,
+               p.version AS parent_version, p.status AS parent_status,
+               l.warehouse_id, w.version AS warehouse_version,
+               w.status AS warehouse_status, l.description, l.status, l.version
+          FROM fams_location l
+          LEFT JOIN fams_location p ON p.id = l.parent_id
+          LEFT JOIN fams_warehouse w ON w.id = l.warehouse_id
+    </sql>
+
+    <select id="find" resultMap="locationRow">
+        <include refid="locationProjection"/>
+        WHERE l.id = #{id}
+    </select>
+
+    <select id="findForUpdate" resultMap="locationRow">
+        <include refid="locationProjection"/>
+        WHERE l.id = #{id} FOR UPDATE
+    </select>
+
+    <select id="findByCode" resultMap="locationRow">
+        <include refid="locationProjection"/>
+        WHERE l.code_normalized = #{code}
+    </select>
+
+    <select id="list" resultMap="locationRow">
+        <include refid="locationProjection"/>
+        ORDER BY l.id LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="listActive" resultMap="locationRow">
+        <include refid="locationProjection"/>
+        WHERE l.status = 'ACTIVE'
+          AND (l.warehouse_id IS NULL OR w.status = 'ACTIVE')
+        ORDER BY l.id LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countActive" resultType="long">
+        SELECT COUNT(*) FROM fams_location l
+          LEFT JOIN fams_warehouse w ON w.id = l.warehouse_id
+         WHERE l.status = 'ACTIVE'
+           AND (l.warehouse_id IS NULL OR w.status = 'ACTIVE')
+    </select>
+
+    <select id="findOpenInboundReferenceIdForUpdate" resultType="java.lang.Long">
+        SELECT i.id FROM fams_inbound_receipt_item i
+          JOIN fams_inbound_receipt r ON r.id = i.receipt_id
+         WHERE i.target_location_id = #{id}
+           AND r.receipt_status IN ('DRAFT', 'PENDING_ADMIN_DECISION',
+               'WAITING_WAREHOUSE_CLAIM', 'WAREHOUSE_PROCESSING')
+           AND i.execution_status = 'PENDING'
+         LIMIT 1 FOR UPDATE
+    </select>
+</mapper>

@@ -15,7 +15,6 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -82,7 +81,7 @@ public class InventoryRepairPort {
                 () -> {
                     repairs.requireInventoryAdministrator(actor);
                     var row =
-                            repairs.submit(
+                            repairs.submitSummary(
                                     actor,
                                     key,
                                     new RepairInput.Submission(
@@ -91,9 +90,9 @@ public class InventoryRepairPort {
                                             fault,
                                             impact,
                                             evidence.verifiedDiscoveryAt()));
-                    long id = Long.parseLong(row.get("id").toString());
+                    long id = Long.parseLong(row.id());
                     attach(id, evidence);
-                    return link(row);
+                    return new Link(row.id(), row.assetId(), row.version(), row.status());
                 });
     }
 
@@ -101,14 +100,14 @@ public class InventoryRepairPort {
         return translated(
                 () -> {
                     repairs.requireInventoryAdministrator(actor);
-                    var row = repairs.get(actor, repair);
-                    if (!Long.toString(asset).equals(row.get("assetId"))
-                            || ((Number) row.get("version")).longValue() != version
+                    var row = repairs.getDetail(actor, repair);
+                    if (!Long.toString(asset).equals(row.assetId())
+                            || row.version() != version
                             || !List.of(
                                             "PENDING_ADMIN_DECISION",
                                             "WAITING_WAREHOUSE_CLAIM",
                                             "WAREHOUSE_PROCESSING")
-                                    .contains(row.get("status"))) {
+                                    .contains(row.status())) {
                         throw new Failure(409, "INVENTORY_REPAIR_LINK_CHANGED");
                     }
                     attach(repair, evidence);
@@ -120,8 +119,8 @@ public class InventoryRepairPort {
         return translated(
                 () -> {
                     repairs.requireInventoryAdministrator(actor);
-                    var row = repairs.get(actor, repair);
-                    if (!Long.toString(asset).equals(row.get("assetId"))) {
+                    var row = repairs.getDetail(actor, repair);
+                    if (!Long.toString(asset).equals(row.assetId())) {
                         throw new Failure(409, "INVENTORY_REPAIR_LINK_CHANGED");
                     }
                     return link(row);
@@ -136,13 +135,13 @@ public class InventoryRepairPort {
                             db.queryForList(
                                     "SELECT source_context_json FROM fams_repair_inventory_evidence"
                                         + " WHERE repair_id=? AND observation_id=?",
-                                    repair,
+                                    String.class, repair,
                                     observation);
                     if (rows.size() != 1) {
                         throw new Failure(404, "INVENTORY_REPAIR_EVIDENCE_NOT_FOUND");
                     }
                     return json.readValue(
-                            rows.getFirst().get("source_context_json").toString(), Evidence.class);
+                            rows.getFirst(), Evidence.class);
                 });
     }
 
@@ -154,10 +153,10 @@ public class InventoryRepairPort {
                 db.queryForList(
                         "SELECT source_context_json FROM fams_repair_inventory_evidence WHERE"
                             + " repair_id=? AND observation_id=? FOR UPDATE",
-                        repair,
+                        String.class, repair,
                         evidence.observationId());
         if (!existing.isEmpty()) {
-            if (!json.readTree(existing.getFirst().get("source_context_json").toString())
+            if (!json.readTree(existing.getFirst())
                     .equals(json.valueToTree(evidence))) {
                 throw new Failure(409, "INVENTORY_REPAIR_EVIDENCE_CHANGED");
             }
@@ -174,12 +173,8 @@ public class InventoryRepairPort {
                 clock.instant());
     }
 
-    private Link link(Map<String, Object> row) {
-        return new Link(
-                row.get("id").toString(),
-                row.get("assetId").toString(),
-                ((Number) row.get("version")).longValue(),
-                row.get("status").toString());
+    private Link link(RepairViews.RepairDetail row) {
+        return new Link(row.id(), row.assetId(), row.version(), row.status());
     }
 
     private <T> T translated(Supplier<T> action) {

@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import ExecutionAssistance from "@/components/ExecutionAssistance.vue";
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute } from "vue-router";
 import AppChrome from "@/components/AppChrome.vue";
+import TransferLocationGroups from "@/features/transfer/panels/TransferLocationGroups.vue";
 import TransferReassignment from "@/features/transfer/panels/TransferReassignment.vue";
 import { useSessionStore } from "@/auth/sessionStore";
 import { useConfirmedSubmit } from "@/composables/useConfirmedSubmit";
@@ -16,6 +18,7 @@ const props = defineProps<{ id: string }>();
 const session = useSessionStore(), route = useRoute();
 const selected = ref<Transfer | null>(null);
 const organizations = ref<TransferChoice[]>([]), locations = ref<TransferChoice[]>([]);
+const warehouses = ref<TransferChoice[]>([]);
 const peopleNames = ref<Record<string, string>>({});
 const reason = shallowRef(""), code = shallowRef(""), destination = shallowRef(""), evidence = shallowRef(""), signer = shallowRef(""), receivedAt = shallowRef("");
 const unavailableReason = shallowRef("");
@@ -126,8 +129,8 @@ onMounted(async () => {
   const turn = liveness.begin();
   try {
     if (!/^[1-9][0-9]{0,18}$/.test(props.id)) { error.value = "没有当前记录或操作的权限。"; return; }
-    const [orgs, locs] = await Promise.all([catalog("organization"), catalog("location")]);
-    if (liveness.isCurrent(turn)) { organizations.value = orgs; locations.value = locs; }
+    const [orgs, locs, stores] = await Promise.all([catalog("organization"), catalog("location"), catalog("warehouse")]);
+    if (liveness.isCurrent(turn)) { organizations.value = orgs; locations.value = locs; warehouses.value = stores; }
     await open();
     if (route.query.saved) { notice.value = "操作已保存。"; window.history.replaceState({}, "", window.location.pathname); }
   } catch (e) { error.value = businessMessage(e); } finally { busy.value = false; }
@@ -153,6 +156,8 @@ onMounted(async () => {
         </div>
       </div>
 
+      <ExecutionAssistance v-if="selected.processorAccountId && ['PROCESSING', 'WAITING_HANDOVER'].includes(selected.requestStatus)"
+        business-type="TRANSFER" :business-id="selected.id" :processor="selected.processorAccountId" />
       <p>{{ selected.reason }}</p>
       <dl class="fams-facts">
         <div><dt>总项数</dt><dd>{{ selected.totalQuantity }}</dd></div>
@@ -162,7 +167,10 @@ onMounted(async () => {
         <div><dt>来源分组</dt><dd>{{ selected.sourceGroups }}</dd></div>
         <div><dt>目标分组</dt><dd>{{ selected.targetGroups }}</dd></div>
       </dl>
-      <p class="fams-panel-subtitle">整单由一名库管记录全部执行；如需多人负责，批准前建议按分组分别提交。</p>
+      <TransferLocationGroups v-if="selected.sourceLocationGroups && selected.targetLocationGroups"
+        :source="selected.sourceLocationGroups" :target="selected.targetLocationGroups"
+        :locations="locations" :warehouses="warehouses" />
+      <p class="fams-panel-subtitle">整单由一名库管记录各处签收。需要多名库管时，建议在提交前按分组分别申请。</p>
       <label class="fams-field">
         <span class="fams-field-label">申请 / 决定原因</span>
         <textarea class="fams-control" v-model="reason" maxlength="1000" :disabled="busy || retryable" />

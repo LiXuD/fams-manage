@@ -2,6 +2,8 @@ package com.fams.report;
 
 import com.fams.assetimport.AssetImportWorkbook;
 import com.fams.auth.AssetActorContext;
+import com.fams.auth.AssetLedgerExportAccess;
+import com.fams.auth.RepairCostAccess;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
@@ -24,19 +26,26 @@ import org.springframework.transaction.annotation.Transactional;
 class RepairOperationsReportService {
     private static final int EXPORT_LIMIT = 10_000;
     private final JdbcTemplate db;
+    private final AssetLedgerExportAccess exports;
+    private final RepairCostAccess costs;
     private final Clock clock;
 
-    RepairOperationsReportService(JdbcTemplate db, Clock clock) {
+    RepairOperationsReportService(AssetLedgerExportAccess exports, RepairCostAccess costs, JdbcTemplate db, Clock clock) {
+        this.costs = costs;
+        this.exports = exports;
         this.db = db;
         this.clock = clock;
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public Page list(Filter filter, Long before, int pageSize) {
-        var totals = db.queryForObject("SELECT COUNT(*),COUNT(f.actual_cost),SUM(f.actual_cost)" + facts(filter.kind()),
-                (row, index) -> new Totals(row.getLong(1), row.getLong(2), row.getBigDecimal(3)),
-                filter.start(), filter.end(), filter.assetId(), filter.assetId());
-        var rows = query(filter, before, pageSize + 1);
+        boolean visible = filter.kind() == Kind.INTERNAL || costs.mayReadReportCosts();
+        var totals = db.queryForObject("""
+                SELECT COUNT(*),CASE WHEN ? THEN COUNT(f.actual_cost) END,CASE WHEN ? THEN SUM(f.actual_cost) END
+                """ + facts(filter.kind()),
+                (row, index) -> new Totals(row.getLong(1), row.getObject(2, Long.class), row.getBigDecimal(3)),
+                visible, visible, filter.start(), filter.end(), filter.assetId(), filter.assetId());
+        var rows = query(filter, before, pageSize + 1, visible);
         if (rows.size() <= pageSize) {
             return new Page(totals, rows, null);
         }
@@ -45,7 +54,9 @@ class RepairOperationsReportService {
 
     @Transactional
     public String export(AssetActorContext.Actor actor, Filter filter) {
-        var rows = query(filter, null, EXPORT_LIMIT + 1);
+        exports.requireReportExport(actor);
+        boolean visible = filter.kind() == Kind.INTERNAL || costs.mayReadReportCosts();
+        var rows = query(filter, null, EXPORT_LIMIT + 1, visible);
         if (rows.size() > EXPORT_LIMIT) {
             throw new ExportLimit();
         }
@@ -64,16 +75,16 @@ class RepairOperationsReportService {
                 .collect(Collectors.joining("\r\n"));
     }
 
-    private List<Row> query(Filter filter, Long before, int limit) {
+    private List<Row> query(Filter filter, Long before, int limit, boolean visible) {
         return db.query("""
                 SELECT f.fact_id,r.id AS repair_id,r.asset_id,a.asset_code,f.occurred_at,
-                    f.fact_status,f.actual_cost
+                    f.fact_status,CASE WHEN ? THEN f.actual_cost END AS actual_cost
                 """ + facts(filter.kind()) + " AND (? IS NULL OR f.fact_id < ?) ORDER BY f.fact_id DESC LIMIT ?",
                 (row, index) -> new Row(row.getString("fact_id"), row.getString("repair_id"),
                         row.getString("asset_id"), row.getString("asset_code"),
                         row.getTimestamp("occurred_at").toInstant(), row.getString("fact_status"),
                         row.getBigDecimal("actual_cost")),
-                filter.start(), filter.end(), filter.assetId(), filter.assetId(), before, before, limit);
+                visible, filter.start(), filter.end(), filter.assetId(), filter.assetId(), before, before, limit);
     }
 
     private static String facts(Kind kind) {
@@ -118,7 +129,7 @@ class RepairOperationsReportService {
             return Timestamp.from(toExclusive.atStartOfDay().toInstant(ZoneOffset.UTC));
         }
     }
-    record Totals(long count, long confirmedCostCount, BigDecimal actualCost) {}
+    record Totals(long count, Long confirmedCostCount, BigDecimal actualCost) {}
     record Page(Totals totals, List<Row> items, String nextBefore) {}
     record Row(String factId, String repairId, String assetId, String assetCode,
                Instant occurredAt, String status, BigDecimal actualCost) {}

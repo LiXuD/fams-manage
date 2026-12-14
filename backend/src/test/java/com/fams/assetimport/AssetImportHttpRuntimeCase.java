@@ -1,6 +1,7 @@
 package com.fams.assetimport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -59,6 +60,7 @@ class AssetImportHttpRuntimeCase {
     @Autowired AssetImportReviewService reviews;
     @Autowired AssetImportPublicationService publication;
     @Autowired AssetImportRollbackService rollbacks;
+    @Autowired InitialImportIssueService importIssues;
     @Autowired ApplicationContext context;
 
     @DynamicPropertySource
@@ -67,6 +69,162 @@ class AssetImportHttpRuntimeCase {
         registry.add("spring.datasource.username", () -> required("D6_08_TEST_DATASOURCE_USERNAME"));
         registry.add("spring.datasource.password", () -> required("D6_08_TEST_DATASOURCE_PASSWORD"));
         registry.add("fams.attachments.quarantine-root", () -> quarantine.toString());
+    }
+
+    @Test
+    void initialIssuesTrackAllErrorRowsAndAdminFollowUp() throws Exception {
+        seedIssueAccounts();
+        var warehouse = login("ac36-warehouse");
+        var viewer = login("ac36-viewer");
+        var template = request("GET", "/asset-import-batches/template", null, warehouse, null, null);
+        assertEquals(200, template.statusCode(), body(template));
+        byte[] invalidWorkbook;
+        try (var book = new XSSFWorkbook(new ByteArrayInputStream(workbook(template.body(), "AC36-1")));
+                var output = new ByteArrayOutputStream()) {
+            var sheet = book.getSheet("资产");
+            sheet.getRow(1).getCell(1).setBlank();
+            sheet.getRow(2).getCell(1).setBlank();
+            book.write(output);
+            invalidWorkbook = output.toByteArray();
+        }
+        var uploaded = request("POST", "/asset-import-batches", multipart(invalidWorkbook), warehouse,
+                "multipart/form-data; boundary=fams-test-boundary", "ac36-issue-http-001");
+        assertEquals(201, uploaded.statusCode(), body(uploaded));
+        String batchId = JSON.readTree(body(uploaded)).get("id").asText();
+        String batchPath = "/asset-import-batches/" + batchId;
+        byte[] emptyMapping = "{}".getBytes(StandardCharsets.UTF_8);
+        var preview = request("POST", batchPath + "/preview", emptyMapping,
+                warehouse, "application/json", null, 0L);
+        assertEquals(200, preview.statusCode(), body(preview));
+        assertEquals(2, JSON.readTree(body(preview)).path("errorRows").asInt());
+        assertEquals(0, JSON.readTree(body(preview)).path("readyRows").asInt());
+        String issuePath = "/asset-import-issues";
+        String filter = "?batchId=" + batchId + "&sheetRow=2";
+        var owned = request("GET", issuePath + "/mine" + filter, null, warehouse, null, null);
+        assertEquals(200, owned.statusCode(), body(owned));
+        var issue = JSON.readTree(body(owned)).path("items").get(0);
+        long issueId = issue.path("id").asLong();
+        assertTrue(issueId > 0);
+        assertEquals(2, issue.path("sheetRow").asInt());
+        assertEquals("REQUIRED", issue.path("problems").get(0).path("reason").asText());
+        assertEquals(403, request("GET", issuePath + filter, null, warehouse, null, null).statusCode());
+        assertEquals(403, request("GET", issuePath + "/mine" + filter, null, viewer, null, null).statusCode());
+
+        db.update("""
+                INSERT INTO fams_account_role (account_id,role_code,granted_at)
+                VALUES (362,'WAREHOUSE_OPERATOR',NOW())
+                """);
+        var otherWarehouse = login("ac36-viewer");
+        var other = request("GET", issuePath + "/mine" + filter, null, otherWarehouse, null, null);
+        assertEquals(200, other.statusCode(), body(other));
+        assertEquals(0, JSON.readTree(body(other)).path("total").asInt());
+        db.update("INSERT INTO fams_account_role (account_id,role_code,granted_at) VALUES (362,'ASSET_ADMIN',NOW())");
+        var administrator = login("ac36-viewer");
+        String evidencePath = issuePath + "/" + issueId + "/evidence";
+        String actualColumn = issue.path("problems").get(0).path("column").asText();
+        var originalEvidence = recordIssueEvidence(evidencePath, actualColumn, warehouse, administrator);
+        String column = java.net.URLEncoder.encode(issue.path("problems").get(0).path("column").asText(),
+                StandardCharsets.UTF_8);
+        String overdue = issuePath + filter + "&overdue=true&operatorId=361&minimumAgeDays=1&missingColumn=" + column;
+        db.update("UPDATE fams_initial_import_issue SET first_seen_at=UTC_TIMESTAMP()-INTERVAL 15 DAY,"
+                + "due_at=NULL WHERE id=?", issueId);
+        importIssues.backfillIssueDeadlines();
+        var frozenDeadline = db.queryForObject("SELECT due_at FROM fams_initial_import_issue WHERE id=?",
+                java.time.LocalDateTime.class, issueId);
+        assertNotNull(frozenDeadline);
+        importIssues.backfillIssueDeadlines();
+        assertEquals(frozenDeadline, db.queryForObject("SELECT due_at FROM fams_initial_import_issue WHERE id=?",
+                java.time.LocalDateTime.class, issueId));
+        var due = request("GET", overdue, null, administrator, null, null);
+        assertEquals(200, due.statusCode(), body(due));
+        assertEquals(1, JSON.readTree(body(due)).path("total").asInt());
+        assertTrue(JSON.readTree(body(due)).path("items").get(0).path("overdue").asBoolean());
+        String change = issuePath + "/" + issueId + "/follow-ups";
+        byte[] reason = JSON.createObjectNode().put("reason", "复核资产名称")
+                .put("nextDate", java.time.LocalDate.now().plusDays(3).toString()).toString()
+                .getBytes(StandardCharsets.UTF_8);
+        assertEquals(403, request("POST", change, reason, warehouse, "application/json", null, 0L).statusCode());
+        var saved = request("POST", change, reason, administrator, "application/json", null, 0L);
+        assertEquals(200, saved.statusCode(), body(saved));
+        assertEquals(1, JSON.readTree(body(saved)).path("version").asLong());
+        assertEquals(409, request("POST", change, reason, administrator, "application/json", null, 0L).statusCode());
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM fams_initial_import_follow_up WHERE issue_id=?",
+                Integer.class, issueId));
+        assertEquals(0, JSON.readTree(body(request("GET", overdue, null, administrator, null, null)))
+                .path("total").asInt());
+        var repeated = request("POST", batchPath + "/preview", emptyMapping,
+                warehouse, "application/json", null, 1L);
+        assertEquals(200, repeated.statusCode(), body(repeated));
+        var same = request("GET", issuePath + filter, null, administrator, null, null);
+        var pending = JSON.readTree(body(same)).path("items").get(0);
+        assertEquals(issueId, pending.path("id").asLong());
+        assertEquals("复核资产名称", pending.path("reason").asText());
+        var reloadedEvidence = request("GET", evidencePath, null, administrator, null, null);
+        assertEquals(200, reloadedEvidence.statusCode(), body(reloadedEvidence));
+        assertEquals(originalEvidence, JSON.readTree(body(reloadedEvidence)).path("items").get(0));
+        db.update("""
+                UPDATE fams_initial_import_follow_up
+                SET recorded_at=UTC_TIMESTAMP()-INTERVAL 2 DAY,next_due_at=UTC_TIMESTAMP()-INTERVAL 1 DAY
+                WHERE issue_id=?
+                """, issueId);
+        assertEquals(1, JSON.readTree(body(request("GET", overdue, null, administrator, null, null)))
+                .path("total").asInt());
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM fams_asset WHERE asset_code='AC36-1'",
+                Integer.class));
+    }
+
+    private tools.jackson.databind.JsonNode recordIssueEvidence(String path, String column, Session warehouse,
+            Session administrator) throws Exception {
+        final String key = "ac36-field-evidence-001";
+        var input = JSON.createObjectNode().put("fieldName", column).put("detail", "现场见设备铭牌和移交清单第17项");
+        byte[] body = input.toString().getBytes(StandardCharsets.UTF_8);
+        assertEquals(403, request("GET", path, null, warehouse, null, null).statusCode());
+        assertEquals(404, request("GET", path + "?mine=true", null, administrator, null, null).statusCode());
+        assertEquals(404, request("POST", path, body, administrator, "application/json", key).statusCode());
+        var written = request("POST", path, body, warehouse, "application/json", key);
+        assertEquals(200, written.statusCode(), body(written));
+        var entry = JSON.readTree(body(written));
+        assertEquals("361", entry.path("recordedBy").asText());
+        assertEquals(column, entry.path("fieldName").asText());
+        var replay = request("POST", path, body, warehouse, "application/json", key);
+        assertEquals(200, replay.statusCode(), body(replay));
+        assertEquals(entry, JSON.readTree(body(replay)));
+        byte[] conflicting = input.put("detail", "不同的核对依据").toString().getBytes(StandardCharsets.UTF_8);
+        assertEquals(409, request("POST", path, conflicting, warehouse, "application/json", key).statusCode());
+        byte[] wrongField = input.put("fieldName", "错误列名").toString().getBytes(StandardCharsets.UTF_8);
+        assertEquals(409, request("POST", path, wrongField, warehouse, "application/json",
+                "ac36-field-evidence-002").statusCode());
+        var adminHistory = request("GET", path, null, administrator, null, null);
+        assertEquals(200, adminHistory.statusCode(), body(adminHistory));
+        assertEquals(1, JSON.readTree(body(adminHistory)).path("items").size());
+        var ownedHistory = request("GET", path + "?mine=true", null, warehouse, null, null);
+        assertEquals(200, ownedHistory.statusCode(), body(ownedHistory));
+        assertEquals(entry, JSON.readTree(body(ownedHistory)).path("items").get(0));
+        return entry;
+    }
+
+    private void seedIssueAccounts() {
+        db.update("""
+                INSERT INTO fams_organization (id,code,code_normalized,name,status,created_at,updated_at)
+                VALUES (361,'AC36-ORG','AC36-ORG','期初核实组织','ACTIVE',NOW(),NOW())
+                """);
+        db.update("""
+                INSERT INTO fams_employee
+                    (id,employee_no,employee_no_normalized,name,organization_id,status,created_at,updated_at)
+                VALUES (361,'AC36-W','AC36-W','期初库管',361,'ACTIVE',NOW(),NOW()),
+                       (362,'AC36-A','AC36-A','期初核实人',361,'ACTIVE',NOW(),NOW())
+                """);
+        String hash = new BCryptPasswordEncoder(4).encode(PASSWORD);
+        db.update("""
+                INSERT INTO fams_system_account (id,employee_id,username,username_normalized,password_hash,
+                    status,initial_password_required,created_at,updated_at)
+                VALUES (361,361,'ac36-warehouse','AC36-WAREHOUSE',?,'ENABLED',FALSE,NOW(),NOW()),
+                       (362,362,'ac36-viewer','AC36-VIEWER',?,'ENABLED',FALSE,NOW(),NOW())
+                """, hash, hash);
+        db.update("""
+                INSERT INTO fams_account_role (account_id,role_code,granted_at)
+                VALUES (361,'WAREHOUSE_OPERATOR',NOW()),(362,'EMPLOYEE',NOW())
+                """);
     }
 
     @Test
@@ -80,6 +238,7 @@ class AssetImportHttpRuntimeCase {
         var template = request("GET", "/asset-import-batches/template", null, warehouse, null, null);
         assertEquals(200, template.statusCode());
         assertTrue(template.body().length > 100);
+        String dailyId = verifyDailyPreviewOutsideInitialization(warehouse, viewer);
         byte[] file = workbook(template.body());
         var uploaded = request("POST", "/asset-import-batches", multipart(file), warehouse,
                 "multipart/form-data; boundary=fams-test-boundary", "http-import-key-0001");
@@ -255,6 +414,8 @@ class AssetImportHttpRuntimeCase {
             exerciseNativeLinkedPublication(template.body(), warehouse, assetAdmin, worker);
             return;
         }
+        verifyDailyPublicationAndRollback(dailyId, warehouse, viewer, assetAdmin, worker);
+        verifyDailyImportThroughInbound(warehouse, assetAdmin, worker);
         openingPendingScrapFollowsRealApprovalAndRollback(template.body(), warehouse, assetAdmin, worker);
         openingRepairAndFactoryFollowExistingProcessing(template.body(), warehouse, assetAdmin, worker);
         openingRepairScrapRetainsBorrowingAndCanRestoreOrRollBack(template.body(), warehouse, assetAdmin, worker);
@@ -432,7 +593,18 @@ class AssetImportHttpRuntimeCase {
             assertEquals(1L, ((Number) document.get("creator_account_id")).longValue());
             assertEquals("上线前已确认无法修复", document.get("reason"));
             assertEquals("待处置保管", document.get("proposed_disposition"));
-            var snapshot = JSON.readTree(document.get("source_snapshot_json").toString());
+            String storedSnapshot = document.get("source_snapshot_json").toString();
+            var legacySnapshot = new java.util.LinkedHashMap<String, Object>();
+            for (String column : List.of("id", "asset_code", "name", "serial_number", "lifecycle_status",
+                    "exception_status", "card_stage", "custody_type", "storage_warehouse_id", "current_location_id",
+                    "using_organization_id", "responsible_employee_id", "department_responsible_employee_id",
+                    "version")) {
+                legacySnapshot.put(column, asset.get(column));
+            }
+            legacySnapshot.put("lifecycle_status", row == 1 ? "IN_STOCK" : "IN_USE");
+            legacySnapshot.put("initialSource", Map.of("batchId", batch, "sheetRow", Integer.toString(row + 1)));
+            assertEquals(JSON.writeValueAsString(legacySnapshot), storedSnapshot);
+            var snapshot = JSON.readTree(storedSnapshot);
             assertEquals(row == 1 ? "IN_STOCK" : "IN_USE", snapshot.path("lifecycle_status").asText());
             assertEquals(batch, snapshot.path("initialSource").path("batchId").asText());
             assertEquals(Integer.toString(row + 1), snapshot.path("initialSource").path("sheetRow").asText());
@@ -641,11 +813,14 @@ class AssetImportHttpRuntimeCase {
                 Map.entry("lockVersion", 0), Map.entry("observedCode", factory.get(0)), Map.entry("observedSerial", factory.get(6)),
                 Map.entry("originalPhysicalIdentityChecked", true), Map.entry("actualLocationId", Long.toString(place)),
                 Map.entry("locationVersion", placeVersion), Map.entry("occurredAt", Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS).toString()),
-                Map.entry("conditionResult", "RESTORED"), Map.entry("actualCost", "0.00"), Map.entry("evidenceIds", List.of(object)),
+                Map.entry("conditionResult", "RESTORED"), Map.entry("costUnassessed", true), Map.entry("evidenceIds", List.of(object)),
                 Map.entry("treatmentResult", "已核对期初原机和厂家实物收回证明"))),
                 warehouse, "application/json", UUID.randomUUID().toString(), version);
         assertEquals(200, receipt.statusCode(), body(receipt));
         assertEquals("RECEIVED", db.queryForObject("SELECT round_status FROM fams_repair_factory_round WHERE id=?", String.class, roundId));
+        assertEquals(1, db.queryForObject("""
+                SELECT COUNT(*) FROM fams_repair_factory_round WHERE id=? AND actual_cost IS NULL
+                """, Integer.class, roundId));
         assertEquals(round.get("dispatched_at"), db.queryForObject("SELECT dispatched_at FROM fams_repair_factory_round WHERE id=?",
                 java.time.LocalDateTime.class, roundId));
         assertEquals("UNDER_REPAIR", db.queryForObject("SELECT lifecycle_status FROM fams_asset WHERE id=?", String.class, factoryAsset));
@@ -1403,6 +1578,172 @@ class AssetImportHttpRuntimeCase {
         output.write(file);
         output.write("\r\n--fams-test-boundary--\r\n".getBytes(StandardCharsets.UTF_8));
         return output.toByteArray();
+    }
+
+    private String verifyDailyPreviewOutsideInitialization(Session warehouse, Session viewer) throws Exception {
+        db.update("""
+                INSERT INTO fams_asset_category (code,code_normalized,name,status,created_at,updated_at)
+                VALUES ('CAT-DAILY-OTHER','CAT-DAILY-OTHER','Office','ACTIVE',NOW(3),NOW(3)),
+                       ('CAT-DAILY-UNIQUE','CAT-DAILY-UNIQUE','日常唯一分类','ACTIVE',NOW(3),NOW(3))
+                """);
+        String root = "/asset-import-batches";
+        var template = request("GET", root + "/template?mode=DAILY", null, warehouse, null, null);
+        assertEquals(200, template.statusCode(), body(template));
+        byte[] workbook;
+        try (var book = new XSSFWorkbook(new ByteArrayInputStream(template.body()));
+                var output = new ByteArrayOutputStream()) {
+            var sheet = book.getSheet("资产");
+            assertEquals(10, sheet.getRow(0).getLastCellNum());
+            String[][] data = {
+                {"DAILY-01", "Desk one", "CAT-1", "ROOT", "M1", "台", "", "待入库", "WH-1", "LOC-1"},
+                {"DAILY-02", "Desk two", "日常唯一分类", "ROOT", "M1", "台", "", "", "Main", "Shelf"},
+                {"DAILY-03", "Desk three", "Office", "ROOT", "M1", "台", "", "待入库", "WH-1", "LOC-1"},
+                {"DAILY-04", "Desk four", "CAT-1", "ROOT", "M1", "台", "", "在库", "WH-1", "LOC-1"},
+                {"DAILY-05", "Desk five", "CAT-1", "ROOT", "M1", "台", "", "待入库", "", "LOC-1"}
+            };
+            for (int index = 0; index < data.length; index++) {
+                var row = sheet.createRow(index + 1);
+                for (int column = 0; column < data[index].length; column++) {
+                    row.createCell(column).setCellValue(data[index][column]);
+                }
+            }
+            book.write(output);
+            workbook = output.toByteArray();
+        }
+        String multipartType = "multipart/form-data; boundary=fams-test-boundary";
+        String key = "http-daily-mode-0001";
+        var uploaded = request("POST", root + "?mode=DAILY", multipart(workbook), warehouse, multipartType, key);
+        assertEquals(201, uploaded.statusCode(), body(uploaded));
+        var ticket = JSON.readTree(body(uploaded));
+        String batchId = ticket.path("id").asText();
+        assertEquals("DAILY", ticket.path("importMode").asText());
+        assertEquals(409, request("POST", root, multipart(workbook), warehouse, multipartType, key).statusCode());
+        assertEquals(403, request("GET", root + "/" + batchId, null, viewer, null, null).statusCode());
+        var preview = request("POST", root + "/" + batchId + "/preview",
+                "{}".getBytes(StandardCharsets.UTF_8), warehouse, "application/json", null, 0L);
+        assertEquals(200, preview.statusCode(), body(preview));
+        var result = JSON.readTree(body(preview));
+        assertEquals(batchId, result.path("id").asText());
+        assertEquals(2, result.path("readyRows").asInt());
+        assertEquals(3, result.path("errorRows").asInt());
+        var firstError = result.path("errors").get(0);
+        assertEquals("REFERENCE_NAME_AMBIGUOUS", firstError.path("reason").asText());
+        assertEquals("Office", firstError.path("original").asText());
+        assertEquals("资产", firstError.path("sheet").asText());
+        assertEquals(4, firstError.path("sheetRow").asInt());
+        assertEquals("UNSUPPORTED_DAILY_STATE", result.path("errors").get(1).path("reason").asText());
+        assertEquals(404, request("POST", root + "/" + batchId + "/review", null,
+                warehouse, null, null, 1L).statusCode());
+        assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM fams_initial_import_issue WHERE batch_id=?",
+                Long.class, batchId));
+        assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM fams_asset WHERE asset_code LIKE 'DAILY-%'",
+                Long.class));
+        return batchId;
+    }
+
+    private void verifyDailyPublicationAndRollback(String id, Session warehouse, Session viewer,
+            Session admin, AssetImportWorker worker) throws Exception {
+        String path = "/asset-import-batches/" + id;
+        String confirmPath = path + "/confirm-daily";
+        assertEquals(403, request("POST", confirmPath, null, viewer, null, null, 1L).statusCode());
+        assertEquals(409, request("POST", confirmPath, null, warehouse, null, null, 2L).statusCode());
+        var confirmed = request("POST", confirmPath, null, warehouse, null, null, 1L);
+        assertEquals(200, confirmed.statusCode(), body(confirmed));
+        var replay = request("POST", confirmPath, null, warehouse, null, null, 1L);
+        assertEquals(body(confirmed), body(replay));
+        worker.poll();
+        var result = request("GET", path + "/result", null, warehouse, null, null);
+        assertEquals(200, result.statusCode(), body(result));
+        assertTrue(body(result).contains("DAILY-01"));
+        assertTrue(body(result).contains("REFERENCE_NAME_AMBIGUOUS"));
+        assertEquals(2, db.queryForObject("""
+                SELECT COUNT(*) FROM fams_asset_import_publication p JOIN fams_asset a ON a.id=p.asset_id
+                JOIN fams_asset_tag t ON t.asset_id=a.id WHERE p.batch_id=?
+                    AND a.card_stage='DRAFT' AND a.lifecycle_status='WAITING_INBOUND' AND a.source_text='DAILY_IMPORT'
+                """, Integer.class, id));
+        byte[] reason = "{\"reason\":\"duplicate daily import\"}".getBytes(StandardCharsets.UTF_8);
+        var rollback = request("POST", path + "/rollback", reason, warehouse, "application/json", null);
+        assertEquals(200, rollback.statusCode(), body(rollback));
+        byte[] approval = "{\"approved\":true,\"reason\":\"verified daily preview\"}"
+                .getBytes(StandardCharsets.UTF_8);
+        var approved = request("POST", path + "/rollback-decision", approval, admin, "application/json", null);
+        assertEquals(200, approved.statusCode(), body(approved));
+        var queued = request("POST", path + "/rollback-execute", null, warehouse, null, null);
+        assertEquals(200, queued.statusCode(), body(queued));
+        worker.poll();
+        assertEquals(2, db.queryForObject("""
+                SELECT COUNT(*) FROM fams_asset_import_publication p JOIN fams_asset a ON a.id=p.asset_id
+                JOIN fams_asset_tag_history h ON h.asset_id=a.id WHERE p.batch_id=? AND p.retired_at IS NOT NULL
+                    AND a.card_stage='CANCELLED' AND h.reason='DAILY_IMPORT_ROLLBACK'
+                """, Integer.class, id));
+    }
+
+    private void verifyDailyImportThroughInbound(Session warehouse, Session admin, AssetImportWorker worker)
+            throws Exception {
+        String root = "/asset-import-batches";
+        var template = request("GET", root + "/template?mode=DAILY", null, warehouse, null, null);
+        assertEquals(200, template.statusCode(), body(template));
+        byte[] workbook;
+        try (var book = new XSSFWorkbook(new ByteArrayInputStream(template.body()));
+                var output = new ByteArrayOutputStream()) {
+            var row = book.getSheet("资产").createRow(1);
+            String[] cells = {"DAILY-INBOUND", "Inbound desk", "CAT-1", "ROOT", "M1", "台", "",
+                    "待入库", "WH-1", "LOC-1"};
+            for (int index = 0; index < cells.length; index++) {
+                row.createCell(index).setCellValue(cells[index]);
+            }
+            book.write(output);
+            workbook = output.toByteArray();
+        }
+        var uploaded = request("POST", root + "?mode=DAILY", multipart(workbook), warehouse,
+                "multipart/form-data; boundary=fams-test-boundary", "daily-inbound-upload-01");
+        assertEquals(201, uploaded.statusCode(), body(uploaded));
+        String batch = root + "/" + JSON.readTree(body(uploaded)).path("id").asText();
+        var preview = request("POST", batch + "/preview", "{}".getBytes(StandardCharsets.UTF_8),
+                warehouse, "application/json", null, 0L);
+        assertEquals(200, preview.statusCode(), body(preview));
+        var confirmed = request("POST", batch + "/confirm-daily", null, warehouse, null, null, 1L);
+        assertEquals(200, confirmed.statusCode(), body(confirmed));
+        worker.poll();
+
+        db.update("""
+                INSERT INTO fams_numbering_rule (code,code_normalized,target,mode,fixed_prefix,date_part,
+                    sequence_length,status,version,created_at,updated_at)
+                VALUES ('INBOUND','INBOUND','INBOUND_RECEIPT','ENTERPRISE','IN','NONE',8,'ACTIVE',0,NOW(),NOW())
+                """);
+        long assetId = db.queryForObject("SELECT id FROM fams_asset WHERE asset_code='DAILY-INBOUND'", Long.class);
+        byte[] draft = """
+                {"businessDate":"2026-12-12","items":[{"asset":{"id":"%s","version":0},
+                 "targetWarehouse":{"id":"1","version":0},"targetLocation":{"id":"1","version":0}}]}
+                """.formatted(assetId).getBytes(StandardCharsets.UTF_8);
+        var created = request("POST", "/inbound-receipts", draft, warehouse, "application/json",
+                "daily-inbound-create-01");
+        assertEquals(201, created.statusCode(), body(created));
+        var receipt = JSON.readTree(body(created));
+        String path = "/inbound-receipts/" + receipt.path("id").asText();
+        String itemId = receipt.path("items").get(0).path("id").asText();
+        var submitted = request("POST", path + "/submit", null, warehouse, null, "daily-inbound-submit-01", 0L);
+        assertEquals(200, submitted.statusCode(), body(submitted));
+        byte[] decision = "{\"decision\":\"APPROVED\"}".getBytes(StandardCharsets.UTF_8);
+        assertEquals(403, request("POST", path + "/decision", decision, warehouse,
+                "application/json", "daily-inbound-denied-01", 1L).statusCode());
+        var approved = request("POST", path + "/decision", decision, admin,
+                "application/json", "daily-inbound-approve-01", 1L);
+        assertEquals(200, approved.statusCode(), body(approved));
+        var claimed = request("POST", path + "/claim", null, warehouse, null, "daily-inbound-claim-01", 2L);
+        assertEquals(200, claimed.statusCode(), body(claimed));
+        byte[] acceptance = "{\"assetVersion\":1,\"lockVersion\":0,\"observedAssetCode\":\"DAILY-INBOUND\"}"
+                .getBytes(StandardCharsets.UTF_8);
+        var accepted = request("POST", path + "/items/" + itemId + "/accept", acceptance, warehouse,
+                "application/json", "daily-inbound-accept-01", 3L);
+        assertEquals(200, accepted.statusCode(), body(accepted));
+        assertEquals("COMPLETED", JSON.readTree(body(accepted)).path("receipt").path("status").asText());
+        assertEquals("IN_STOCK", db.queryForObject(
+                "SELECT lifecycle_status FROM fams_asset WHERE id=?", String.class, assetId));
+        byte[] reason = "{\"reason\":\"already accepted\"}".getBytes(StandardCharsets.UTF_8);
+        var rollback = request("POST", batch + "/rollback", reason, warehouse, "application/json", null);
+        assertEquals(409, rollback.statusCode(), body(rollback));
+        assertEquals("ASSET_IMPORT_ROLLBACK_DOWNSTREAM", JSON.readTree(body(rollback)).path("code").asText());
     }
 
     private Session login(String username) throws Exception {

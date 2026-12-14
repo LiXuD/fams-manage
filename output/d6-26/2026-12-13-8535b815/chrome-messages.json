@@ -1,0 +1,91 @@
+{
+  "assistance": {
+    "commit": "8535b815",
+    "browser": "158.0.8127.108",
+    "mode": "development",
+    "errors": [],
+    "repair": "1",
+    "invite": "111",
+    "techPath": "/repair-assistance/111",
+    "afterOpinion": 0,
+    "adminPath": "/repairs/1",
+    "mysql": {
+      "opinion": "222",
+      "activeAssetLocks": 1,
+      "repairStatus": "PENDING_ADMIN_DECISION",
+      "techTodo": "CLOSED",
+      "techReadAccount": "4",
+      "reviewerOpenTodoAccount": "2"
+    }
+  },
+  "requisition": {
+    "commit": "8535b815",
+    "browser": "158.0.8127.108",
+    "mode": "development",
+    "errors": [],
+    "request": "1",
+    "roles": [
+      {
+        "role": "employee",
+        "counts": [
+          "3",
+          "0",
+          "1",
+          "1",
+          "1",
+          "0"
+        ],
+        "target": "/requisitions/1"
+      },
+      {
+        "role": "admin",
+        "counts": [
+          "3",
+          "0",
+          "1",
+          "1",
+          "1",
+          "0"
+        ],
+        "target": "/requisitions/1"
+      },
+      {
+        "role": "warehouse",
+        "counts": [
+          "3",
+          "0",
+          "1",
+          "1",
+          "1",
+          "0"
+        ]
+      }
+    ],
+    "web": "8535b815 plus detail path fixes pending commit",
+    "columns": [
+      "requested",
+      "unallocated",
+      "handover",
+      "completed",
+      "unfulfillable",
+      "cancelled"
+    ],
+    "mysql": {
+      "counts": [
+        3,
+        0,
+        1,
+        1,
+        1,
+        0
+      ],
+      "reason": "STOCK_SHORTAGE",
+      "resultReaders": [
+        "2",
+        "3"
+      ],
+      "decisions": 1,
+      "openReceipts": 1
+    }
+  }
+}

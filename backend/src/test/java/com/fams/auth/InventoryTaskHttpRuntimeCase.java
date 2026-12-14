@@ -247,6 +247,13 @@ class InventoryTaskHttpRuntimeCase {
         assertTrue(own.path("task").path("range_json").isMissingNode());
         assertEquals(404, call(other, "/" + id, null, null, 0).statusCode());
         assertEquals(403, call(employee, "/executors", null, null, 0).statusCode());
+        var executors = ok(call(admin, "/executors?page=1&pageSize=100", null, null, 0));
+        assertTrue(executors.isArray());
+        assertTrue(executors.valueStream().anyMatch(choice -> choice.path("id").isTextual()
+                && "933002".equals(choice.path("id").asText())
+                && "Inventory person 2".equals(choice.path("name").asText())
+                && choice.path("organizationId").isTextual()
+                && "933000".equals(choice.path("organizationId").asText())));
         assertEquals(
                 0,
                 db.queryForObject(

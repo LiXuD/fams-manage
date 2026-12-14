@@ -153,23 +153,26 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="fams-d6-08-") as temporary:
         marker = Path(temporary) / "claimed"
         env["D6_08_PHASE1_MARKER"] = str(marker)
-        process = subprocess.Popen(["rtk", "./mvnw", "-pl", "backend", "-Dd6.08.job.runtime=true",
-                                    "-Dtest=DurableJobRuntimeCase#processOneClaimsBeforeForcedStop", "test"],
-                                   cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   text=True, start_new_session=True)
-        try:
-            for _ in range(900):
-                if marker.is_file():
-                    break
-                if process.poll() is not None:
-                    raise RuntimeError("claiming JVM exited before recording its committed lease")
-                time.sleep(0.2)
-            else:
-                raise RuntimeError("claiming JVM did not commit a lease in time")
-        finally:
-            if process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
-            process.communicate(timeout=15)
+        log = Path(temporary) / "claim.log"
+        with log.open("w", encoding="utf-8") as output:
+            process = subprocess.Popen(
+                ["rtk", "proxy", "./mvnw", "-pl", "backend", "-Dd6.08.job.runtime=true",
+                 "-Dtest=DurableJobRuntimeCase#processOneClaimsBeforeForcedStop", "test"],
+                cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT,
+                text=True, start_new_session=True)
+            try:
+                deadline = time.monotonic() + 180
+                while not marker.is_file():
+                    if process.poll() is not None or time.monotonic() >= deadline:
+                        diagnostic = log.read_text(encoding="utf-8", errors="replace")
+                        diagnostic = diagnostic.replace(PASSWORD, "<redacted>").replace(ROOT_PASSWORD, "<redacted>")
+                        raise RuntimeError("claiming JVM did not record its committed lease:\n"
+                                           + "\n".join(diagnostic.splitlines()[-30:]))
+                    time.sleep(0.2)
+            finally:
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=15)
     env.pop("D6_08_PHASE1_MARKER")
     run("./mvnw", "-pl", "backend", "-Dd6.08.job.runtime=true",
         "-Dtest=DurableJobRuntimeCase#processTwoReclaimsAfterPreviousJvmExited", "test", env=env)

@@ -6,7 +6,11 @@ import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
 import com.fams.proxy.ProxyReceiptPort;
+import com.fams.proxy.ProxyViews;
+import com.fams.proxy.ProxyViews.ConfirmationRow;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -35,10 +39,13 @@ import java.util.UUID;
  */
 @Service
 @Profile("fams-product")
-@Transactional(isolation = Isolation.READ_COMMITTED)
 class RequisitionProxyConfirmationService {
 
+    private static final Logger LOG = LoggerFactory.getLogger(RequisitionProxyConfirmationService.class);
+
     private final JdbcTemplate db;
+
+    private final ProxyConfirmationRepository repository;
 
     private final RequisitionActorContext actors;
 
@@ -52,12 +59,14 @@ class RequisitionProxyConfirmationService {
 
     RequisitionProxyConfirmationService(
             JdbcTemplate db,
+            ProxyConfirmationRepository repository,
             RequisitionActorContext actors,
             List<ProxyReceiptPort> businesses,
             ObjectMapper json,
             Clock clock,
             ObjectProvider<AttachmentStorage> storage) {
         this.db = db;
+        this.repository = repository;
         this.actors = actors;
         this.businesses = businesses.stream().collect(java.util.stream.Collectors.toUnmodifiableMap(
                 ProxyReceiptPort::businessType, value -> value));
@@ -66,68 +75,68 @@ class RequisitionProxyConfirmationService {
         this.storage = storage;
     }
 
-    Map<String, Object> context(Actor actor, String businessType, long request, long item) {
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public ProxyViews.ProxySnapshot context(Actor actor, String businessType, long request, long item) {
+        LOG.debug("Reading proxy confirmation context actor={} businessType={} request={} item={}",
+                actor.id(), businessType, request, item);
         return business(businessType).snapshot(actor, request, item, true);
     }
 
-    Map<String, Object> list(Actor actor, int page, int size) {
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public ProxyViews.ConfirmationPage list(Actor actor, int page, int size) {
+        LOG.debug("Listing proxy confirmations actor={} page={} size={}", actor.id(), page, size);
         var current = actors.revalidateLocked(actor);
         if (!current.has(Role.ASSET_ADMIN) && !current.has(Role.WAREHOUSE_OPERATOR)) {
             throw RequisitionFailure.forbidden();
         }
         String predicate =
                 current.has(Role.ASSET_ADMIN)
-                        ? "business_type IN ('REQUISITION','TRANSFER','REPAIR') AND (confirmation_status<>'DRAFT' OR creator_account_id="
-                                + current.id() + ")"
-                        : "business_type IN ('REQUISITION','TRANSFER','REPAIR') AND (creator_account_id="
-                                + current.id()
-                                + " OR (business_type='REQUISITION' AND EXISTS (SELECT 1 FROM fams_requisition_ownership o WHERE"
-                                + " o.request_id=fams_proxy_confirmation.business_id AND"
-                                + " o.archived_at IS NULL AND o.processor_account_id="
-                                + current.id()
-                                + ")) OR (business_type='TRANSFER' AND EXISTS (SELECT 1 FROM fams_transfer t"
-                                + " WHERE t.id=fams_proxy_confirmation.business_id AND t.processor_account_id="
-                                + current.id() + ")) OR (business_type='REPAIR' AND EXISTS (SELECT 1 FROM fams_repair_request p"
-                                + " WHERE p.id=fams_proxy_confirmation.business_id AND p.processor_account_id="
-                                + current.id() + ")))";
+                ? "business_type IN ('REQUISITION','TRANSFER','REPAIR') AND"
+                + " (confirmation_status<>'DRAFT' OR creator_account_id="
+                + current.id() + ")"
+                : "business_type IN ('REQUISITION','TRANSFER','REPAIR') AND (creator_account_id="
+                + current.id()
+                + " OR (business_type='REQUISITION' AND EXISTS (SELECT 1 FROM fams_requisition_ownership o WHERE"
+                + " o.request_id=fams_proxy_confirmation.business_id AND"
+                + " o.archived_at IS NULL AND o.processor_account_id="
+                + current.id()
+                + ")) OR (business_type='TRANSFER' AND EXISTS (SELECT 1 FROM fams_transfer t"
+                + " WHERE t.id=fams_proxy_confirmation.business_id AND t.processor_account_id="
+                + current.id()
+                + ")) OR (business_type='REPAIR' AND EXISTS (SELECT 1 FROM fams_repair_request p"
+                + " WHERE p.id=fams_proxy_confirmation.business_id AND p.processor_account_id="
+                + current.id() + ")))";
         long total =
                 Objects.requireNonNull(
                         db.queryForObject(
                                 "SELECT COUNT(*) FROM fams_proxy_confirmation WHERE " + predicate,
                                 Long.class));
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_proxy_confirmation WHERE "
-                                + predicate
-                                + " ORDER BY id DESC LIMIT ? OFFSET ?",
-                        size,
-                        (page - 1) * size);
-        return Map.of(
-                "items",
-                rows.stream().map(this::wire).toList(),
-                "page",
+        var rows = repository.page(predicate, size, (page - 1) * size);
+        return new ProxyViews.ConfirmationPage(
+                rows.stream().map(row -> ProxyViews.confirmation(json, row)).toList(),
                 page,
-                "pageSize",
                 size,
-                "total",
                 total,
-                "canApprove", current.has(Role.ASSET_ADMIN),
-                "canExecute", current.has(Role.WAREHOUSE_OPERATOR));
+                current.has(Role.ASSET_ADMIN),
+                current.has(Role.WAREHOUSE_OPERATOR));
     }
 
-    Map<String, Object> get(Actor actor, long id) {
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public ProxyViews.Confirmation get(Actor actor, long id) {
+        LOG.debug("Reading proxy confirmation actor={} confirmationId={}", actor.id(), id);
         var current = actors.revalidateLocked(actor);
         var row = row(id, false);
         reader(current, row);
-        return wire(row);
+        return ProxyViews.confirmation(json, row);
     }
 
-    Map<String, Object> create(
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public ProxyViews.Confirmation create(
             Actor actor, String key, RequisitionProxyConfirmationController.Draft input) {
         var current = role(actor, Role.WAREHOUSE_OPERATOR);
         String businessType = String.valueOf(input.snapshot().getOrDefault("businessType", "REQUISITION"));
         processor(current, businessType, input.businessId());
-        var prior = replay(current, "createProxyConfirmation", key, input);
+        var prior = replay(current, "createProxyConfirmation", key, input, ProxyViews.Confirmation.class);
         if (prior != null) {
             return prior;
         }
@@ -143,33 +152,33 @@ class RequisitionProxyConfirmationService {
                         && blank(input.manualReason())) {
             throw invalid("PROXY_RECEIPT_EVIDENCE_REQUIRED");
         }
-        if (input.delegatedReceipt()) {
-            if (!"AUTHORIZED_PROXY".equals(input.evidenceKind())
-                    || blank(input.delegationRelationship())
-                    || blank(input.delegationBasis())) {
-                throw invalid("PROXY_RECEIPT_DELEGATION_REQUIRED");
-            }
-        } else if (input.actualSignerEmployeeId() == null
+        requireDelegation(input.delegatedReceipt(), input.evidenceKind(),
+                input.delegationRelationship(), input.delegationBasis());
+        if (!input.delegatedReceipt() && (input.actualSignerEmployeeId() == null
                 || !input.actualSignerEmployeeId()
                         .toString()
-                        .equals(snapshot.get("targetEmployeeId"))) {
+                        .equals(snapshot.targetEmployeeId()))) {
             throw invalid("PROXY_RECEIPT_SIGNER_MISMATCH");
         }
-        if (!input.observedAssetCode().equals(snapshot.get("assetCode"))) {
+        if (!input.observedAssetCode().equals(snapshot.assetCode())) {
             throw conflict("PROXY_RECEIPT_ASSET_MISMATCH");
         }
         if (input.previousConfirmationId() != null) {
             var previous = row(input.previousConfirmationId(), false);
-            if (!businessType.equals(previous.get("business_type"))
-                    || number(previous, "business_id") != input.businessId()
-                    || number(previous, "item_id") != input.itemId()) {
+            if (!businessType.equals(previous.businessType())
+                    || previous.businessId() != input.businessId()
+                    || previous.itemId() != input.itemId()) {
                 throw conflict("PROXY_RECEIPT_PREVIOUS_MISMATCH");
             }
         }
         Instant now = now();
         db.update(
                 "INSERT INTO fams_proxy_confirmation"
-                    + " (business_type,business_id,item_id,business_snapshot_json,evidence_metadata_json,previous_confirmation_id,observed_asset_code,actual_signer,actual_received_at,cannot_confirm_reason,contact_record,delegated_receipt,delegation_relationship,delegation_basis,evidence_kind,collection_method,manual_reason,creator_account_id,created_at,updated_at)"
+                    + " (business_type,business_id,item_id,business_snapshot_json,evidence_metadata_json,"
+                    + "previous_confirmation_id,observed_asset_code,actual_signer,actual_received_at,"
+                    + "cannot_confirm_reason,contact_record,delegated_receipt,delegation_relationship,"
+                    + "delegation_basis,evidence_kind,collection_method,manual_reason,creator_account_id,created_at,"
+                    + "updated_at)"
                     + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 businessType,
                 input.businessId(),
@@ -200,27 +209,32 @@ class RequisitionProxyConfirmationService {
                 0,
                 0,
                 Map.of("snapshot", snapshot, "evidenceMetadata", input));
-        return finish(current, "createProxyConfirmation", key, input, id, wire(row(id, false)));
+        LOG.info("Drafted proxy confirmation actor={} confirmationId={} businessType={} businessId={} itemId={}",
+                current.id(), id, businessType, input.businessId(), input.itemId());
+        return finish(current, "createProxyConfirmation", key, input, id,
+                ProxyViews.confirmation(json, row(id, false)));
     }
 
-    Map<String, Object> submit(Actor actor, long id, long version, String key) {
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public ProxyViews.Confirmation submit(Actor actor, long id, long version, String key) {
         var current = role(actor, Role.WAREHOUSE_OPERATOR);
         var hint = row(id, false);
-        processor(current, hint.get("business_type").toString(), number(hint, "business_id"));
+        processor(current, hint.businessType(), hint.businessId());
         var payload = Map.of("id", id, "version", version);
-        var prior = replay(current, "submitProxyConfirmation", key, payload);
+        var prior = replay(current, "submitProxyConfirmation", key, payload, ProxyViews.Confirmation.class);
         if (prior != null) {
             return prior;
         }
         var row = lockedCurrent(actor, id, true);
         state(row, version, "DRAFT");
-        if (number(row, "creator_account_id") != current.id()) {
+        if (row.creatorAccountId() != current.id()) {
             throw RequisitionFailure.forbidden();
         }
         var evidence = evidence(id);
         db.update(
                 "UPDATE fams_proxy_confirmation SET"
-                    + " confirmation_status='SUBMITTED',evidence_snapshot_json=?,submitted_at=?,version=version+1,updated_at=?"
+                    + " confirmation_status='SUBMITTED',evidence_snapshot_json=?,submitted_at=?,"
+                    + "version=version+1,updated_at=?"
                     + " WHERE id=?",
                 json.writeValueAsString(evidence),
                 now(),
@@ -234,10 +248,13 @@ class RequisitionProxyConfirmationService {
                 version,
                 version + 1,
                 Map.of("evidence", evidence));
-        return finish(current, "submitProxyConfirmation", key, payload, id, wire(row(id, false)));
+        LOG.info("Submitted proxy confirmation actor={} confirmationId={} version={}", current.id(), id, version);
+        return finish(current, "submitProxyConfirmation", key, payload, id,
+                ProxyViews.confirmation(json, row(id, false)));
     }
 
-    Map<String, Object> decision(
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public ProxyViews.Confirmation decision(
             Actor actor,
             long id,
             long version,
@@ -245,7 +262,7 @@ class RequisitionProxyConfirmationService {
             RequisitionProxyConfirmationController.Decision input) {
         var current = role(actor, Role.ASSET_ADMIN);
         var payload = Map.of("id", id, "version", version, "decision", input);
-        var prior = replay(current, "decideProxyConfirmation", key, payload);
+        var prior = replay(current, "decideProxyConfirmation", key, payload, ProxyViews.Confirmation.class);
         if (prior != null) {
             return prior;
         }
@@ -259,7 +276,8 @@ class RequisitionProxyConfirmationService {
         }
         db.update(
                 "UPDATE fams_proxy_confirmation SET"
-                    + " confirmation_status=?,approver_account_id=?,decision_reason=?,decided_at=?,version=version+1,updated_at=?"
+                    + " confirmation_status=?,approver_account_id=?,decision_reason=?,decided_at=?,"
+                    + "version=version+1,updated_at=?"
                     + " WHERE id=?",
                 input.approved() ? "APPROVED" : "REJECTED",
                 current.id(),
@@ -275,35 +293,39 @@ class RequisitionProxyConfirmationService {
                 version,
                 version + 1,
                 Map.of("decision", input));
-        return finish(current, "decideProxyConfirmation", key, payload, id, wire(row(id, false)));
+        LOG.info("Decided proxy confirmation actor={} confirmationId={} approved={} version={}",
+                current.id(), id, input.approved(), version);
+        return finish(current, "decideProxyConfirmation", key, payload, id,
+                ProxyViews.confirmation(json, row(id, false)));
     }
 
-    Map<String, Object> execute(Actor actor, long id, long version, String key) {
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public ProxyViews.Confirmation execute(Actor actor, long id, long version, String key) {
         var current = role(actor, Role.WAREHOUSE_OPERATOR);
         var hint = row(id, false);
-        processor(current, hint.get("business_type").toString(), number(hint, "business_id"));
+        processor(current, hint.businessType(), hint.businessId());
         var payload = Map.of("id", id, "version", version);
-        var prior = replay(current, "executeProxyConfirmation", key, payload);
+        var prior = replay(current, "executeProxyConfirmation", key, payload, ProxyViews.Confirmation.class);
         if (prior != null) {
             return prior;
         }
         var row = lockedCurrent(actor, id, true);
         state(row, version, "APPROVED");
         frozen(row);
-        @SuppressWarnings("unchecked")
-        var snapshot = json.readValue(row.get("business_snapshot_json").toString(), Map.class);
+        var snapshot = json.readValue(row.businessSnapshotJson(), ProxyViews.ProxySnapshot.class);
         var result =
-                business(row.get("business_type").toString()).execute(
+                business(row.businessType()).execute(
                         actor,
-                        number(row, "business_id"),
-                        number(row, "item_id"),
+                        row.businessId(),
+                        row.itemId(),
                         snapshot,
-                        row.get("observed_asset_code").toString(),
+                        row.observedAssetCode(),
                         id,
                         executionEvidence(row));
         db.update(
                 "UPDATE fams_proxy_confirmation SET"
-                    + " confirmation_status='EXECUTED',executor_account_id=?,executed_at=?,execution_result_json=?,version=version+1,updated_at=?"
+                    + " confirmation_status='EXECUTED',executor_account_id=?,executed_at=?,"
+                    + "execution_result_json=?,version=version+1,updated_at=?"
                     + " WHERE id=?",
                 current.id(),
                 now(),
@@ -313,12 +335,12 @@ class RequisitionProxyConfirmationService {
         var detail = new LinkedHashMap<String, Object>();
         detail.put("result", result);
         detail.put("businessSnapshot", snapshot);
-        detail.put("actualSigner", row.get("actual_signer"));
-        detail.put("submittedBy", row.get("creator_account_id").toString());
-        detail.put("approvedBy", row.get("approver_account_id").toString());
+        detail.put("actualSigner", row.actualSigner());
+        detail.put("submittedBy", Long.toString(row.creatorAccountId()));
+        detail.put("approvedBy", row.approverAccountId().toString());
         detail.put("executedBy", Long.toString(current.id()));
-        detail.put("evidence", json.readTree(row.get("evidence_snapshot_json").toString()));
-        detail.put("metadata", json.readTree(row.get("evidence_metadata_json").toString()));
+        detail.put("evidence", json.readTree(row.evidenceSnapshotJson()));
+        detail.put("metadata", json.readTree(row.evidenceMetadataJson()));
         audit(
                 actor,
                 Role.WAREHOUSE_OPERATOR,
@@ -329,28 +351,32 @@ class RequisitionProxyConfirmationService {
                 detail);
         db.update(
                 "INSERT INTO fams_business_result_notice"
-                    + " (execution_type,execution_id,recipient_employee_id,business_type,business_id,item_id,content_json,created_at)"
+                    + " (execution_type,execution_id,recipient_employee_id,business_type,"
+                    + "business_id,item_id,content_json,created_at)"
                     + " VALUES ('PROXY_CONFIRMATION',?,?,?,?,?,?,?)",
                 id,
-                Long.parseLong(result.get("targetEmployeeId").toString()),
-                row.get("business_type"),
-                number(row, "business_id"),
-                number(row, "item_id"),
+                Long.parseLong(result.targetEmployeeId()),
+                row.businessType(),
+                row.businessId(),
+                row.itemId(),
                 json.writeValueAsString(detail),
                 now());
-        return finish(current, "executeProxyConfirmation", key, payload, id, wire(row(id, false)));
+        LOG.info("Executed proxy confirmation actor={} confirmationId={} businessType={} businessId={} itemId={}",
+                current.id(), id, row.businessType(), row.businessId(), row.itemId());
+        return finish(current, "executeProxyConfirmation", key, payload, id,
+                ProxyViews.confirmation(json, row(id, false)));
     }
 
-    private ProxyReceiptPort.ExecutionEvidence executionEvidence(Map<String, Object> row) {
-        var metadata = json.readTree(row.get("evidence_metadata_json").toString());
+    private ProxyReceiptPort.ExecutionEvidence executionEvidence(ConfirmationRow row) {
+        var metadata = json.readTree(row.evidenceMetadataJson());
         var signer = metadata.path("actualSignerEmployeeId");
-        Object time = row.get("actual_received_at");
+        Object time = row.actualReceivedAt();
         Instant actual = time instanceof java.sql.Timestamp timestamp ? timestamp.toInstant()
                 : ((java.time.LocalDateTime) time).toInstant(java.time.ZoneOffset.UTC);
-        return new ProxyReceiptPort.ExecutionEvidence(actual, row.get("actual_signer").toString(),
+        return new ProxyReceiptPort.ExecutionEvidence(actual, row.actualSigner(),
                 signer.isNull() || signer.isMissingNode() ? null : signer.asLong(),
-                metadata.path("delegatedReceipt").asBoolean(), number(row,"approver_account_id"),
-                row.get("evidence_metadata_json").toString(), row.get("evidence_snapshot_json").toString());
+                metadata.path("delegatedReceipt").asBoolean(), row.approverAccountId(),
+                row.evidenceMetadataJson(), row.evidenceSnapshotJson());
     }
 
     private ProxyReceiptPort business(String type) {
@@ -363,32 +389,34 @@ class RequisitionProxyConfirmationService {
         business(type).requireProcessor(current.id(), request);
     }
 
-    private Map<String, Object> lockedCurrent(Actor actor, long id, boolean executing) {
+    private ConfirmationRow lockedCurrent(Actor actor, long id, boolean executing) {
         var hint = row(id, false);
         var snapshot =
-                business(hint.get("business_type").toString()).snapshot(
-                        actor, number(hint, "business_id"), number(hint, "item_id"), executing);
+                business(hint.businessType()).snapshot(
+                        actor, hint.businessId(), hint.itemId(), executing);
         var row = row(id, true);
-        same(snapshot, json.readTree(row.get("business_snapshot_json").toString()));
+        // The stored snapshot is a raw JSON tree; keep the pre-JAVA-04 text round-trip comparison.
+        same(snapshot, json.readTree(row.businessSnapshotJson()));
+        requireDelegation(Boolean.TRUE.equals(row.delegatedReceipt()), row.evidenceKind(),
+                row.delegationRelationship(), row.delegationBasis());
         return row;
     }
 
-    private void frozen(Map<String, Object> row) {
+    private void requireDelegation(boolean delegated, String kind, String relationship, String basis) {
+        if (delegated != "AUTHORIZED_PROXY".equals(kind)
+                || delegated && (blank(relationship) || blank(basis))) {
+            throw invalid("PROXY_RECEIPT_DELEGATION_REQUIRED");
+        }
+    }
+
+    private void frozen(ConfirmationRow row) {
         same(
-                evidence(number(row, "id")),
-                json.readTree(row.get("evidence_snapshot_json").toString()));
+                evidence(row.id()),
+                json.readTree(row.evidenceSnapshotJson()));
     }
 
     private List<Map<String, Object>> evidence(long id) {
-        var rows =
-                db.queryForList(
-                        "SELECT"
-                            + " a.object_id,a.content_sha256,a.size_bytes,a.original_filename,a.business_version,a.uploader_account_id,a.created_at,a.scan_status"
-                            + " FROM fams_attachment a WHERE a.business_type='PROXY_CONFIRMATION'"
-                            + " AND a.business_id=? AND a.deleted_at IS NULL AND NOT EXISTS (SELECT"
-                            + " 1 FROM fams_attachment_revision r WHERE"
-                            + " r.previous_object_id=a.object_id) ORDER BY a.object_id FOR UPDATE",
-                        id);
+        var rows = repository.lockEvidence(id);
         if (rows.isEmpty()) {
             throw conflict("PROXY_RECEIPT_SIGNED_ATTACHMENT_REQUIRED");
         }
@@ -398,23 +426,30 @@ class RequisitionProxyConfirmationService {
         }
         var result = new ArrayList<Map<String, Object>>();
         for (var row : rows) {
-            if (!"CLEAN".equals(row.get("scan_status"))) {
+            if (!"CLEAN".equals(row.scanStatus())) {
                 throw conflict("PROXY_RECEIPT_ATTACHMENT_NOT_CLEAN");
             }
-            long size = number(row, "size_bytes");
+            long size = row.sizeBytes();
             if (size <= 0 || size > 20L * 1024 * 1024) {
                 throw conflict("PROXY_RECEIPT_ATTACHMENT_CHANGED");
             }
-            try (var stream = store.open(UUID.fromString(row.get("object_id").toString()))) {
+            try (var stream = store.open(UUID.fromString(row.objectId()))) {
                 byte[] bytes = stream.readNBytes((int) size + 1);
-                if (bytes.length != size || !hash(bytes).equals(row.get("content_sha256"))) {
+                if (bytes.length != size || !hash(bytes).equals(row.contentSha256())) {
                     throw conflict("PROXY_RECEIPT_ATTACHMENT_CHANGED");
                 }
             } catch (IOException error) {
                 throw conflict("PROXY_RECEIPT_EVIDENCE_UNAVAILABLE");
             }
             var clean = new LinkedHashMap<String, Object>();
-            row.forEach((k, v) -> clean.put(k, v == null ? null : v.toString()));
+            clean.put("object_id", row.objectId());
+            clean.put("content_sha256", row.contentSha256());
+            clean.put("size_bytes", Long.toString(row.sizeBytes()));
+            clean.put("original_filename", row.originalFilename());
+            clean.put("business_version", Long.toString(row.businessVersion()));
+            clean.put("uploader_account_id", Long.toString(row.uploaderAccountId()));
+            clean.put("created_at", row.createdAt());
+            clean.put("scan_status", row.scanStatus());
             result.add(clean);
         }
         return result;
@@ -428,64 +463,32 @@ class RequisitionProxyConfirmationService {
         return current;
     }
 
-    private Map<String, Object> row(long id, boolean lock) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_proxy_confirmation WHERE id=? AND"
-                            + " business_type IN ('REQUISITION','TRANSFER','REPAIR')"
-                                + (lock ? " FOR UPDATE" : ""),
-                        id);
-        if (rows.isEmpty()) {
+    private ConfirmationRow row(long id, boolean lock) {
+        var row = repository.find(id, lock);
+        if (row == null) {
             throw RequisitionFailure.unavailable();
         }
-        return rows.getFirst();
+        return row;
     }
 
-    private void reader(Current current, Map<String, Object> row) {
-        if (current.has(Role.ASSET_ADMIN) && !"DRAFT".equals(row.get("confirmation_status"))
+    private void reader(Current current, ConfirmationRow row) {
+        if (current.has(Role.ASSET_ADMIN) && !"DRAFT".equals(row.confirmationStatus())
                 || current.has(Role.WAREHOUSE_OPERATOR)
-                        && number(row, "creator_account_id") == current.id()) {
+                        && row.creatorAccountId() == current.id()) {
             return;
         }
         if (current.has(Role.WAREHOUSE_OPERATOR)
-                && business(row.get("business_type").toString()).currentProcessor(
-                        current.id(), number(row, "business_id"), false)) {
+                && business(row.businessType()).currentProcessor(
+                        current.id(), row.businessId(), false)) {
             return;
         }
         throw RequisitionFailure.unavailable();
     }
 
-    private void state(Map<String, Object> row, long version, String state) {
-        if (number(row, "version") != version || !state.equals(row.get("confirmation_status"))) {
+    private void state(ConfirmationRow row, long version, String state) {
+        if (row.version() != version || !state.equals(row.confirmationStatus())) {
             throw conflict("PROXY_RECEIPT_VERSION_CONFLICT");
         }
-    }
-
-    private Map<String, Object> wire(Map<String, Object> row) {
-        var result = new LinkedHashMap<String, Object>();
-        row.forEach(
-                (k, v) -> {
-                    StringBuilder key = new StringBuilder();
-                    boolean upper = false;
-                    for (char c : k.toCharArray()) {
-                        if (c == '_') {
-                            upper = true;
-                        } else {
-                            key.append(upper ? Character.toUpperCase(c) : c);
-                            upper = false;
-                        }
-                    }
-                    result.put(
-                            key.toString(),
-                            v == null
-                                    ? null
-                                    : k.endsWith("_json")
-                                            ? json.readTree(v.toString())
-                                            : k.equals("id") || k.endsWith("_id")
-                                                    ? v.toString()
-                                                    : v);
-                });
-        return result;
     }
 
     private void audit(
@@ -498,7 +501,8 @@ class RequisitionProxyConfirmationService {
             Object detail) {
         db.update(
                 "INSERT INTO fams_audit_event"
-                    + " (request_id,actor_account_id,actor_role,action,resource_type,resource_id,before_version,after_version,occurred_at,detail_json)"
+                    + " (request_id,actor_account_id,actor_role,action,resource_type,resource_id,"
+                    + "before_version,after_version,occurred_at,detail_json)"
                     + " VALUES (?,?,?,?,'PROXY_CONFIRMATION',?,?,?,?,?)",
                 actor.requestId().toString(),
                 actor.id(),
@@ -511,39 +515,33 @@ class RequisitionProxyConfirmationService {
                 json.writeValueAsString(detail));
     }
 
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> replay(
-            Current current, String operation, String key, Object payload) {
+    private <T> T replay(
+            Current current, String operation, String key, Object payload, Class<T> type) {
         db.update("DELETE FROM fams_idempotency_record WHERE actor_account_id=?"
                 + " AND operation_id=? AND idempotency_key=? AND expires_at<=CURRENT_TIMESTAMP(3)",
                 current.id(), operation, key);
-        var rows =
-                db.queryForList(
-                        "SELECT payload_sha256,response_body_json FROM fams_idempotency_record"
-                            + " WHERE actor_account_id=? AND operation_id=? AND idempotency_key=?"
-                            + " AND expires_at>CURRENT_TIMESTAMP(3) FOR UPDATE",
-                        current.id(),
-                        operation,
-                        key);
-        if (rows.isEmpty()) {
+        var reply = repository.lockReply(current.id(), operation, key);
+        if (reply == null) {
             return null;
         }
-        if (!ProxyReceiptPayloads.matches(json, payload, rows.getFirst().get("payload_sha256").toString())) {
+        if (!ProxyReceiptPayloads.matches(json, payload, reply.payloadSha256())) {
             throw conflict("PROXY_RECEIPT_IDEMPOTENCY_CONFLICT");
         }
-        return json.readValue(rows.getFirst().get("response_body_json").toString(), Map.class);
+        return json.readValue(reply.responseBodyJson(), type);
     }
 
-    private Map<String, Object> finish(
+    private <T extends ProxyViews.Reply> T finish(
             Current current,
             String operation,
             String key,
             Object payload,
             long id,
-            Map<String, Object> result) {
+            T result) {
         db.update(
                 "INSERT INTO fams_idempotency_record"
-                    + " (actor_account_id,operation_id,idempotency_key,payload_sha256,result_status,http_status,response_body_json,resource_type,resource_id,resource_version,created_at,completed_at,expires_at)"
+                    + " (actor_account_id,operation_id,idempotency_key,payload_sha256,result_status,http_status,"
+                    + "response_body_json,resource_type,resource_id,resource_version,created_at,completed_at,"
+                    + "expires_at)"
                     + " VALUES (?,?,?,?,'SUCCEEDED',200,?,'PROXY_CONFIRMATION',?,?,?,?,?)",
                 current.id(),
                 operation,
@@ -551,7 +549,7 @@ class RequisitionProxyConfirmationService {
                 digest(payload),
                 json.writeValueAsString(result),
                 id,
-                result.get("version"),
+                result.version(),
                 now(),
                 now(),
                 now().plus(24, ChronoUnit.HOURS));
@@ -582,10 +580,6 @@ class RequisitionProxyConfirmationService {
 
     private boolean blank(String value) {
         return value == null || value.isBlank();
-    }
-
-    private long number(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
     }
 
     private Instant now() {

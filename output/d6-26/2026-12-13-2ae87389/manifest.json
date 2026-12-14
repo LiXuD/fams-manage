@@ -1,0 +1,21 @@
+{
+  "candidate": "2ae87389ae2e35e995c625dd8dc6cec26a9c1aa8",
+  "command": "rtk proxy python3 -u scripts/verify-product-development.py",
+  "exit": 0,
+  "developmentOnly": true,
+  "javaQualityReportTests": 589,
+  "surefireDistinctCases": 1100,
+  "webPassed": 463,
+  "miniPassed": 378,
+  "chromeVisits": 469,
+  "sha256": {
+    "cases.json": "e677011a6dd461880bc99e6f2a191b83303f63319704822c83a9d2ad60b1a35e",
+    "coverage.csv": "8ce25fe0a59337ae9ace4a476d276070b8bb0c0cde30a0acb9a3f4ee12853983",
+    "gate.log": "42031c04d4507074a043d2f6de0e8c1f13316cdbe54e23e734356476f3335516",
+    "qa/recovery.log": "a6518c6dc83bacc1c4cca14622721e6acd78c84b879e36990bc39bdc844f3a13",
+    "qa/seed.json": "2fed67e4432caac3b77dc043e423874742d60362f61c4a506cde3747342fd8f0",
+    "qa/workload.json": "39f51c2385734370baa7acf5aab37e6ce9a47efbc19ae9d35c21f9da31189926",
+    "routes.csv": "452a57e66aa6c09ab212f37aa1c89280d98a7e57625ab919614932fdbe8e95fe",
+    "suites.csv": "daa5a21cbbba9c0ed2502388fd1b49480249ddbb7b0487b312fc0e8e0de0dc9a"
+  }
+}

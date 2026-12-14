@@ -11,6 +11,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -87,6 +88,16 @@ class AssetHttpTest {
                 warehouse, Map.of()).statusCode());
         assertEquals(403, request("GET", "/api/v1/assets/" + id, null,
                 admin, Map.of()).statusCode());
+
+        String related = "/api/v1/assets/" + id + "/related-records?section=";
+        for (String section : List.of("CUSTODY", "INVENTORY", "REPAIR", "LOSS", "SCRAP")) {
+            var empty = request("GET", related + section, null, warehouse, Map.of());
+            assertEquals(200, empty.statusCode(), empty.body());
+            assertEquals(0, JSON.readTree(empty.body()).path("total").asInt());
+        }
+        assertEquals(404, request("GET", related + "CUSTODY", null, other, Map.of()).statusCode());
+        assertEquals(403, request("GET", related + "CUSTODY", null, admin, Map.of()).statusCode());
+        assertEquals(400, request("GET", related + "UNKNOWN", null, warehouse, Map.of()).statusCode());
 
         JsonNode tag = JSON.readTree(request("GET", "/api/v1/assets/" + id + "/tag",
                 null, warehouse, Map.of()).body());
@@ -231,6 +242,16 @@ class AssetHttpTest {
                  "servicePhone":"12345678901","source":"Purchase",
                  "extensionValues":{"color":"black"}}
                 """;
+        jdbc.update("""
+                INSERT INTO fams_location (id,code,code_normalized,name,location_type,status,version,
+                    created_at,updated_at) VALUES (2,'SITE','SITE','Site','AREA','ACTIVE',0,NOW(),NOW())
+                """);
+        String unassignedLocation = richBody.replace("\"plannedInboundLocation\":{\"id\":\"1\"",
+                "\"plannedInboundLocation\":{\"id\":\"2\"");
+        var invalidLocation = request("POST", "/api/v1/assets", unassignedLocation, warehouse,
+                writeHeaders(warehouse, "6a333333-3333-4333-8333-333333333332", null));
+        assertEquals(409, invalidLocation.statusCode(), invalidLocation.body());
+        assertEquals("ASSET_MASTER_DATA_DISABLED", JSON.readTree(invalidLocation.body()).path("code").asText());
         HttpResponse<String> richCreated = request("POST", "/api/v1/assets", richBody,
                 warehouse, writeHeaders(warehouse, "6a333333-3333-4333-8333-333333333333", null));
         assertEquals(201, richCreated.statusCode(), richCreated.body());
@@ -408,6 +429,7 @@ class AssetHttpTest {
         String route = "/api/v1/assets/export.csv";
         assertEquals(401, request("GET", route, null, null, Map.of()).statusCode());
         assertEquals(403, request("GET", route, null, other, Map.of()).statusCode());
+        assertEquals(403, request("GET", route + "?unsupported=1", null, other, Map.of()).statusCode());
         assertEquals(403, request("GET", route, null, admin, Map.of()).statusCode());
 
         var owned = request("POST", "/api/v1/assets",
@@ -434,6 +456,7 @@ class AssetHttpTest {
         assertFalse(csv.body().contains("Ledger foreign draft"), csv.body());
         assertEquals(2, csv.body().lines().count());
         assertEquals(400, request("GET", route + "?borrowOverdue=1", null, warehouse, Map.of()).statusCode());
+        assertEquals(400, request("GET", route + "?unsupported=1", null, warehouse, Map.of()).statusCode());
         jdbc.update("DELETE FROM fams_account_field_permission WHERE authorization_id=1"
                 + " AND permission_code='BULK_EXPORT'");
         assertEquals(403, request("GET", route, null, warehouse, Map.of()).statusCode());

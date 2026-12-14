@@ -1,0 +1,13 @@
+[asset import HTTP coverage] exit=0
+[Java quality reports] tests=582, Checkstyle=0, SpotBugs=0, lines=30454/32477 (93.77%), branches=10051/13327 (75.42%)
+[TypeScript compile] exit=0
+[Web component tests] exit=0
+[Web production build] exit=0
+[Native mini package] exit=0
+[npm high-severity audit] exit=0
+  15 moderate severity vulnerabilities
+[database restart recovery] same-volume data and application health recovered after MySQL restart
+Current product development checks passed; historical governance audits not rerun.
+[Compose cleanup] exit=0
+[Compose cleanup] task container, network, and named volume removed
+[clean worktree postflight] exit=0

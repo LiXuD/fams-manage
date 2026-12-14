@@ -11,6 +11,7 @@ import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Profile("fams-product")
@@ -41,7 +42,7 @@ class AuthApplicationService {
     }
 
     @Transactional(noRollbackFor = AuthOperationException.class)
-    AuthAccount authenticate(String username, String password, UUID requestId) {
+    public AuthAccount authenticate(String username, String password, UUID requestId) {
         Instant now = clock.instant();
         String normalizedUsername = normalizeUsername(username);
         Optional<AuthAccount> foundAccount = accountStore.findByNormalizedUsername(normalizedUsername);
@@ -82,7 +83,7 @@ class AuthApplicationService {
     }
 
     @Transactional(noRollbackFor = AuthOperationException.class)
-    AuthAccount changeInitialPassword(
+    public AuthAccount changeInitialPassword(
             long accountId,
             String currentPassword,
             String newPassword,
@@ -164,13 +165,14 @@ class AuthApplicationService {
                 .orElseThrow(AuthOperationException::sessionInvalid);
     }
 
-    PermissionSnapshot loadPermissions(long accountId) {
+    @Transactional(propagation = Propagation.REQUIRED, readOnly = true)
+    public PermissionSnapshot loadPermissions(long accountId) {
         requireCurrentAccount(accountId);
         return accountStore.loadPermissions(accountId);
     }
 
     @Transactional
-    void audit(
+    public void audit(
             Long accountId,
             SecurityEventType eventType,
             UUID requestId,

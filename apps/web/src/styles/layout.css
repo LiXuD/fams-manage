@@ -18,8 +18,10 @@
   gap: var(--fams-space-16);
   height: var(--fams-topbar-height);
   padding: 0 var(--fams-space-24);
-  border-bottom: 1px solid var(--fams-border-default);
-  background: var(--fams-bg-surface);
+  border-bottom: 1px solid var(--fams-glass-border);
+  background: var(--fams-glass-surface-strong);
+  -webkit-backdrop-filter: blur(var(--fams-glass-blur)) saturate(160%);
+  backdrop-filter: blur(var(--fams-glass-blur)) saturate(160%);
 }
 
 .fams-brand {
@@ -90,8 +92,10 @@
   max-height: calc(100dvh - var(--fams-topbar-height));
   overflow-y: auto;
   padding: var(--fams-space-16) var(--fams-space-8) var(--fams-space-24);
-  border-right: 1px solid var(--fams-border-default);
-  background: var(--fams-bg-surface);
+  border-right: 1px solid var(--fams-glass-border);
+  background: var(--fams-glass-surface);
+  -webkit-backdrop-filter: blur(var(--fams-glass-blur)) saturate(160%);
+  backdrop-filter: blur(var(--fams-glass-blur)) saturate(160%);
 }
 
 .fams-main {
@@ -100,6 +104,13 @@
   display: flex;
   flex-direction: column;
   gap: var(--fams-space-24);
+}
+
+@media (min-width: 901px) {
+  /* 底部停靠栏（高约 66 + 下缘 20）不遮挡末页分页与操作行。 */
+  .fams-main {
+    padding-bottom: calc(var(--fams-space-48) + var(--fams-size-64));
+  }
 }
 
 .fams-breadcrumb {
@@ -150,10 +161,12 @@
 .fams-auth-card {
   width: min(420px, 100%);
   padding: var(--fams-space-32);
-  border: 1px solid var(--fams-border-default);
-  border-radius: var(--fams-radius-12);
-  background: var(--fams-bg-surface);
-  box-shadow: var(--fams-shadow-surface);
+  border: 1px solid var(--fams-glass-border);
+  border-radius: var(--fams-radius-20);
+  background: var(--fams-glass-surface-strong);
+  -webkit-backdrop-filter: blur(var(--fams-glass-blur)) saturate(160%);
+  backdrop-filter: blur(var(--fams-glass-blur)) saturate(160%);
+  box-shadow: var(--fams-shadow-glass);
   display: flex;
   flex-direction: column;
   gap: var(--fams-space-16);
@@ -216,6 +229,11 @@
     box-shadow: inset 0 -3px var(--fams-action-primary);
   }
 
+  /* 胶囊是侧栏纵深效果，横滚标签条不启用，选中态沿用下缘蓝条。 */
+  .fams-sidebar .fams-nav-liquid {
+    display: none;
+  }
+
   /* 标签条模式没有折叠交互：只隐藏分组标题，条目拉平进同一条横向流。 */
   .fams-sidebar .fams-navigation-group {
     display: contents;
@@ -256,6 +274,60 @@
 
   .fams-auth-card {
     padding: var(--fams-space-24);
+  }
+}
+
+.fams-batch-label-sheet {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--fams-space-8);
+  --label-width: 70mm;
+  --label-height: 40mm;
+  --label-qr-size: 26mm;
+}
+
+.fams-batch-label-sheet[data-size="compact"] {
+  --label-width: 50mm;
+  --label-height: 30mm;
+  --label-qr-size: 20mm;
+}
+
+.fams-batch-label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2mm;
+  box-sizing: border-box;
+  inline-size: var(--label-width);
+  block-size: var(--label-height);
+  overflow: hidden;
+  border: 1px solid currentColor;
+  padding: 2mm;
+  font-size: 9pt;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+  break-inside: avoid;
+}
+
+.fams-batch-label span,
+.fams-batch-label strong,
+.fams-batch-label code {
+  display: block;
+}
+
+.fams-batch-label img {
+  inline-size: var(--label-qr-size);
+  block-size: var(--label-qr-size);
+}
+
+@media print {
+  body:has(> .fams-batch-label-sheet[data-printing="true"]) > :not(.fams-batch-label-sheet) {
+    display: none !important;
+  }
+
+  .fams-batch-label-sheet[data-printing="true"] {
+    gap: 0;
+    color: black;
   }
 }
 

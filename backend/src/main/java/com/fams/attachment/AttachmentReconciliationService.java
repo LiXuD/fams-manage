@@ -56,7 +56,7 @@ public final class AttachmentReconciliationService {
                     guard.lock(id);
                     // Current locking read sees a registration committed while the guard was awaited.
                     if (!db.queryForList("SELECT object_id FROM fams_attachment WHERE object_id=? FOR UPDATE",
-                            id.toString()).isEmpty() || !candidate(path, cutoff)) { return false; }
+                            String.class, id.toString()).isEmpty() || !candidate(path, cutoff)) { return false; }
                     try { storage.delete(id);
                     return true;
                     }

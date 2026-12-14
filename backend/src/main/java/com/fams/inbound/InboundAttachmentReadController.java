@@ -2,8 +2,6 @@ package com.fams.inbound;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import com.fams.attachment.AttachmentReadService;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -19,20 +17,37 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+/**
+ * Read endpoints for inbound receipt evidence, active only when the attachment quarantine storage
+ * is configured: lists the evidence of one receipt, issues a download grant and serves the granted
+ * content as a non-cached attachment with {@code nosniff}. All access decisions are delegated to
+ * the shared {@link AttachmentReadService}, which consults the inbound business port.
+ */
 @RestController
 @Profile("fams-product")
 @ConditionalOnProperty(name = "fams.attachments.quarantine-root")
 public final class InboundAttachmentReadController {
     private final AttachmentReadService service;
+    /**
+     * Wires the controller to the shared attachment read service.
+     *
+     * @param service attachment read service performing listing, grant issuance and content reads
+     */
     public InboundAttachmentReadController(AttachmentReadService service) { this.service = service; }
     @GetMapping("/api/v1/inbound-receipts/{receiptId}/attachments")
-    Map<String, List<Map<String, Object>>> list(@PathVariable long receiptId) {
-        return Map.of("items", service.list(receiptId));
+    InboundViews.AttachmentListPage list(@PathVariable long receiptId) {
+        return new InboundViews.AttachmentListPage(service.list(receiptId).stream()
+                .map(InboundViews::attachmentEvidence).toList());
     }
     @PostMapping("/api/v1/attachments/{objectId}/download-grant")
-    Map<String, Object> grant(@PathVariable UUID objectId) { return service.grant(objectId); }
+    InboundViews.DownloadGrant grant(@PathVariable UUID objectId) {
+        var issued = service.grant(objectId);
+        return new InboundViews.DownloadGrant(issued.url(),
+                issued.expiresAtEpochSecond());
+    }
     @GetMapping("/api/v1/attachments/{objectId}/content")
-    ResponseEntity<byte[]> content(@PathVariable UUID objectId, @RequestParam("grant") String grant) throws IOException {
+    ResponseEntity<byte[]> content(@PathVariable UUID objectId, @RequestParam("grant") String grant)
+            throws IOException {
         var content = service.read(objectId, grant);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType(content.mime()))
                 .contentLength(content.bytes().length).cacheControl(CacheControl.noStore())

@@ -1,0 +1,46 @@
+package com.fams.asset;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+/** Fixed asset ledger attributes used for reads and version-guarded operations. */
+record AssetLedgerRow(
+        long id,
+        String assetCode,
+        String name,
+        Long categoryId,
+        String model,
+        String unit,
+        String lifecycleStatus,
+        String exceptionStatus,
+        String cardStage,
+        long version,
+        LocalDate createdBusinessDate,
+        LocalDateTime createdAt,
+        long parameterVersionId,
+        Long owningOrganizationId,
+        Long plannedInboundWarehouseId,
+        Long plannedInboundLocationId,
+        Long brandId,
+        Long manufacturerId,
+        String serialNumber,
+        LocalDate acquisitionDate,
+        LocalDate warrantyExpiryDate,
+        String serviceProvider,
+        String serviceContact,
+        String sourceText,
+        String notes,
+        String extensionValuesJson,
+        long creatorAccountId,
+        String creatorUsernameSnapshot,
+        String custodyType,
+        Long currentLocationId,
+        Long storageWarehouseId,
+        Long usingOrganizationId,
+        Long responsibleEmployeeId,
+        Long departmentResponsibleEmployeeId,
+        LocalDate inboundBusinessDate,
+        LocalDate lastInventoryBusinessDate,
+        String serialNumberNormalized,
+        byte[] servicePhoneCiphertext,
+        String physicalDestinationJson) {}

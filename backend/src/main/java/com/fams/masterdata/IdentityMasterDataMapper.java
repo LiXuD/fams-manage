@@ -13,35 +13,13 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 interface IdentityMasterDataMapper {
 
-    @Select("""
-            SELECT o.id, o.code, o.name, o.parent_id,
-                   p.version AS parent_version, o.status, o.version, o.created_at, o.updated_at
-              FROM fams_organization o
-              LEFT JOIN fams_organization p ON p.id = o.parent_id
-             ORDER BY o.id
-             LIMIT #{limit} OFFSET #{offset}
-            """)
     List<OrganizationRow> listOrganizations(@Param("offset") int offset, @Param("limit") int limit);
 
     @Select("SELECT COUNT(*) FROM fams_organization")
     long countOrganizations();
 
-    @Select("""
-            SELECT o.id, o.code, o.name, o.parent_id,
-                   p.version AS parent_version, o.status, o.version, o.created_at, o.updated_at
-              FROM fams_organization o
-              LEFT JOIN fams_organization p ON p.id = o.parent_id
-             WHERE o.id = #{id}
-            """)
     OrganizationRow findOrganization(@Param("id") long id);
 
-    @Select("""
-            SELECT o.id, o.code, o.name, o.parent_id,
-                   p.version AS parent_version, o.status, o.version, o.created_at, o.updated_at
-              FROM fams_organization o
-              LEFT JOIN fams_organization p ON p.id = o.parent_id
-             WHERE o.code_normalized = #{code}
-            """)
     OrganizationRow findOrganizationByCode(@Param("code") String normalizedCode);
 
     @Select("SELECT COUNT(*) FROM fams_organization WHERE code_normalized = #{code}")
@@ -93,60 +71,19 @@ interface IdentityMasterDataMapper {
     @Select("SELECT COUNT(*) FROM fams_employee WHERE organization_id = #{id} AND status = 'ACTIVE'")
     int countActiveEmployees(@Param("id") long organizationId);
 
-    @Select("""
-            SELECT COUNT(*)
-              FROM fams_account_scope_organization aso
-              JOIN fams_account_data_scope ads ON ads.id = aso.data_scope_id
-              JOIN fams_account_authorization aa ON aa.id = ads.authorization_id
-             WHERE aso.organization_id = #{id}
-               AND aa.superseded_at IS NULL
-               AND aa.authorization_status = 'ACTIVE'
-            """)
     int countActiveAuthorizationScopes(@Param("id") long organizationId);
 
-    @Select("""
-            WITH RECURSIVE ancestors AS (
-                SELECT id, parent_id FROM fams_organization WHERE id = #{parentId}
-                UNION ALL
-                SELECT o.id, o.parent_id
-                  FROM fams_organization o
-                  JOIN ancestors a ON o.id = a.parent_id
-            )
-            SELECT COUNT(*) FROM ancestors WHERE id = #{organizationId}
-            """)
     int countOrganizationCycle(
             @Param("organizationId") long organizationId,
             @Param("parentId") long parentId);
 
-    @Select("""
-            SELECT e.id, e.employee_no, e.name, e.organization_id,
-                   o.version AS organization_version, e.status, e.version, e.created_at, e.updated_at
-              FROM fams_employee e
-              JOIN fams_organization o ON o.id = e.organization_id
-             ORDER BY e.id
-             LIMIT #{limit} OFFSET #{offset}
-            """)
     List<EmployeeRow> listEmployees(@Param("offset") int offset, @Param("limit") int limit);
 
     @Select("SELECT COUNT(*) FROM fams_employee")
     long countEmployees();
 
-    @Select("""
-            SELECT e.id, e.employee_no, e.name, e.organization_id,
-                   o.version AS organization_version, e.status, e.version, e.created_at, e.updated_at
-              FROM fams_employee e
-              JOIN fams_organization o ON o.id = e.organization_id
-             WHERE e.id = #{id}
-            """)
     EmployeeRow findEmployee(@Param("id") long id);
 
-    @Select("""
-            SELECT e.id, e.employee_no, e.name, e.organization_id,
-                   o.version AS organization_version, e.status, e.version, e.created_at, e.updated_at
-              FROM fams_employee e
-              JOIN fams_organization o ON o.id = e.organization_id
-             WHERE e.employee_no_normalized = #{employeeNo}
-            """)
     EmployeeRow findEmployeeByNumber(@Param("employeeNo") String normalizedEmployeeNo);
 
     @Select("SELECT COUNT(*) FROM fams_employee WHERE employee_no_normalized = #{employeeNo}")

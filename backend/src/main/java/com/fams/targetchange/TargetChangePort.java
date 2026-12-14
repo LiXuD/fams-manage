@@ -4,8 +4,6 @@ import com.fams.auth.RequisitionActorContext.Actor;
 
 import tools.jackson.databind.JsonNode;
 
-import java.util.Map;
-
 /**
  * Business domains own physical facts, target eligibility and mutations; the workflow owns
  * approvals.
@@ -17,12 +15,12 @@ public interface TargetChangePort {
 
     void requireProcessor(long account, long business);
 
-    Map<String, Object> context(Actor actor, long business, long item);
+    TargetChangeViews.Context context(Actor actor, long business, long item);
 
     JsonNode canonicalTarget(JsonNode input);
 
-    default Map<String, String> targetDisplay(JsonNode target) {
-        return Map.of();
+    default TargetChangeViews.TargetDisplay targetDisplay(JsonNode target) {
+        return null;
     }
 
     void validateTarget(long business, long item, JsonNode target);

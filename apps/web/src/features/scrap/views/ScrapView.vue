@@ -664,7 +664,17 @@ onBeforeUnmount(resetView);
         <section v-for="section in attachmentSections" :key="section.kind" class="fams-stack" :aria-label="section.label">
           <h3 class="fams-panel-title">{{ section.label }}</h3>
           <label v-if="section.canUpload" class="fams-file"><span class="fams-field-label">{{ section.uploadLabel }}</span><input type="file" accept="image/png,image/jpeg,image/webp,application/pdf" :disabled="locked || stale" @change="pickAttachment(section.kind, $event)"/></label>
-          <ul v-if="capabilities.canRead" class="fams-timeline"><li v-for="item in section.items" :key="item.objectId"><button class="fams-button" data-kind="secondary" data-size="sm" type="button" :disabled="locked || stale" @click="openAttachment(section.kind, item)">{{ item.filename }}</button></li></ul>
+          <p v-if="section.kind === 'disposition' && capabilities.canRead && section.items.length" class="fams-panel-subtitle">
+            处置凭证由提交人提供。审批通过不代表凭证已鉴真。
+          </p>
+          <ul v-if="capabilities.canRead" class="fams-timeline">
+            <li v-for="item in section.items" :key="item.objectId">
+              <button class="fams-button" data-kind="secondary" data-size="sm" type="button" :disabled="locked || stale" @click="openAttachment(section.kind, item)">{{ item.filename }}</button>
+              <small v-if="section.kind === 'disposition' && detail.disposition?.completion">
+                {{ item.usedForCompletion === true ? '结案已引用' : item.usedForCompletion === false ? '结案未引用' : '结案引用情况未知' }}
+              </small>
+            </li>
+          </ul>
         </section>
       </section>
       <fieldset v-if="detail.actions.decide" class="fams-card fams-stack" :disabled="locked || stale">

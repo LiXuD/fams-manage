@@ -26,6 +26,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -68,7 +69,9 @@ class AttachmentCleanupTest {
                 db.update("UPDATE fams_inbound_receipt SET receipt_status='PENDING_ADMIN_DECISION',"
                         + "submitted_at=NOW(3),version=version+1 WHERE id=205");
                 return actualRows;
-            }).when(guardedDb).queryForList(startsWith("SELECT a.object_id,a.business_id"), any(Object.class), org.mockito.ArgumentMatchers.anyInt());
+            }).when(guardedDb).query(startsWith("SELECT a.object_id,a.business_id"),
+                    org.mockito.ArgumentMatchers.<RowMapper<Object>>any(), any(Object.class),
+                    org.mockito.ArgumentMatchers.anyInt());
             var cleanup = new AttachmentCleanupService(guardedDb, storage, CLOCK, transactions);
             assertEquals(1, cleanup.expireDrafts(100));
             assertTrue(Files.exists(ROOT.resolve(expired.toString())));

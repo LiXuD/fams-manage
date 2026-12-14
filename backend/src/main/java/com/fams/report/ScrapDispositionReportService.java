@@ -2,6 +2,7 @@ package com.fams.report;
 
 import com.fams.assetimport.AssetImportWorkbook;
 import com.fams.auth.AssetActorContext;
+import com.fams.auth.AssetLedgerExportAccess;
 import com.fams.masterdata.AssetMasterDataPort;
 
 import java.sql.Timestamp;
@@ -34,10 +35,12 @@ class ScrapDispositionReportService {
                  THEN 'OVERDUE' ELSE d.disposition_status END
             """;
     private final JdbcTemplate db;
+    private final AssetLedgerExportAccess exports;
     private final Clock clock;
     private final AssetMasterDataPort masterData;
 
-    ScrapDispositionReportService(JdbcTemplate db, Clock clock, AssetMasterDataPort masterData) {
+    ScrapDispositionReportService(AssetLedgerExportAccess exports, JdbcTemplate db, Clock clock, AssetMasterDataPort masterData) {
+        this.exports = exports;
         this.db = db;
         this.clock = clock;
         this.masterData = masterData;
@@ -61,6 +64,7 @@ class ScrapDispositionReportService {
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public String export(AssetActorContext.Actor actor, Filter filter) {
+        exports.requireReportExport(actor);
         var now = clock.instant();
         var date = LocalDate.ofInstant(now, masterData.currentZone());
         var rows = query(filter, Timestamp.from(now), date, null, EXPORT_LIMIT + 1);
@@ -92,7 +96,8 @@ class ScrapDispositionReportService {
                     return new Row(row.getString("id"), row.getString("asset_id"), row.getString("asset_code"),
                             row.getString("processor"), State.valueOf(row.getString("state")),
                             row.getObject("due_date", LocalDate.class), recorded == null ? null : recorded.toInstant());
-                }, cutoff, date, filter.processorId(), filter.processorId(), filter.stateName(), cutoff, date, filter.stateName(),
+                }, cutoff, date, filter.processorId(), filter.processorId(), filter.stateName(),
+                cutoff, date, filter.stateName(),
                 before, before, limit);
     }
 

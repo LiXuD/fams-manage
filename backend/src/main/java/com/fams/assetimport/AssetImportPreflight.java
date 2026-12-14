@@ -16,11 +16,17 @@ import java.util.Set;
 
 /** Deterministic preview: reference snapshots and existing identities are supplied by the application transaction. */
 public final class AssetImportPreflight {
+    /**
+     * Generic master-data reference row; {@code scopeId} carries the parent constraint (the
+     * warehouse of a location, the organization of an employee) or null when unscoped.
+     */
     public record Reference(long id, String code, String name, String status, Long scopeId) { }
+    /** Immutable preflight input: every reference list plus the already-used identities. */
     public record Catalog(List<Reference> categories, List<Reference> organizations,
                           List<Reference> warehouses, List<Reference> locations,
                           List<Reference> employees, Set<String> existingAssetCodes,
                           Set<String> existingSerialNumbers) {
+        /** Defensively copies all lists and sets so a snapshot cannot be mutated afterwards. */
         public Catalog {
             categories = List.copyOf(categories);
             organizations = List.copyOf(organizations);
@@ -31,6 +37,11 @@ public final class AssetImportPreflight {
             existingSerialNumbers = Set.copyOf(existingSerialNumbers);
         }
     }
+    /**
+     * Fully resolved row that passed every check: validated literals, resolved reference ids and
+     * the embedded repair, loss and factory-disposition facts needed to publish the opening
+     * state.
+     */
     public record ReadyRow(int sheetRow, String assetCode, String name, long categoryId,
                            long organizationId, String model, String unit, String serialNumber,
                            String state, Long warehouseId, Long locationId, Long usingOrganizationId,
@@ -40,7 +51,9 @@ public final class AssetImportPreflight {
                            String preRepairState, InitialRepairPort.Facts repairFacts,
                            InitialScrapPort.LossFacts lossFacts,
                            InitialScrapPort.FactoryDisposition factoryDisposition) { }
+    /** Outcome of one preflight run: publishable rows plus every cell error, parse errors included. */
     public record Result(List<ReadyRow> ready, List<AssetImportWorkbook.CellError> errors) {
+        /** Defensively copies both lists so a published result cannot be mutated afterwards. */
         public Result {
             ready = List.copyOf(ready);
             errors = List.copyOf(errors);
@@ -72,6 +85,17 @@ public final class AssetImportPreflight {
 
     private AssetImportPreflight() { }
 
+    /**
+     * Builds the effective field-to-column mapping: default template headers apply for every
+     * canonical field whose default column exists in the sheet, then the caller's selections
+     * override them.
+     *
+     * @param parsed workbook parse result supplying the actual sheet headers
+     * @param selectedColumns caller-chosen overrides keyed by canonical field name
+     * @return immutable field-to-column mapping
+     * @throws IllegalArgumentException with code {@code ASSET_IMPORT_MAPPING_INVALID} for unknown
+     *         field keys, mappings to columns absent from the sheet or duplicate column targets
+     */
     public static Map<String, String> columns(AssetImportWorkbook.Parsed parsed,
             Map<String, String> selectedColumns) {
         if (parsed == null || selectedColumns == null
@@ -90,8 +114,30 @@ public final class AssetImportPreflight {
         return Map.copyOf(mapping);
     }
 
+    /**
+     * Deterministically validates every populated row against the supplied catalog snapshot:
+     * required fields and length limits, reference resolution by code or unique active name
+     * (respecting the parent scope), duplicate and already-existing asset codes and serial
+     * numbers, and the custody-state specific rules for stock, in-use, borrowed, pending-scrap
+     * (including loss write-off and factory disposition timestamps) and repair or factory-repair
+     * openings. A row becomes ready only when it produced no error at all.
+     *
+     * @param parsed workbook parse result
+     * @param selectedColumns caller-chosen mapping overrides
+     * @param catalog snapshot of references and existing identities for this run
+     * @param now validation instant; future-dated timestamps are rejected against it
+     * @return ready rows and the full ordered error list
+     * @throws IllegalArgumentException with code {@code ASSET_IMPORT_CATALOG_MISSING} when no
+     *         catalog snapshot was supplied, or {@code ASSET_IMPORT_MAPPING_INVALID} via
+     *         {@link #columns} for a broken mapping
+     */
     public static Result check(AssetImportWorkbook.Parsed parsed, Map<String, String> selectedColumns,
             Catalog catalog, Instant now) {
+        return check(parsed, selectedColumns, catalog, now, AssetImportMode.INITIAL);
+    }
+
+    static Result check(AssetImportWorkbook.Parsed parsed, Map<String, String> selectedColumns,
+            Catalog catalog, Instant now, AssetImportMode mode) {
         if (catalog == null) { throw new IllegalArgumentException("ASSET_IMPORT_CATALOG_MISSING"); }
         Map<String, String> mapping = columns(parsed, selectedColumns);
         List<ReadyRow> ready = new ArrayList<>();
@@ -118,7 +164,8 @@ public final class AssetImportPreflight {
             limit(row, mapping, "serialNumber", serial, 128, errors);
             Long category = reference(row, mapping, "category", catalog.categories(), null, errors);
             Long organization = reference(row, mapping, "organization", catalog.organizations(), null, errors);
-            String state = required(row, mapping, "state", errors);
+            String state = mode == AssetImportMode.DAILY
+                    ? value(row, mapping, "state") : required(row, mapping, "state", errors);
             if (!code.isBlank() && (!seenCodes.add(normalize(code))
                     || existingCodes.contains(normalize(code)))) {
                 errors.add(error(row, mapping, "assetCode", code, "DUPLICATE_ASSET_CODE"));
@@ -126,6 +173,19 @@ public final class AssetImportPreflight {
             if (!serial.isBlank() && (!seenSerials.add(normalize(serial))
                     || existingSerials.contains(normalize(serial)))) {
                 errors.add(error(row, mapping, "serialNumber", serial, "DUPLICATE_SERIAL_NUMBER"));
+            }
+            if (mode == AssetImportMode.DAILY) {
+                if (!state.isBlank() && !"待入库".equals(state)) {
+                    errors.add(error(row, mapping, "state", state, "UNSUPPORTED_DAILY_STATE"));
+                }
+                Long warehouse = reference(row, mapping, "warehouse", catalog.warehouses(), null, errors);
+                Long location = reference(row, mapping, "location", catalog.locations(), warehouse, errors);
+                if (errors.size() == before && !invalidRows.contains(row.sheetRow())) {
+                    ready.add(new ReadyRow(row.sheetRow(), code, name, category, organization, model, unit,
+                            serial, "待入库", warehouse, location, null, null,
+                            null, null, null, null, null, null, null, null, null, null));
+                }
+                continue;
             }
             Long warehouse = null;
             Long location = null;
@@ -154,7 +214,8 @@ public final class AssetImportPreflight {
                 custodyState = preRepairState;
                 if (!List.of("在库", "在用个人", "在用公用", "借出").contains(preRepairState)) {
                     if (!preRepairState.isBlank()) {
-                        errors.add(error(row, mapping, "preRepairState", preRepairState, "UNSUPPORTED_PRE_REPAIR_STATE"));
+                        errors.add(error(row, mapping, "preRepairState", preRepairState,
+                                "UNSUPPORTED_PRE_REPAIR_STATE"));
                     }
                     custodyState = null;
                 }
@@ -163,17 +224,22 @@ public final class AssetImportPreflight {
             if (pendingScrap) {
                 proposedDisposition = required(row, mapping, "proposedDisposition", errors);
                 boolean lossDisposition = List.of("遗失核销", "LOSS_WRITTEN_OFF").contains(proposedDisposition);
-                if (lossDisposition && (factoryOpening || List.of("在库", "在用个人", "在用公用", "借出").contains(preScrapState))) {
+                if (lossDisposition && (factoryOpening
+                        || List.of("在库", "在用个人", "在用公用", "借出").contains(preScrapState))) {
                     loss = lossFacts(row, mapping, now, errors);
                     if (factoryOpening && loss.lastSeenAt() != null && repair.factory().dispatchedAt() != null
                             && loss.lastSeenAt().isBefore(repair.factory().dispatchedAt())) {
-                        errors.add(error(row, mapping, "lossLastSeenAt", loss.lastSeenAt().toString(), "INITIAL_LOSS_TIME_INVALID"));
+                        errors.add(error(row, mapping, "lossLastSeenAt", loss.lastSeenAt().toString(),
+                                "INITIAL_LOSS_TIME_INVALID"));
                     }
-                } else if (factoryOpening && List.of("FACTORY_RETAINED", "FACTORY_DESTROYED").contains(proposedDisposition)) {
+                } else if (factoryOpening
+                        && List.of("FACTORY_RETAINED", "FACTORY_DESTROYED").contains(proposedDisposition)) {
                     Instant occurred = instant(row, mapping, "factoryDispositionAt", errors);
                     Instant dispatched = repair.factory().dispatchedAt();
-                    if (occurred != null && (occurred.isAfter(now) || dispatched != null && occurred.isBefore(dispatched))) {
-                        errors.add(error(row, mapping, "factoryDispositionAt", occurred.toString(), "INITIAL_FACTORY_DISPOSITION_TIME_INVALID"));
+                    if (occurred != null && (occurred.isAfter(now)
+                            || dispatched != null && occurred.isBefore(dispatched))) {
+                        errors.add(error(row, mapping, "factoryDispositionAt", occurred.toString(),
+                                "INITIAL_FACTORY_DISPOSITION_TIME_INVALID"));
                     }
                     factoryDisposition = new InitialScrapPort.FactoryDisposition(proposedDisposition, occurred,
                             repairText(row, mapping, "factoryDispositionEvidence", 2000, errors));
@@ -246,7 +312,8 @@ public final class AssetImportPreflight {
         Instant occurred = instant(row, mapping, "repairOccurredAt", errors);
         Instant accepted = instant(row, mapping, "repairAcceptedAt", errors);
         if (occurred != null && accepted != null && accepted.isBefore(occurred)) {
-            errors.add(error(row, mapping, "repairAcceptedAt", accepted.toString(), "INITIAL_REPAIR_TIME_ORDER_INVALID"));
+            errors.add(error(row, mapping, "repairAcceptedAt", accepted.toString(),
+                    "INITIAL_REPAIR_TIME_ORDER_INVALID"));
         }
         if (accepted != null && accepted.isAfter(now)) {
             errors.add(error(row, mapping, "repairAcceptedAt", accepted.toString(), "INITIAL_REPAIR_TIME_IN_FUTURE"));
@@ -273,10 +340,12 @@ public final class AssetImportPreflight {
         String destination = repairText(row, mapping, "factoryDestination", 500, errors);
         Instant dispatch = instant(row, mapping, "factoryDispatchedAt", errors);
         if (accepted != null && dispatch != null && dispatch.isBefore(accepted)) {
-            errors.add(error(row, mapping, "factoryDispatchedAt", dispatch.toString(), "INITIAL_REPAIR_TIME_ORDER_INVALID"));
+            errors.add(error(row, mapping, "factoryDispatchedAt", dispatch.toString(),
+                    "INITIAL_REPAIR_TIME_ORDER_INVALID"));
         }
         if (dispatch != null && dispatch.isAfter(now)) {
-            errors.add(error(row, mapping, "factoryDispatchedAt", dispatch.toString(), "INITIAL_REPAIR_TIME_IN_FUTURE"));
+            errors.add(error(row, mapping, "factoryDispatchedAt", dispatch.toString(),
+                    "INITIAL_REPAIR_TIME_IN_FUTURE"));
         }
         var due = date(row, mapping, "factoryDue", errors);
         String evidence = repairText(row, mapping, "factoryDispatchEvidence", 2000, errors);
@@ -292,7 +361,8 @@ public final class AssetImportPreflight {
                 && !(("UNLIMITED".equals(policy) && amount.isBlank()) || limit != null && limit.signum() > 0)) {
             errors.add(error(row, mapping, "factoryCostPolicy", policy, "INVALID_INITIAL_FACTORY_COST_POLICY"));
         }
-        return new InitialRepairPort.Factory(round, provider, contact, phone, destination, dispatch, evidence, due, policy, limit);
+        return new InitialRepairPort.Factory(round, provider, contact, phone, destination, dispatch, evidence, due,
+                policy, limit);
     }
 
     private static String repairText(AssetImportWorkbook.DataRow row, Map<String, String> mapping,

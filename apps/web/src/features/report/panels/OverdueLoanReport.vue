@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportCsvLink from "./ReportCsvLink.vue";
 import { computed, ref, shallowRef } from "vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import { reportRequest } from "@/features/report/api";
@@ -78,7 +79,7 @@ async function load(before?: string): Promise<void> {
     <p v-if="busy" role="status">正在查询逾期借用</p>
     <div v-if="visible">
       <p>查询时间 {{ visible.calculatedAt }}</p>
-      <a class="fams-button" data-kind="link" :href="csvHref">下载逾期借用 CSV</a>
+      <ReportCsvLink :href="csvHref">下载逾期借用 CSV</ReportCsvLink>
       <p v-if="hasNoRows">当前没有符合条件的逾期借用。</p>
       <div v-else class="fams-table-scroll">
         <table class="fams-table">
@@ -86,7 +87,7 @@ async function load(before?: string): Promise<void> {
             <th scope="col">应还日期</th><th scope="col">业务日期</th><th scope="col">逾期天数</th></tr></thead>
           <tbody>
             <tr v-for="row in visible.items" :key="row.loanId">
-              <td><router-link class="fams-button" data-kind="link" data-size="sm" :to="{ path: '/loans', query: { loan: row.loanId } }">{{ row.assetCode }}</router-link></td>
+              <td><router-link class="fams-button" data-kind="link" data-size="sm" :to="{ name: 'loan-detail', params: { id: row.loanId } }">{{ row.assetCode }}</router-link></td>
               <td>{{ row.borrower }}</td><td>{{ row.organization }}</td><td>{{ row.expectedReturnDate }}</td>
               <td>{{ row.businessDate }}</td><td>{{ row.overdueDays }}</td>
             </tr>

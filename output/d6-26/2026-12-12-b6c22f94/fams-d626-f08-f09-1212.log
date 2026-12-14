@@ -1,0 +1,33 @@
+[Compose policy model] exit=0
+[Compose static policy] pinned MySQL, loopback port, required task variables, healthcheck, named volume
+[Compose first startup] exit=0
+  Volume fams-d6-03a-4c36df2e1831cbe8_mysql-data Created
+  Volume fams-d6-03a-4c36df2e1831cbe8_mysql-data Created
+  Network fams-d6-03a-4c36df2e1831cbe8_default Created
+  Network fams-d6-03a-4c36df2e1831cbe8_default Created
+  Container fams-d6-03a-4c36df2e1831cbe8-mysql-1 Creating
+  Container fams-d6-03a-4c36df2e1831cbe8-mysql-1 Created
+  Container fams-d6-03a-4c36df2e1831cbe8-mysql-1 Starting
+  Container fams-d6-03a-4c36df2e1831cbe8-mysql-1 Started
+  Container fams-d6-03a-4c36df2e1831cbe8-mysql-1 Waiting
+  Container fams-d6-03a-4c36df2e1831cbe8-mysql-1 Healthy
+[Compose repeated startup] exit=0
+  Container fams-d6-03a-4c36df2e1831cbe8-mysql-1 Running
+  Container fams-d6-03a-4c36df2e1831cbe8-mysql-1 Waiting
+  Container fams-d6-03a-4c36df2e1831cbe8-mysql-1 Healthy
+[D6-04 authentication database provisioning] exit=0
+[pinned MySQL image metadata] exit=0
+[resolved Node runtime] exit=0
+[Factory repair, loss recovery and scrap HTTP regression] exit=0
+  [INFO]
+  [INFO] Tests run: 105, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] ------------------------------------------------------------------------
+  [INFO] BUILD SUCCESS
+  [INFO] ------------------------------------------------------------------------
+  [INFO] Total time:  02:49 min
+  [INFO] Finished at: 2026-12-12T08:45:51+08:00
+  [INFO] ------------------------------------------------------------------------
+  Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[Compose cleanup] exit=0
+[Compose cleanup] task container, network, and named volume removed

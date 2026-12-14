@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportCsvLink from "./ReportCsvLink.vue";
 import { computed, ref, shallowRef } from "vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import { reportRequest } from "@/features/report/api";
@@ -61,7 +62,7 @@ async function load() {
       <p>两类凭据可同时成立，每张资产只计一次。计算时间
         <time :datetime="coverage.evaluatedAt">{{ coverage.evaluatedAt }}</time></p>
       <div class="fams-inline">
-        <a class="fams-button" data-kind="link" href="/api/v1/operations-reports/tag-coverage.csv">下载二维码覆盖明细 CSV</a>
+        <ReportCsvLink href="/api/v1/operations-reports/tag-coverage.csv">下载二维码覆盖明细 CSV</ReportCsvLink>
       </div>
     </template>
   </section>

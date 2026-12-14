@@ -1,0 +1,30 @@
+<view class="page">
+  <view class="title">{{scope === 'SHARED' ? '部门公用资产' : '本部门资产'}}</view>
+  <view wx:if="{{departmentManager}}" class="card">
+    <button size="mini" bindtap="onScope" data-scope="SHARED" disabled="{{busy || scope === 'SHARED'}}">公用</button>
+    <button size="mini" bindtap="onScope" data-scope="PERSONAL" disabled="{{busy || scope === 'PERSONAL'}}">个人</button>
+    <button size="mini" bindtap="onScope" data-scope="DEPARTMENT" disabled="{{busy || scope === 'DEPARTMENT'}}">全部</button>
+    <navigator url="/pages/department-requests/index">代办领用申请</navigator>
+  </view>
+  <view wx:if="{{error}}" class="error" role="alert">{{error}}</view>
+  <button wx:if="{{error}}" bindtap="onRetry" disabled="{{busy}}">重试</button>
+  <view wx:if="{{busy}}" class="hint">正在读取资产…</view>
+  <view wx:if="{{!busy && !error && !rows.length}}" class="hint">本页没有可查看的资产。</view>
+  <view wx:for="{{rows}}" wx:key="id" class="card">
+    <view class="value">{{item.name}}</view>
+    <view class="hint">{{item.assetCode}} · {{item.custodyType === 'SHARED' ? '公用' : '个人'}}</view>
+    <view wx:if="{{item.model}}">型号 {{item.model}}</view>
+    <view>{{item.status}}</view>
+    <view wx:if="{{item.locationName}}">位置 {{item.locationName}}</view>
+    <view wx:if="{{item.responsibleName}}">责任人 {{item.responsibleName}}</view>
+    <button size="mini" bindtap="onRepair" data-id="{{item.id}}">发起报修</button>
+    <button wx:if="{{departmentManager}}" size="mini" bindtap="onDelegate" data-action="return" data-id="{{item.id}}">代办退库</button>
+    <button wx:if="{{departmentManager}}" size="mini" bindtap="onDelegate" data-action="scrap" data-id="{{item.id}}">代办报废</button>
+    <button wx:if="{{departmentManager}}" size="mini" bindtap="onDelegate" data-action="transfer" data-id="{{item.id}}">代办调拨</button>
+  </view>
+  <view wx:if="{{page > 1 || more}}" class="card">
+    <button size="mini" bindtap="onPrevious" disabled="{{busy || page === 1}}">上一页</button>
+    <text>第 {{page}} 页</text>
+    <button size="mini" bindtap="onNext" disabled="{{busy || !more}}">下一页</button>
+  </view>
+</view>

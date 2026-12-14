@@ -1,0 +1,20 @@
+{
+  "base": "215ebd3 + same commit changes",
+  "browser": "Chrome 158.0.8127.108",
+  "mode": "development",
+  "assetId": 15,
+  "employeeId": 3,
+  "usingOrganizationId": 2,
+  "firstOpenedUTC": "2026-12-12T16:34:37.986Z",
+  "roleGranted": 200,
+  "firstClosedUTC": "2026-12-12T16:35:37.998Z",
+  "roleRevoked": 200,
+  "secondOpenedUTC": "2026-12-13T01:00:52.359Z",
+  "openTodos": 1,
+  "adminUrl": "/transfers?employeeId=3",
+  "adminAsset": "FA-SHARE",
+  "employeeRead": 403,
+  "web": 459,
+  "mini": 376,
+  "java": 14
+}

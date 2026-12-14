@@ -149,6 +149,12 @@ class InventoryReviewHttpRuntimeCase {
 
     @AfterEach
     void cleanup() {
+        db.update("""
+                DELETE todo FROM fams_todo todo
+                JOIN fams_inventory_observation o ON o.id=todo.business_id
+                JOIN fams_inventory_task t ON t.id=o.task_id
+                WHERE todo.business_type='INVENTORY_OBSERVATION' AND t.creator_account_id=943001
+                """);
         db.update(
                 "DELETE FROM fams_inventory_evidence_disposition WHERE actor_account_id BETWEEN"
                         + " 943001 AND 943005");

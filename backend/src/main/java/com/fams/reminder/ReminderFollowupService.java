@@ -22,7 +22,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @Profile("fams-product")
-@Transactional(isolation = Isolation.READ_COMMITTED)
 class ReminderFollowupService {
     private static final String ACTIVE_STAGE = """
             ((r.business_type='INBOUND' AND
@@ -75,6 +74,7 @@ class ReminderFollowupService {
         this.clock = clock;
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public View get(RequisitionActorContext.Actor actor, long id) {
         requireAdmin(actor);
         var subject = subject(id);
@@ -86,6 +86,7 @@ class ReminderFollowupService {
         return new View(rows.isEmpty() ? null : rows.getFirst());
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Followup record(RequisitionActorContext.Actor actor, long id, UUID key, Input input) {
         long administrator = requireAdmin(actor);
         var next = input.nextFollowupAt().truncatedTo(ChronoUnit.MILLIS);
@@ -151,12 +152,12 @@ class ReminderFollowupService {
             case "TRANSFER_ITEM" -> "fams_transfer_item";
             default -> throw new IllegalStateException("Invalid reminder subject type");
         };
-        db.queryForList("SELECT id FROM " + table + " WHERE id=? FOR UPDATE", subject.id());
+        db.queryForList("SELECT id FROM " + table + " WHERE id=? FOR UPDATE", Long.class, subject.id());
     }
 
     private void requireActive(long id, Instant now) {
         if (db.queryForList("SELECT r.id FROM fams_business_reminder r WHERE r.id=? AND r.deadline_at<=? AND "
-                + ACTIVE_STAGE, id, Timestamp.from(now)).isEmpty()) {
+                + ACTIVE_STAGE, Long.class, id, Timestamp.from(now)).isEmpty()) {
             throw new ReminderFailure(409, "REMINDER_FOLLOWUP_STAGE_CHANGED");
         }
     }

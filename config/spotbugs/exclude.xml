@@ -809,4 +809,53 @@
         <Method name="&lt;init&gt;"/>
         <Bug pattern="EI_EXPOSE_REP2"/>
     </Match>
+    <!-- MyBatis reads these card fields reflectively in the insert and update statements. -->
+    <Match>
+        <Class name="com.fams.asset.AssetWrite$Card"/>
+        <Field name="~(acquisitionDate|brandId|contact|extensionJson|manufacturerId|model|name|notes|organizationId|phoneCiphertext|provider|serialNormalized|source|unit|warrantyDate)"/>
+        <Bug pattern="URF_UNREAD_FIELD"/>
+    </Match>
+    <!-- The named constructor fields retain Spring-managed persistence collaborators. -->
+    <Match>
+        <Class name="com.fams.inbound.FactoryReplacementInboundPort"/>
+        <Field name="repository"/>
+        <Method name="&lt;init&gt;"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Class name="com.fams.inbound.InventoryInboundPort"/>
+        <Field name="repository"/>
+        <Method name="&lt;init&gt;"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Class name="com.fams.job.DurableJobRepository"/>
+        <Field name="db"/>
+        <Method name="&lt;init&gt;"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Class name="com.fams.repair.RepairFactoryService"/>
+        <Field name="factoryReplacements"/>
+        <Method name="&lt;init&gt;"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Class name="com.fams.scrap.ScrapAttachmentTransactions"/>
+        <Field name="reviews"/>
+        <Method name="&lt;init&gt;"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Class name="com.fams.scrap.ScrapReviewService"/>
+        <Field name="reviews"/>
+        <Method name="&lt;init&gt;"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Class name="com.fams.scrap.ScrapService"/>
+        <Field name="reviews"/>
+        <Method name="&lt;init&gt;"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
 </FindBugsFilter>

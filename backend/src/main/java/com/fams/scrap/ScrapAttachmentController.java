@@ -23,10 +23,28 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+/**
+ * REST surface for scrap request evidence, mounted on both the operator prefix and the WeChat mini
+ * program prefix {@code /api/v1/mini} so one implementation serves both clients. The controller is
+ * only created when {@code fams.attachments.quarantine-root} is configured, because without a
+ * quarantine directory the shared attachment intake cannot store bytes at all.
+ *
+ * <p>Actor resolution is uniform: every handler captures the caller through
+ * {@link RequisitionActorContext} and passes it down, so authorisation never depends on the URL
+ * prefix used. The four operations are capability discovery, listing uploaded objects of one kind,
+ * uploading, and the two-step download of a signed grant followed by the content fetch.
+ *
+ * <p>Upload accepts an optional declared filename and content type alongside the multipart part. WeChat
+ * clients may send an opaque part name and a generic MIME type, so when either declaration is present
+ * the pair is validated as a whole — filename non-blank, at most 255 characters, free of path
+ * separators and ISO control characters, content type inside the fixed image/PDF allow-list, and the
+ * part MIME either {@code application/octet-stream} or equal to the declaration — before replacing the
+ * part values. Any violation is rejected with 422 {@code SCRAP_ATTACHMENT_INVALID}; the intake still
+ * inspects the real bytes afterwards, so the declaration is a label and never a trust decision.
+ */
 @Profile("fams-product")
 @ConditionalOnProperty(name = "fams.attachments.quarantine-root")
 @Validated
@@ -36,23 +54,31 @@ public class ScrapAttachmentController {
     private final ScrapAttachmentService photos;
     private final RequisitionActorContext actors;
 
+    /**
+     * Wires the evidence service and the actor context. Both are singletons shared with the rest of the
+     * scrap API; the controller keeps no state of its own beyond these references.
+     *
+     * @param photos scrap attachment service performing the authorisation, intake and read work
+     * @param actors request-scoped actor context used to capture the caller for every handler
+     */
     public ScrapAttachmentController(ScrapAttachmentService photos, RequisitionActorContext actors) {
         this.photos = photos;
         this.actors = actors;
     }
 
     @GetMapping("/{id}/attachment-capabilities")
-    Map<String, Object> capabilities(@PathVariable @Positive long id) {
+    ScrapViews.AttachmentCapabilities capabilities(@PathVariable @Positive long id) {
         return photos.capabilities(actors.capture(), id);
     }
 
     @GetMapping("/{id}/attachments/{kind}")
-    java.util.List<Map<String, Object>> list(@PathVariable @Positive long id, @PathVariable String kind) {
+    java.util.List<ScrapAttachmentService.ListedAttachment> list(
+            @PathVariable @Positive long id, @PathVariable String kind) {
         return photos.list(actors.capture(), id, kind);
     }
 
     @PostMapping("/{id}/attachments/{kind}")
-    Map<String, Object> upload(
+    ScrapViews.AttachmentReceipt upload(
             @PathVariable @Positive long id,
             @PathVariable String kind,
             @RequestHeader("If-Match-Version") @PositiveOrZero long version,
@@ -92,7 +118,7 @@ public class ScrapAttachmentController {
     }
 
     @PostMapping("/{id}/attachments/{kind}/{object}/download-grant")
-    Map<String, Object> grant(
+    ScrapViews.AttachmentGrant grant(
             @PathVariable @Positive long id,
             @PathVariable String kind,
             @PathVariable UUID object,
@@ -100,8 +126,7 @@ public class ScrapAttachmentController {
         var grant = photos.grant(actors.capture(), id, kind, object);
         String prefix =
                 request.getRequestURI().startsWith("/api/v1/mini/") ? "/api/v1/mini" : "/api/v1";
-        return Map.of(
-                "url",
+        return new ScrapViews.AttachmentGrant(
                 prefix
                         + "/scrap-requests/"
                         + id
@@ -111,7 +136,6 @@ public class ScrapAttachmentController {
                         + object
                         + "/content?grant="
                         + grant.token(),
-                "expiresAtEpochSecond",
                 grant.expiresAtEpochSecond());
     }
 

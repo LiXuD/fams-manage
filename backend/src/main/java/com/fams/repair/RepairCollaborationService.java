@@ -8,6 +8,9 @@ import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
+import com.fams.repair.RepairCollaborationRepository.Assignment;
+import com.fams.repair.RepairCollaborationRepository.Invitation;
+import com.fams.repair.RepairReadRows.Header;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Profile;
@@ -22,7 +25,6 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -31,9 +33,10 @@ import java.util.UUID;
 /** An explicit invitation opens minimal repair evidence, never staff or warehouse authority. */
 @Service
 @Profile("fams-product")
-@Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
 public class RepairCollaborationService {
     private final JdbcTemplate db;
+    private final RepairReadRepository repairsRead;
+    private final RepairCollaborationRepository collaboration;
     private final ObjectMapper json;
     private final Clock clock;
     private final RequisitionActorContext actors;
@@ -43,6 +46,8 @@ public class RepairCollaborationService {
 
     public RepairCollaborationService(
             JdbcTemplate db,
+            RepairReadRepository repairsRead,
+            RepairCollaborationRepository collaboration,
             ObjectMapper json,
             Clock clock,
             RequisitionActorContext actors,
@@ -50,6 +55,8 @@ public class RepairCollaborationService {
             ObjectProvider<AttachmentEvidencePort> evidence,
             ObjectProvider<AttachmentRegistry> attachments) {
         this.db = db;
+        this.repairsRead = repairsRead;
+        this.collaboration = collaboration;
         this.json = json;
         this.clock = clock;
         this.actors = actors;
@@ -58,86 +65,66 @@ public class RepairCollaborationService {
         this.attachments = attachments;
     }
 
-    public Map<String, Object> staffBoard(Actor actor, long repair) {
+    @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
+    public RepairViews.CollaborationBoard staffBoard(Actor actor, long repair) {
         var current = actors.revalidateLocked(actor);
-        repairs.get(actor, repair);
-        var row = header(repair);
-        var result = new LinkedHashMap<String, Object>();
-        result.put("repairId", Long.toString(repair));
-        result.put("requestVersion", n(row, "version"));
-        result.put("canInvite", mayInvite(current, row));
-        result.put(
-                "invitations",
-                wire(
-                        db.queryForList(
-                                "SELECT i.id,i.technician_account_id,a.username AS"
-                                    + " technician_username,i.inviter_account_id,i.invitation_status,i.reason,i.version,i.invited_at,i.ended_at,i.end_reason"
-                                    + " FROM fams_repair_invitation i JOIN fams_system_account a ON"
-                                    + " a.id=i.technician_account_id WHERE i.repair_id=? ORDER BY"
-                                    + " i.id DESC LIMIT 100",
-                                repair)));
-        result.put(
-                "invitationTotal",
-                count("SELECT COUNT(*) FROM fams_repair_invitation WHERE repair_id=?", repair));
-        result.put("opinions", opinions(repair));
-        result.put(
-                "opinionTotal",
+        repairs.getDetail(actor, repair);
+        var row = repairsRead.lockedHeader(repair);
+        return new RepairViews.CollaborationBoard(
+                Long.toString(repair),
+                row.version(),
+                mayInvite(current, row),
+                collaboration.boardInvitations(repair).stream().map(rowView -> new RepairViews.CollaborationInvitationRow(
+                        Long.toString(rowView.id()), Long.toString(rowView.technicianAccountId()), rowView.technicianUsername(),
+                        Long.toString(rowView.inviterAccountId()), rowView.invitationStatus(), rowView.reason(),
+                        rowView.version(), RepairViews.timeValue(rowView.invitedAt()), RepairViews.timeValue(rowView.endedAt()),
+                        rowView.endReason())).toList(),
+                count("SELECT COUNT(*) FROM fams_repair_invitation WHERE repair_id=?", repair),
+                opinions(repair),
                 count("SELECT COUNT(*) FROM fams_repair_opinion WHERE repair_id=?", repair));
-        return result;
     }
 
-    public Map<String, Object> technicians(Actor actor, long repair, int page, int size) {
+    @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
+    public RepairViews.Page<RepairViews.CollaborationTechnician> technicians(
+            Actor actor, long repair, int page, int size) {
         var current = actors.revalidateLocked(actor);
-        var row = header(repair);
+        var row = repairsRead.lockedHeader(repair);
         requireInviter(current, row);
-        String where =
-                " FROM fams_system_account a JOIN fams_employee e ON e.id=a.employee_id JOIN"
-                    + " fams_organization o ON o.id=e.organization_id WHERE a.status='ENABLED' AND"
-                    + " a.initial_password_required=FALSE AND e.status='ACTIVE' AND"
-                    + " o.status='ACTIVE' AND EXISTS(SELECT 1 FROM fams_account_role r WHERE"
-                    + " r.account_id=a.id AND r.role_code='TECH_ASSISTANT')";
-        var rows =
-                db.queryForList(
-                        "SELECT a.id,a.username,e.name" + where + " ORDER BY a.id LIMIT ? OFFSET ?",
-                        size,
-                        ((long) page - 1) * size);
-        return Map.of(
-                "items",
-                wire(rows),
-                "total",
-                count("SELECT COUNT(*)" + where),
-                "page",
+        var rows = collaboration.technicians(size, ((long) page - 1) * size);
+        return new RepairViews.Page<>(
+                rows.stream().map(rowView -> new RepairViews.CollaborationTechnician(
+                        Long.toString(rowView.id()), rowView.username(), rowView.name())).toList(),
+                collaboration.technicianCount(),
                 page,
-                "pageSize",
                 size);
     }
 
-    public Map<String, Object> invite(
+    @Transactional(
+            isolation = Isolation.REPEATABLE_READ,
+            rollbackFor = Exception.class,
+            noRollbackFor = RepairConflict.class)
+    public RepairViews.CollaborationRequestReceipt invite(
             Actor actor,
             long repair,
             long version,
             UUID key,
             RepairCollaborationInput.Invitation input) {
         var current = actors.revalidateLocked(actor);
-        var row = header(repair);
+        var row = repairsRead.lockedHeader(repair);
         requireInviter(current, row);
         String operation = "TECH_INVITE:" + repair, fingerprint = hash(operation, version, input);
-        var prior = replay(current, operation, key, fingerprint);
+        var prior =
+                replay(
+                        current,
+                        operation,
+                        key,
+                        fingerprint,
+                        RepairViews.CollaborationRequestReceipt.class);
         if (prior != null) {
             return prior;
         }
         version(actor, current, row, version);
-        var targets =
-                db.queryForList(
-                        "SELECT a.id FROM fams_system_account a JOIN fams_employee e ON"
-                                + " e.id=a.employee_id JOIN fams_organization o ON"
-                                + " o.id=e.organization_id WHERE a.id=? AND a.status='ENABLED' AND"
-                                + " a.initial_password_required=FALSE AND e.status='ACTIVE' AND"
-                                + " o.status='ACTIVE' AND EXISTS(SELECT 1 FROM fams_account_role r"
-                                + " WHERE r.account_id=a.id AND r.role_code='TECH_ASSISTANT') FOR"
-                                + " SHARE",
-                        input.technicianAccountId());
-        if (targets.isEmpty()) {
+        if (!collaboration.lockEligibleTechnician(input.technicianAccountId())) {
             throw new RepairFailure(409, "REPAIR_TECHNICIAN_NOT_ELIGIBLE");
         }
         if (count(
@@ -187,16 +174,15 @@ public class RepairCollaborationService {
                 key,
                 fingerprint,
                 repair,
-                Map.of(
-                        "repairId",
-                        Long.toString(repair),
-                        "invitationId",
-                        Long.toString(id),
-                        "requestVersion",
-                        version + 1));
+                new RepairViews.CollaborationRequestReceipt(
+                        Long.toString(repair), Long.toString(id), version + 1));
     }
 
-    public Map<String, Object> revoke(
+    @Transactional(
+            isolation = Isolation.REPEATABLE_READ,
+            rollbackFor = Exception.class,
+            noRollbackFor = RepairConflict.class)
+    public RepairViews.CollaborationRequestReceipt revoke(
             Actor actor, long invitation, long version, UUID key, RepairInput.Reason input) {
         var current = actors.revalidateLocked(actor);
         var pair = aggregate(invitation);
@@ -205,12 +191,18 @@ public class RepairCollaborationService {
         requireInviter(current, row);
         String operation = "TECH_REVOKE:" + invitation,
                 fingerprint = hash(operation, version, input);
-        var prior = replay(current, operation, key, fingerprint);
+        var prior =
+                replay(
+                        current,
+                        operation,
+                        key,
+                        fingerprint,
+                        RepairViews.CollaborationRequestReceipt.class);
         if (prior != null) {
             return prior;
         }
         version(actor, current, row, version);
-        if (!"ACTIVE".equals(invite.get("invitation_status"))) {
+        if (!"ACTIVE".equals(invite.invitationStatus())) {
             reject(actor, current, row, "REPAIR_INVITATION_CHANGED");
         }
         db.update(
@@ -236,65 +228,53 @@ public class RepairCollaborationService {
                 operation,
                 key,
                 fingerprint,
-                n(row, "id"),
-                Map.of(
-                        "repairId",
-                        row.get("id").toString(),
-                        "invitationId",
-                        Long.toString(invitation),
-                        "requestVersion",
-                        version + 1));
+                row.id(),
+                new RepairViews.CollaborationRequestReceipt(
+                        Long.toString(row.id()), Long.toString(invitation), version + 1));
     }
 
-    public Map<String, Object> mine(Actor actor, int page, int size) {
+    @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
+    public RepairViews.Page<RepairViews.CollaborationBrief> mine(
+            Actor actor, int page, int size) {
         var current = participant(actor);
-        String where =
-                " FROM fams_repair_invitation i JOIN fams_repair_request r ON r.id=i.repair_id"
-                    + " WHERE i.technician_account_id=? AND i.invitation_status='ACTIVE' AND"
-                    + " r.repair_status IN"
-                    + " ('PENDING_ADMIN_DECISION','WAITING_WAREHOUSE_CLAIM','WAREHOUSE_PROCESSING')";
-        var rows =
-                db.queryForList(
-                        "SELECT i.id,i.version,i.invited_at,r.id"
-                            + " repair_id,r.fault,r.impact,r.repair_status,r.source_snapshot_json,r.occurred_at"
-                                + where
-                                + " ORDER BY i.id DESC LIMIT ? OFFSET ?",
-                        current.id(),
-                        size,
-                        ((long) page - 1) * size);
-        return Map.of(
-                "items",
+        var rows = collaboration.assignments(current.id(), size, ((long) page - 1) * size);
+        return new RepairViews.Page<>(
                 rows.stream().map(this::minimal).toList(),
-                "total",
-                count("SELECT COUNT(*)" + where, current.id()),
-                "page",
+                collaboration.assignmentCount(current.id()),
                 page,
-                "pageSize",
                 size);
     }
 
-    public Map<String, Object> get(Actor actor, long invitation) {
+    @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
+    public RepairViews.CollaborationInvitationDetail get(Actor actor, long invitation) {
         var current = participant(actor);
         var pair = aggregate(invitation);
         requireParticipant(current, pair);
-        var result = new LinkedHashMap<>(minimalJoined(pair));
-        long repair = n(pair.repair(), "id");
-        result.put("opinions", opinions(repair));
-        result.put(
-                "opinionTotal",
-                count("SELECT COUNT(*) FROM fams_repair_opinion WHERE repair_id=?", repair));
+        var brief = minimalJoined(pair);
+        long repair = pair.repair().id();
         var port = evidence.getIfAvailable();
-        result.put("photosAvailable", port != null);
-        result.put(
-                "faultPhotos",
-                port == null ? List.of() : photoProjection(port.list("REPAIR", repair)));
-        result.put(
-                "attachments",
+        return new RepairViews.CollaborationInvitationDetail(
+                brief.invitationId(),
+                brief.repairId(),
+                brief.version(),
+                brief.invitedAt(),
+                brief.asset(),
+                brief.fault(),
+                brief.impact(),
+                brief.faultOccurredAt(),
+                brief.status(),
+                opinions(repair),
+                count("SELECT COUNT(*) FROM fams_repair_opinion WHERE repair_id=?", repair),
+                port != null,
+                port == null ? List.of() : photoProjection(port.list("REPAIR", repair)),
                 port == null ? List.of() : photoProjection(port.list("REPAIR_TECH", invitation)));
-        return result;
     }
 
-    public Map<String, Object> opinion(
+    @Transactional(
+            isolation = Isolation.REPEATABLE_READ,
+            rollbackFor = Exception.class,
+            noRollbackFor = RepairConflict.class)
+    public RepairViews.CollaborationOpinionReceipt opinion(
             Actor actor,
             long invitation,
             long version,
@@ -307,11 +287,17 @@ public class RepairCollaborationService {
         var invite = pair.invitation();
         String operation = "TECH_OPINION:" + invitation,
                 fingerprint = hash(operation, version, input);
-        var prior = replay(current, operation, key, fingerprint);
+        var prior =
+                replay(
+                        current,
+                        operation,
+                        key,
+                        fingerprint,
+                        RepairViews.CollaborationOpinionReceipt.class);
         if (prior != null) {
             return prior;
         }
-        if (n(invite, "version") != version) {
+        if (invite.version() != version) {
             reject(actor, current, row, "REPAIR_INVITATION_CHANGED");
         }
         if (!List.of("RESTORED", "FACTORY_SUGGESTED", "SCRAP_SUGGESTED", "NEEDS_WORK")
@@ -333,7 +319,7 @@ public class RepairCollaborationService {
                     + " fams_repair_opinion(invitation_id,repair_id,before_version,judgement,method,opinion_result,occurred_at,attachment_ids_json,actor_account_id,actor_username,recorded_at)"
                     + " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 invitation,
-                n(row, "id"),
+                row.id(),
                 version,
                 input.judgement().strip(),
                 input.method().strip(),
@@ -349,10 +335,10 @@ public class RepairCollaborationService {
         closeTodo(invitation);
         for (long recipient :
                 java.util.stream.LongStream.of(
-                                n(invite, "inviter_account_id"),
-                                row.get("processor_account_id") == null
-                                        ? n(invite, "inviter_account_id")
-                                        : n(row, "processor_account_id"))
+                                invite.inviterAccountId(),
+                                row.processorAccountId() == null
+                                        ? invite.inviterAccountId()
+                                        : row.processorAccountId())
                         .distinct()
                         .toArray()) {
             db.update(
@@ -369,8 +355,8 @@ public class RepairCollaborationService {
                 current,
                 row,
                 "REPAIR_TECH_OPINION_ADDED",
-                n(row, "version"),
-                n(row, "version") + 1,
+                row.version(),
+                row.version() + 1,
                 Map.of(
                         "invitationId",
                         Long.toString(invitation),
@@ -384,25 +370,22 @@ public class RepairCollaborationService {
                 operation,
                 key,
                 fingerprint,
-                n(row, "id"),
-                Map.of(
-                        "repairId",
-                        row.get("id").toString(),
-                        "invitationId",
+                row.id(),
+                new RepairViews.CollaborationOpinionReceipt(
+                        Long.toString(row.id()),
                         Long.toString(invitation),
-                        "opinionId",
                         Long.toString(id),
-                        "invitationVersion",
                         version + 1));
     }
 
+    @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
     public void uploader(Actor actor, long invitation) {
         var current = participant(actor);
         requireParticipant(current, aggregate(invitation));
     }
 
     @Transactional(propagation = Propagation.MANDATORY, noRollbackFor = RepairConflict.class)
-    public Map<String, Object> registerAttachment(
+    public RepairViews.CollaborationAttachmentReceipt registerAttachment(
             Actor actor,
             long invitation,
             long version,
@@ -427,11 +410,17 @@ public class RepairCollaborationService {
                                         attachment.format().mime(),
                                         "size",
                                         attachment.file().size()));
-        var prior = replay(current, operation, key, fingerprint);
+        var prior =
+                replay(
+                        current,
+                        operation,
+                        key,
+                        fingerprint,
+                        RepairViews.CollaborationAttachmentReceipt.class);
         if (prior != null) {
             return prior;
         }
-        if (n(pair.invitation(), "version") != version) {
+        if (pair.invitation().version() != version) {
             reject(actor, current, row, "REPAIR_INVITATION_CHANGED");
         }
         if (attachment.scanResult() != MalwareScanner.Result.CLEAN) {
@@ -460,8 +449,8 @@ public class RepairCollaborationService {
                 current,
                 row,
                 "REPAIR_TECH_ATTACHMENT_ADDED",
-                n(row, "version"),
-                n(row, "version") + 1,
+                row.version(),
+                row.version() + 1,
                 Map.of(
                         "invitationId",
                         Long.toString(invitation),
@@ -473,15 +462,11 @@ public class RepairCollaborationService {
                 operation,
                 key,
                 fingerprint,
-                n(row, "id"),
-                Map.of(
-                        "repairId",
-                        row.get("id").toString(),
-                        "invitationId",
+                row.id(),
+                new RepairViews.CollaborationAttachmentReceipt(
+                        Long.toString(row.id()),
                         Long.toString(invitation),
-                        "objectId",
                         attachment.file().id().toString(),
-                        "invitationVersion",
                         version + 1));
     }
 
@@ -490,14 +475,14 @@ public class RepairCollaborationService {
         var current = participant(actor);
         var pair = aggregate(invitation);
         requireParticipant(current, pair);
-        return fault ? n(pair.repair(), "id") : invitation;
+        return fault ? pair.repair().id() : invitation;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
     public long staffAttachmentScope(Actor actor, long invitation, UUID object) {
         actors.revalidateLocked(actor);
         var pair = aggregate(invitation);
-        repairs.get(actor, n(pair.repair(), "id"));
+        repairs.getDetail(actor, pair.repair().id());
         if (count(
                         "SELECT COUNT(*) FROM fams_repair_opinion WHERE invitation_id=? AND"
                             + " JSON_CONTAINS(attachment_ids_json,JSON_QUOTE(?))",
@@ -521,13 +506,14 @@ public class RepairCollaborationService {
                                 + " a.object_id=? AND i.repair_id=? AND EXISTS(SELECT 1 FROM"
                                 + " fams_repair_opinion o WHERE o.invitation_id=i.id AND"
                                 + " JSON_CONTAINS(o.attachment_ids_json,JSON_QUOTE(?))) FOR SHARE",
+                        Long.class,
                         object.toString(),
-                        n(pair.repair(), "id"),
+                        pair.repair().id(),
                         object.toString());
         if (rows.size() != 1) {
             throw new RepairFailure(404, "REPAIR_EVIDENCE_NOT_FOUND");
         }
-        return n(rows.getFirst(), "invitation_id");
+        return rows.getFirst();
     }
 
     private Current participant(Actor actor) {
@@ -539,131 +525,103 @@ public class RepairCollaborationService {
     }
 
     private void requireParticipant(Current current, Pair pair) {
-        if (n(pair.invitation(), "technician_account_id") != current.id()
-                || !"ACTIVE".equals(pair.invitation().get("invitation_status"))
+        if (pair.invitation().technicianAccountId() != current.id()
+                || !"ACTIVE".equals(pair.invitation().invitationStatus())
                 || !List.of(
                                 "PENDING_ADMIN_DECISION",
                                 "WAITING_WAREHOUSE_CLAIM",
                                 "WAREHOUSE_PROCESSING")
-                        .contains(pair.repair().get("repair_status"))) {
+                        .contains(pair.repair().repairStatus())) {
             throw new RepairFailure(403, "REPAIR_INVITATION_NOT_ACTIVE");
         }
     }
 
-    private boolean mayInvite(Current current, Map<String, Object> row) {
-        return "PENDING_ADMIN_DECISION".equals(row.get("repair_status"))
+    private boolean mayInvite(Current current, Header row) {
+        return "PENDING_ADMIN_DECISION".equals(row.repairStatus())
                         && current.has(Role.ASSET_ADMIN)
-                || "WAREHOUSE_PROCESSING".equals(row.get("repair_status"))
+                || "WAREHOUSE_PROCESSING".equals(row.repairStatus())
                         && current.has(Role.WAREHOUSE_OPERATOR)
-                        && Objects.equals(current.id(), row.get("processor_account_id"));
+                        && Objects.equals(current.id(), row.processorAccountId());
     }
 
-    private void requireInviter(Current current, Map<String, Object> row) {
+    private void requireInviter(Current current, Header row) {
         if (!mayInvite(current, row)) {
             throw new RepairFailure(403, "REPAIR_INVITER_REQUIRED");
         }
     }
 
-    private String inviterRole(Current current, Map<String, Object> row) {
-        return "PENDING_ADMIN_DECISION".equals(row.get("repair_status"))
+    private String inviterRole(Current current, Header row) {
+        return "PENDING_ADMIN_DECISION".equals(row.repairStatus())
                 ? Role.ASSET_ADMIN.name()
                 : Role.WAREHOUSE_OPERATOR.name();
     }
 
-    private record Pair(Map<String, Object> repair, Map<String, Object> invitation) {}
+    private record Pair(Header repair, Invitation invitation) {}
 
     private Pair aggregate(long invitation) {
-        var reference =
-                db.queryForList(
-                        "SELECT repair_id FROM fams_repair_invitation WHERE id=?", invitation);
-        if (reference.isEmpty()) {
+        Long repairId = collaboration.invitationRepair(invitation);
+        if (repairId == null) {
             throw new RepairFailure(404, "REPAIR_INVITATION_NOT_FOUND");
         }
-        var row = header(n(reference.getFirst(), "repair_id"));
-        var invite =
-                db.queryForMap(
-                        "SELECT * FROM fams_repair_invitation WHERE id=? FOR UPDATE", invitation);
-        return new Pair(row, invite);
+        var row = repairsRead.lockedHeader(repairId);
+        return new Pair(row, collaboration.lockedInvitation(invitation));
     }
 
-    private Map<String, Object> header(long id) {
-        var rows = db.queryForList("SELECT * FROM fams_repair_request WHERE id=? FOR UPDATE", id);
-        if (rows.isEmpty()) {
-            throw new RepairFailure(404, "REPAIR_NOT_FOUND");
-        }
-        return rows.getFirst();
+    private RepairViews.CollaborationBrief minimalJoined(Pair pair) {
+        var row = pair.repair();
+        var invitation = pair.invitation();
+        return minimal(new Assignment(invitation.id(), row.id(), invitation.version(), invitation.invitedAt(),
+                row.fault(), row.impact(), row.repairStatus(), row.sourceSnapshotJson(), row.occurredAt()));
     }
 
-    private Map<String, Object> minimalJoined(Pair pair) {
-        var row = new LinkedHashMap<>(pair.repair());
-        row.put("repair_id", row.get("id"));
-        row.put("id", pair.invitation().get("id"));
-        row.put("version", pair.invitation().get("version"));
-        row.put("invited_at", pair.invitation().get("invited_at"));
-        return minimal(row);
+    private RepairViews.CollaborationBrief minimal(Assignment row) {
+        var source = json.readTree(row.sourceSnapshotJson());
+        return new RepairViews.CollaborationBrief(
+                Long.toString(row.id()),
+                Long.toString(row.repairId()),
+                row.version(),
+                RepairViews.timeValue(row.invitedAt()),
+                new RepairViews.CollaborationAsset(
+                        source.path("assetCode").asText(), source.path("name").asText()),
+                row.fault(),
+                row.impact(),
+                RepairViews.timeValue(row.occurredAt()),
+                row.repairStatus());
     }
 
-    private Map<String, Object> minimal(Map<String, Object> row) {
-        var source = json.readTree(row.get("source_snapshot_json").toString());
-        return Map.of(
-                "invitationId",
-                row.get("id").toString(),
-                "repairId",
-                row.get("repair_id").toString(),
-                "version",
-                row.get("version"),
-                "invitedAt",
-                wire(row.get("invited_at")),
-                "asset",
-                Map.of(
-                        "assetCode",
-                        source.path("assetCode").asText(),
-                        "name",
-                        source.path("name").asText()),
-                "fault",
-                row.get("fault"),
-                "impact",
-                row.get("impact"),
-                "faultOccurredAt",
-                wire(row.get("occurred_at")),
-                "status",
-                row.get("repair_status"));
+    private List<RepairViews.CollaborationOpinionRow> opinions(long repair) {
+        return collaboration.boardOpinions(repair).stream().map(row -> new RepairViews.CollaborationOpinionRow(
+                Long.toString(row.id()), Long.toString(row.invitationId()), row.judgement(), row.method(),
+                row.opinionResult(), RepairViews.timeValue(row.occurredAt()), json.readTree(row.attachmentIdsJson()),
+                row.actorUsername(), RepairViews.timeValue(row.recordedAt()))).toList();
     }
 
-    private Object opinions(long repair) {
-        return wire(
-                db.queryForList(
-                        "SELECT"
-                            + " id,invitation_id,judgement,method,opinion_result,occurred_at,attachment_ids_json,actor_username,recorded_at"
-                            + " FROM fams_repair_opinion WHERE repair_id=? ORDER BY id DESC LIMIT"
-                            + " 100",
-                        repair));
+    /**
+     * Frozen five-key projection of the attachment list rows (faultPhotos/attachments):
+     * businessVersion and createdAt never reach this wire.
+     */
+    public record Photo(
+            String objectId, String filename, String contentType, long sizeBytes, String scanStatus) {
     }
 
-    private Object photoProjection(List<Map<String, Object>> photos) {
+    public static List<Photo> photoProjection(List<AttachmentEvidencePort.Metadata> photos) {
         return photos.stream()
                 .map(
-                        row -> {
-                            var result = new LinkedHashMap<String, Object>();
-                            for (String field :
-                                    List.of(
-                                            "objectId",
-                                            "filename",
-                                            "contentType",
-                                            "sizeBytes",
-                                            "scanStatus")) {
-                                result.put(field, row.get(field));
-                            }
-                            return result;
-                        })
+                        row ->
+                                new Photo(
+                                        row.objectId(),
+                                        row.filename(),
+                                        row.contentType(),
+                                        row.sizeBytes(),
+                                        row.scanStatus()))
                 .toList();
     }
 
-    private void advance(Map<String, Object> row) {
+    private void advance(Header row) {
         db.update(
                 "UPDATE fams_repair_request SET version=version+1,updated_at=? WHERE id=?",
                 now(),
-                row.get("id"));
+                row.id());
     }
 
     private void closeTodo(long invitation) {
@@ -674,28 +632,28 @@ public class RepairCollaborationService {
                 invitation);
     }
 
-    private void version(Actor actor, Current current, Map<String, Object> row, long expected) {
-        if (n(row, "version") != expected) {
+    private void version(Actor actor, Current current, Header row, long expected) {
+        if (row.version() != expected) {
             reject(actor, current, row, "REPAIR_VERSION_CONFLICT");
         }
     }
 
-    private void reject(Actor actor, Current current, Map<String, Object> row, String code) {
+    private void reject(Actor actor, Current current, Header row, String code) {
         var fields =
                 Map.of(
                         "version",
-                        row.get("version").toString(),
+                        Long.toString(row.version()),
                         "result",
-                        row.get("repair_status").toString(),
+                        row.repairStatus(),
                         "readOnlyUrl",
-                        "/repairs/" + row.get("id"));
+                        "/repairs/" + row.id());
         audit(
                 actor,
                 current,
                 row,
                 "REPAIR_CONFLICT_REJECTED",
-                n(row, "version"),
-                n(row, "version"),
+                row.version(),
+                row.version(),
                 Map.of("code", code),
                 current.has(Role.TECH_ASSISTANT)
                         ? Role.TECH_ASSISTANT.name()
@@ -703,33 +661,25 @@ public class RepairCollaborationService {
         throw new RepairConflict(code, fields);
     }
 
-    private Map<String, Object> replay(
-            Current current, String operation, UUID key, String fingerprint) {
-        var rows =
-                db.queryForList(
-                        "SELECT payload_sha256,response_json FROM fams_repair_receipt WHERE"
-                                + " actor_account_id=? AND operation=? AND request_id=? FOR UPDATE",
-                        current.id(),
-                        operation,
-                        key.toString());
-        if (rows.isEmpty()) {
+    private <T> T replay(
+            Current current, String operation, UUID key, String fingerprint, Class<T> type) {
+        var prior = repairsRead.lockedReceipt(current.id(), operation, key);
+        if (prior == null) {
             return null;
         }
-        if (!fingerprint.equals(rows.getFirst().get("payload_sha256"))) {
+        if (!fingerprint.equals(prior.payloadSha256())) {
             throw new RepairFailure(409, "REPAIR_IDEMPOTENCY_CONFLICT");
         }
-        return json.readValue(
-                rows.getFirst().get("response_json").toString(),
-                new tools.jackson.core.type.TypeReference<Map<String, Object>>() {});
+        return json.readValue(prior.responseJson(), type);
     }
 
-    private Map<String, Object> remember(
+    private <T> T remember(
             Current current,
             String operation,
             UUID key,
             String fingerprint,
             long repair,
-            Map<String, Object> result) {
+            T result) {
         db.update(
                 "INSERT INTO"
                     + " fams_repair_receipt(actor_account_id,operation,request_id,repair_id,payload_sha256,response_json,created_at)"
@@ -747,7 +697,7 @@ public class RepairCollaborationService {
     private void audit(
             Actor actor,
             Current current,
-            Map<String, Object> row,
+            Header row,
             String action,
             long before,
             long after,
@@ -759,7 +709,7 @@ public class RepairCollaborationService {
                 "INSERT INTO"
                     + " fams_repair_event(repair_id,action,before_version,after_version,actor_account_id,actor_username,actor_role,detail_json,occurred_at)"
                     + " VALUES (?,?,?,?,?,?,?,?,?)",
-                row.get("id"),
+                row.id(),
                 action,
                 before,
                 after,
@@ -776,7 +726,7 @@ public class RepairCollaborationService {
                 current.id(),
                 role,
                 action,
-                row.get("id"),
+                row.id(),
                 before,
                 after,
                 time,
@@ -802,39 +752,8 @@ public class RepairCollaborationService {
         }
     }
 
-    private Object wire(Object value) {
-        if (value instanceof Map<?, ?> map) {
-            var result = new LinkedHashMap<String, Object>();
-            map.forEach(
-                    (k, v) ->
-                            result.put(
-                                    k.toString(),
-                                    k.toString().equals("id") || k.toString().endsWith("_id")
-                                            ? v == null ? null : v.toString()
-                                            : k.toString().endsWith("_json")
-                                                            && v instanceof String text
-                                                    ? json.readValue(text, Object.class)
-                                                    : wire(v)));
-            return result;
-        }
-        if (value instanceof List<?> list) {
-            return list.stream().map(this::wire).toList();
-        }
-        if (value instanceof java.sql.Timestamp time) {
-            return time.toInstant().toString();
-        }
-        if (value instanceof java.time.LocalDateTime time) {
-            return time.toInstant(java.time.ZoneOffset.UTC).toString();
-        }
-        return value;
-    }
-
     private Instant now() {
         return clock.instant().truncatedTo(ChronoUnit.MILLIS);
-    }
-
-    private long n(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
     }
 
     private long count(String sql, Object... args) {

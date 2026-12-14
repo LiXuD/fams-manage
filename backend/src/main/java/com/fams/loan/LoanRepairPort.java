@@ -1,5 +1,7 @@
 package com.fams.loan;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -13,6 +15,8 @@ import java.time.LocalDate;
 @Profile("fams-product")
 @Transactional(propagation = Propagation.MANDATORY)
 public class LoanRepairPort {
+    private static final Logger LOG = LoggerFactory.getLogger(LoanRepairPort.class);
+
     public record Context(
             long id,
             long version,
@@ -27,19 +31,16 @@ public class LoanRepairPort {
     }
 
     private final JdbcTemplate db;
+    private final LoanRepository repository;
 
-    public LoanRepairPort(JdbcTemplate db) {
+    LoanRepairPort(JdbcTemplate db, LoanRepository repository) {
         this.db = db;
+        this.repository = repository;
     }
 
     public Context open(long assetId) {
-        var rows =
-                db.queryForList(
-                        "SELECT"
-                            + " id,version,borrower_employee_id,using_organization_id,expected_return_date"
-                            + " FROM fams_loan WHERE asset_id=? AND relation_status='OPEN' FOR"
-                            + " UPDATE",
-                        assetId);
+        LOG.debug("Locking open fams_loan FOR UPDATE for repair asset={}", assetId);
+        var rows = repository.lockOpenBorrowing(assetId);
         if (rows.isEmpty()) {
             return null;
         }
@@ -47,15 +48,8 @@ public class LoanRepairPort {
             throw new Failure("REPAIR_LOAN_CHANGED");
         }
         var row = rows.getFirst();
-        Object value = row.get("expected_return_date");
-        LocalDate due =
-                value instanceof java.sql.Date date ? date.toLocalDate() : (LocalDate) value;
-        return new Context(
-                ((Number) row.get("id")).longValue(),
-                ((Number) row.get("version")).longValue(),
-                ((Number) row.get("borrower_employee_id")).longValue(),
-                ((Number) row.get("using_organization_id")).longValue(),
-                due);
+        return new Context(row.id(), row.version(), row.borrowerEmployeeId(), row.usingOrganizationId(),
+                row.expectedReturnDate());
     }
 
     public void requireUnchanged(long assetId, Context expected, LocalDate businessDate) {
@@ -119,7 +113,8 @@ public class LoanRepairPort {
         }
         db.update(
                 "INSERT INTO"
-                    + " fams_loan_repair_return(repair_id,loan_id,asset_id,before_loan_version,after_loan_version,returned_at,actor_account_id)"
+                    + " fams_loan_repair_return(repair_id,loan_id,asset_id,before_loan_version,after_loan_version,"
+                    + "returned_at,actor_account_id)"
                     + " VALUES (?,?,?,?,?,?,?)",
                 repair,
                 current.id(),
@@ -128,5 +123,7 @@ public class LoanRepairPort {
                 current.version() + 1,
                 actualReturn,
                 actor);
+        LOG.debug("Closed fams_loan id={} as RETURNED for repair={} and inserted fams_loan_repair_return",
+                current.id(), repair);
     }
 }

@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -31,8 +34,9 @@ class AssetImportBatchRuntimeCase {
                 + "VALUES (1,'WH-1','WH-1','Main','ACTIVE',NOW(),NOW())");
         db.update("INSERT INTO fams_location (id,code,code_normalized,name,location_type,warehouse_id,status,"
                 + "created_at,updated_at) VALUES (1,'LOC-1','LOC-1','Shelf','BIN',1,'ACTIVE',NOW(),NOW())");
-        var service = new AssetImportBatchService(db, new AssetImportCatalogRepository(db),
-                new ObjectMapper(), Clock.systemUTC());
+        var firstSeen = Instant.parse("2026-11-09T01:00:00Z");
+        var secondSeen = Instant.parse("2026-11-10T01:00:00Z");
+        var service = service(db, firstSeen);
         byte[] file = workbook("CAT-1");
         byte[] changed = workbook("UNKNOWN");
         var ticket = tx.execute(status -> service.upload(1, "asset-import-key-0001", file));
@@ -55,14 +59,50 @@ class AssetImportBatchRuntimeCase {
         assertEquals(1, page.total());
         assertEquals(3, page.items().getFirst().sheetRow());
         assertEquals("DUPLICATE_ASSET_CODE", page.items().getFirst().errors().get(0).get("reason").asText());
+        String issueSql = """
+                SELECT id,first_seen_at,due_at,resolved_at FROM fams_initial_import_issue
+                WHERE batch_id=? AND sheet_row=?
+                """;
+        String batchId = ticket.id().toString();
+        var originalIssue = db.queryForMap(issueSql, batchId, 3);
+        assertEquals(LocalDateTime.ofInstant(firstSeen, ZoneOffset.UTC), originalIssue.get("first_seen_at"));
+        assertEquals(LocalDateTime.parse("2026-11-16T16:00:00"), originalIssue.get("due_at"));
         assertThrows(IllegalStateException.class, () -> tx.execute(status ->
                 service.preview(1, ticket.id(), 0, Map.of())));
-        var repeated = tx.execute(status -> service.preview(1, ticket.id(), 1, Map.of()));
+        var later = service(db, secondSeen);
+        var repeated = tx.execute(status -> later.preview(1, ticket.id(), 1, Map.of()));
         assertEquals(2, repeated.version());
+        assertEquals(originalIssue, db.queryForMap(issueSql, batchId, 3));
         assertEquals(3, db.queryForObject("SELECT COUNT(*) FROM fams_asset_import_event", Integer.class));
         assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM fams_asset_import_row", Integer.class));
         assertThrows(IllegalStateException.class, () -> tx.execute(status ->
                 service.preview(2, ticket.id(), 2, Map.of())));
+
+        var allInvalid = tx.execute(status -> service.upload(1, "asset-import-key-0002", changed));
+        var needsReview = tx.execute(status -> service.preview(1, allInvalid.id(), 0, Map.of()));
+        assertEquals(0, needsReview.readyRows());
+        assertEquals(2, needsReview.errorRows());
+        var before = db.queryForMap(issueSql, allInvalid.id().toString(), 2);
+        db.update("INSERT INTO fams_asset_category (id,code,code_normalized,name,status,created_at,updated_at)"
+                + " VALUES (2,'UNKNOWN','UNKNOWN','Supplied category','ACTIVE',NOW(3),NOW(3))");
+        tx.executeWithoutResult(status -> {
+            later.preview(1, allInvalid.id(), 1, Map.of());
+            status.setRollbackOnly();
+        });
+        assertEquals(before, db.queryForMap(issueSql, allInvalid.id().toString(), 2));
+        var corrected = tx.execute(status -> later.preview(1, allInvalid.id(), 1, Map.of()));
+        assertEquals(1, corrected.readyRows());
+        var resolved = db.queryForMap(issueSql, allInvalid.id().toString(), 2);
+        assertEquals(before.get("id"), resolved.get("id"));
+        assertEquals(LocalDateTime.ofInstant(firstSeen, ZoneOffset.UTC), resolved.get("first_seen_at"));
+        assertEquals(LocalDateTime.ofInstant(secondSeen, ZoneOffset.UTC), resolved.get("resolved_at"));
+        assertEquals("PREVIEWED", db.queryForObject("SELECT batch_status FROM fams_asset_import_batch WHERE id=?",
+                String.class, allInvalid.id().toString()));
+    }
+
+    private AssetImportBatchService service(JdbcTemplate db, Instant now) {
+        return new AssetImportBatchService(db, new AssetImportIntakeRepository(db), new AssetImportCatalogRepository(db),
+                new ObjectMapper(), Clock.fixed(now, ZoneOffset.UTC));
     }
 
     private byte[] workbook(String category) throws Exception {

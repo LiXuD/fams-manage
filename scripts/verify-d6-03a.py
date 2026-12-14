@@ -37,6 +37,7 @@ NPM_VERSION = "11.16.0"
 MAVEN_VERSION = "3.9.16"
 PYTHON_MINOR_VERSION = "3.12"
 PY_YAML_VERSION = "6.0.2"
+INITIAL_ISSUE_SCHEMA_COMPONENT = "d6-08-issues"
 MINIMUM_JAVA_TESTS = 27
 MINIMUM_LINE_COVERAGE = 0.75
 MINIMUM_BRANCH_COVERAGE = 0.75
@@ -119,6 +120,9 @@ REQUIRED_TEST_REPORTS = {
     "TEST-com.fams.runtime.RuntimeCompatibilityHttpTest.xml",
     "TEST-com.fams.runtime.RuntimeCompatibilityTestDatabaseTest.xml",
     "TEST-com.fams.masterdata.IdentityMasterDataHttpTest.xml",
+    "TEST-com.fams.masterdata.NotificationChannelConfigUpgradeRuntimeCase.xml",
+    "TEST-com.fams.masterdata.SystemSettingsHttpRuntimeCase.xml",
+    "TEST-com.fams.reminder.WechatSubscriptionHttpRuntimeCase.xml",
     "TEST-com.fams.asset.AssetHttpTest.xml",
     "TEST-com.fams.attachment.AttachmentRegistryTest.xml",
     "TEST-com.fams.attachment.AttachmentHttpTest.xml",
@@ -1067,6 +1071,7 @@ def provision_auth_database(context: RuntimeContext) -> None:
     inbound_schema = inbound_database(context)
     attachment_schema = auth_database(context).replace("d6-04", "d6-09")
     job_schema = auth_database(context).replace("d6-04", "d6-08")
+    initial_issue_schema = database.replace("d6-04", INITIAL_ISSUE_SCHEMA_COMPONENT)
     reminder_schema = reminder_database(context)
     message_schema = message_database(context)
     duty_schema = duty_database(context)
@@ -1081,6 +1086,8 @@ def provision_auth_database(context: RuntimeContext) -> None:
         f"CREATE DATABASE IF NOT EXISTS `{attachment_schema}` "
         "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; "
         f"CREATE DATABASE IF NOT EXISTS `{job_schema}` "
+        "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; "
+        f"CREATE DATABASE IF NOT EXISTS `{initial_issue_schema}` "
         "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; "
         f"CREATE DATABASE IF NOT EXISTS `{reminder_schema}` "
         "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; "
@@ -1098,6 +1105,7 @@ def provision_auth_database(context: RuntimeContext) -> None:
         f"GRANT ALL PRIVILEGES ON `{inbound_schema}`.* TO 'd6_04_runtime'@'%';"
         f"GRANT ALL PRIVILEGES ON `{attachment_schema}`.* TO 'd6_04_runtime'@'%';"
         f"GRANT ALL PRIVILEGES ON `{job_schema}`.* TO 'd6_04_runtime'@'%';"
+        f"GRANT ALL PRIVILEGES ON `{initial_issue_schema}`.* TO 'd6_04_runtime'@'%';"
         f"GRANT ALL PRIVILEGES ON `{reminder_schema}`.* TO 'd6_04_runtime'@'%';"
         f"GRANT ALL PRIVILEGES ON `{message_schema}`.* TO 'd6_04_runtime'@'%';"
         f"GRANT ALL PRIVILEGES ON `{duty_schema}`.* TO 'd6_04_runtime'@'%';"
@@ -1151,6 +1159,9 @@ def runtime_environment(context: RuntimeContext) -> dict[str, str]:
             "D6_08_TEST_DATASOURCE_URL": auth_jdbc_url(context).replace("d6-04", "d6-08"),
             "D6_08_TEST_DATASOURCE_USERNAME": "d6_04_runtime",
             "D6_08_TEST_DATASOURCE_PASSWORD": context.password,
+            "D6_08_INITIAL_ISSUE_DATASOURCE_URL": auth_jdbc_url(context).replace("d6-04", INITIAL_ISSUE_SCHEMA_COMPONENT),
+            "D6_08_INITIAL_ISSUE_DATASOURCE_USERNAME": "d6_04_runtime",
+            "D6_08_INITIAL_ISSUE_DATASOURCE_PASSWORD": context.password,
             "D6_24_TEST_DATASOURCE_URL": reminder_jdbc_url(context),
             "D6_24_TEST_DATASOURCE_USERNAME": "d6_04_runtime",
             "D6_24_TEST_DATASOURCE_PASSWORD": context.password,
@@ -1329,12 +1340,20 @@ def verify_java_quality(context: RuntimeContext) -> None:
              "-Dd6.24.inbound.unavailability.upgrade.runtime=true", "InboundUnavailabilityUpgradeRuntimeCase"),
             ("repair first execution calendar V83 populated upgrade and repeat",
              "-Dd6.24.repair.first.execution.upgrade.runtime=true", "RepairFirstExecutionUpgradeRuntimeCase"),
+            ("notification channel configuration V86 populated upgrade and repeat",
+             "-Dd6.p25.settings.upgrade.runtime=true", "NotificationChannelConfigUpgradeRuntimeCase"),
+            ("initial import issues V88 populated upgrade and repeat",
+             "-Dd6.08.initial.issue.upgrade.runtime=true", "InitialImportIssueUpgradeRuntimeCase"),
             ("cross-domain reminder ladder V65 occurrence dedupe",
              "-Dd6.24.reminder.runtime=true", "BusinessReminderRuntimeCase"),
             ("message centre addressivity and per-person read V66",
              "-Dd6.24.messages.runtime=true", "MessagesHttpRuntimeCase"),
             ("duty chain admin-only, version-guarded and idempotent V67",
              "-Dd6.24.duty.runtime=true", "DutyHttpRuntimeCase"),
+            ("P25 operation log authorization masking and channel version chain V86",
+             "-Dd6.p25.settings.runtime=true", "SystemSettingsHttpRuntimeCase"),
+            ("WeChat subscription one-shot quotas and in-app fallback V87",
+             "-Dd6.24.wechat.subscription.runtime=true", "WechatSubscriptionHttpRuntimeCase"),
             ("duty escalation thresholds and occurrence dedupe V68",
              "-Dd6.24.duty.escalation.runtime=true", "DutyEscalationRuntimeCase"),
             ("scrap submission freeze, audit rollback and receipt HTTP",
@@ -1373,7 +1392,8 @@ def verify_java_quality(context: RuntimeContext) -> None:
             ("asset import batch coverage", "-Dd6.08.import.runtime=true",
              "AssetImportBatchRuntimeCase"),
             ("asset import HTTP coverage", "-Dd6.08.import.http.runtime=true",
-             "AssetImportHttpRuntimeCase#warehouseUploadPreviewAndErrorRowsUseRealSessionAndMysql"),
+             "AssetImportHttpRuntimeCase#warehouseUploadPreviewAndErrorRowsUseRealSessionAndMysql"
+             "+initialIssuesTrackAllErrorRowsAndAdminFollowUp"),
         ):
             require_command(label, ["./mvnw", "-pl", "backend", "-Pquality", flag,
                                     f"-Dtest={selected}", "test"],
@@ -1749,7 +1769,7 @@ def verify_runtime_recovery(
         write_runtime_probe(context, probe_key)
         first_log = stop_application(application)
         application = None
-        if "Started ContractProbeApplication" not in first_log:
+        if "Started FamsApplication" not in first_log:
             raise VerificationFailure("first application start was not observed in its log")
 
         application = start_application(context)

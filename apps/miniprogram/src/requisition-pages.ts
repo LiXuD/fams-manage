@@ -1,10 +1,11 @@
 import type { MiniServices } from "./pages.ts";
 import { MiniRequestError } from "./session.ts";
+import { subscribeReminder, subscriptionTemplate, subscriptionUpdate } from "./subscription.ts";
 import type { Requisition, RequisitionCatalog, RequisitionChoice, RequisitionDemandInput, RequisitionPage, RequisitionSummary }
     from "../../../packages/api-types/src/requisition";
 
 interface FormRow extends RequisitionDemandInput {
-    employeeChoices: RequisitionChoice[]; categoryIndex: number; organizationIndex: number;
+    rowKey: string; employeeChoices: RequisitionChoice[]; categoryIndex: number; organizationIndex: number;
     employeeIndex: number; locationIndex: number;
 }
 interface Data {
@@ -12,7 +13,7 @@ interface Data {
     page: number; total: number; showForm: boolean; retryable: boolean; mode: "new" | "revise" | "change";
     categories: RequisitionChoice[]; organizations: RequisitionChoice[]; employees: RequisitionChoice[];
     locations: RequisitionChoice[]; canApplyShared: boolean; form: FormRow[]; reason: string;
-    requestType: "REQUISITION" | "BORROW"; expectedReturnDate: string;
+    requestType: "REQUISITION" | "BORROW"; expectedReturnDate: string; subscriptionTemplate: string; subscriptionNotice: string;
 }
 interface Context { data: Data; setData(value: Partial<Data>): void }
 interface Event { detail: { value: string }; currentTarget: { dataset: { index?: number; field?: string; id?: string } } }
@@ -42,7 +43,7 @@ export function createRequisitionPage(getServices: () => MiniServices, initially
         const org = reference("organization", selfOrg);
         const employees = page.data.employees.filter(e => e.organizationId === org.id);
         const employee = employees.find(e => e.id === selfEmployee) ?? employees[0];
-        return { category: reference("category"), organization: org, employee: { id: employee?.id ?? "", version: employee?.version ?? 0 },
+        return { rowKey: services!.createKey(), category: reference("category"), organization: org, employee: { id: employee?.id ?? "", version: employee?.version ?? 0 },
             location: reference("location"), specification: "", purpose: "", expectedDate: new Date().toISOString().slice(0, 10),
             custodyType: "PERSONAL", quantity: 1, preferredBrand: "", preferredModel: "", employeeChoices: employees,
             categoryIndex: 0, organizationIndex: Math.max(0, page.data.organizations.findIndex(o => o.id === org.id)),
@@ -62,7 +63,10 @@ export function createRequisitionPage(getServices: () => MiniServices, initially
         try {
             const result = await services.sessions.request(pending.method, pending.path, pending.body, pending) as Requisition;
             if (!live || generation !== current) return;
-            pending = null; page.setData({ selected: result, showForm: false, retryable: false, notice: "操作已保存。" });
+            const template = await subscriptionTemplate(services);
+            if (!live || generation !== current) return;
+            pending = null; page.setData({ selected: result, showForm: false, retryable: false, notice: "操作已保存。",
+                subscriptionTemplate: template, subscriptionNotice: "" });
             await load(page);
         } catch (error) {
             if (live && generation === current) page.setData({ error: message(error), retryable: true });
@@ -74,7 +78,7 @@ export function createRequisitionPage(getServices: () => MiniServices, initially
         const form: FormRow[] = mode === "new" ? [defaultRow(page)] : page.data.selected!.demands.map(d => {
             const employeeChoices = page.data.employees.filter(e => e.organizationId === d.targetOrganizationId);
             const employeeId = d.targetEmployeeId ?? d.targetDepartmentEmployeeId!;
-            return { category: { id: d.categoryId, version: d.categoryVersionSnapshot }, specification: d.specification,
+            return { rowKey: services!.createKey(), category: { id: d.categoryId, version: d.categoryVersionSnapshot }, specification: d.specification,
                 preferredBrand: d.preferredBrand ?? "", preferredModel: d.preferredModel ?? "", purpose: d.purpose,
                 expectedDate: d.expectedDate, custodyType: d.custodyType,
                 organization: { id: d.targetOrganizationId, version: d.organizationVersionSnapshot },
@@ -92,14 +96,16 @@ export function createRequisitionPage(getServices: () => MiniServices, initially
     return {
         data: { accountId: "", busy: false, error: "", notice: "", rows: [], selected: null, page: 1, total: 0,
             showForm: false, retryable: false, mode: "new", categories: [], organizations: [], employees: [], locations: [],
-            canApplyShared: false, form: [], reason: "", requestType: "REQUISITION", expectedReturnDate: "" } as Data,
+            canApplyShared: false, form: [], reason: "", requestType: "REQUISITION", expectedReturnDate: "",
+            subscriptionTemplate: "", subscriptionNotice: "" } as Data,
         async onShow(this: Context) {
             live = true; const current = ++generation;
             try {
                 services = getServices(); const nextIdentity = JSON.stringify(services.sessions.identity);
                 if (nextIdentity !== identity) {
                     identity = nextIdentity; pending = null;
-                    this.setData({ selected: null, rows: [], form: [], showForm: false, retryable: false, reason: "" });
+                    this.setData({ selected: null, rows: [], form: [], showForm: false, retryable: false, reason: "",
+                        subscriptionTemplate: "", subscriptionNotice: "" });
                 }
                 this.setData({ busy: true, error: "", accountId: services.sessions.identity?.accountId ?? "" });
                 const result: Record<string, RequisitionChoice[]> = {};
@@ -199,13 +205,30 @@ export function createRequisitionPage(getServices: () => MiniServices, initially
             if (!services || this.data.busy || pending) return; const current = generation; this.setData({ busy: true, error: "" });
             try {
                 const selected = await services.sessions.request("GET", path + "/" + event.currentTarget.dataset.id) as Requisition;
-                if (live && generation === current) this.setData({ selected, showForm: false });
+                const template = await subscriptionTemplate(services);
+                if (live && generation === current) this.setData({ selected, showForm: false,
+                    subscriptionTemplate: template, subscriptionNotice: "" });
+            } catch (error) { if (live && generation === current) this.setData({ error: message(error) }); }
+            finally { if (live && generation === current) this.setData({ busy: false }); }
+        },
+        async onSubscribeProgress(this: Context) {
+            const selected = this.data.selected;
+            if (!services || !live || this.data.busy || pending || identity !== JSON.stringify(services.sessions.identity)
+                || !selected || selected.creatorAccountId !== services.sessions.identity?.accountId
+                || !this.data.subscriptionTemplate) return;
+            const current = generation; this.setData({ busy: true, error: "", subscriptionNotice: "" });
+            try {
+                const outcome = await subscribeReminder(services, { scene: "PROGRESS", businessType: "REQUISITION", businessId: selected.id }, this.data.subscriptionTemplate);
+                if (live && generation === current) this.setData(subscriptionUpdate(outcome));
             } catch (error) { if (live && generation === current) this.setData({ error: message(error) }); }
             finally { if (live && generation === current) this.setData({ busy: false }); }
         },
         async onSubmit(this: Context) { if (this.data.selected) await mutate(this, "/" + this.data.selected.id + "/submit"); },
         async onCancel(this: Context) {
-            if (this.data.selected && this.data.reason.trim()) await mutate(this, "/" + this.data.selected.id + "/cancel", { reason: this.data.reason });
+            const selected = this.data.selected, reason = this.data.reason.trim();
+            if (!services || this.data.busy || !selected || !reason) return;
+            if (!await services.confirm("确认取消申请", `取消申请 ${selected.requestNo}？取消后不可恢复，原提交与审批记录继续保留。是否继续？`)) return;
+            await mutate(this, "/" + selected.id + "/cancel", { reason });
         },
         async onDispute(this: Context) {
             if (this.data.selected && this.data.reason.trim()) await mutate(this, "/" + this.data.selected.id + "/dispute", { reason: this.data.reason });
@@ -216,6 +239,7 @@ export function createRequisitionPage(getServices: () => MiniServices, initially
             const reason = this.data.reason.trim();
             if (!live || !account || !selected || !reason || ownership?.processorAccountId !== account
                 || !["WAREHOUSE_PROCESSING", "WAITING_HANDOVER"].includes(selected.requestStatus)) return;
+            if (!await services?.confirm("确认实物无法验收", "声明后本申请将退回管理员处理，不会完成实物接收；原处理记录保留。是否继续？")) return;
             await mutate(this, "/" + selected.id + "/reassignment/unavailable",
                 { reason, ownershipVersion: ownership.ownershipVersion });
         },
@@ -229,7 +253,8 @@ export function createRequisitionPage(getServices: () => MiniServices, initially
                 await load(this);
                 if (this.data.selected) {
                     const selected = await services.sessions.request("GET", path + "/" + this.data.selected.id) as Requisition;
-                    if (live && generation === current) this.setData({ selected });
+                    const template = await subscriptionTemplate(services);
+                    if (live && generation === current) this.setData({ selected, subscriptionTemplate: template, subscriptionNotice: "" });
                 }
                 if (live && generation === current) { pending = null; this.setData({ retryable: false }); }
             } catch (error) { if (live && generation === current) this.setData({ error: message(error) }); }

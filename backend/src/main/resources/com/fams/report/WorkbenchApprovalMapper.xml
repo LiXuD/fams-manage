@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.fams.report.WorkbenchApprovalMapper">
+    <resultMap id="approvalRow" type="com.fams.report.WorkbenchApprovalRow">
+        <constructor>
+            <arg column="business_type" javaType="java.lang.String"/>
+            <arg column="business_id" javaType="java.lang.String"/>
+            <arg column="parent_id" javaType="java.lang.String"/>
+            <arg column="display_reference" javaType="java.lang.String"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="changed_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <select id="list" resultMap="approvalRow">
+        WITH business_rows AS (
+            SELECT 'INBOUND' business_type, id business_id, NULL parent_id, receipt_no display_reference,
+                   receipt_status status, updated_at changed_at
+              FROM fams_inbound_receipt
+             WHERE submitted_at IS NOT NULL
+            UNION ALL
+            SELECT 'REQUISITION', id, NULL, request_no, request_status, updated_at
+              FROM fams_requisition
+             WHERE submitted_at IS NOT NULL
+            UNION ALL
+            SELECT 'TRANSFER', t.id, NULL, CAST(t.id AS CHAR), t.request_status, t.updated_at
+              FROM fams_transfer t
+             WHERE t.request_status NOT IN ('DRAFT', 'CANCELLED')
+                OR (t.request_status='CANCELLED' AND EXISTS (
+                    SELECT 1 FROM fams_todo a
+                     WHERE a.business_type='TRANSFER' AND a.business_id=t.id AND a.todo_type='APPROVAL'))
+            UNION ALL
+            SELECT IF(loan_id IS NULL, 'REQUISITION_EXTENSION', 'LOAN_EXTENSION'), id,
+                   COALESCE(loan_id, request_id), CAST(id AS CHAR), extension_status, COALESCE(decided_at, created_at)
+              FROM fams_loan_extension
+            UNION ALL
+            SELECT 'ASSET_RETURN', id, NULL, CAST(id AS CHAR), return_status,
+                   COALESCE(completed_at, decided_at, created_at)
+              FROM fams_asset_return
+            UNION ALL
+            SELECT 'REPAIR', id, NULL, CAST(id AS CHAR), repair_status, updated_at
+              FROM fams_repair_request
+            UNION ALL
+            SELECT 'REPAIR_FACTORY_SCOPE', id, repair_id, CAST(id AS CHAR), scope_status,
+                   COALESCE(decided_at, requested_at)
+              FROM fams_repair_factory_scope
+            UNION ALL
+            SELECT 'LOST_REPORT', id, NULL, CAST(id AS CHAR), report_status, updated_at
+              FROM fams_loss_report
+            UNION ALL
+            SELECT 'LOSS_RECOVERY', id, report_id, CAST(id AS CHAR), recovery_status, updated_at
+              FROM fams_loss_recovery
+            UNION ALL
+            SELECT 'SCRAP', id, NULL, CAST(id AS CHAR), request_status, updated_at
+              FROM fams_scrap_request
+            UNION ALL
+            SELECT 'SCRAP_CORRECTION', id, request_id, CAST(id AS CHAR), correction_status, updated_at
+              FROM fams_scrap_correction
+            UNION ALL
+            SELECT 'SCRAP_REVERSAL', id, request_id, CAST(id AS CHAR), reversal_status, updated_at
+              FROM fams_scrap_reversal
+            UNION ALL
+            SELECT 'SCRAP_RECOVERY', id, request_id, CAST(id AS CHAR), recovery_status, updated_at
+              FROM fams_scrap_recovery
+            UNION ALL
+            SELECT 'PROXY_CONFIRMATION', id, NULL, CAST(id AS CHAR), confirmation_status, updated_at
+              FROM fams_proxy_confirmation
+             WHERE submitted_at IS NOT NULL
+            UNION ALL
+            SELECT CONCAT(business_type, '_TARGET_CHANGE'), id, business_id, CAST(id AS CHAR),
+                   change_status, COALESCE(decided_at, created_at)
+              FROM fams_item_target_change
+        ), approvals AS (
+            SELECT business_type, business_id, parent_id, display_reference, status, changed_at,
+                   CASE
+                       WHEN status IN ('PENDING', 'PENDING_APPROVAL', 'PENDING_ADMIN_DECISION', 'SUBMITTED')
+                           THEN 'PENDING'
+                       WHEN status IN ('WAITING_WAREHOUSE_CLAIM', 'WAREHOUSE_PROCESSING',
+                                       'PROCESSING', 'WAITING_HANDOVER', 'VERIFYING', 'SEARCHING', 'RESTORE_REQUIRED')
+                            OR (business_type='PROXY_CONFIRMATION' AND status='APPROVED')
+                           THEN 'PROCESSING'
+                       ELSE 'HISTORY'
+                   END approval_queue
+              FROM business_rows
+        )
+        SELECT business_type, business_id, parent_id, display_reference, status, changed_at
+          FROM approvals
+         WHERE approval_queue=#{queue}
+        <if test="businessType != null">
+           AND business_type=#{businessType}
+        </if>
+         ORDER BY changed_at DESC, business_type ASC, business_id DESC
+         LIMIT #{limit} OFFSET #{offset}
+    </select>
+</mapper>

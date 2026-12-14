@@ -11,7 +11,7 @@
   border-radius: var(--fams-radius-8);
   background: var(--fams-bg-surface);
   color: var(--fams-text-primary);
-  font: 500 14px/22px var(--fams-font-stack);
+  font: 500 14px/calc(22 / 14) var(--fams-font-stack);
   white-space: nowrap;
   cursor: pointer;
   transition: background var(--fams-motion-feedback) var(--fams-motion-ease),

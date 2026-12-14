@@ -13,24 +13,8 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 interface BrandMapper {
 
-    @Select("""
-            SELECT b.id, b.code, b.name, b.description, b.default_manufacturer_id,
-                   m.version AS default_manufacturer_version,
-                   m.status AS default_manufacturer_status, b.status, b.version
-              FROM fams_brand b
-              LEFT JOIN fams_manufacturer m ON m.id = b.default_manufacturer_id
-             WHERE b.id = #{id}
-            """)
     BrandRow find(@Param("id") long id);
 
-    @Select("""
-            SELECT b.id, b.code, b.name, b.description, b.default_manufacturer_id,
-                   m.version AS default_manufacturer_version,
-                   m.status AS default_manufacturer_status, b.status, b.version
-              FROM fams_brand b
-              LEFT JOIN fams_manufacturer m ON m.id = b.default_manufacturer_id
-             WHERE b.code_normalized = #{code}
-            """)
     BrandRow findByCode(@Param("code") String normalizedCode);
 
     @Select("SELECT COUNT(*) FROM fams_brand")
@@ -39,25 +23,8 @@ interface BrandMapper {
     @Select("SELECT COUNT(*) FROM fams_brand WHERE status = 'ACTIVE'")
     long countActive();
 
-    @Select("""
-            SELECT b.id, b.code, b.name, b.description, b.default_manufacturer_id,
-                   m.version AS default_manufacturer_version,
-                   m.status AS default_manufacturer_status, b.status, b.version
-              FROM fams_brand b
-              LEFT JOIN fams_manufacturer m ON m.id = b.default_manufacturer_id
-             ORDER BY b.id LIMIT #{limit} OFFSET #{offset}
-            """)
     List<BrandRow> list(@Param("offset") int offset, @Param("limit") int limit);
 
-    @Select("""
-            SELECT b.id, b.code, b.name, b.description, b.default_manufacturer_id,
-                   m.version AS default_manufacturer_version,
-                   m.status AS default_manufacturer_status, b.status, b.version
-              FROM fams_brand b
-              LEFT JOIN fams_manufacturer m ON m.id = b.default_manufacturer_id
-             WHERE b.status = 'ACTIVE'
-             ORDER BY b.id LIMIT #{limit} OFFSET #{offset}
-            """)
     List<BrandRow> listActive(@Param("offset") int offset, @Param("limit") int limit);
 
     @Insert("""

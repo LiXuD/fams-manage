@@ -7,6 +7,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { MiniSessionClient } from "../src/session.ts";
 import { createWxRuntime } from "../src/wx-runtime.ts";
 import { createScrapPage } from "../src/scrap-pages.ts";
+import { createLoanPage } from "../src/loan-pages.ts";
 
 const port = process.env.FAMS_TEST_API_PORT;
 assert.match(port ?? "", /^[0-9]{1,5}$/);
@@ -18,7 +19,8 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const writes = [], uploads = [], completions = [], correctionWrites = [], reversalWrites = [], clients = new Map();
 let drop = true, dropUpload = true, dropCompletion = true, dropCorrection = true, dropReversal = true;
 function target(url) {
-    assert.ok(url.startsWith(origin + "/api/v1/mini/scrap-requests"));
+    assert.equal(new URL(url).origin, origin);
+    assert.match(new URL(url).pathname, /^\/api\/v1\/mini\/(?:scrap-requests(?:\/|$)|loans$|asset-returns(?:\/eligible-assets)?$)/);
     return "http://127.0.0.1:" + port + url.slice(origin.length);
 }
 const event = dataset => ({ currentTarget: { dataset } });
@@ -98,10 +100,10 @@ function services(role) {
         chooseEvidence: async () => { fs.writeFileSync(source, png); return { path: source, name: "报废原件.png", size: png.length }; } };
     clients.set(role, service); return service;
 }
-async function page(role, id) {
+async function page(role, id, assetId) {
     const service = services(role), value = createScrapPage(() => service);
     value.data = structuredClone(value.data); value.setData = update => Object.assign(value.data, update);
-    value.onLoad({ id }); await value.onShow(); okay(value); return value;
+    value.onLoad({ id, assetId }); await value.onShow(); okay(value); return value;
 }
 function okay(value) { assert.equal(value.data.error, ""); assert.equal(value.data.retry, false); }
 async function act(value, action) {
@@ -135,10 +137,30 @@ async function inspect(value, kind, close) {
     close(); assert.equal(value.data.previewPath, ""); assert.equal(fs.existsSync(original), false);
 }
 try {
-    const employee = await page("employee");
+    const service = services("employee");
+    let employee;
+    if (process.env.FAMS_TEST_SCRAP_ENTRY === "request-center") {
+        const center = fs.readFileSync(new URL("../native/pages/request-center/index.wxml", import.meta.url), "utf8");
+        assert.match(center, /<navigator url="\/pages\/scrap-requests\/index">报废/);
+        employee = await page("employee");
+        await employee.onAssets(); okay(employee);
+        assert.deepEqual(employee.data.assets.map(item => item.id), ["951020"]);
+        employee.onAsset(event({ id: "951020" }));
+    } else {
+        let next = "";
+        const assets = createLoanPage(() => ({ ...service, navigate: destination => { next = destination; } }));
+        assets.data = structuredClone(assets.data);
+        assets.setData = update => Object.assign(assets.data, update);
+        assets.onLoad({ assetId: "951020" });
+        await assets.onShow();
+        assert.equal(assets.data.selectedAsset?.id, "951020");
+        assert.equal(assets.data.scrapEligible, true, assets.data.error || assets.data.scrapNotice);
+        assets.onOpenScrap();
+        assert.equal(next, "/pages/scrap-requests/index?assetId=951020");
+        employee = await page("employee", undefined, new URL(next, origin).searchParams.get("assetId"));
+    }
     assert.equal(employee.data.canListOverdue, false);
-    await employee.onAssets(); okay(employee);
-    employee.onAsset(event({ id: "951020" }));
+    assert.equal(employee.data.selectedAsset, "951020");
     for (const [name, value] of Object.entries({ reason: "已核对原机无法继续使用", condition: "同一原机实际损坏", proposed: "核对后待处置" })) employee.onField(field(name, value));
     await act(employee, "submit"); okay(employee);
     const id = employee.data.detail.id;
@@ -146,7 +168,11 @@ try {
     assert.equal(uploads.length, 2);
     assert.equal(uploads[0].version, "0");
     assert.equal(employee.data.detail.version, 1);
-    const admin = await page("admin", id);
+    const admin = await page("admin");
+    assert.equal(admin.data.rows.filter(item => item.id === id && item.status === "PENDING_ADMIN_DECISION").length, 1);
+    await admin.onOpen(event({ id })); okay(admin);
+    assert.equal(admin.data.detail.id, id);
+    assert.equal(admin.data.detail.actions.decide, true);
     await inspect(admin, "request", () => admin.onCloseAttachment());
     admin.onField(field("decisionReason", "管理员已核对申请事实及处置安排"));
     admin.onField(field("approved", "核对后待处置"));
@@ -200,6 +226,7 @@ try {
     assert.deepEqual(completions, [completions[0], completions[0]]);
     assert.equal(warehouse.data.detail.version, executedVersion);
     assert.equal(warehouse.data.detail.disposition.version, 2);
+    assert.equal(warehouse.data.dispositionFiles[0].usedForCompletion, true);
     assert.equal(warehouse.data.detail.disposition.completion.recipient, "现场接收处置单位");
     assert.equal(warehouse.data.detail.actions.dispose, false);
     assert.equal(warehouse.data.canListOverdue, true);

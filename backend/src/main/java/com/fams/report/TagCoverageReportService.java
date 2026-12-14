@@ -1,6 +1,8 @@
 package com.fams.report;
 
+import com.fams.assetimport.AssetImportWorkbook;
 import com.fams.auth.AssetActorContext;
+import com.fams.auth.AssetLedgerExportAccess;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
@@ -31,9 +33,11 @@ class TagCoverageReportService {
             WHERE a.card_stage='ACTIVE' AND a.lifecycle_status NOT IN ('WAITING_INBOUND','SCRAPPED')
             """;
     private final JdbcTemplate db;
+    private final AssetLedgerExportAccess exports;
     private final Clock clock;
 
-    TagCoverageReportService(JdbcTemplate db, Clock clock) {
+    TagCoverageReportService(AssetLedgerExportAccess exports, JdbcTemplate db, Clock clock) {
+        this.exports = exports;
         this.db = db;
         this.clock = clock;
     }
@@ -52,6 +56,7 @@ class TagCoverageReportService {
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public String export(AssetActorContext.Actor actor) {
+        exports.requireReportExport(actor);
         var rows = db.query(EVIDENCE + " ORDER BY a.id LIMIT ?", (row, index) -> new Evidence(
                 row.getString("id"), row.getString("tag_version"), row.getString("task_id"),
                 row.getTimestamp("confirmed_at"), row.getTimestamp("recognized_at")), EXPORT_LIMIT + 1);
@@ -65,22 +70,24 @@ class TagCoverageReportService {
             if (verified) {
                 covered++;
             }
-            csv.append(row.assetId()).append(',').append(orEmpty(row.tagVersion())).append(',')
-                    .append(orEmpty(row.taskId())).append(',').append(utc(row.placement())).append(',')
-                    .append(utc(row.recognition())).append(',')
-                    .append(verified ? "COVERED" : row.tagVersion() == null ? "NO_TAG" : "EVIDENCE_MISSING")
+            csv.append(csv(row.assetId())).append(',').append(csv(row.tagVersion())).append(',')
+                    .append(csv(row.taskId())).append(',').append(csv(utc(row.placement()))).append(',')
+                    .append(csv(utc(row.recognition()))).append(',')
+                    .append(csv(verified ? "COVERED" : row.tagVersion() == null ? "NO_TAG" : "EVIDENCE_MISSING"))
                     .append("\r\n");
         }
+        // CHECKSTYLE.OFF: LineLength - frozen SQL/CSV literal; re-wrapping changes the value
         db.update("""
                 INSERT INTO fams_audit_event (request_id,actor_account_id,actor_role,action,resource_type,
                     resource_id,occurred_at,detail_json)
                 VALUES (?,?,?,'OPERATIONS_REPORT_EXPORTED','ASSET_TAG_COVERAGE',0,?,JSON_OBJECT('rows',?,'covered',?))
                 """, actor.requestId(), actor.id(), actor.role(), Timestamp.from(clock.instant()), rows.size(), covered);
+        // CHECKSTYLE.ON: LineLength
         return csv.toString();
     }
 
-    private static String orEmpty(String value) {
-        return value == null ? "" : value;
+    private static String csv(String value) {
+        return value == null ? "" : "\"" + AssetImportWorkbook.safeExportCell(value).replace("\"", "\"\"") + "\"";
     }
 
     private static String utc(Timestamp value) {
@@ -88,6 +95,7 @@ class TagCoverageReportService {
     }
 
     record Summary(Instant evaluatedAt, long total, long covered, long placement, long inventory, long withoutTag) {}
-    private record Evidence(String assetId, String tagVersion, String taskId, Timestamp placement, Timestamp recognition) {}
+    private record Evidence(String assetId, String tagVersion, String taskId, Timestamp placement,
+                            Timestamp recognition) {}
     static final class ExportLimit extends RuntimeException {}
 }

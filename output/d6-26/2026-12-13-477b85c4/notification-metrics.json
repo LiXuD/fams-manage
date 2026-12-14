@@ -1,0 +1,159 @@
+{
+  "base": "477b85c4af8ca3a7ca46b867cd64bd6e0a8c0f21",
+  "profiles": [
+    "fams-product",
+    "local-observability"
+  ],
+  "before": {
+    "businessStatus": 500,
+    "managementStatus": 200,
+    "empty": {
+      "completed_latency_seconds": 0.0,
+      "oldest_pending_seconds": 0.0,
+      "pending": 0.0,
+      "retries": 0.0,
+      "terminal_failures": 0.0
+    },
+    "observed": {
+      "completed_latency_seconds": 40.0,
+      "oldest_pending_seconds": 120.0,
+      "pending": 2.0,
+      "retries": 3.0,
+      "terminal_failures": 1.0
+    },
+    "afterCleanup": {
+      "completed_latency_seconds": 0.0,
+      "oldest_pending_seconds": 0.0,
+      "pending": 0.0,
+      "retries": 0.0,
+      "terminal_failures": 0.0
+    },
+    "columns": [
+      "kind",
+      "status",
+      "attempts",
+      "ageSeconds",
+      "updateAfterSeconds"
+    ],
+    "jobs": [
+      [
+        "NOTIFICATION_SMS",
+        "QUEUED",
+        0,
+        120,
+        0
+      ],
+      [
+        "NOTIFICATION_WECHAT",
+        "RETRY_WAIT",
+        2,
+        70,
+        5
+      ],
+      [
+        "NOTIFICATION_SMS",
+        "FAILED",
+        3,
+        80,
+        20
+      ],
+      [
+        "NOTIFICATION_WECHAT",
+        "SUCCEEDED",
+        1,
+        90,
+        30
+      ],
+      [
+        "NOTIFICATION_SMS",
+        "SUCCEEDED",
+        1,
+        100,
+        50
+      ],
+      [
+        "IMPORT",
+        "QUEUED",
+        22,
+        1000,
+        0
+      ]
+    ]
+  },
+  "withMissingResourceHandler": {
+    "businessStatus": 404,
+    "managementStatus": 200,
+    "empty": {
+      "completed_latency_seconds": 0.0,
+      "oldest_pending_seconds": 0.0,
+      "pending": 0.0,
+      "retries": 0.0,
+      "terminal_failures": 0.0
+    },
+    "observed": {
+      "completed_latency_seconds": 40.0,
+      "oldest_pending_seconds": 120.0,
+      "pending": 2.0,
+      "retries": 3.0,
+      "terminal_failures": 1.0
+    },
+    "afterCleanup": {
+      "completed_latency_seconds": 0.0,
+      "oldest_pending_seconds": 0.0,
+      "pending": 0.0,
+      "retries": 0.0,
+      "terminal_failures": 0.0
+    },
+    "columns": [
+      "kind",
+      "status",
+      "attempts",
+      "ageSeconds",
+      "updateAfterSeconds"
+    ],
+    "jobs": [
+      [
+        "NOTIFICATION_SMS",
+        "QUEUED",
+        0,
+        120,
+        0
+      ],
+      [
+        "NOTIFICATION_WECHAT",
+        "RETRY_WAIT",
+        2,
+        70,
+        5
+      ],
+      [
+        "NOTIFICATION_SMS",
+        "FAILED",
+        3,
+        80,
+        20
+      ],
+      [
+        "NOTIFICATION_WECHAT",
+        "SUCCEEDED",
+        1,
+        90,
+        30
+      ],
+      [
+        "NOTIFICATION_SMS",
+        "SUCCEEDED",
+        1,
+        100,
+        50
+      ],
+      [
+        "IMPORT",
+        "QUEUED",
+        22,
+        1000,
+        0
+      ]
+    ]
+  }
+}

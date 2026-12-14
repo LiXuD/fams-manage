@@ -25,6 +25,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @SpringBootTest(
@@ -1216,10 +1217,97 @@ class InventoryObservationHttpRuntimeCase {
         var local = ok(http.send(miniRequest, HttpResponse.BodyHandlers.ofString()));
         assertEquals("IN_USE", local.path("asset").path("lifecycle").asText());
         assertEquals("ASSET_TRANSFERRED", local.path("timeline").get(0).path("eventType").asText());
+        assertEquals("资产调拨", local.path("timeline").get(0).path("eventLabel").asText());
+        assertEquals("资产调拨", global.path("timeline").get(0).path("eventLabel").asText());
         assertTrue(!local.path("timeline").get(0).hasNonNull("summary"));
         assertTrue(!local.path("timeline").get(0).hasNonNull("businessId"));
+        db.update("""
+                INSERT INTO fams_asset_timeline_event (asset_id,event_type,business_type,business_id,
+                    occurred_at,summary_json,actor_account_id)
+                VALUES (933010,'HISTORICAL_EVENT','TRANSFER',933199,DATE_SUB(NOW(3),INTERVAL 1 DAY),
+                    JSON_OBJECT('summary','Private historical context'),933001)
+                """);
+        var legacy = ok(http.send(miniRequest, HttpResponse.BodyHandlers.ofString())).path("timeline").get(1);
+        assertEquals("HISTORICAL_EVENT", legacy.path("eventType").asText());
+        assertEquals("其他资产事件", legacy.path("eventLabel").asText());
+        assertTrue(!legacy.hasNonNull("summary"));
+        assertTrue(!legacy.hasNonNull("businessId"));
         db.update("UPDATE fams_asset SET responsible_employee_id=933003 WHERE id=933010");
         assertEquals(404, http.send(miniRequest, HttpResponse.BodyHandlers.ofString()).statusCode());
+    }
+
+    @Test
+    void miniQrSummaryRejectsOldTagsAndRevokedCustodyWithoutHistory() throws Exception {
+        db.update("""
+                UPDATE fams_asset SET lifecycle_status='IN_USE',custody_type='PERSONAL',responsible_employee_id=933002,
+                    using_organization_id=933000,storage_warehouse_id=NULL WHERE id=933010
+                """);
+        String token = "Y".repeat(43);
+        db.update("""
+                INSERT INTO fams_asset_tag (asset_id,token_ciphertext,token_hash,tag_version,issued_at)
+                VALUES (933010,X'01',?,0,'2026-11-01')
+                """, tagHash(token));
+        var identity = new MiniWechatIdentityPort.Identity("asset-qr-app", "qr-lookup-employee");
+        db.update("INSERT INTO fams_mini_binding(account_id,identity_hash,created_at) VALUES (933002,?,NOW(3))",
+                miniSessions.identityHash(identity));
+        var grant = miniSessions.start(identity, UUID.randomUUID());
+        var access = "http://127.0.0.1:" + port + "/api/v1/mini/asset-access/";
+        var lookup = HttpRequest.newBuilder(URI.create(access + token))
+                .header("X-FAMS-Mini-Session", grant.sessionToken()).build();
+        var response = http.send(lookup, HttpResponse.BodyHandlers.ofString());
+        var summary = ok(response);
+        assertEquals("INV-ASSET-933010", summary.path("assetCode").asText());
+        assertEquals("IN_USE", summary.path("lifecycle").asText());
+        assertEquals(6, summary.size());
+        assertEquals(List.of("REPAIR", "LOSS"), summary.path("actions").valueStream()
+                .map(action -> action.path("kind").asText()).toList());
+        var lossScope = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/mini/loss-reports/eligible?assetId=933010"))
+                .header("X-FAMS-Mini-Session", grant.sessionToken()).build();
+        assertEquals(1, ok(http.send(lossScope, HttpResponse.BodyHandlers.ofString())).path("total").asInt());
+        assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+
+        db.update("UPDATE fams_asset SET lifecycle_status='SCRAPPED' WHERE id=933010");
+        var scrapped = ok(http.send(lookup, HttpResponse.BodyHandlers.ofString()));
+        assertEquals("SCRAPPED", scrapped.path("lifecycle").asText());
+        assertTrue(scrapped.path("actions").isEmpty());
+        db.update("UPDATE fams_asset SET responsible_employee_id=933003 WHERE id=933010");
+        assertEquals(404, http.send(lookup, HttpResponse.BodyHandlers.ofString()).statusCode());
+
+        db.update("UPDATE fams_asset SET responsible_employee_id=933002 WHERE id=933010");
+        db.update("UPDATE fams_asset_tag SET token_hash=?,tag_version=1 WHERE asset_id=933010", tagHash("Z".repeat(43)));
+        assertEquals(404, http.send(lookup, HttpResponse.BodyHandlers.ofString()).statusCode());
+        var malformed = HttpRequest.newBuilder(URI.create(access + "damaged"))
+                .header("X-FAMS-Mini-Session", grant.sessionToken()).build();
+        assertEquals(404, http.send(malformed, HttpResponse.BodyHandlers.ofString()).statusCode());
+        var noSession = HttpRequest.newBuilder(URI.create(access + token)).build();
+        assertEquals(401, http.send(noSession, HttpResponse.BodyHandlers.ofString()).statusCode());
+    }
+
+    @Test
+    void miniQrOpensOnlyItsAssignedInventoryTaskWithoutRecordingRecognition() throws Exception {
+        String task = prepared();
+        String token = "L".repeat(43);
+        db.update("""
+                INSERT INTO fams_asset_tag (asset_id,token_ciphertext,token_hash,tag_version,issued_at)
+                VALUES (933010,X'01',?,0,'2026-11-01')
+                """, tagHash(token));
+        var identity = new MiniWechatIdentityPort.Identity("asset-qr-app", "qr-task-employee");
+        db.update("INSERT INTO fams_mini_binding(account_id,identity_hash,created_at) VALUES (933002,?,NOW(3))",
+                miniSessions.identityHash(identity));
+        var grant = miniSessions.start(identity, UUID.randomUUID());
+        var lookup = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/mini/asset-access/" + token))
+                .header("X-FAMS-Mini-Session", grant.sessionToken()).build();
+        var actions = ok(http.send(lookup, HttpResponse.BodyHandlers.ofString())).path("actions");
+        assertEquals(1, actions.size());
+        assertEquals("INVENTORY", actions.get(0).path("kind").asText());
+        assertEquals(task, actions.get(0).path("referenceId").asText());
+        assertEquals(db.queryForObject("SELECT id FROM fams_inventory_item WHERE task_id=? AND asset_id=933010",
+                String.class, task), actions.get(0).path("itemId").asText());
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM fams_inventory_tag_recognition", Integer.class));
+        db.update("UPDATE fams_inventory_participant SET revoked_at=NOW(3) WHERE task_id=? AND account_id=933002", task);
+        assertEquals(404, http.send(lookup, HttpResponse.BodyHandlers.ofString()).statusCode());
     }
 
     @Test

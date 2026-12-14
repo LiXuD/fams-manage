@@ -1,3 +1,4 @@
+import type { Attachment } from "@/api/attachment";
 import { requestJson, type HttpMethod, type Page, type Profile } from "@/api/http";
 
 /** 分页形状统一由共享底座定义；此处仅重导出，保持既有 `import type { Page } from "@/features/asset/api"` 口径。 */
@@ -10,6 +11,13 @@ export interface AssetCard {
   name: string;
   model?: string | null;
   unit?: string | null;
+  brand?: AssetReference | null;
+  manufacturer?: AssetReference | null;
+  serialNumber?: string | null;
+  acquisitionDate?: string | null;
+  warrantyExpiryDate?: string | null;
+  notes?: string | null;
+  attachments?: { id: string; version: number }[] | null;
   lifecycle: string;
   exception: string;
   cardStage: string;
@@ -23,6 +31,12 @@ export interface AssetCard {
 }
 
 export interface AssetTag { enterpriseName: string; assetName: string; assetCode: string; qrToken: string; qrCode: string }
+export interface AssetTagPrintSelection { assetId: string; version: number }
+export interface AssetTagBatchPrintJob {
+  jobId: string;
+  status: "QUEUED" | "COMPLETED" | "FAILED";
+  items: { assetId: string; assetCode: string; tag?: AssetTag }[];
+}
 
 /** 整机换新关联：一条记录把旧实物卡与新入库的独立资产卡成对给出；可见范围由当前会话权限决定。 */
 export interface FactoryReplacementLink { sourceId: string; originalAssetId: string; replacementAssetId: string; originalAssetCode: string; replacementAssetCode: string; originalSerialNumber: string | null; replacementSerialNumber: string }
@@ -87,8 +101,54 @@ export async function assetLedgerCsv(code: string, name: string, filters: AssetL
   return await response.blob();
 }
 
+export interface AssetAttachmentReceipt {
+  objectId: string;
+  scanStatus: Attachment["scanStatus"];
+  assetVersion: number;
+}
+
+export function listAssetAttachments(id: string): Promise<{ items: Attachment[] }> {
+  return request<{ items: Attachment[] }>(`/assets/${encodeURIComponent(id)}/attachments`);
+}
+
+export function uploadAssetAttachment(id: string, version: number, file: File, key: string): Promise<AssetAttachmentReceipt> {
+  const form = new FormData();
+  form.append("file", file);
+  return requestJson<AssetAttachmentReceipt, AssetApiError>(
+    `/assets/${encodeURIComponent(id)}/attachments`, profile, { method: "POST", form, key, version },
+  );
+}
+
 export function getAsset(id: string): Promise<AssetCard> {
   return request<AssetCard>("/assets/" + encodeURIComponent(id));
+}
+
+export interface AssetTimelineEntry {
+  id: string;
+  eventType: string;
+  occurredAt: string;
+  summary: string;
+}
+
+export function listAssetTimeline(id: string, page = 1): Promise<Page<AssetTimelineEntry>> {
+  const query = new URLSearchParams({ page: String(page), pageSize: "20" });
+  return request<Page<AssetTimelineEntry>>(`/assets/${encodeURIComponent(id)}/timeline?${query}`);
+}
+
+export type AssetRelatedSection = "CUSTODY" | "INVENTORY" | "REPAIR" | "LOSS" | "SCRAP";
+export type AssetRecordKind = "REQUISITION" | "LOAN" | "ASSET_RETURN" | "TRANSFER"
+  | "INVENTORY_TASK" | "REPAIR" | "LOSS" | "SCRAP";
+
+export interface AssetRelatedRecord {
+  kind: AssetRecordKind;
+  id: string;
+  status: string;
+  occurredAt: string;
+}
+
+export function listAssetRelatedRecords(id: string, section: AssetRelatedSection, page: number): Promise<Page<AssetRelatedRecord>> {
+  const query = new URLSearchParams({ section, page: String(page), pageSize: "20" });
+  return request<Page<AssetRelatedRecord>>(`/assets/${encodeURIComponent(id)}/related-records?${query}`);
 }
 
 export function listFactoryReplacements(id: string): Promise<{ items: FactoryReplacementLink[] }> {
@@ -111,6 +171,11 @@ export function copyAsset(id: string, version: number, quantity: number): Promis
 export function cancelAsset(id: string, version: number, reason: string): Promise<AssetCard> {
   return request<AssetCard>("/assets/" + encodeURIComponent(id) + "/cancel",
     "POST", { reason }, version);
+}
+
+export function createAssetTagBatch(assets: AssetTagPrintSelection[], key: string): Promise<AssetTagBatchPrintJob> {
+  return requestJson<AssetTagBatchPrintJob, AssetApiError>("/asset-tag-print-jobs", profile,
+    { method: "POST", json: { assets }, key });
 }
 
 export function getTag(id: string): Promise<AssetTag> {

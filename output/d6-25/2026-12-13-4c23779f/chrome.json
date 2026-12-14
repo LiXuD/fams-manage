@@ -1,0 +1,77 @@
+{
+  "base": "4c23779f + cost protection",
+  "browser": "158.0.8127.108",
+  "mode": "development",
+  "errors": [],
+  "checks": [
+    {
+      "granted": false,
+      "totals": {
+        "count": 3,
+        "confirmedCostCount": null,
+        "actualCost": null
+      },
+      "amounts": [
+        null,
+        null,
+        null
+      ],
+      "cells": [
+        "未授权",
+        "未授权",
+        "未授权"
+      ],
+      "csv": [
+        "",
+        "",
+        ""
+      ]
+    },
+    {
+      "granted": true,
+      "totals": {
+        "count": 3,
+        "confirmedCostCount": 2,
+        "actualCost": 12.34
+      },
+      "amounts": [
+        null,
+        12.34,
+        0
+      ],
+      "cells": [
+        "未确认",
+        "12.34",
+        "0.00"
+      ],
+      "csv": [
+        "",
+        "12.34",
+        "0.00"
+      ]
+    },
+    {
+      "granted": false,
+      "totals": {
+        "count": 3,
+        "confirmedCostCount": null,
+        "actualCost": null
+      },
+      "amounts": [
+        null,
+        null,
+        null
+      ],
+      "cells": [
+        "未授权",
+        "未授权",
+        "未授权"
+      ],
+      "csv": [
+        "",
+        "",
+        ""
+      ]
+    }
+  ]
+}

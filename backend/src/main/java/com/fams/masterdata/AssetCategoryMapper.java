@@ -13,34 +13,10 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 interface AssetCategoryMapper {
 
-    @Select("""
-            SELECT c.id, c.code, c.name, c.parent_id, p.version AS parent_version,
-                   p.status AS parent_status, c.description, c.suggested_unit,
-                   c.numbering_prefix, c.extension_template_json, c.status, c.version
-              FROM fams_asset_category c
-              LEFT JOIN fams_asset_category p ON p.id = c.parent_id
-             WHERE c.id = #{id}
-            """)
     AssetCategoryRow find(@Param("id") long id);
 
-    @Select("""
-            SELECT c.id, c.code, c.name, c.parent_id, p.version AS parent_version,
-                   p.status AS parent_status, c.description, c.suggested_unit,
-                   c.numbering_prefix, c.extension_template_json, c.status, c.version
-              FROM fams_asset_category c
-              LEFT JOIN fams_asset_category p ON p.id = c.parent_id
-             WHERE c.id = #{id} FOR UPDATE
-            """)
     AssetCategoryRow findForUpdate(@Param("id") long id);
 
-    @Select("""
-            SELECT c.id, c.code, c.name, c.parent_id, p.version AS parent_version,
-                   p.status AS parent_status, c.description, c.suggested_unit,
-                   c.numbering_prefix, c.extension_template_json, c.status, c.version
-              FROM fams_asset_category c
-              LEFT JOIN fams_asset_category p ON p.id = c.parent_id
-             WHERE c.code_normalized = #{code}
-            """)
     AssetCategoryRow findByCode(@Param("code") String normalizedCode);
 
     @Select("SELECT COUNT(*) FROM fams_asset_category")
@@ -49,25 +25,8 @@ interface AssetCategoryMapper {
     @Select("SELECT COUNT(*) FROM fams_asset_category WHERE status = 'ACTIVE'")
     long countActive();
 
-    @Select("""
-            SELECT c.id, c.code, c.name, c.parent_id, p.version AS parent_version,
-                   p.status AS parent_status, c.description, c.suggested_unit,
-                   c.numbering_prefix, c.extension_template_json, c.status, c.version
-              FROM fams_asset_category c
-              LEFT JOIN fams_asset_category p ON p.id = c.parent_id
-             ORDER BY c.id LIMIT #{limit} OFFSET #{offset}
-            """)
     List<AssetCategoryRow> list(@Param("offset") int offset, @Param("limit") int limit);
 
-    @Select("""
-            SELECT c.id, c.code, c.name, c.parent_id, p.version AS parent_version,
-                   p.status AS parent_status, c.description, c.suggested_unit,
-                   c.numbering_prefix, c.extension_template_json, c.status, c.version
-              FROM fams_asset_category c
-              LEFT JOIN fams_asset_category p ON p.id = c.parent_id
-             WHERE c.status = 'ACTIVE'
-             ORDER BY c.id LIMIT #{limit} OFFSET #{offset}
-            """)
     List<AssetCategoryRow> listActive(@Param("offset") int offset, @Param("limit") int limit);
 
     @Insert("""

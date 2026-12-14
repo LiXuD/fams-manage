@@ -1,0 +1,15 @@
+{
+  "mysql": "mysql:8.4.11@sha256:3466ba4a4828aa8d46fb7c3bc16b67b781c98413cf4ea0fac6feaa6e881faa26",
+  "schema_and_data_equal": true,
+  "objects_verified": 6,
+  "tables_and_views": 173,
+  "rows": {
+    "fams_system_account": 8,
+    "fams_account_role": 10,
+    "fams_account_authorization": 1,
+    "fams_account_field_permission": 1,
+    "fams_asset": 47,
+    "fams_asset_inventory_source_v1": 45
+  },
+  "restore_seconds": 14.79
+}

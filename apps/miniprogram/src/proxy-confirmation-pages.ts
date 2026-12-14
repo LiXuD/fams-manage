@@ -59,7 +59,8 @@ export function createProxyConfirmationPage(getServices: () => MiniServices) {
     let file: { path: string; name: string; size: number } | null = null;
     let fileOwner = "", fileProposal = "", pickerEpoch = 0;
     let pending: { kind: "json" | "file"; path: string; key: string; version: number; body?: unknown; filePath?: string; proposalId?: string } | null = null;
-    const valid = (epoch: number) => live && epoch === generation && identity === JSON.stringify(services?.sessions.identity);
+    const ownerKey = () => JSON.stringify([services?.sessions.identity, services?.sessions.identityRevision]);
+    const valid = (epoch: number) => live && epoch === generation && identity === ownerKey();
     const clear = (page: Context) => {
         generation++; pickerEpoch++; pending = null; file = null; fileOwner = ""; fileProposal = ""; previousId = ""; initialId = ""; initialContext = null;
         page.setData(empty());
@@ -133,7 +134,7 @@ export function createProxyConfirmationPage(getServices: () => MiniServices) {
         },
         async onShow(this: Context) {
             live = true; const current = ++generation; services = getServices();
-            const next = JSON.stringify(services.sessions.identity);
+            const next = ownerKey();
             if (next !== identity) {
                 if (identity) { initialId = ""; initialContext = null; }
                 identity = next; pickerEpoch++; pending = null; file = null; fileOwner = ""; fileProposal = ""; previousId = ""; this.setData(empty());
@@ -256,6 +257,9 @@ export function createProxyConfirmationPage(getServices: () => MiniServices) {
         async onCreate(this: Context) {
             if (!authorized(this) || !services || this.data.busy || pending || !this.data.snapshot || !this.data.canExecute) return;
             const f = this.data.form, { actualDate, actualTime, actualSecond, ...proof } = f, received = new Date(`${actualDate}T${actualTime}:${actualSecond}`);
+            if (f.delegatedReceipt !== (f.evidenceKind === "AUTHORIZED_PROXY")) {
+                this.setData({ error: "授权代收须同时勾选代理签收并选择授权代收凭证。" }); return;
+            }
             if (!f.actualSigner.trim() || !f.cannotConfirmReason.trim() || !f.contactRecord.trim()
                 || !f.targetOrAuthorizedProxyReceived || !/^[0-5][0-9]$/.test(actualSecond) || !Number.isFinite(received.getTime())
                 || f.delegatedReceipt && (!f.delegationRelationship.trim() || !f.delegationBasis.trim())
@@ -275,7 +279,7 @@ export function createProxyConfirmationPage(getServices: () => MiniServices) {
             this.setData({ busy: true, error: "" });
             try {
                 const chosen = await services.chooseEvidence();
-                if (selection !== pickerEpoch || owner !== identity || owner !== JSON.stringify(services.sessions.identity) || proposal !== (this.data.selected?.id ?? initialId)) return;
+                if (selection !== pickerEpoch || owner !== identity || owner !== ownerKey() || proposal !== (this.data.selected?.id ?? initialId)) return;
                 const limit = /\.(png|jpe?g|webp)$/i.test(chosen.name) ? 10 : 20;
                 if (!chosen.path || chosen.size <= 0 || chosen.size > limit * 1024 * 1024) throw new MiniRequestError(413, "ATTACHMENT_SIZE_INVALID");
                 file = chosen; fileOwner = owner; fileProposal = proposal;

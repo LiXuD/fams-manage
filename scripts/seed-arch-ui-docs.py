@@ -18,8 +18,8 @@ import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
-BASE = "http://127.0.0.1:8080/api/v1"
 # 1x1 真实 PNG：报失批准要求至少一张扫描 CLEAN 的原件，用它能走通产品自己的上传通道。
 PNG_1PX = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
@@ -31,7 +31,10 @@ class Session:
     Chrome 把 127.0.0.1 视为可信来源，所以浏览器端登录不受影响；这里只是复刻它做的的事。
     """
 
-    def __init__(self, username: str, password: str) -> None:
+    def __init__(self, username: str, password: str, backend_port: int) -> None:
+        if type(backend_port) is not int or not 1 <= backend_port <= 65535:
+            raise ValueError("Invalid development backend port")
+        self.base = f"http://127.0.0.1:{backend_port}/api/v1"
         self.username = username
         self.csrf: str | None = None
         self.cookie: str | None = None
@@ -53,7 +56,7 @@ class Session:
         if version is not None:
             headers["If-Match-Version"] = str(version)
         request = urllib.request.Request(
-            BASE + path, data=None if payload is None else json.dumps(payload).encode(),
+            self.base + path, data=None if payload is None else json.dumps(payload).encode(),
             method=method, headers=headers)
         try:
             with urllib.request.urlopen(request, timeout=20) as response:
@@ -81,7 +84,7 @@ class Session:
             headers["Cookie"] = self.cookie
         if version is not None:
             headers["If-Match-Version"] = str(version)
-        request = urllib.request.Request(BASE + path, data=body, method="POST", headers=headers)
+        request = urllib.request.Request(self.base + path, data=body, method="POST", headers=headers)
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
                 return response.status, response.read().decode()
@@ -102,13 +105,14 @@ def main() -> int:
     parser.add_argument("--only-scrap", action="store_true",
                         help="只跑报废线：其它 step 直接返回 None，沿用上一轮已造好的单据")
     args = parser.parse_args()
-    password = json.loads(args.info.read_text())["password"]
+    info = json.loads(args.info.read_text())
 
-    admin = Session("admin", password)
-    warehouse = Session("warehouse", password)
-    employee = Session("employee", password)
+    admin = Session("admin", info["password"], info["backendPort"])
+    warehouse = Session("warehouse", info["password"], info["backendPort"])
+    employee = Session("employee", info["password"], info["backendPort"])
     created: dict[str, str] = {}
     failures: list[str] = []
+    business_date = datetime.now(ZoneInfo("Asia/Shanghai")).date()
 
     def step(label: str, session: Session, method: str, path: str,
              payload: object = None, version: int | None = None,
@@ -135,7 +139,7 @@ def main() -> int:
 
     # 入库单：草稿 → 提交 → 管理员批准 → 库管领取 → 逐项验收（覆盖入库列表/详情四种状态）
     receipt_a = step("inbound draft A", warehouse, "POST", "/inbound-receipts", {
-        "businessDate": "2026-11-02",
+        "businessDate": business_date.isoformat(),
         "items": [{"asset": {"id": "10", "version": 0},
                    "targetWarehouse": {"id": "1", "version": 0},
                    "targetLocation": {"id": "1", "version": 0}}]},
@@ -155,16 +159,21 @@ def main() -> int:
             current = step("inbound reload A", warehouse, "GET", f"/inbound-receipts/{receipt_id}")
             line = next((row for row in (current or {}).get("items", [])
                          if str(row.get("id")) == str(item_id)), {})
-            step("inbound accept A", warehouse, "POST",
-                 f"/inbound-receipts/{receipt_id}/items/{item_id}/accept",
-                 {"assetVersion": ((line.get("asset") or {}).get("version", 0)),
-                  "lockVersion": (line.get("businessLock") or {}).get("lockVersion", 0),
-                  "observedAssetCode": (line.get("assetSnapshot") or {}).get("assetCode", "FA-DRAFT")},
-                 version_of(claimed))
+            if line:
+                asset = step("inbound active asset version", warehouse, "GET", f"/assets/{line['asset']['id']}")
+                if asset:
+                    accepted = step("inbound accept A", warehouse, "POST",
+                                    f"/inbound-receipts/{receipt_id}/items/{item_id}/accept",
+                                    {"assetVersion": asset["version"],
+                                     "lockVersion": line["businessLock"]["lockVersion"],
+                                     "observedAssetCode": line["assetSnapshot"]["assetCode"]},
+                                    version_of(current))
+                    if accepted:
+                        created["asset"] = str(line["asset"]["id"])
         created["inboundA"] = receipt_id
 
     receipt_b = step("inbound draft B (waiting decision)", warehouse, "POST", "/inbound-receipts", {
-        "businessDate": "2026-11-02",
+        "businessDate": business_date.isoformat(),
         "items": [{"asset": {"id": "11", "version": 0},
                    "targetWarehouse": {"id": "1", "version": 0},
                    "targetLocation": {"id": "2", "version": 0}}]}, record="inboundB")
@@ -187,7 +196,7 @@ def main() -> int:
     demand = {
         "category": {"id": "1", "version": 0},
         "specification": "Standard desk, 1400mm", "purpose": "New joiner workstation",
-        "quantity": 1, "expectedDate": "2026-11-10", "custodyType": "PERSONAL",
+        "quantity": 1, "expectedDate": (business_date + timedelta(days=7)).isoformat(), "custodyType": "PERSONAL",
         "organization": {"id": "2", "version": 0}, "employee": {"id": "3", "version": 0},
         "location": {"id": "2", "version": 0},
     }
@@ -200,10 +209,63 @@ def main() -> int:
         step("requisition decision", admin, "POST", f"/requisitions/{requisition['id']}/decision",
              {"result": "APPROVED", "comment": "Approved for the new joiner"},
              version_of(submitted) or 1)
-    step("borrow draft", employee, "POST", "/requisitions", {
-        "requestType": "BORROW", "expectedReturnDate": "2026-12-01",
-        "demands": [dict(demand, quantity=2, purpose="Two-week field trial")]},
-        record="borrow")
+    def seed_borrow_receipt() -> None:
+        borrow = step("borrow draft", employee, "POST", "/requisitions", {
+            "requestType": "BORROW", "expectedReturnDate": (business_date + timedelta(days=14)).isoformat(),
+            "demands": [dict(demand, purpose="Two-week field trial")]}, record="borrow")
+        if not borrow:
+            return
+        request_path = f"/requisitions/{borrow['id']}"
+        submitted = step("borrow submit", employee, "POST", request_path + "/submit", None, version_of(borrow))
+        if not submitted:
+            return
+        approved = step("borrow approve", admin, "POST", request_path + "/decision",
+                        {"result": "APPROVED", "comment": "Approved for the field trial"}, version_of(submitted))
+        if not approved:
+            return
+        claimed = step("borrow claim", warehouse, "POST", request_path + "/claim", None, version_of(approved))
+        if not claimed:
+            return
+        demand_path = f"{request_path}/demands/{claimed['demands'][0]['id']}"
+        inventory = step("borrow eligible stock", warehouse, "GET", demand_path + "/inventory?page=1&pageSize=20")
+        asset = next((row for row in (inventory or {}).get("items", []) if row["assetCode"] == "FA-DRAFT"), None)
+        if not asset:
+            failures.append("borrow eligible stock did not include the accepted inbound fixture")
+            return
+        assigned = step("borrow allocate", warehouse, "POST", demand_path + "/allocations",
+                        {"asset": {"id": asset["id"], "version": asset["version"]}}, version_of(claimed))
+        if not assigned:
+            return
+        allocation = assigned["allocations"][0]
+        allocation_path = f"{request_path}/allocations/{allocation['id']}"
+        delivered = step("borrow deliver", warehouse, "POST", allocation_path + "/deliver",
+                         {"allocationVersion": allocation["version"], "lockVersion": allocation["lockVersion"],
+                          "assetVersion": asset["version"], "observedAssetCode": asset["assetCode"],
+                          "destination": "Department office", "evidence": "Asset code checked at handover"},
+                         version_of(assigned))
+        if not delivered:
+            return
+        grant = step("borrow receipt grant", employee, "POST", allocation_path + "/grant")
+        if not grant:
+            return
+        received = step("borrow receive", employee, "POST", allocation_path + "/receive",
+                        {"grant": grant["grant"], "observedAssetCode": asset["assetCode"], "physicalChecked": True},
+                        version_of(delivered))
+        if not received:
+            return
+        loans = step("borrow loan list", employee, "GET", "/loans?page=1&pageSize=20")
+        loan = next((row for row in (loans or {}).get("items", [])
+                     if str(row["sourceAllocationId"]) == str(allocation["id"])), None)
+        if not loan:
+            failures.append("borrow receipt did not produce a loan for the allocation")
+            return
+        detail = step("borrow loan detail", employee, "GET", f"/loans/{loan['id']}")
+        if detail and detail["lifecycleStatus"] == "BORROWED":
+            created["loan"] = str(loan["id"])
+        elif detail:
+            failures.append("borrow loan detail does not show a borrowed asset")
+
+    seed_borrow_receipt()
 
     # 盘点任务草稿
     step("inventory task draft", admin, "POST", "/inventory-tasks", {

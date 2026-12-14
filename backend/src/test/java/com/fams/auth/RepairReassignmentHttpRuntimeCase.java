@@ -300,10 +300,12 @@ class RepairReassignmentHttpRuntimeCase {
 
     private void scanFirstAcceptanceAt(String instant) throws Exception {
         var scannerType = org.springframework.util.ClassUtils.getUserClass(application.getBean("reassignmentReminderService"));
+        var repository = application.getBean("reminderScanRepository");
+        var repositoryType = org.springframework.util.ClassUtils.getUserClass(repository);
         var constructor = org.springframework.util.ReflectionUtils.accessibleConstructor(scannerType,
-                JdbcTemplate.class, java.time.Clock.class, ObjectMapper.class);
-        var scanner = org.springframework.beans.BeanUtils.instantiateClass(constructor,
-                db, java.time.Clock.fixed(Instant.parse(instant), java.time.ZoneOffset.UTC), JSON);
+                JdbcTemplate.class, repositoryType, java.time.Clock.class, ObjectMapper.class);
+        var scanner = org.springframework.beans.BeanUtils.instantiateClass(constructor, db, repository,
+                java.time.Clock.fixed(Instant.parse(instant), java.time.ZoneOffset.UTC), JSON);
         new org.springframework.transaction.support.TransactionTemplate(transactions)
                 .executeWithoutResult(status -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(scanner, "scan"));
     }

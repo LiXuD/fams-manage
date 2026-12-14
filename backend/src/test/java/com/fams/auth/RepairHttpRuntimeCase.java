@@ -604,6 +604,69 @@ class RepairHttpRuntimeCase {
     }
 
     @Test
+    void departmentListsAndFocusedRepairStayWithinTheCurrentMiniScope() throws Exception {
+        String employeeToken = departmentMiniToken(951002);
+        String managerToken = departmentMiniToken(951005);
+        String foreignToken = departmentMiniToken(951007);
+        String route = "/api/v1/mini/department-assets";
+
+        var shared = departmentMiniRead(employeeToken, route);
+        assertEquals("no-store", shared.headers().firstValue("Cache-Control").orElseThrow());
+        var summary = ok(shared);
+        assertFalse(summary.path("departmentManager").asBoolean());
+        assertEquals(1, summary.path("items").size());
+        var asset = summary.path("items").get(0);
+        assertEquals("951022", asset.path("id").asText());
+        assertEquals("Original room", asset.path("locationName").asText());
+        assertTrue(asset.has("responsibleName"));
+        assertFalse(asset.has("servicePhone"));
+        assertFalse(asset.has("attachments"));
+        assertEquals(403, departmentMiniRead(employeeToken, route + "?scope=PERSONAL").statusCode());
+        assertEquals(403, departmentMiniRead(employeeToken, route + "?scope=DEPARTMENT").statusCode());
+        assertEquals(0, ok(departmentMiniRead(foreignToken, route)).path("items").size());
+
+        var all = ok(departmentMiniRead(managerToken, route + "?scope=DEPARTMENT"));
+        assertTrue(all.path("departmentManager").asBoolean());
+        assertEquals(3, all.path("items").size());
+        assertEquals("951022", all.path("items").get(0).path("id").asText());
+        var personal = ok(departmentMiniRead(managerToken, route + "?scope=PERSONAL"));
+        assertEquals(2, personal.path("items").size());
+        assertEquals("PERSONAL", personal.path("items").get(0).path("custodyType").asText());
+        assertEquals(0, ok(departmentMiniRead(managerToken, route + "?page=2")).path("items").size());
+        assertEquals(400, departmentMiniRead(managerToken, route + "?page=0").statusCode());
+
+        String eligible = "/api/v1/mini/repairs/eligible?assetId=951022";
+        var repair = ok(departmentMiniRead(employeeToken, eligible));
+        assertEquals(1, repair.path("total").asInt());
+        assertEquals("951022", repair.path("items").get(0).path("id").asText());
+        assertEquals(0, ok(departmentMiniRead(foreignToken, eligible)).path("total").asInt());
+
+        for (String picker : List.of("/api/v1/mini/asset-returns/eligible-assets", "/api/v1/mini/scrap-requests/eligible")) {
+            String selected = picker + "?assetId=951022";
+            var choices = ok(departmentMiniRead(managerToken, selected));
+            assertEquals(1, choices.path("total").asInt());
+            assertEquals("951022", choices.path("items").get(0).path("id").asText());
+            assertEquals(0, ok(departmentMiniRead(foreignToken, selected)).path("total").asInt());
+        }
+
+        db.update("UPDATE fams_mini_binding SET revoked_at=NOW(3),version=version+1 WHERE account_id=951005");
+        assertTrue(List.of(401, 403).contains(departmentMiniRead(managerToken, route).statusCode()));
+    }
+
+    String departmentMiniToken(long accountId) {
+        var identity = new MiniWechatIdentityPort.Identity("owned-department-assets", "account-" + accountId);
+        db.update("INSERT INTO fams_mini_binding(account_id,identity_hash,created_at) VALUES (?,?,NOW(3))",
+                accountId, miniSessions.identityHash(identity));
+        return miniSessions.start(identity, UUID.randomUUID()).sessionToken();
+    }
+
+    HttpResponse<String> departmentMiniRead(String token, String path) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .header("X-FAMS-Mini-Session", token).GET().build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
     void activeBorrowingRepairPreservesEntireOriginalLoanAndDates() throws Exception {
         borrowing(false);
         var before = db.queryForList("SELECT * FROM fams_loan WHERE asset_id=951020");
@@ -1151,7 +1214,7 @@ class RepairHttpRuntimeCase {
         return JSON.readTree(response.body());
     }
 
-    private Session login(int index) throws Exception {
+    Session login(int index) throws Exception {
         var response =
                 http.send(
                         HttpRequest.newBuilder(

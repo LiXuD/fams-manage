@@ -28,4 +28,38 @@ class FamsArchitectureTest {
                 productionClasses
         );
     }
+
+    @Test
+    void servicesDoNotDeclareClassLevelTransactions() {
+        FamsArchitectureRules.SERVICES_DO_NOT_DECLARE_CLASS_LEVEL_TRANSACTIONS.check(
+                productionClasses
+        );
+    }
+
+    @Test
+    void servicesDoNotReachMybatisMappers() {
+        FamsArchitectureRules.SERVICES_DO_NOT_REACH_MYBATIS_MAPPERS.check(productionClasses);
+    }
+
+    @Test
+    void complexMyBatisSqlUsesXml() {
+        FamsArchitectureRules.COMPLEX_MYBATIS_SQL_USES_XML.check(productionClasses);
+    }
+
+    @Test
+    void jdbcQueriesUseNamedRowsOrScalars() {
+        FamsArchitectureRules.JDBC_QUERIES_USE_NAMED_ROWS_OR_SCALARS.check(productionClasses);
+    }
+
+    @Test
+    void transactionalMethodsArePublic() {
+        FamsArchitectureRules.TRANSACTIONAL_METHODS_ARE_PUBLIC.check(productionClasses);
+    }
+
+    @Test
+    void applicationEntryPointIsInTheRootPackage() {
+        FamsArchitectureRules.APPLICATION_ENTRY_POINT_IS_IN_THE_ROOT_PACKAGE.check(
+                productionClasses
+        );
+    }
 }

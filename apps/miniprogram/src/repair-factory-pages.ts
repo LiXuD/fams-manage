@@ -15,14 +15,14 @@ interface Data {
     lossDate: string; lossTime: string; lossLocation: string; lossCircumstances: string; linkedLoss: string;
     originalChecked: boolean; noCostChecked: boolean; condition: string; conditionIndex: number;
     locations: Place[]; locationId: string; locationPage: number; locationTotal: number; evidenceIds: string[];
-    eligibleFiles: { object_id: string; filename: string }[]; activeSelected: boolean;
+    eligibleFiles: { object_id: string; filename: string; checked: boolean }[]; activeSelected: boolean;
     fileName: string; purposeIndex: number; purposeLabels: string[];
     costPolicyIndex: number; costPolicyLabels: string[]; costLimit: string; approvedCostLabel: string; pendingCostLabel: string;
     moneyAmount: string; moneyReason: string; moneyChecked: boolean; moneyEvidenceIds: string[]; costUnassessed: boolean;
-    financialFiles: { object_id: string; filename: string; purpose: string }[]; purposeKinds: string[];
+    financialFiles: { object_id: string; filename: string; purpose: string; checked: boolean }[]; purposeKinds: string[];
     previewPath: string; previewName: string; previewMime: string;
     parts: FactoryPartsPage | null; partsPage: number; partsName: string; partsBefore: string; partsAfter: string; partsReason: string;
-    partsEvidenceIds: string[]; partsFiles: { object_id: string; filename: string }[];
+    partsEvidenceIds: string[]; partsFiles: { object_id: string; filename: string; checked: boolean }[];
 }
 interface Context { data: Data; setData(update: Partial<Data>): void }
 type Action = "parts" | "requestCostScope" | "quote" | "cost" | "requestScope" | "approveScope" | "rejectScope" | "withdrawScope" | "createRound" | "cancelRound" | "dispatch" | "receive" | "upload" | "reportLoss";
@@ -30,7 +30,7 @@ class FactoryFormError extends Error {}
 const moneyPattern = /^(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?$/;
 const purposeNames: Record<string, string> = { FAULT: "实际故障", FACTORY_ACK: "厂家接收依据", RECEIPT: "原机收回依据", QUOTE: "本轮报价原件", COST_RECEIPT: "本轮实际费用凭证", PARTS_CHANGE: "本轮部件变更原件" };
 const costPolicies = ["NO_COST", "LIMITED", "UNLIMITED"] as const;
-const costText = (policy?: string, limit?: string | null) => policy === "UNLIMITED" ? "费用不限" : policy === "LIMITED" ? "所有轮次累计限额 " + (limit ?? "待核对") + " 元" : "无费用";
+const costText = (policy?: string | null, limit?: string | null) => policy === null ? "未授权查看维修费用" : policy === "UNLIMITED" ? "费用不限" : policy === "LIMITED" ? "所有轮次累计限额 " + (limit ?? "待核对") + " 元" : "无费用";
 const idPattern = /^[1-9][0-9]{0,18}$/;
 const blank = (): Data => ({ detail: null, rows: [], selected: null, history: [], page: 1, total: 0, historyPage: 1, historyTotal: 0,
     busy: false, stale: true, retry: false, error: "", notice: "", confirmation: "", pendingLabel: "", reason: "", provider: "", contact: "",
@@ -105,17 +105,20 @@ export function createRepairFactoryPage(getServices: () => MiniServices) {
         if (!current(epoch)) return false;
         const purpose = detail.activeRound?.roundStatus === "DISPATCHED" ? "RECEIPT" : "FACTORY_ACK";
         const activeSelected = !!selected && selected.id === detail.activeRound?.id;
-        const purposeKinds = activeSelected ? ["FAULT", purpose, "QUOTE", "COST_RECEIPT"] : ["QUOTE", "COST_RECEIPT"];
+        const purposeKinds = activeSelected ? ["FAULT", purpose] : [];
+        if (detail.costSummary !== null) purposeKinds.push("QUOTE", "COST_RECEIPT");
         if (parts?.canRecord) purposeKinds.push("PARTS_CHANGE");
         const files = new Map(selected?.files.filter(f => f.scanStatus === "CLEAN").map(f => [f.objectId, f.filename]) ?? []);
-        page.setData({ detail, rows: list.items, total: list.total, history: events.items, historyTotal: events.total, selected,
-            parts, partsPage, partsFiles: selected?.evidence.filter(f => f.purpose === "PARTS_CHANGE" && files.has(f.object_id)).map(f => ({ object_id: f.object_id, filename: files.get(f.object_id)! })) ?? [],
+        page.setData({ detail, rows: list.items, total: list.total, history: events.items, historyTotal: events.total,
+            selected: selected && { ...selected, quotes: selected.quotes?.map((quote, i) => ({ ...quote, rowKey: `quote-${i}` })) },
+            evidenceIds: [], moneyEvidenceIds: [], partsEvidenceIds: [],
+            parts, partsPage, partsFiles: selected?.evidence.filter(f => f.purpose === "PARTS_CHANGE" && files.has(f.object_id)).map(f => ({ object_id: f.object_id, filename: files.get(f.object_id)!, checked: false })) ?? [],
             activeSelected, stale: false, retry: !!pending, pendingLabel: pending?.label ?? "",
-            eligibleFiles: selected?.evidence.filter(f => f.purpose === purpose && files.has(f.object_id)).map(f => ({ object_id: f.object_id, filename: files.get(f.object_id)! })) ?? [],
+            eligibleFiles: selected?.evidence.filter(f => f.purpose === purpose && files.has(f.object_id)).map(f => ({ object_id: f.object_id, filename: files.get(f.object_id)!, checked: false })) ?? [],
             approvedCostLabel: detail.approvedScope ? costText(detail.approvedScope.costPolicy, detail.approvedScope.costLimit) : "尚无批准范围",
             pendingCostLabel: detail.pendingScope ? costText(detail.pendingScope.costPolicy, detail.pendingScope.costLimit) : "",
-            financialFiles: selected?.evidence.filter(f => ["QUOTE", "COST_RECEIPT"].includes(f.purpose) && files.has(f.object_id)).map(f => ({ object_id: f.object_id, filename: files.get(f.object_id)!, purpose: f.purpose })) ?? [],
-            purposeKinds, purposeLabels: purposeKinds.map(p => purposeNames[p]!), purposeIndex: 1 });
+            financialFiles: selected?.evidence.filter(f => ["QUOTE", "COST_RECEIPT"].includes(f.purpose) && files.has(f.object_id)).map(f => ({ object_id: f.object_id, filename: files.get(f.object_id)!, purpose: f.purpose, checked: false })) ?? [],
+            purposeKinds, purposeLabels: purposeKinds.map(p => purposeNames[p]!), purposeIndex: purposeKinds.length > 1 ? 1 : 0 });
         return true;
     };
     const read = async (page: Context) => {
@@ -229,11 +232,12 @@ export function createRepairFactoryPage(getServices: () => MiniServices) {
                     if (action === "dispatch") { path += "/dispatch"; body = { ...physical, evidence: page.data.evidence.trim() }; label = "登记原机实际寄出"; }
                     else {
                         const location = page.data.locations.find(p => p.id === page.data.locationId);
+                        const hidden = d.costSummary === null;
                         if (!location || !["RESTORED", "STILL_FAULTY"].includes(page.data.condition)
-                            || !page.data.noCostChecked && !page.data.costUnassessed || page.data.noCostChecked && page.data.costUnassessed
-                            || page.data.costUnassessed && row.actualCost != null) throw new FactoryFormError("请选择实际地点和原机状况，并明确核对已记录费用、实际无费用或费用待核实；整机换新不能按原机收回。");
+                            || !hidden && (!page.data.noCostChecked && !page.data.costUnassessed || page.data.noCostChecked && page.data.costUnassessed
+                            || page.data.costUnassessed && row.actualCost != null)) throw new FactoryFormError("请选择实际地点和原机状况，并明确核对已记录费用、实际无费用或费用待核实；整机换新不能按原机收回。");
                         path += "/receive-original"; body = { ...physical, originalPhysicalIdentityChecked: true, actualLocationId: location.id, locationVersion: location.version,
-                            conditionResult: page.data.condition, actualCost: page.data.costUnassessed ? null : row.actualCost ?? "0.00", ...(page.data.costUnassessed ? { costUnassessed: true } : {}), treatmentResult: page.data.evidence.trim() }; label = "登记原机实际收回，维修继续持锁";
+                            conditionResult: page.data.condition, actualCost: hidden || page.data.costUnassessed ? null : row.actualCost ?? "0.00", ...(hidden || page.data.costUnassessed ? { costUnassessed: true } : {}), treatmentResult: page.data.evidence.trim() }; label = "登记原机实际收回，维修继续持锁";
                     }
                     label += "；" + page.data.observedCode.trim() + "；" + page.data.actualDate + " " + page.data.actualTime;
                 }
@@ -265,13 +269,16 @@ export function createRepairFactoryPage(getServices: () => MiniServices) {
         },
         onNow(this: Context) { if (editable(this)) { const now = new Date(); actualInstant = now.toISOString(); this.setData({ actualDate: day(now), actualTime: clock(now) }); } },
         onChecked(this: Context, e: { detail: { value: string[] } }) { if (editable(this)) this.setData({ originalChecked: e.detail.value.includes("original"), noCostChecked: e.detail.value.includes("noCost"), costUnassessed: e.detail.value.includes("unassessed") }); },
-        onEvidence(this: Context, e: { detail: { value: string[] } }) { if (editable(this)) this.setData({ evidenceIds: e.detail.value.filter(id => this.data.eligibleFiles.some(f => f.object_id === id)) }); },
+        onEvidence(this: Context, e: { detail: { value: string[] } }) { if (editable(this)) { const ids = e.detail.value.filter(id => this.data.eligibleFiles.some(f => f.object_id === id));
+            this.setData({ evidenceIds: ids, eligibleFiles: this.data.eligibleFiles.map(f => ({ ...f, checked: ids.includes(f.object_id) })) }); } },
         onCondition(this: Context, e: { detail: { value: string } }) { const index = Number(e.detail.value); if (editable(this) && [0, 1, 2].includes(index)) this.setData({ conditionIndex: index, condition: ["", "RESTORED", "STILL_FAULTY"][index]! }); },
         onPurpose(this: Context, e: { detail: { value: string } }) { const index = Number(e.detail.value); if (editable(this) && Number.isInteger(index) && index >= 0 && index < this.data.purposeKinds.length) this.setData({ purposeIndex: index }); },
         onCostPolicy(this: Context, e: { detail: { value: string } }) { const index = Number(e.detail.value); if (editable(this) && [0, 1, 2].includes(index)) this.setData({ costPolicyIndex: index, costLimit: "" }); },
         onMoneyChecked(this: Context, e: { detail: { value: string[] } }) { if (editable(this)) this.setData({ moneyChecked: e.detail.value.includes("checked") }); },
-        onMoneyEvidence(this: Context, e: { detail: { value: string[] } }) { if (editable(this)) this.setData({ moneyEvidenceIds: e.detail.value.filter(id => this.data.financialFiles.some(f => f.object_id === id)) }); },
-        onPartsEvidence(this: Context, e: { detail: { value: string[] } }) { if (editable(this)) this.setData({ partsEvidenceIds: e.detail.value.filter(id => this.data.partsFiles.some(f => f.object_id === id)) }); },
+        onMoneyEvidence(this: Context, e: { detail: { value: string[] } }) { if (editable(this)) { const ids = e.detail.value.filter(id => this.data.financialFiles.some(f => f.object_id === id));
+            this.setData({ moneyEvidenceIds: ids, financialFiles: this.data.financialFiles.map(f => ({ ...f, checked: ids.includes(f.object_id) })) }); } },
+        onPartsEvidence(this: Context, e: { detail: { value: string[] } }) { if (editable(this)) { const ids = e.detail.value.filter(id => this.data.partsFiles.some(f => f.object_id === id));
+            this.setData({ partsEvidenceIds: ids, partsFiles: this.data.partsFiles.map(f => ({ ...f, checked: ids.includes(f.object_id) })) }); } },
         async onParts(this: Context, e: { currentTarget: { dataset: { delta?: string } } }) {
             if (!ensureCurrent(this) || this.data.busy || prepared || this.data.selected?.roundStatus !== "RECEIVED") return;
             const delta = Number(e.currentTarget.dataset.delta ?? "0"), next = partsPage + delta;

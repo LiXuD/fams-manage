@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.job.DurableJobRepository;
 import com.fams.job.DurableJobService;
 
 import java.time.Clock;
@@ -58,11 +59,10 @@ class BusinessReminderRuntimeCase {
         scan("2026-11-09");
         assertEquals(List.of("ADMIN_DECISION|UNRESOLVED_AFTER_1_WORKDAY|2026-11-09|ASSET_ADMIN|-"),
                 notices("INBOUND", 930200));
-        assertEquals(List.of("FIRST_EXECUTION|OVERDUE|2026-11-09|WAREHOUSE_OPERATOR|-"),
+        assertEquals(List.of("FIRST_EXECUTION|OVERDUE|2026-11-08|WAREHOUSE_OPERATOR|-"),
                 notices("INBOUND", 930201));
         assertEquals(List.of(), notices("INBOUND", 930202));
-        assertEquals(List.of("HANDOVER_RECEIPT|DUE_IN_24_HOURS|2026-11-08|EMPLOYEE|" + RECEIVER_EMPLOYEE,
-                "HANDOVER_RECEIPT|DUE_TODAY|2026-11-09|EMPLOYEE|" + RECEIVER_EMPLOYEE),
+        assertEquals(List.of("HANDOVER_RECEIPT|DUE_IN_24_HOURS|2026-11-08|EMPLOYEE|" + RECEIVER_EMPLOYEE),
                 notices("TRANSFER_ITEM", 930500));
         assertEquals(List.of(
                 "INVENTORY_COMPLETION|DUE_IN_1_DAY|2026-11-06|EMPLOYEE|" + WAREHOUSE_ACCOUNT,
@@ -71,8 +71,8 @@ class BusinessReminderRuntimeCase {
                 "INVENTORY_COMPLETION|DUE_IN_3_DAYS|2026-11-04|EMPLOYEE|" + EXECUTOR_ACCOUNT,
                 "INVENTORY_COMPLETION|DUE_TODAY|2026-11-07|EMPLOYEE|" + WAREHOUSE_ACCOUNT,
                 "INVENTORY_COMPLETION|DUE_TODAY|2026-11-07|EMPLOYEE|" + EXECUTOR_ACCOUNT,
-                "INVENTORY_COMPLETION|OVERDUE|2026-11-08|EMPLOYEE|" + WAREHOUSE_ACCOUNT,
-                "INVENTORY_COMPLETION|OVERDUE|2026-11-08|EMPLOYEE|" + EXECUTOR_ACCOUNT),
+                "INVENTORY_COMPLETION|OVERDUE|2026-11-07|EMPLOYEE|" + WAREHOUSE_ACCOUNT,
+                "INVENTORY_COMPLETION|OVERDUE|2026-11-07|EMPLOYEE|" + EXECUTOR_ACCOUNT),
                 notices("INVENTORY_TASK", 930400));
         assertEquals(List.of(), notices("INVENTORY_TASK", 930401));
         assertEquals(List.of("FACTORY_RETURN|DUE_IN_3_DAYS|2026-10-29|WAREHOUSE_OPERATOR|-",
@@ -86,20 +86,20 @@ class BusinessReminderRuntimeCase {
                 "SCRAP_DISPOSITION|DUE_TODAY|2026-11-06|WAREHOUSE_OPERATOR|" + WAREHOUSE_ACCOUNT,
                 "SCRAP_DISPOSITION|OVERDUE|2026-11-07|WAREHOUSE_OPERATOR|" + WAREHOUSE_ACCOUNT),
                 notices("SCRAP", 930301));
-        assertEquals(20, count());
+        assertEquals(19, count());
 
         // A repeated scan of the same minute-long cycle never notifies the same occurrence twice.
         scan("2026-11-09");
-        assertEquals(20, count());
+        assertEquals(19, count());
         assertEquals(1, weekly());
 
         scan("2026-11-13");
         assertEquals(List.of("WAREHOUSE_CLAIM|DUE_IN_1_DAY|2026-11-11|WAREHOUSE_OPERATOR|-",
-                "WAREHOUSE_CLAIM|OVERDUE|2026-11-13|WAREHOUSE_OPERATOR|-"),
+                "WAREHOUSE_CLAIM|OVERDUE|2026-11-12|WAREHOUSE_OPERATOR|-"),
                 notices("INBOUND", 930202));
         assertEquals(List.of("HANDOVER_RECEIPT|DUE_IN_24_HOURS|2026-11-08|EMPLOYEE|" + RECEIVER_EMPLOYEE,
                 "HANDOVER_RECEIPT|DUE_TODAY|2026-11-09|EMPLOYEE|" + RECEIVER_EMPLOYEE,
-                "HANDOVER_RECEIPT|OVERDUE|2026-11-10|EMPLOYEE|" + RECEIVER_EMPLOYEE),
+                "HANDOVER_RECEIPT|OVERDUE|2026-11-09|EMPLOYEE|" + RECEIVER_EMPLOYEE),
                 notices("TRANSFER_ITEM", 930500));
         // The weekly ladder stays on the same occurrence bucket however many scans ran in between.
         assertEquals(1, weekly());
@@ -109,12 +109,42 @@ class BusinessReminderRuntimeCase {
         assertEquals(List.of("INVENTORY_COMPLETION|DUE_IN_1_DAY|2026-11-13|ASSET_ADMIN|-",
                 "INVENTORY_COMPLETION|DUE_IN_3_DAYS|2026-11-11|ASSET_ADMIN|-",
                 "INVENTORY_COMPLETION|DUE_TODAY|2026-11-14|ASSET_ADMIN|-",
-                "INVENTORY_COMPLETION|OVERDUE|2026-11-15|ASSET_ADMIN|-"),
+                "INVENTORY_COMPLETION|OVERDUE|2026-11-14|ASSET_ADMIN|-"),
                 notices("INVENTORY_TASK", 930401));
         assertEquals(List.of("2026-11-08", "2026-11-15"), weeklyNoticeDates());
         verifyCustodianSmsFallback();
         verifyLoanAndFactorySmsFallback();
         verifyFrozenBusinessDates();
+        verifyInboundMidnightAndLegacyReceipt();
+    }
+
+    private void verifyInboundMidnightAndLegacyReceipt() {
+        String cutoff = "2026-12-09 16:00:00";
+        inbound(930203, "PENDING_ADMIN_DECISION", cutoff, null, null);
+        inbound(930204, "WAITING_WAREHOUSE_CLAIM", null, cutoff, null);
+        inbound(930205, "WAREHOUSE_PROCESSING", null, null, cutoff);
+        inbound(930206, "WAITING_WAREHOUSE_CLAIM", null, cutoff, null);
+        db.update("""
+                INSERT INTO fams_business_reminder (id,business_type,business_id,stage,deadline_at,notice_date,
+                    reminder_business_date,reminder_type,recipient_pool_type,created_at)
+                VALUES (931206,'INBOUND',930206,'WAREHOUSE_CLAIM',?,'2026-12-11','2026-12-11',
+                    'OVERDUE','WAREHOUSE_OPERATOR','2026-12-10 16:00:01')
+                """, cutoff);
+        db.update("""
+                INSERT INTO fams_message_receipt (account_id,message_kind,message_id,read_at)
+                VALUES (?,'REMINDER',931206,'2026-12-10 16:01:00')
+                """, WAREHOUSE_ACCOUNT);
+        String scope = "business_type='INBOUND' AND business_id BETWEEN 930203 AND 930205";
+        reminderService(smsClock("2026-12-09T15:59:59.999Z")).scan();
+        assertEquals(0L, overdueAt(scope, "2026-12-09"));
+        var midnight = reminderService(smsClock("2026-12-09T16:00:00Z"));
+        midnight.scan();
+        midnight.scan();
+        assertEquals(3L, overdueAt(scope + " AND notice_date='2026-12-10'", "2026-12-10"));
+        assertEquals(1L, overdueAt("business_type='INBOUND' AND business_id=930206", "2026-12-11"));
+        assertEquals(0L, overdueAt("business_type='INBOUND' AND business_id=930206", "2026-12-10"));
+        assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM fams_message_receipt WHERE message_id=931206",
+                Long.class));
     }
 
     private void verifyFrozenBusinessDates() {
@@ -141,9 +171,9 @@ class BusinessReminderRuntimeCase {
                 VALUES (930300,'LOSS_FOLLOWED_UP',1,2,?,'rmd','WAREHOUSE_OPERATOR',
                     JSON_OBJECT('reviewDate','2026-12-01','reviewTimezone','Pacific/Kiritimati'),'2026-11-30 02:00:00')
                 """, WAREHOUSE_ACCOUNT);
+        String inbound = "business_type='INBOUND' AND business_id=930202 AND deadline_at='2026-12-01 08:00:00'";
         String east = """
-                ((business_type='INBOUND' AND business_id=930202)
-                  OR (business_type='INVENTORY_TASK' AND business_id=930401))
+                business_type='INVENTORY_TASK' AND business_id=930401
                 AND deadline_at='2026-12-01 08:00:00'
                 """;
         String west = """
@@ -152,24 +182,40 @@ class BusinessReminderRuntimeCase {
                 """;
         String loss = "business_type='LOST_REPORT' AND business_id=930300 AND deadline_at='2026-12-01 10:00:00'";
         String scrap = "business_type='SCRAP' AND business_id=930301 AND deadline_at='2026-12-01 10:00:00'";
-        new BusinessReminderService(db, json, smsClock("2026-12-01T09:59:59.999Z")).scan();
+        reminderService(smsClock("2026-11-30T17:59:59.999Z")).scan();
+        assertEquals(0L, timedNoticeCount(west, "DUE_IN_24_HOURS"));
+        reminderService(smsClock("2026-11-30T18:00:00Z")).scan();
+        assertEquals(1L, timedNoticeCount(west, "DUE_IN_24_HOURS"));
+        reminderService(smsClock("2026-12-01T07:59:59.999Z")).scan();
+        assertEquals(0L, overdueAt(inbound, "2026-12-01"));
+        assertEquals(0L, timedNoticeCount(east, "DUE_TODAY"));
+        reminderService(smsClock("2026-12-01T08:00:00Z")).scan();
+        assertEquals(1L, timedNoticeCount(east, "DUE_TODAY"));
+        assertEquals(1L, overdueAt(east, "2026-12-01"));
+        reminderService(smsClock("2026-12-01T09:59:59.999Z")).scan();
+        assertEquals(1L, overdueAt(inbound, "2026-12-01"));
         assertEquals(0L, overdueAt(east, "2026-12-02"));
         assertEquals(0L, overdueAt(loss, "2026-12-02"));
         assertEquals(0L, overdueAt(scrap, "2026-12-02"));
         var easternMidnight = smsClock("2026-12-01T10:00:00Z");
-        new BusinessReminderService(db, json, easternMidnight).scan();
-        new BusinessReminderService(db, json, easternMidnight).scan();
-        assertEquals(2L, overdueAt(east, "2026-12-02"));
+        reminderService(easternMidnight).scan();
+        reminderService(easternMidnight).scan();
+        assertEquals(0L, overdueAt(east, "2026-12-02"));
+        assertEquals(0L, overdueAt(inbound, "2026-12-02"));
         assertEquals(1L, overdueAt(loss, "2026-12-02"));
         assertEquals(1L, overdueAt(scrap, "2026-12-02"));
-        new BusinessReminderService(db, json, smsClock("2026-12-02T09:59:59.999Z")).scan();
-        assertEquals(0L, overdueAt(west, "2026-12-02"));
-        new BusinessReminderService(db, json, smsClock("2026-12-02T10:00:00Z")).scan();
-        assertEquals(1L, overdueAt(west, "2026-12-02"));
+        reminderService(smsClock("2026-12-01T17:59:59.999Z")).scan();
+        assertEquals(0L, timedNoticeCount(west, "DUE_TODAY"));
+        assertEquals(0L, timedNoticeCount(west, "OVERDUE"));
+        var receiptCutoff = reminderService(smsClock("2026-12-01T18:00:00Z"));
+        receiptCutoff.scan();
+        receiptCutoff.scan();
+        assertEquals(1L, timedNoticeCount(west, "DUE_TODAY"));
+        assertEquals(1L, overdueAt(west, "2026-12-01"));
         var lossBefore = notices("LOST_REPORT", 930300);
         db.update("UPDATE fams_asset SET lifecycle_status='SCRAPPED' WHERE id=930300");
         db.update("UPDATE fams_loss_report SET next_review_date='2026-12-03' WHERE id=930300");
-        new BusinessReminderService(db, json, smsClock("2026-12-07T10:00:00Z")).scan();
+        reminderService(smsClock("2026-12-07T10:00:00Z")).scan();
         assertEquals(lossBefore, notices("LOST_REPORT", 930300));
     }
 
@@ -178,12 +224,17 @@ class BusinessReminderRuntimeCase {
                 + " AND reminder_type='OVERDUE' AND reminder_business_date=?", Long.class, day);
     }
 
+    private long timedNoticeCount(String scope, String reminderType) {
+        return db.queryForObject("SELECT COUNT(*) FROM fams_business_reminder WHERE " + scope
+                + " AND reminder_type=?", Long.class, reminderType);
+    }
+
     private void verifyCustodianSmsFallback() {
         db.update("INSERT INTO fams_account_role (account_id,role_code,granted_at)"
                 + " VALUES (?,'WAREHOUSE_OPERATOR','2026-11-01 12:00:00')",
                 WAREHOUSE_ACCOUNT);
         var clock = Clock.fixed(Instant.parse("2026-11-10T00:00:00Z"), ZoneOffset.UTC);
-        var jobs = new DurableJobService(db, clock);
+        var jobs = new DurableJobService(db, new DurableJobRepository(db), clock);
         var queue = new NotificationDeliveryQueue(db, jobs, clock);
         queue.enqueue("custodian-reminder");
         queue.enqueue("custodian-reminder");
@@ -295,7 +346,7 @@ class BusinessReminderRuntimeCase {
                 INSERT INTO fams_todo (pool_type,assignee_account_id,business_type,business_id,todo_type,
                     todo_status,opened_at) VALUES (? ,?,'LOAN',930700,'OVERDUE','OPEN',NOW(3))
                 """, "EMPLOYEE", EXECUTOR_ACCOUNT);
-        new BusinessReminderService(db, json, smsClock("2026-11-17T15:59:59Z")).scan();
+        reminderService(smsClock("2026-11-17T15:59:59Z")).scan();
         var firstOverdue = "FACTORY_RETURN|OVERDUE|2026-11-18|WAREHOUSE_OPERATOR|-";
         assertFalse(notices("REPAIR_FACTORY_ROUND", 930600).contains(firstOverdue));
 
@@ -304,15 +355,15 @@ class BusinessReminderRuntimeCase {
                 UPDATE fams_todo SET todo_status='CLOSED',closed_at='2026-11-17 15:59:59'
                 WHERE business_type='REPAIR' AND business_id=930600 AND todo_type='FACTORY_RETURN'
                 """);
-        new BusinessReminderService(db, json, midnight).scan();
+        reminderService(midnight).scan();
         assertFalse(notices("REPAIR_FACTORY_ROUND", 930600).contains(firstOverdue));
         assertEquals(0, fallbackNotices("REPAIR_FACTORY_ROUND"));
         db.update("""
                 INSERT INTO fams_todo (pool_type,business_type,business_id,todo_type,todo_status,opened_at)
                 VALUES ('WAREHOUSE_OPERATOR','REPAIR',930600,'FACTORY_RETURN','OPEN','2026-11-17 16:00:00')
                 """);
-        new BusinessReminderService(db, json, midnight).scan();
-        new BusinessReminderService(db, json, midnight).scan();
+        reminderService(midnight).scan();
+        reminderService(midnight).scan();
         assertEquals(1, notices("REPAIR_FACTORY_ROUND", 930600).stream().filter(firstOverdue::equals).count());
         scan("2026-11-18");
         assertEquals(0, fallbackNotices("LOAN"));
@@ -320,12 +371,13 @@ class BusinessReminderRuntimeCase {
         assertEquals(0, fallbackDeliveries("REPAIR_FACTORY_ROUND"));
 
         var before = smsClock("2026-11-18T15:59:59Z");
-        new NotificationDeliveryQueue(db, new DurableJobService(db, before), before).enqueue("fallback-test");
+        new NotificationDeliveryQueue(db, new DurableJobService(db, new DurableJobRepository(db), before), before)
+                .enqueue("fallback-test");
         assertEquals(0, fallbackDeliveries("REPAIR_FACTORY_ROUND"));
 
         var start = smsClock("2026-11-18T16:00:00Z");
-        new BusinessReminderService(db, json, start).scan();
-        var jobs = new DurableJobService(db, start);
+        reminderService(start).scan();
+        var jobs = new DurableJobService(db, new DurableJobRepository(db), start);
         var queue = new NotificationDeliveryQueue(db, jobs, start);
         queue.enqueue("fallback-test");
         queue.enqueue("fallback-test");
@@ -365,13 +417,14 @@ class BusinessReminderRuntimeCase {
         }
 
         var early = smsClock("2026-11-21T12:00:00Z");
-        new BusinessReminderService(db, json, early).scan();
-        new NotificationDeliveryQueue(db, new DurableJobService(db, early), early).enqueue("fallback-test");
+        reminderService(early).scan();
+        new NotificationDeliveryQueue(db, new DurableJobService(db, new DurableJobRepository(db), early), early)
+                .enqueue("fallback-test");
         assertEquals(2, fallbackNotices("LOAN"));
         assertEquals(1, fallbackDeliveries("LOAN"));
 
         var retryClock = smsClock("2026-11-21T16:00:00Z");
-        var retryJobs = new DurableJobService(db, retryClock);
+        var retryJobs = new DurableJobService(db, new DurableJobRepository(db), retryClock);
         var retryQueue = new NotificationDeliveryQueue(db, retryJobs, retryClock);
         retryQueue.enqueue("fallback-test");
         assertEquals(2, fallbackDeliveries("LOAN"));
@@ -399,7 +452,7 @@ class BusinessReminderRuntimeCase {
     }
 
     private void scan(String date) {
-        new BusinessReminderService(db, json,
+        new BusinessReminderService(db, new ReminderScanRepository(db), json,
                 Clock.fixed(Instant.parse(date + "T00:00:00Z"), ZoneOffset.UTC)).scan();
     }
 
@@ -526,4 +579,8 @@ class BusinessReminderRuntimeCase {
 
     @SpringBootApplication(scanBasePackages = "com.fams")
     static class TestApplication { }
+    private BusinessReminderService reminderService(Clock clock) {
+        return new BusinessReminderService(db, new ReminderScanRepository(db), json, clock);
+    }
+
 }

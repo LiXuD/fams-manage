@@ -47,3 +47,31 @@ describe("Transfer actual receipt", () => {
     f.wrapper.unmount();
   });
 });
+
+it("人员交接直达盘点和维修，切换人员立即清空上次结果", async () => {
+  api.request.mockImplementation(async (path: string) => {
+    if (path.includes("/catalog/personnel")) return { items: [{ id: "11", name: "甲" }, { id: "12", name: "乙" }] };
+    if (path.includes("/personnel-handover")) return {
+      employee: { name: "甲", status: "ACTIVE" }, assets: [], pendingReceipts: [], processingTransfers: [],
+      openLoans: [], openReturns: [], openRequisitions: [], openInventoryTaskIds: ["9007199254740993"], openRepairIds: ["16"],
+    };
+    return { items: [], total: 0 };
+  });
+  const pinia = createPinia(), session = useSessionStore(pinia);
+  session.state = "authenticated";
+  session.user = { id: "1", username: "admin", roles: ["ASSET_ADMIN"], status: "ENABLED", requiresInitialPasswordChange: false };
+  const wrapper = mount(TransferView, { global: { plugins: [pinia], stubs: {
+    AppChrome: { template: "<main><slot /></main>" }, RouterLink: { props: ["to"], template: "<a :href='to'><slot /></a>" },
+  } } });
+  await flushPromises();
+  for (const label of ["加载原责任人员", "查询未交接责任"]) {
+    if (label === "查询未交接责任") await wrapper.get("details select").setValue("11");
+    await wrapper.findAll("button").find(b => b.text() === label)!.trigger("click"); await flushPromises();
+  }
+  expect(wrapper.text()).toContain("盘点任务 1，维修单 1");
+  expect(wrapper.get('a[href="/inventory-tasks/9007199254740993"]').text()).toContain("核对盘点任务");
+  expect(wrapper.get('a[href="/repairs/16"]').text()).toContain("核对维修单");
+  await wrapper.get("details select").setValue("12");
+  expect(wrapper.text()).not.toMatch(/核对盘点任务|核对维修单|甲 · 有效/);
+  wrapper.unmount();
+});

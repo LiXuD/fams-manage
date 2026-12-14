@@ -28,6 +28,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -376,13 +377,14 @@ class HandoverHttpTest {
                     id);
             jdbc.update("DELETE FROM fams_requisition WHERE id=?", id);
         }
+        long lastAsset = base + (batchTransferFixture ? 99 : 53);
         jdbc.update(
                 "DELETE FROM fams_asset_timeline_event WHERE asset_id BETWEEN ? AND ?",
                 base + 50,
-                base + 53);
+                lastAsset);
         jdbc.update(
-                "DELETE FROM fams_asset_tag WHERE asset_id BETWEEN ? AND ?", base + 50, base + 53);
-        jdbc.update("DELETE FROM fams_asset WHERE id BETWEEN ? AND ?", base + 50, base + 53);
+                "DELETE FROM fams_asset_tag WHERE asset_id BETWEEN ? AND ?", base + 50, lastAsset);
+        jdbc.update("DELETE FROM fams_asset WHERE id BETWEEN ? AND ?", base + 50, lastAsset);
         jdbc.update(
                 "DELETE FROM fams_mini_session WHERE account_id BETWEEN ? AND ?",
                 base + 10,
@@ -416,6 +418,9 @@ class HandoverHttpTest {
                 "DELETE FROM fams_system_account WHERE id BETWEEN ? AND ?", base + 10, base + 17);
         jdbc.update("DELETE FROM fams_employee WHERE id BETWEEN ? AND ?", base + 10, base + 17);
         if (extraTargetEmployee != null) { jdbc.update("DELETE FROM fams_employee WHERE id=?", extraTargetEmployee); }
+        if (batchTransferFixture) {
+            jdbc.update("DELETE FROM fams_location WHERE id BETWEEN ? AND ?", base + 20, base + 24);
+        }
         jdbc.update("DELETE FROM fams_location WHERE id IN (?,?)", base, base+1);
         jdbc.update("DELETE FROM fams_warehouse WHERE id IN (?,?)", base, base+1);
         jdbc.update("DELETE FROM fams_asset_category WHERE id=?", base);
@@ -574,6 +579,252 @@ class HandoverHttpTest {
                 + " AND business_id=? AND released_at IS NULL", id));
     }
 
+    private boolean batchTransferFixture;
+
+    @Test
+    void fiftyAssetsAcrossFiveLocationsStayOnOneTransferThroughEveryReceipt() throws Exception {
+        batchTransferFixture = true;
+        for (int group = 0; group < 5; group++) {
+            String placeCode = "BATCH-" + (base + group);
+            jdbc.update("""
+                    INSERT INTO fams_location (id,code,code_normalized,name,location_type,warehouse_id,status,
+                        created_at,updated_at)
+                    VALUES (?,?,?,'Transfer room','ROOM',?,'ACTIVE',NOW(3),NOW(3))
+                    """, base + 20 + group, placeCode, placeCode, base);
+        }
+        var draft = JSON.createObjectNode().put("reason", "跨五处单据按原位置分组并整单签收");
+        var proposedItems = draft.putArray("items");
+        for (int index = 0; index < 50; index++) {
+            long asset = base + 50 + index;
+            int group = index / 10;
+            long source = base + 20 + group;
+            long target = base + 20 + (group + 1) % 5;
+            if (index >= 4) {
+                jdbc.update("""
+                        INSERT INTO fams_asset (id,asset_code,name,category_id,lifecycle_status,exception_status,
+                            card_stage,custody_type,storage_warehouse_id,current_location_id,created_business_date,
+                            parameter_version_id,creator_account_id,creator_username_snapshot,created_at,updated_at,
+                            created_by,updated_by)
+                        SELECT ?,?,name,category_id,'IN_STOCK',exception_status,card_stage,'STORAGE',?,?,
+                            created_business_date,parameter_version_id,creator_account_id,
+                            creator_username_snapshot,created_at,updated_at,created_by,updated_by
+                        FROM fams_asset WHERE id=?
+                        """, asset, "RQ-ASSET-" + (base + index), base, base, base + 53);
+            }
+            jdbc.update("""
+                    UPDATE fams_asset SET lifecycle_status='IN_USE',custody_type='PERSONAL',
+                        storage_warehouse_id=NULL,owning_organization_id=?,using_organization_id=?,
+                        responsible_employee_id=?,current_location_id=? WHERE id=?
+                    """, base, base, base + 10, source, asset);
+            var item = proposedItems.addObject().put("assetId", Long.toString(asset)).put("assetVersion", 0);
+            item.putObject("target").put("custodyType", "PERSONAL").put("employeeId", Long.toString(base + 15))
+                    .put("owningOrganizationId", Long.toString(base)).put("usingOrganizationId", Long.toString(base + 1))
+                    .put("locationId", Long.toString(target)).putObject("referenceVersions")
+                    .put("owningOrganization", 0).put("usingOrganization", 0).put("employee", 0).put("location", 0);
+        }
+        var eligible = transferCall(employee, "GET", "/eligible-assets?page=3&pageSize=20", null, null, null);
+        assertEquals(200, eligible.statusCode(), eligible.body());
+        var page = JSON.readTree(eligible.body());
+        assertEquals(50L, page.path("total").asLong());
+        assertEquals(10, page.path("items").size());
+
+        var created = transferCall(employee, "POST", "", draft.toString(), key(), null);
+        assertEquals(200, created.statusCode(), created.body());
+        var row = JSON.readTree(created.body());
+        assertFiveTransferGroups(row);
+        row = transferAction(employee, row, "/submit", null);
+        long id = row.path("id").asLong();
+        String path = "/" + id;
+        var approval = transferCall(admin, "GET", path, null, null, null);
+        assertEquals(200, approval.statusCode(), approval.body());
+        assertFiveTransferGroups(JSON.readTree(approval.body()));
+        row = transferAction(admin, row, "/decision", "{\"approved\":true,\"reason\":\"核对五处整单\"}");
+        row = transferAction(warehouse, row, "/claim", null);
+        assertEquals(409, transferCall(other, "POST", path + "/claim", null, key(), row.path("version").asLong())
+                .statusCode());
+        assertEquals(50, count("SELECT COUNT(*) FROM fams_asset_business_lock WHERE business_type='TRANSFER'"
+                + " AND business_id=? AND active_guard=1", id));
+        var receiver = login(base + 15);
+        for (int index = 0; index < 50; index++) {
+            var item = row.path("items").get(index);
+            String itemId = item.path("id").asText();
+            String code = item.path("sourceSnapshot").path("asset_code").asText();
+            String delivery = JSON.createObjectNode().put("itemVersion", item.path("version").asLong())
+                    .put("observedCode", code).put("destination", "约定交接点")
+                    .put("evidence", "现场核对资产与该处交接凭证").toString();
+            row = transferAction(warehouse, row, "/items/" + itemId + "/deliver", delivery);
+            String receipt = "/receipts/" + itemId;
+            var grant = transferCall(receiver, "POST", receipt + "/grant", null, key(), null);
+            assertEquals(200, grant.statusCode(), grant.body());
+            String confirmation = JSON.createObjectNode().put("grant", JSON.readTree(grant.body()).path("grant").asText())
+                    .put("physicalChecked", true).put("observedCode", code).put("reason", "按原单逐项核对签收").toString();
+            var received = transferCall(receiver, "POST", receipt + "/receive", confirmation, key(),
+                    row.path("version").asLong());
+            assertEquals(200, received.statusCode(), received.body());
+            var refreshed = transferCall(warehouse, "GET", path, null, null, null);
+            assertEquals(200, refreshed.statusCode(), refreshed.body());
+            row = JSON.readTree(refreshed.body());
+        }
+        assertEquals("COMPLETED", row.path("requestStatus").asText());
+        assertEquals(50L, row.path("completedQuantity").asLong());
+        assertEquals(1, count("SELECT COUNT(*) FROM fams_transfer WHERE creator_account_id=?"
+                + " OR id IN (SELECT request_id FROM fams_transfer_item WHERE asset_id BETWEEN ? AND ?)",
+                base + 10, base + 50, base + 99));
+        assertEquals(50, count("SELECT COUNT(*) FROM fams_asset WHERE id BETWEEN ? AND ?"
+                + " AND responsible_employee_id=?", base + 50, base + 99, base + 15));
+        assertEquals(0, count("SELECT COUNT(*) FROM fams_asset_business_lock WHERE asset_id BETWEEN ? AND ?"
+                + " AND active_guard=1", base + 50, base + 99));
+    }
+
+    private void assertFiveTransferGroups(JsonNode detail) {
+        assertEquals(50L, detail.path("totalQuantity").asLong());
+        for (String field : List.of("sourceLocationGroups", "targetLocationGroups")) {
+            var groups = detail.path(field);
+            assertEquals(5, groups.size());
+            assertTrue(groups.valueStream().allMatch(group -> group.path("quantity").asLong() == 10));
+            assertEquals(5, groups.valueStream().map(group -> group.path("locationId").asLong()).distinct().count());
+        }
+    }
+
+    @Test
+    void warehouseExecutionPoolTracksTransferReceiptWithoutGivingOtherOperatorControl() throws Exception {
+        personalTransferFixture();
+        jdbc.update("INSERT INTO fams_account_role (account_id,role_code,granted_at)"
+                + " VALUES (?,'ASSET_ADMIN',NOW(3))", base + 14);
+        var secondAdmin = login(base + 14);
+        var draft = transferCall(employee, "POST", "", transferDraft(false, false, base + 15, base + 1, base, 0),
+                key(), null);
+        assertEquals(200, draft.statusCode(), draft.body());
+        var row = JSON.readTree(draft.body());
+        long id = row.path("id").asLong();
+        String path = "/" + id;
+        var pendingView = transferApprovalPool(admin, "PENDING");
+        assertTrue(pendingView.valueStream().noneMatch(item -> item.path("businessId").asLong() == id));
+
+        row = transferAction(employee, row, "/submit", null);
+        long submittedVersion = row.path("version").asLong();
+        var pending = transferApprovalRow(transferApprovalPool(admin, "PENDING"), id);
+        assertEquals("PENDING_APPROVAL", pending.path("status").asText());
+        assertEquals(pending, transferApprovalRow(transferApprovalPool(secondAdmin, "PENDING"), id));
+        assertEquals(200, transferCall(secondAdmin, "GET", path, null, null, null).statusCode());
+        String approval = "{\"approved\":true,\"reason\":\"已核对整单调拨范围\"}";
+        row = transferAction(admin, row, "/decision", approval);
+        assertEquals(409, transferCall(secondAdmin, "POST", path + "/decision",
+                "{\"approved\":false,\"reason\":\"陈旧审核结果\"}", key(), submittedVersion).statusCode());
+        assertTrue(transferApprovalPool(secondAdmin, "PENDING").valueStream()
+                .noneMatch(item -> item.path("businessId").asLong() == id));
+        assertEquals("WAITING_WAREHOUSE_CLAIM",
+                transferApprovalRow(transferApprovalPool(secondAdmin, "PROCESSING"), id).path("status").asText());
+        assertEquals("CLAIM", executionRow(warehouse, id, "UNCLAIMED").path("action").asText());
+
+        row = transferAction(warehouse, row, "/claim", null);
+        var processing = executionRow(warehouse, id, "MINE");
+        assertEquals("CONTINUE", processing.path("action").asText());
+        assertEquals(Long.toString(base + 11), processing.path("processorAccountId").asText());
+
+        row = transferAction(warehouse, row, transferItemPath(row, "deliver"), transferPhysical(row, null, false));
+        assertEquals("DELIVERED", row.path("items").get(0).path("itemStatus").asText());
+        assertEquals("RECEIPT", executionRow(warehouse, id, "MINE").path("stage").asText());
+        var readonly = executionRow(other, id, "ALL");
+        assertEquals("RECEIPT", readonly.path("stage").asText());
+        assertEquals("VIEW", readonly.path("action").asText());
+        assertEquals(Long.toString(base + 11), readonly.path("processorAccountId").asText());
+        assertEquals("WAITING_HANDOVER",
+                transferApprovalRow(transferApprovalPool(secondAdmin, "PROCESSING"), id).path("status").asText());
+
+        var receiver = login(base + 15);
+        String receiptPath = "/receipts/" + row.path("items").get(0).path("id").asText() + "/receive";
+        var received = transferCall(receiver, "POST", receiptPath, transferReceipt(receiver, row, "RQ-ASSET-" + base),
+                key(), row.path("version").asLong());
+        assertEquals(200, received.statusCode(), received.body());
+        assertEquals("COMPLETED",
+                transferApprovalRow(transferApprovalPool(secondAdmin, "HISTORY"), id).path("status").asText());
+        assertEquals("VIEW", executionRow(other, id, "ALL").path("action").asText());
+        assertEquals(base + 15, jdbc.queryForObject("SELECT responsible_employee_id FROM fams_asset WHERE id=?",
+                Long.class, base + 50));
+    }
+
+    private JsonNode transferApprovalPool(Session admin, String queue) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/workbench/approvals?businessType=TRANSFER&queue=" + queue))
+                .header("Cookie", admin.cookie()).build();
+        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), response.body());
+        return JSON.readTree(response.body()).path("items");
+    }
+
+    private static JsonNode transferApprovalRow(JsonNode items, long requestId) {
+        return items.valueStream().filter(item -> item.path("businessId").asLong() == requestId)
+                .findFirst().orElseThrow();
+    }
+
+    @Test
+    void occupiedAssetAssistanceAcceptsAffectedEmployeeAndMiniRecipientWithoutExposingTheOrder() throws Exception {
+        personalTransferFixture();
+        String body = "{\"assetCode\":\"RQ-ASSET-" + base + "\"}";
+        var recipient = login(base + 15);
+        String assetPath = "/api/v1/asset-lookup/assistance";
+        assertEquals(404, http.send(assistanceRequest(assetPath, body, recipient), HttpResponse.BodyHandlers.ofString())
+                .statusCode());
+        var row = claimedTransfer(transferDraft(false, false, base + 15, base + 1, base, 0), employee);
+        long id = row.path("id").asLong();
+        assertEquals(404, http.send(assistanceRequest(assetPath, body, recipient), HttpResponse.BodyHandlers.ofString())
+                .statusCode());
+        row = transferAction(warehouse, row, transferItemPath(row, "deliver"), transferPhysical(row, null, false));
+        assertEquals("DELIVERED", row.path("items").get(0).path("itemStatus").asText());
+        assertEquals(404, transferCall(recipient, "GET", "/" + id, null, null, null).statusCode());
+
+        var identity = new MiniWechatIdentityPort.Identity("requisition-test-app", "help-" + id);
+        jdbc.update("INSERT INTO fams_mini_binding (account_id,identity_hash,created_at) VALUES (?,?,NOW(3))",
+                base + 15, miniSessions.identityHash(identity));
+        var grant = miniSessions.start(identity, UUID.randomUUID());
+        var mini = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/mini/asset-lookup/assistance"))
+                .header("Content-Type", "application/json").header("X-FAMS-Mini-Session", grant.sessionToken())
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        var pcResult = http.sendAsync(assistanceRequest(assetPath, body, employee), HttpResponse.BodyHandlers.ofString());
+        var miniResult = http.sendAsync(mini, HttpResponse.BodyHandlers.ofString());
+        for (var result : List.of(pcResult, miniResult)) {
+            var response = result.get(15, TimeUnit.SECONDS);
+            assertEquals(204, response.statusCode(), response.body());
+            assertEquals("", response.body());
+        }
+        assertEquals(1, count("SELECT COUNT(*) FROM fams_todo WHERE business_type='TRANSFER' AND business_id=?"
+                + " AND todo_type='EXECUTION_ASSISTANCE' AND active_guard=1 AND pool_type='ASSET_ADMIN'", id));
+        assertEquals(1, count("SELECT COUNT(*) FROM fams_asset_business_lock WHERE business_type='TRANSFER'"
+                + " AND business_id=? AND active_guard=1", id));
+        assertEquals(base + 10, jdbc.queryForObject("SELECT responsible_employee_id FROM fams_asset WHERE id=?",
+                Long.class, base + 50));
+    }
+
+    private HttpRequest assistanceRequest(String path, String body, Session session) {
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .header("Cookie", session.cookie()).header("X-CSRF-Token", session.csrf())
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build();
+    }
+
+    private JsonNode executionRow(Session session, long id, String queue) throws Exception {
+        return executionRow(session, "TRANSFER", id, queue);
+    }
+
+    private JsonNode executionRow(Session session, String type, long id, String queue) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/workbench/execution?businessType=" + type + "&queue=" + queue))
+                .header("Cookie", session.cookie()).build();
+        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), response.body());
+        return JSON.readTree(response.body()).path("items").valueStream()
+                .filter(item -> item.path("businessId").asLong() == id).findFirst().orElseThrow();
+    }
+
+    private void assertPhysicalExecutionStage(String type, long id, String stage) throws Exception {
+        var owned = executionRow(warehouse, type, id, "MINE");
+        assertEquals(stage, owned.path("stage").asText());
+        assertEquals("CONTINUE", owned.path("action").asText());
+        var readOnly = executionRow(other, type, id, "ALL");
+        assertEquals(stage, readOnly.path("stage").asText());
+        assertEquals("VIEW", readOnly.path("action").asText());
+    }
+
     @Test
     void firstExecutionTimeoutForReturnClosesOnControlledTransfer() throws Exception {
         receivedBorrow();
@@ -636,10 +887,12 @@ class HandoverHttpTest {
 
     private void scanFirstExecutionAt(String instant) throws Exception {
         var scannerType = org.springframework.util.ClassUtils.getUserClass(application.getBean("reassignmentReminderService"));
+        var repository = application.getBean("reminderScanRepository");
+        var repositoryType = org.springframework.util.ClassUtils.getUserClass(repository);
         var constructor = org.springframework.util.ReflectionUtils.accessibleConstructor(scannerType,
-                JdbcTemplate.class, java.time.Clock.class, ObjectMapper.class);
-        var scanner = org.springframework.beans.BeanUtils.instantiateClass(constructor,
-                jdbc, java.time.Clock.fixed(Instant.parse(instant), java.time.ZoneOffset.UTC), JSON);
+                JdbcTemplate.class, repositoryType, java.time.Clock.class, ObjectMapper.class);
+        var scanner = org.springframework.beans.BeanUtils.instantiateClass(constructor, jdbc, repository,
+                java.time.Clock.fixed(Instant.parse(instant), java.time.ZoneOffset.UTC), JSON);
         new org.springframework.transaction.support.TransactionTemplate(transactions)
                 .executeWithoutResult(status -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(scanner, "scan"));
     }
@@ -693,6 +946,52 @@ class HandoverHttpTest {
         loanReminders.refresh(loan);
         assertEquals(1, count("SELECT COUNT(*) FROM fams_todo WHERE business_type='LOAN' AND business_id=? AND todo_type='OVERDUE' AND closed_at IS NULL", loan));
         assertEquals(1, count("SELECT COUNT(*) FROM fams_loan_reminder WHERE loan_id=? AND reminder_type='LOST_LIABILITY'", loan));
+    }
+
+    @Test
+    void loanRemindersUseFrozenCalendarMidnightAndKeepOneNoticePerOverdueDay() throws Exception {
+        receivedBorrow();
+        long loan = jdbc.queryForObject("SELECT id FROM fams_loan WHERE asset_id=?", Long.class, base + 50);
+        jdbc.update("""
+                UPDATE fams_loan SET borrowed_date='2026-12-01',original_return_date='2026-12-10',
+                    expected_return_date='2026-12-10',
+                    parameter_snapshot_json=JSON_SET(parameter_snapshot_json,'$.timezone','Pacific/Kiritimati')
+                WHERE id=?
+                """, loan);
+        jdbc.update("DELETE FROM fams_loan_reminder WHERE loan_id=?", loan);
+        var repository = application.getBean("loanRepository");
+        var repositoryType = org.springframework.util.ClassUtils.getUserClass(repository);
+        var constructor = org.springframework.util.ReflectionUtils.accessibleConstructor(
+                com.fams.loan.LoanReminderService.class, JdbcTemplate.class, repositoryType,
+                ObjectMapper.class, java.time.Clock.class);
+        var transaction = new org.springframework.transaction.support.TransactionTemplate(transactions);
+        var checks = List.of(
+                Map.entry("2026-12-06T09:59:59.999Z", 0),
+                Map.entry("2026-12-06T10:00:00Z", 1),
+                Map.entry("2026-12-08T10:00:00Z", 2),
+                Map.entry("2026-12-09T10:00:00Z", 3),
+                Map.entry("2026-12-10T09:59:59.999Z", 3),
+                Map.entry("2026-12-10T10:00:00Z", 4),
+                Map.entry("2026-12-10T12:00:00Z", 4),
+                Map.entry("2026-12-11T10:00:00Z", 5));
+        for (var check : checks) {
+            String instant = check.getKey();
+            var clock = java.time.Clock.fixed(Instant.parse(instant), java.time.ZoneOffset.UTC);
+            var service = org.springframework.beans.BeanUtils.instantiateClass(
+                    constructor, jdbc, repository, JSON, clock);
+            transaction.executeWithoutResult(status -> service.refresh(loan));
+            assertEquals(check.getValue().intValue(),
+                    count("SELECT COUNT(*) FROM fams_loan_reminder WHERE loan_id=?", loan), instant);
+        }
+        assertEquals(List.of("DUE_IN_3_DAYS|2026-12-07", "DUE_IN_1_DAY|2026-12-09",
+                "DUE_TODAY|2026-12-10", "OVERDUE|2026-12-11", "OVERDUE|2026-12-12"), jdbc.queryForList("""
+                        SELECT CONCAT(reminder_type,'|',reminder_business_date) FROM fams_loan_reminder
+                        WHERE loan_id=? ORDER BY reminder_business_date
+                        """, String.class, loan));
+        assertEquals(1, count("""
+                SELECT COUNT(*) FROM fams_todo WHERE business_type='LOAN' AND business_id=?
+                    AND todo_type='OVERDUE' AND active_guard=1
+                """, loan));
     }
 
     @Test
@@ -784,7 +1083,8 @@ class HandoverHttpTest {
         var input = (tools.jackson.databind.node.ObjectNode) JSON.readTree(returnInspection("MISSING", null));
         input.set("missingLoss", JSON.valueToTree(facts));
         String body = input.toString(), originalKey = key();
-        try {
+        int fixturePort = port;
+        try (var restarted = new ReturnLossTestServer()) {
             jdbc.execute("CREATE TRIGGER d621_return_loss_audit_failure BEFORE INSERT ON fams_audit_event FOR"
                     + " EACH ROW BEGIN IF NEW.resource_id=" + id + " AND NEW.action='RETURN_INSPECTED' THEN SIGNAL"
                     + " SQLSTATE '45000' SET MESSAGE_TEXT='owned return loss rollback'; END IF; END");
@@ -796,10 +1096,24 @@ class HandoverHttpTest {
             assertEquals(lock, jdbc.queryForMap("SELECT * FROM fams_asset_business_lock WHERE id=?", lock.get("id")));
             assertEquals(0, count("SELECT COUNT(*) FROM fams_loss_report WHERE asset_id=?", base + 50));
             assertEquals(0, count("SELECT COUNT(*) FROM fams_return_followup WHERE asset_id=?", base + 50));
-            var response = returnCall(warehouse, suffix + "/inspect", body, originalKey, 2L);
-            assertEquals(200, response.statusCode(), response.body());
-            assertEquals(JSON.readTree(response.body()), JSON.readTree(returnCall(warehouse, suffix + "/inspect", body,
-                    originalKey, 2L).body()));
+            HttpResponse<String> response;
+            String approval = "SELECT * FROM fams_todo WHERE business_type='LOST_REPORT'"
+                    + " AND todo_type='APPROVAL' AND todo_status='OPEN' AND business_id IN"
+                    + " (SELECT id FROM fams_loss_report WHERE asset_id=?)";
+            java.util.Map<String, Object> pending;
+            try (var committing = new ReturnLossTestServer()) {
+                port = committing.start();
+                response = returnCall(warehouse, suffix + "/inspect", body, originalKey, 2L);
+                assertEquals(200, response.statusCode(), response.body());
+                pending = jdbc.queryForMap(approval, base + 50);
+                assertEquals("ASSET_ADMIN", pending.get("pool_type"));
+            }
+            port = restarted.start();
+            assertEquals(pending, jdbc.queryForMap(approval, base + 50));
+            var replay = returnCall(warehouse, suffix + "/inspect", body, originalKey, 2L);
+            assertEquals(200, replay.statusCode(), replay.body());
+            assertEquals(JSON.readTree(response.body()), JSON.readTree(replay.body()));
+            assertEquals(pending, jdbc.queryForMap(approval, base + 50));
             var asset = jdbc.queryForMap("SELECT * FROM fams_asset WHERE id=?", base + 50);
             assertEquals("BORROWED", asset.get("lifecycle_status"));
             assertEquals("NORMAL", asset.get("exception_status"));
@@ -820,6 +1134,8 @@ class HandoverHttpTest {
                     .POST(HttpRequest.BodyPublishers.ofString("{\"result\":\"REJECT\",\"reason\":\"补充最后见到和查找依据\"}")).build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, rejected.statusCode(), rejected.body());
+            assertEquals("CLOSED", jdbc.queryForObject("SELECT todo_status FROM fams_todo WHERE id=?",
+                    String.class, pending.get("id")));
             assertEquals("RETURN_LOST_REPORT", jdbc.queryForObject("SELECT business_type FROM fams_asset_business_lock WHERE id=?"
                     + " AND released_at IS NULL", String.class, lock.get("id")));
             var detail = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
@@ -837,8 +1153,15 @@ class HandoverHttpTest {
                     .path("returnLossReport").path("status").asText());
             var retry = JSON.writeValueAsString(java.util.Map.of("assetVersion", asset.get("version"),
                     "lockVersion", followup.path("missingLossLockVersion").asLong(), "facts", facts));
-            var reopened = returnCall(warehouse, suffix + "/missing-loss", retry, key(), followup.path("version").asLong());
+            String retryKey = key();
+            long retryVersion = followup.path("version").asLong();
+            var reopened = returnCall(warehouse, suffix + "/missing-loss", retry, retryKey, retryVersion);
             assertEquals(200, reopened.statusCode(), reopened.body());
+            var repeated = returnCall(warehouse, suffix + "/missing-loss", retry, retryKey, retryVersion);
+            assertEquals(200, repeated.statusCode(), repeated.body());
+            assertEquals(JSON.readTree(reopened.body()), JSON.readTree(repeated.body()));
+            var next = jdbc.queryForMap(approval, base + 50);
+            assertTrue(!pending.get("business_id").equals(next.get("business_id")));
             assertEquals(2, count("SELECT COUNT(*) FROM fams_loss_report WHERE asset_id=?", base + 50));
             assertEquals("LOST_REPORT", jdbc.queryForObject("SELECT business_type FROM fams_asset_business_lock WHERE id=?"
                     + " AND released_at IS NULL", String.class, lock.get("id")));
@@ -847,6 +1170,7 @@ class HandoverHttpTest {
             assertEquals(0, count("SELECT COUNT(*) FROM fams_asset_timeline_event WHERE asset_id=?"
                     + " AND event_type='RETURN_ACCEPTED'", base + 50));
         } finally {
+            port = fixturePort;
             cleanupReturnLossReports();
         }
     }
@@ -900,13 +1224,38 @@ class HandoverHttpTest {
     @Test
     void disabledBorrowerCanBeReturnedByCurrentDepartmentManagerWithOwnIdentity() throws Exception {
         receivedBorrow();
-        jdbc.update("UPDATE fams_employee SET status='DISABLED' WHERE id=?", base + 10);
+        long borrower = base + 10;
+        long loan = jdbc.queryForObject("SELECT id FROM fams_loan WHERE asset_id=?", Long.class, base + 50);
+        var system = login(base + 16);
+        var disable = HttpRequest.newBuilder(
+                        URI.create("http://127.0.0.1:" + port + "/api/v1/employees/" + borrower + "/disable"))
+                .header("Content-Type", "application/json")
+                .header("Cookie", system.cookie())
+                .header("X-CSRF-Token", system.csrf())
+                .header("Idempotency-Key", key())
+                .header("If-Match-Version", "0")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"reason\":\"Employment ended\"}"))
+                .build();
+        var disabled = http.send(disable, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, disabled.statusCode(), disabled.body());
+        assertEquals("DISABLED", JSON.readTree(disabled.body()).path("status").asText());
+        assertEquals(401, loanCall(employee, "GET", "/" + loan, null, null, null).statusCode());
+        var relogin = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/auth/login"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(
+                        java.util.Map.of("username", "rq" + borrower, "password", PASSWORD))))
+                .build();
+        var refused = http.send(relogin, HttpResponse.BodyHandlers.ofString());
+        assertEquals(401, refused.statusCode(), refused.body());
+
         var value = approvedReturn(department);
         assertEquals(Long.toString(base + 14), value.path("proposedBy").asText());
         assertEquals(Long.toString(base + 10), value.path("responsibleEmployeeId").asText());
         var response = returnCall(warehouse, "/" + value.path("id").asText() + "/inspect",
                 returnInspection("NORMAL", "RQ-ASSET-" + base), key(), 2L);
         assertEquals(200, response.statusCode(), response.body());
+        assertEquals("RETURNED", jdbc.queryForObject(
+                "SELECT relation_status FROM fams_loan WHERE id=?", String.class, loan));
     }
 
     private JsonNode receivedBorrow() throws Exception {
@@ -1039,6 +1388,22 @@ class HandoverHttpTest {
         var value = approvedReturn(employee);
         String suffix = "/" + value.path("id").asText() + "/inspect";
         String body = returnInspection("NORMAL", "RQ-ASSET-" + base);
+        for (String kind : List.of("warehouse", "location")) {
+            String url = "http://127.0.0.1:" + port + "/api/v1/asset-returns/catalog/" + kind;
+            var catalog = http.send(HttpRequest.newBuilder(URI.create(url)).header("Cookie", warehouse.cookie())
+                    .GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, catalog.statusCode(), catalog.body());
+            var item = java.util.stream.StreamSupport.stream(JSON.readTree(catalog.body()).path("items").spliterator(), false)
+                    .filter(row -> Long.toString(base).equals(row.path("id").asText())).findFirst()
+                    .orElseThrow(() -> new AssertionError("Missing " + kind + " in " + catalog.body()));
+            assertEquals(0, item.path("version").asLong());
+            if ("location".equals(kind)) {
+                assertEquals(Long.toString(base), item.path("warehouseId").asText());
+            }
+            var denied = http.send(HttpRequest.newBuilder(URI.create(url)).header("Cookie", employee.cookie())
+                    .GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(403, denied.statusCode(), denied.body());
+        }
         for (String field : List.of("warehouseId", "locationId", "warehouseVersion", "locationVersion", "observedCode")) {
             var invalid = JSON.readTree(body).deepCopy();
             ((tools.jackson.databind.node.ObjectNode) invalid).remove(field);
@@ -1119,6 +1484,10 @@ class HandoverHttpTest {
         assertEquals("无法继续验收设备", snapshot.path("unavailableReason").asText());
         var reassigned = returnCall(admin, suffix, returnReassignmentBody(snapshot, base + 12), key(), version);
         assertEquals(200, reassigned.statusCode(), reassigned.body());
+        String persistedAudit = jdbc.queryForObject(
+                "SELECT detail_json FROM fams_audit_event WHERE action='RETURN_CONTROLLED_REASSIGNMENT'"
+                        + " AND resource_type='ASSET_RETURN' AND resource_id=?", String.class, id);
+        assertEquals(snapshot.path("items"), JSON.readTree(persistedAudit).path("items"));
         assertEquals(403, returnCall(warehouse, path, body, requestKey, version).statusCode());
         assertFalse(returnReassignmentSnapshot(admin, id).has("unavailableReason"));
         org.springframework.test.util.ReflectionTestUtils.invokeMethod(scanner, "scan");
@@ -1355,6 +1724,27 @@ class HandoverHttpTest {
                 .path("completedQuantity").asInt());
         assertEquals(1, count("SELECT COUNT(*) FROM fams_asset_timeline_event WHERE asset_id=?"
                 + " AND event_type='BORROW_RECEIVED'", base + 50));
+
+        String requestId = value.path("id").asText();
+        var related = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/assets/" + (base + 50) + "/related-records?section=CUSTODY"))
+                .header("Cookie", other.cookie()).GET().build();
+        var businessRecords = http.send(related, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, businessRecords.statusCode(), businessRecords.body());
+        assertEquals(2, JSON.readTree(businessRecords.body()).path("total").asInt());
+
+        // Model a historical cancellation for the read-scope check after the receipt assertions.
+        jdbc.update("UPDATE fams_requisition SET request_status='CANCELLED' WHERE id=?", requestId);
+        try {
+            assertEquals(404, call(other, "GET", "/" + requestId, null, null, null).statusCode());
+            var filtered = http.send(related, HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, filtered.statusCode(), filtered.body());
+            var assetHistory = JSON.readTree(filtered.body());
+            assertEquals(1, assetHistory.path("total").asInt());
+            assertEquals("LOAN", assetHistory.path("items").get(0).path("kind").asText());
+        } finally {
+            jdbc.update("UPDATE fams_requisition SET request_status='COMPLETED' WHERE id=?", requestId);
+        }
     }
 
     @Test
@@ -1592,6 +1982,7 @@ class HandoverHttpTest {
         assertEquals(200, cancelled.statusCode(), cancelled.body());
         value = JSON.readTree(cancelled.body());
         value = warehouseWrite(value, 1, "deliver", delivery(value, 1));
+        assertPhysicalExecutionStage("REQUISITION", Long.parseLong(id), "RECEIPT");
         assertEquals(
                 409,
                 call(
@@ -1614,6 +2005,7 @@ class HandoverHttpTest {
                         value.path("version").asLong());
         assertEquals(200, refused.statusCode(), refused.body());
         value = get(employee, id);
+        assertPhysicalExecutionStage("REQUISITION", Long.parseLong(id), "HANDOVER_EXCEPTION");
         assertEquals(2, value.path("demands").get(0).path("pendingHandoverQuantity").asInt());
         assertEquals(
                 2,
@@ -1622,6 +2014,7 @@ class HandoverHttpTest {
                                 + " released_at IS NULL",
                         id));
         value = warehouseWrite(value, 1, "recovery", warehouseBody(value, 1, false));
+        assertPhysicalExecutionStage("REQUISITION", Long.parseLong(id), "RECOVERY");
         assertEquals(
                 409,
                 call(employee, "POST", path(value, 1, "grant"), null, key(), null).statusCode());
@@ -1854,6 +2247,56 @@ class HandoverHttpTest {
                                     + " released_at IS NULL",
                             base + 50));
         }
+    }
+
+    @Test
+    void scannedRequisitionOpensPendingReceiptWithoutMovingCustodyOrIssuingGrant() throws Exception {
+        var row = allocated(1);
+        row = warehouseWrite(row, 0, "deliver", delivery(row, 0));
+        var summary = scanReceiptTag(base + 10);
+        assertEquals("REQUISITION_RECEIPT", summary.path("actions").get(0).path("kind").asText());
+        assertEquals(row.path("allocations").get(0).path("id").asText(),
+                summary.path("actions").get(0).path("referenceId").asText());
+        assertEquals("IN_STOCK", jdbc.queryForObject("SELECT lifecycle_status FROM fams_asset WHERE id=?",
+                String.class, base + 50));
+        assertEquals(0, count("SELECT COUNT(*) FROM fams_requisition_receipt_grant WHERE allocation_id=?",
+                row.path("allocations").get(0).path("id").asText()));
+    }
+
+    @Test
+    void scannedTransferOpensOnlyPendingPersonalReceiptWithoutMovingCustody() throws Exception {
+        personalTransferFixture();
+        var row = claimedTransfer(transferDraft(false, false, base + 15, base + 1, base, base), employee);
+        row = transferAction(warehouse, row, transferItemPath(row, "deliver"), transferPhysical(row, null, false));
+        var summary = scanReceiptTag(base + 15);
+        assertEquals("TRANSFER_RECEIPT", summary.path("actions").get(0).path("kind").asText());
+        assertEquals(row.path("items").get(0).path("id").asText(),
+                summary.path("actions").get(0).path("referenceId").asText());
+        assertEquals(base + 10, jdbc.queryForObject("SELECT responsible_employee_id FROM fams_asset WHERE id=?",
+                Long.class, base + 50));
+        assertEquals(0, count("SELECT COUNT(*) FROM fams_transfer_receipt_grant WHERE item_id=?",
+                row.path("items").get(0).path("id").asText()));
+    }
+
+    private JsonNode scanReceiptTag(long account) throws Exception {
+        String token = "X".repeat(43);
+        var mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        var encoding = java.nio.charset.StandardCharsets.UTF_8;
+        mac.init(new javax.crypto.spec.SecretKeySpec(
+                "test-idempotency-hmac-key-0123456789abcdef".getBytes(encoding), "HmacSHA256"));
+        jdbc.update("""
+                INSERT INTO fams_asset_tag (asset_id,token_ciphertext,token_hash,tag_version,issued_at)
+                VALUES (?,X'01',?,0,NOW(3))
+                """, base + 50, java.util.HexFormat.of().formatHex(mac.doFinal(token.getBytes(encoding))));
+        var identity = new MiniWechatIdentityPort.Identity("requisition-test-app", "scan-" + account);
+        jdbc.update("INSERT INTO fams_mini_binding (account_id,identity_hash,created_at) VALUES (?,?,NOW(3))",
+                account, miniSessions.identityHash(identity));
+        var grant = miniSessions.start(identity, UUID.randomUUID());
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/mini/asset-access/" + token))
+                .header("X-FAMS-Mini-Session", grant.sessionToken()).build();
+        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), response.body());
+        return JSON.readTree(response.body());
     }
 
     @Test
@@ -2097,6 +2540,65 @@ class HandoverHttpTest {
                         "SELECT COUNT(*) FROM fams_requisition_handover_event WHERE"
                             + " event_type='RECEIVED' AND actor_account_id=?",
                         base + 10));
+    }
+
+    @Test
+    void partialFulfillmentNotifiesCreatorAndAdminsWithoutASecondApproval() throws Exception {
+        var value = allocatedDraft(2, draft(3, base + 10, base));
+        String id = value.path("id").asText();
+        String demand = value.path("demands").get(0).path("id").asText();
+        value = action(warehouse, value, "/demands/" + demand + "/unfulfillable",
+                "{\"quantity\":1,\"reason\":\"STOCK_SHORTAGE\"}");
+        value = warehouseWrite(value, 0, "deliver", delivery(value, 0));
+        var received = call(employee, "POST", path(value, 0, "receive"),
+                receiptBody(value, 0, "RQ-ASSET-" + base), key(), value.path("version").asLong());
+        assertEquals(200, received.statusCode(), received.body());
+        value = get(warehouse, id);
+        assertEquals(409, call(employee, "POST", path(value, 1, "grant"), null, key(), null).statusCode());
+        assertEquals(0, JSON.readTree(call(employee, "GET", "/receipts/pending", null, null, null)
+                .body()).path("total").asInt());
+        value = warehouseWrite(value, 1, "deliver", delivery(value, 1));
+        String token = proxyMiniLogin(base + 10, "partial");
+        var mini = proxyMiniCall(token, "GET", "/requisitions/" + id, null);
+        assertEquals(200, mini.statusCode(), mini.body());
+        for (var detail : java.util.List.of(value, get(employee, id), get(admin, id), JSON.readTree(mini.body()))) {
+            var line = detail.path("demands").get(0);
+            assertEquals(3, line.path("requestedQuantity").asInt());
+            assertEquals(1, line.path("completedQuantity").asInt());
+            assertEquals(1, line.path("pendingHandoverQuantity").asInt());
+            assertEquals(1, line.path("unfulfillableQuantity").asInt());
+            assertEquals("STOCK_SHORTAGE", detail.path("unfulfillable").get(0).path("reasonCode").asText());
+        }
+        assertEquals(1, JSON.readTree(call(employee, "GET", "/receipts/pending", null, null, null)
+                .body()).path("total").asInt());
+        assertEquals(1, count("SELECT COUNT(*) FROM fams_requisition_decision WHERE request_id=?", id));
+        assertEquals(0, count("SELECT COUNT(*) FROM fams_todo WHERE business_type='REQUISITION'"
+                + " AND business_id=? AND pool_type='ASSET_ADMIN' AND todo_status='OPEN'", id));
+        var inbox = proxyMiniCall(token, "GET", "/messages?view=INBOX", null);
+        assertEquals(200, inbox.statusCode(), inbox.body());
+        var results = JSON.readTree(inbox.body()).path("items").valueStream()
+                .filter(m -> "RESULT".equals(m.path("kind").asText()) && id.equals(m.path("businessId").asText()))
+                .toList();
+        assertEquals(1, results.size(), inbox.body());
+        var result = results.get(0);
+        assertEquals("STOCK_SHORTAGE", result.path("stage").asText());
+        String resultId = result.path("id").asText();
+        try {
+            for (var viewer : java.util.List.of(other, employee, employee, admin)) {
+                var read = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/messages/RESULT/" + resultId + "/read"))
+                        .header("Cookie", viewer.cookie()).header("X-CSRF-Token", viewer.csrf())
+                        .header("Idempotency-Key", key()).POST(HttpRequest.BodyPublishers.noBody()).build();
+                assertEquals(viewer == other ? 404 : 200, http.send(read, HttpResponse.BodyHandlers.ofString()).statusCode());
+            }
+            assertEquals(2, count("SELECT COUNT(*) FROM fams_message_receipt WHERE message_kind='RESULT'"
+                    + " AND message_id=?", resultId));
+            assertTrue(JSON.readTree(proxyMiniCall(token, "GET", "/messages?view=INBOX", null).body())
+                    .path("items").valueStream().anyMatch(m -> "RESULT".equals(m.path("kind").asText())
+                            && resultId.equals(m.path("id").asText()) && m.path("read").asBoolean()));
+        } finally {
+            jdbc.update("DELETE FROM fams_message_receipt WHERE message_kind='RESULT' AND message_id=?", resultId);
+        }
     }
 
     @Test
@@ -2571,7 +3073,13 @@ class HandoverHttpTest {
     void transferReassignmentAuditFailureRollsBackOwnerVersionTodoAndReplay() throws Exception {
         personalTransferFixture();
         var row = claimedTransfer(transferDraft(false, false, base + 15, base + 1, base, 0), employee);
+        long requestId = row.path("id").asLong();
+        String declaration = "{\"ownershipVersion\":0,\"reason\":\"等待替代处理人\"}";
+        var unavailable = transferCall(warehouse, "POST", "/" + requestId + "/reassignment/unavailable",
+                declaration, key(), row.path("version").asLong());
+        assertEquals(200, unavailable.statusCode(), unavailable.body());
         var snapshot = reassignmentSnapshot(row);
+        assertEquals("等待替代处理人", snapshot.path("unavailableReason").asText());
         String trigger = "d615_fail_" + base;
         jdbc.execute("CREATE TRIGGER " + trigger + " BEFORE INSERT ON fams_audit_event FOR EACH ROW BEGIN IF NEW.action='CONTROLLED_REASSIGNMENT' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='owned test failure'; END IF; END");
         String identity = key(), path = "/" + row.path("id").asText() + "/reassignment";
@@ -2581,15 +3089,24 @@ class HandoverHttpTest {
             assertEquals(base + 11, jdbc.queryForObject("SELECT processor_account_id FROM fams_transfer WHERE id=?", Long.class, row.path("id").asLong()));
             assertEquals(0, count("SELECT ownership_version FROM fams_transfer WHERE id=?", row.path("id").asLong()));
             assertEquals(0, count("SELECT COUNT(*) FROM fams_transfer_event WHERE request_id=? AND event_type='CONTROLLED_REASSIGNMENT'", row.path("id").asLong()));
+            assertEquals(1, count("SELECT COUNT(*) FROM fams_todo WHERE business_type='TRANSFER'"
+                    + " AND business_id=? AND todo_type='REASSIGNMENT_REQUIRED' AND active_guard=1", requestId));
             assertEquals(0, count("SELECT COUNT(*) FROM fams_idempotency_record WHERE actor_account_id=? AND idempotency_key=?", base + 13, identity));
         } finally { jdbc.execute("DROP TRIGGER " + trigger); }
         assertEquals(200, transferCall(admin, "POST", path, body, identity, row.path("version").asLong()).statusCode());
+        assertEquals(0, count("SELECT COUNT(*) FROM fams_todo WHERE business_type='TRANSFER'"
+                + " AND business_id=? AND todo_type='REASSIGNMENT_REQUIRED' AND active_guard=1", requestId));
     }
 
     @Test
     void transferActualTargetReceiptUpdatesAllFieldsOnceWithoutEarlyCustodyOrOtherWarehouseWrites()
             throws Exception {
         personalTransferFixture();
+        var eligiblePage = transferCall(employee, "GET", "/eligible-assets?pageSize=1", null, null, null);
+        assertEquals(200, eligiblePage.statusCode(), eligiblePage.body());
+        var eligible = JSON.readTree(eligiblePage.body());
+        assertEquals(1, eligible.path("total").asInt());
+        assertEquals(Long.toString(base + 50), eligible.path("items").get(0).path("id").asText());
         var row =
                 claimedTransfer(
                         transferDraft(false, false, base + 15, base + 1, base, 0), employee);
@@ -2621,6 +3138,18 @@ class HandoverHttpTest {
                         "SELECT COUNT(*) FROM fams_asset_business_lock WHERE asset_id=? AND"
                                 + " released_at IS NULL",
                         base + 50));
+        var firstPage = transferCall(employee, "GET", "?pageSize=1", null, null, null);
+        assertEquals(200, firstPage.statusCode(), firstPage.body());
+        var listed = JSON.readTree(firstPage.body());
+        assertEquals(1, listed.path("total").asInt());
+        assertEquals(row.path("id"), listed.path("items").get(0).path("id"));
+        assertEquals(row.path("version"), listed.path("items").get(0).path("version"));
+        var secondPage = transferCall(employee, "GET", "?page=2&pageSize=1", null, null, null);
+        assertEquals(200, secondPage.statusCode(), secondPage.body());
+        assertEquals(0, JSON.readTree(secondPage.body()).path("items").size());
+        var otherPage = transferCall(login(base + 15), "GET", "", null, null, null);
+        assertEquals(200, otherPage.statusCode(), otherPage.body());
+        assertEquals(0, JSON.readTree(otherPage.body()).path("total").asInt());
         var target = login(base + 15);
         assertEquals(
                 0,
@@ -2900,6 +3429,8 @@ class HandoverHttpTest {
                         transferItemPath(row, "deliver"),
                         transferPhysical(row, null, false));
         String item = row.path("items").get(0).path("id").asText();
+        long requestId = row.path("id").asLong();
+        assertPhysicalExecutionStage("TRANSFER", requestId, "RECEIPT");
         var response =
                 transferCall(
                         target,
@@ -2920,6 +3451,7 @@ class HandoverHttpTest {
                                         null)
                                 .body());
         assertEquals("REFUSED", row.path("items").get(0).path("itemStatus").asText());
+        assertPhysicalExecutionStage("TRANSFER", requestId, "HANDOVER_EXCEPTION");
         assertEquals(
                 409,
                 transferCall(
@@ -2936,6 +3468,7 @@ class HandoverHttpTest {
                         row,
                         transferItemPath(row, "recovery"),
                         transferPhysical(row, null, false));
+        assertPhysicalExecutionStage("TRANSFER", requestId, "RECOVERY");
         assertEquals(
                 400,
                 transferCall(
@@ -2959,6 +3492,7 @@ class HandoverHttpTest {
                         transferItemPath(row, "recover"),
                         transferPhysical(row, null, true));
         assertEquals("CANCELLED", row.path("requestStatus").asText());
+        assertEquals("TERMINAL", executionRow(other, requestId, "ALL").path("stage").asText());
         assertEquals(
                 base + 10,
                 jdbc.queryForObject(
@@ -3186,6 +3720,95 @@ class HandoverHttpTest {
     }
 
     @Test
+    void sharedHandoverTodoTracksRoleLossAndClearsOnlyAfterLastResponsibilityMoves() {
+        var scan = application.getBean(com.fams.transfer.PersonnelHandoverScheduler.class);
+        long person = base + 14;
+        String open = "SELECT COUNT(*) FROM fams_todo WHERE business_type='PERSONNEL_HANDOVER' "
+                + "AND business_id=? AND todo_type='SHARED_CUSTODY_TRANSFER' AND pool_type='ASSET_ADMIN' "
+                + "AND todo_status='OPEN' AND closed_at IS NULL";
+        try {
+            jdbc.update("""
+                    UPDATE fams_asset SET lifecycle_status='IN_USE',custody_type='SHARED',storage_warehouse_id=NULL,
+                        owning_organization_id=?,using_organization_id=?,department_responsible_employee_id=?
+                    WHERE id IN (?,?)
+                    """, base, base, person, base + 50, base + 51);
+            scan.refresh();
+            assertEquals(0, count(open, person));
+            jdbc.update("DELETE FROM fams_account_role WHERE account_id=? AND role_code='DEPARTMENT_ASSET_MANAGER'", person);
+            scan.refresh();
+            scan.refresh();
+            assertEquals(1, count(open, person));
+            assertEquals(2, count("SELECT COUNT(*) FROM fams_asset WHERE department_responsible_employee_id=?", person));
+            jdbc.update("INSERT INTO fams_account_role(account_id,role_code,granted_at) "
+                    + "VALUES (?,'DEPARTMENT_ASSET_MANAGER',NOW(3))", person);
+            scan.refresh();
+            assertEquals(0, count(open, person));
+            jdbc.update("UPDATE fams_employee SET status='DISABLED' WHERE id=?", person);
+            scan.refresh();
+            assertEquals(1, count(open, person));
+            for (int i = 0; i < 2; i++) {
+                jdbc.update("UPDATE fams_asset SET custody_type='PERSONAL',department_responsible_employee_id=NULL,"
+                        + "responsible_employee_id=? WHERE id=?", base + 10, base + 50 + i);
+                scan.refresh();
+                assertEquals(1 - i, count(open, person));
+            }
+            assertEquals(2, count("SELECT COUNT(*) FROM fams_todo WHERE business_type='PERSONNEL_HANDOVER' "
+                    + "AND business_id=? AND todo_status='CLOSED'", person));
+        } finally {
+            jdbc.update("DELETE FROM fams_todo WHERE business_type='PERSONNEL_HANDOVER' AND business_id=?", person);
+        }
+    }
+
+    @Test
+    void movedEmployeeRetainsCustodyAndOnlyCurrentInventoryAndRepairReferences() throws Exception {
+        personalTransferFixture();
+        long person = base + 10;
+        long task = base + 60;
+        long repair = base + 61;
+        String path = "/personnel-handover?employeeId=" + person;
+        try {
+            jdbc.update("""
+                    INSERT INTO fams_inventory_task
+                    (id,name,task_status,range_json,starts_at,due_at,creator_account_id,created_at,updated_at)
+                    VALUES (?,'Move','IN_PROGRESS',JSON_OBJECT(),NOW(3),NOW(3)+INTERVAL 1 DAY,?,NOW(3),NOW(3))
+                    """, task, base + 13);
+            for (long asset : new long[]{base + 50, base + 51}) {
+                jdbc.update("""
+                        INSERT INTO fams_inventory_item (task_id,asset_id,asset_version,snapshot_json,executor_account_id)
+                        VALUES (?,?,0,JSON_OBJECT(),?)
+                        """, task, asset, person);
+            }
+            jdbc.update("""
+                    INSERT INTO fams_repair_request
+                    (id,asset_id,creator_account_id,responsible_employee_id,asset_version,source_snapshot_json,
+                     timezone_id,fault,impact,occurred_at,created_at,updated_at)
+                    VALUES (?,?,?,?,0,JSON_OBJECT(),'Asia/Shanghai','private fault','LOW',NOW(3),NOW(3),NOW(3))
+                    """, repair, base + 50, base + 13, person);
+            jdbc.update("UPDATE fams_employee SET organization_id=?,version=version+1 WHERE id=?", base + 1, person);
+            var response = transferCall(admin, "GET", path, null, null, null);
+            assertEquals(200, response.statusCode(), response.body());
+            var result = JSON.readTree(response.body());
+            assertEquals(base + 1, result.path("employee").path("organizationId").asLong());
+            assertEquals(1, result.path("assets").size());
+            assertEquals(1, count("SELECT COUNT(*) FROM fams_asset WHERE id=? AND responsible_employee_id=? "
+                    + "AND using_organization_id=?", base + 50, person, base));
+            assertEquals("[\"" + task + "\"]", result.path("openInventoryTaskIds").toString());
+            assertEquals("[\"" + repair + "\"]", result.path("openRepairIds").toString());
+            assertFalse(response.body().contains("private fault"));
+            assertEquals(403, transferCall(warehouse, "GET", path, null, null, null).statusCode());
+            jdbc.update("UPDATE fams_inventory_item SET executor_account_id=? WHERE task_id=?", base + 12, task);
+            jdbc.update("UPDATE fams_repair_request SET repair_status='COMPLETED' WHERE id=?", repair);
+            var after = JSON.readTree(transferCall(admin, "GET", path, null, null, null).body());
+            assertEquals("[]", after.path("openInventoryTaskIds").toString());
+            assertEquals("[]", after.path("openRepairIds").toString());
+        } finally {
+            jdbc.update("DELETE FROM fams_repair_request WHERE id=?", repair);
+            jdbc.update("DELETE FROM fams_inventory_item WHERE task_id=?", task);
+            jdbc.update("DELETE FROM fams_inventory_task WHERE id=?", task);
+        }
+    }
+
+    @Test
     void transferPersonnelAndTargetCatalogSeparateSelectionRightsFromSensitiveDataAndStopIdentity()
             throws Exception {
         personalTransferFixture();
@@ -3219,6 +3842,15 @@ class HandoverHttpTest {
                         null);
         assertEquals(200, response.statusCode(), response.body());
         assertTrue(!response.body().contains("phone"));
+        for (String kind : List.of("organization", "warehouse", "location")) {
+            var catalog = transferCall(employee, "GET", "/catalog/" + kind + "?pageSize=1", null, null, null);
+            assertEquals(200, catalog.statusCode(), catalog.body());
+            assertTrue(JSON.readTree(catalog.body()).path("items").get(0).path("id").isString());
+        }
+        var personnel = transferCall(admin, "GET", "/catalog/personnel?pageSize=1", null, null, null);
+        assertEquals(200, personnel.statusCode(), personnel.body());
+        assertTrue(JSON.readTree(personnel.body()).path("items").get(0).path("status").isString());
+        assertEquals(403, transferCall(employee, "GET", "/catalog/personnel", null, null, null).statusCode());
         assertEquals(
                 400,
                 transferCall(employee, "GET", "/catalog/employee", null, null, null).statusCode());
@@ -3389,6 +4021,38 @@ class HandoverHttpTest {
         } catch (Exception error) {
             throw new IllegalStateException(error);
         }
+    }
+
+    @Test
+    void departmentNativeTransferDraftAndSubmitPreserveCustodyThroughLostReplies() throws Exception {
+        personalTransferFixture();
+        String code = "department-transfer-" + base;
+        String foreignCode = "foreign-department-transfer-" + base;
+        jdbc.update("INSERT INTO fams_mini_binding(account_id,identity_hash,created_at) VALUES (?,?,NOW(3)),(?,?,NOW(3))",
+                base + 14, miniSessions.identityHash(new MiniWechatIdentityPort.Identity("requisition-test-app", code)),
+                base + 15, miniSessions.identityHash(new MiniWechatIdentityPort.Identity("requisition-test-app", foreignCode)));
+        var script = java.nio.file.Path.of(System.getProperty("user.dir")).getParent()
+                .resolve("apps/miniprogram/test/runtime-department-transfer-http.mjs");
+        String node = System.getenv("FAMS_TEST_NODE_EXECUTABLE");
+        var builder = new ProcessBuilder("rtk", "proxy", node == null ? "node" : node, script.toString());
+        builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
+        builder.environment().put("FAMS_TEST_WECHAT_CODE", code);
+        builder.environment().put("FAMS_TEST_FOREIGN_WECHAT_CODE", foreignCode);
+        builder.environment().put("FAMS_TEST_ASSET_ID", Long.toString(base + 50));
+        builder.environment().put("FAMS_TEST_TARGET_ORGANIZATION", Long.toString(base + 1));
+        builder.environment().put("FAMS_TEST_TARGET_EMPLOYEE", Long.toString(base + 15));
+        builder.environment().put("FAMS_TEST_TARGET_LOCATION", Long.toString(base));
+        var process = builder.redirectErrorStream(true).start();
+        assertTrue(process.waitFor(45, TimeUnit.SECONDS));
+        assertEquals(0, process.exitValue(),
+                new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+
+        assertEquals(1, count("SELECT COUNT(*) FROM fams_transfer WHERE creator_account_id=? AND request_status='PENDING_APPROVAL'",
+                base + 14));
+        assertEquals(1, count("SELECT COUNT(*) FROM fams_asset_business_lock WHERE asset_id=? AND business_type='TRANSFER'"
+                + " AND released_at IS NULL", base + 50));
+        assertEquals(base + 10, jdbc.queryForObject("SELECT responsible_employee_id FROM fams_asset WHERE id=?",
+                Long.class, base + 50));
     }
 
     @Test
@@ -3574,6 +4238,8 @@ class HandoverHttpTest {
         var notice = JSON.readTree(noticeCall(employee, "GET", "").body()).path("items").get(0);
         assertTrue(notice.path("id").isTextual());
         assertEquals(large, notice.path("id").asText());
+        assertEquals(jdbc.queryForMap("SELECT created_at FROM fams_business_result_notice WHERE id=?", large)
+                .get("created_at").toString(), notice.path("createdAt").asText());
         assertTrue(notice.path("businessId").isTextual());
         var read = noticeCall(employee, "POST", "/" + large + "/read");
         assertEquals(200, read.statusCode(), read.body());
@@ -3581,6 +4247,10 @@ class HandoverHttpTest {
         assertEquals(200, noticeObjection(employee, large, "Please check the exact result identifier", key()).statusCode());
         var review = JSON.readTree(noticeCall(admin, "GET", "/review-requests").body()).path("items").get(0);
         assertEquals(large, review.path("noticeId").asText());
+        assertEquals(jdbc.queryForMap("""
+                SELECT occurred_at FROM fams_audit_event WHERE resource_type='BUSINESS_RESULT_NOTICE'
+                AND resource_id=? AND action='RESULT_NOTICE_OBJECTION'
+                """, large).get("occurred_at").toString(), review.path("createdAt").asText());
         assertEquals(1, count("SELECT COUNT(*) FROM fams_audit_event WHERE resource_type='BUSINESS_RESULT_NOTICE' AND resource_id=? AND action='RESULT_NOTICE_OBJECTION'", large));
     }
 
@@ -3729,6 +4399,7 @@ class HandoverHttpTest {
         assertEquals(200, created.statusCode(), created.body());
         var draft = JSON.readTree(created.body());
         String id = draft.path("id").asText();
+        assertEquals(404, workbenchProxy(other, id).statusCode());
         assertEquals(
                 409,
                 proxyCall(warehouse, "POST", "/" + id + "/submit", null, key(), 0L).statusCode());
@@ -3736,6 +4407,7 @@ class HandoverHttpTest {
         assertEquals(201, uploaded.statusCode(), uploaded.body());
         var submitted = proxyCall(warehouse, "POST", "/" + id + "/submit", null, key(), 1L);
         assertEquals(200, submitted.statusCode(), submitted.body());
+        assertEquals(404, workbenchProxy(other, id).statusCode());
         assertEquals(409, proxyUpload(id, 2).statusCode());
         assertEquals(
                 403,
@@ -3744,6 +4416,27 @@ class HandoverHttpTest {
         var approved =
                 proxyCall(admin, "POST", "/" + id + "/decision", proxyDecision(true), key(), 2L);
         assertEquals(200, approved.statusCode(), approved.body());
+        assertEquals("CONTINUE", executionRow(warehouse, "PROXY_CONFIRMATION", Long.parseLong(id), "MINE")
+                .path("action").asText());
+        assertEquals("VIEW", executionRow(other, "PROXY_CONFIRMATION", Long.parseLong(id), "ALL")
+                .path("action").asText());
+        assertEquals(404, proxyCall(other, "GET", "/" + id, null, null, null).statusCode());
+        assertEquals(403, workbenchProxy(employee, id).statusCode());
+        assertEquals(403, workbenchProxy(admin, id).statusCode());
+        var readOnly = workbenchProxy(other, id);
+        assertEquals(200, readOnly.statusCode(), readOnly.body());
+        assertEquals("no-store", readOnly.headers().firstValue("Cache-Control").orElseThrow());
+        var summary = JSON.readTree(readOnly.body());
+        assertEquals(9, summary.size());
+        assertEquals("APPROVED", summary.path("status").asText());
+        assertEquals(id, summary.path("confirmationId").asText());
+        assertEquals("REQUISITION", summary.path("businessType").asText());
+        assertEquals(snapshot.path("itemId").asText(), summary.path("itemId").asText());
+        assertEquals(snapshot.path("businessId").asText(), summary.path("businessId").asText());
+        assertEquals(snapshot.path("assetCode").asText(), summary.path("assetCode").asText());
+        assertTrue(summary.path("processorName").isString());
+        assertTrue(summary.path("recordedReceiptAt").isString());
+        assertTrue(summary.path("executedAt").isNull());
         assertEquals(
                 "IN_STOCK",
                 jdbc.queryForObject(
@@ -3758,6 +4451,10 @@ class HandoverHttpTest {
         String identity = key();
         var executed = proxyCall(warehouse, "POST", "/" + id + "/execute", null, identity, 3L);
         assertEquals(200, executed.statusCode(), executed.body());
+        var after = workbenchProxy(other, id);
+        assertEquals(200, after.statusCode(), after.body());
+        assertEquals("EXECUTED", JSON.readTree(after.body()).path("status").asText());
+        assertTrue(JSON.readTree(after.body()).path("executedAt").isString());
         assertEquals(
                 executed.body(),
                 proxyCall(warehouse, "POST", "/" + id + "/execute", null, identity, 3L).body());
@@ -3837,6 +4534,13 @@ class HandoverHttpTest {
         assertEquals(id, review.path("executionId").asText());
         assertEquals("IN_USE", jdbc.queryForObject("SELECT lifecycle_status FROM fams_asset WHERE id=?",
                 String.class, base + 50));
+    }
+
+    private HttpResponse<String> workbenchProxy(Session actor, String id) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/workbench/execution/proxy-confirmations/" + id))
+                .header("Cookie", actor.cookie()).GET().build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
     @Test
@@ -3950,6 +4654,11 @@ class HandoverHttpTest {
         assertEquals(200, submitted.statusCode(), submitted.body());
         var approved = proxyCall(admin, "POST", "/" + id + "/decision", proxyDecision(true), key(), 2L);
         assertEquals(200, approved.statusCode(), approved.body());
+        var transferSummary = workbenchProxy(other, id);
+        assertEquals(200, transferSummary.statusCode(), transferSummary.body());
+        assertEquals("TRANSFER", JSON.readTree(transferSummary.body()).path("businessType").asText());
+        assertEquals("CONTINUE", executionRow(warehouse, "PROXY_CONFIRMATION", Long.parseLong(id), "MINE")
+                .path("action").asText());
         assertEquals(base + 10, jdbc.queryForObject("SELECT responsible_employee_id FROM fams_asset WHERE id=?", Long.class, base + 50));
         assertEquals(0, count("SELECT COUNT(*) FROM fams_business_result_notice WHERE execution_id=?", id));
         jdbc.update("UPDATE fams_employee SET status='DISABLED' WHERE id=?", base + 15);
@@ -4100,6 +4809,111 @@ class HandoverHttpTest {
         assertEquals(base+14,jdbc.queryForObject("SELECT responsible_employee_id FROM fams_asset WHERE id=?",Long.class,base+50));
         assertEquals(0,count("SELECT COUNT(*) FROM fams_asset_business_lock WHERE asset_id=? AND released_at IS NULL",base+50));
         assertEquals(409,targetCall(warehouse,"GET","/context?businessId="+value.path("id").asText()+"&itemId="+allocation,null,null,null).statusCode());
+    }
+
+    @Test
+    void roleRegrantKeepsDisabledRecipientCorrectionPendingUntilExplicitDecision() throws Exception {
+        var value = allocated(1);
+        value = warehouseWrite(value, 0, "deliver", delivery(value, 0));
+        long requestId = value.path("id").asLong();
+        long allocationId = value.path("allocations").get(0).path("id").asLong();
+        long assetId = base + 50;
+        String lockSql = "SELECT * FROM fams_asset_business_lock WHERE asset_id=? AND released_at IS NULL";
+        String ownershipSql = "SELECT * FROM fams_requisition_ownership WHERE request_id=? AND active_guard=1";
+        var originalLock = jdbc.queryForMap(lockSql, assetId);
+        var originalOwnership = jdbc.queryForMap(ownershipSql, requestId);
+
+        var system = login(base + 16);
+        var disabled = postIdentityChange(system, "/employees/" + (base + 10) + "/disable",
+                "{\"reason\":\"Employment ended\"}", 0);
+        assertEquals(200, disabled.statusCode(), disabled.body());
+        assertEquals("DISABLED", JSON.readTree(disabled.body()).path("status").asText());
+        assertEquals(401, call(employee, "GET", "/receipts/pending", null, null, null).statusCode());
+
+        var contextReply = targetCall(warehouse, "GET", "/context?businessId=" + requestId + "&itemId=" + allocationId,
+                null, null, null);
+        assertEquals(200, contextReply.statusCode(), contextReply.body());
+        var context = JSON.readTree(contextReply.body());
+        var proposal = targetCall(warehouse, "POST", "", targetProposal(context, base + 14), key(),
+                context.path("version").asLong());
+        assertEquals(200, proposal.statusCode(), proposal.body());
+        var pending = JSON.readTree(proposal.body());
+        String changeId = pending.path("id").asText();
+        long changeVersion = pending.path("version").asLong();
+        String changeSql = "SELECT * FROM fams_item_target_change WHERE id=?";
+        var originalChange = jdbc.queryForMap(changeSql, changeId);
+        assertEquals("PENDING", originalChange.get("change_status"));
+        String todoSql = "SELECT * FROM fams_todo WHERE business_type='ITEM_TARGET_CHANGE' AND business_id=?"
+                + " AND todo_type='TARGET_CHANGE_APPROVAL'";
+        var originalTodo = jdbc.queryForMap(todoSql, changeId);
+        assertEquals("OPEN", originalTodo.get("todo_status"));
+
+        String accountRoles = "/system-accounts/" + (base + 13) + "/roles";
+        String role = "{\"role\":\"ASSET_ADMIN\",\"reason\":\"Development role recovery\"}";
+        long accountVersion = jdbc.queryForObject("SELECT version FROM fams_system_account WHERE id=?", Long.class,
+                base + 13);
+        var revoked = postIdentityChange(system, accountRoles + "/revoke", role, accountVersion);
+        assertEquals(200, revoked.statusCode(), revoked.body());
+        assertEquals(401, targetCall(admin, "GET", "", null, null, null).statusCode());
+
+        var granted = postIdentityChange(system, accountRoles, role, accountVersion + 1);
+        assertEquals(200, granted.statusCode(), granted.body());
+        var restored = login(base + 13);
+        var list = targetCall(restored, "GET", "", null, null, null);
+        assertEquals(200, list.statusCode(), list.body());
+        var visible = JSON.readTree(list.body());
+        assertTrue(visible.path("canApprove").asBoolean(), list.body());
+        assertTrue(visible.path("items").valueStream().anyMatch(pending::equals), list.body());
+        assertTargetApprovalLink(restored, changeId, "REQUISITION", Long.toString(requestId));
+        String decision = "{\"result\":\"APPROVED\",\"reason\":\"Verified replacement recipient\"}";
+        assertEquals(403, targetCall(system, "POST", "/" + changeId + "/decision", decision, key(), changeVersion)
+                .statusCode());
+        assertEquals(404, call(department, "POST", path(value, 0, "grant"), null, key(), null).statusCode());
+        assertEquals(originalChange, jdbc.queryForMap(changeSql, changeId));
+        assertEquals(originalTodo, jdbc.queryForMap(todoSql, changeId));
+        assertEquals(originalOwnership, jdbc.queryForMap(ownershipSql, requestId));
+        assertEquals(originalLock, jdbc.queryForMap(lockSql, assetId));
+
+        var approved = targetCall(restored, "POST", "/" + changeId + "/decision", decision, key(), changeVersion);
+        assertEquals(200, approved.statusCode(), approved.body());
+        var closedTodo = jdbc.queryForMap(todoSql, changeId);
+        assertEquals(originalTodo.get("id"), closedTodo.get("id"));
+        assertEquals("CLOSED", closedTodo.get("todo_status"));
+        assertEquals(originalOwnership, jdbc.queryForMap(ownershipSql, requestId));
+        assertEquals(originalLock, jdbc.queryForMap(lockSql, assetId));
+        assertEquals("IN_STOCK", jdbc.queryForObject("SELECT lifecycle_status FROM fams_asset WHERE id=?", String.class,
+                assetId));
+
+        var grant = call(department, "POST", path(value, 0, "grant"), null, key(), null);
+        assertEquals(200, grant.statusCode(), grant.body());
+        var header = get(warehouse, Long.toString(requestId));
+        String receipt = JSON.writeValueAsString(java.util.Map.of(
+                "grant", JSON.readTree(grant.body()).path("grant").asText(),
+                "observedAssetCode", "RQ-ASSET-" + base,
+                "physicalChecked", true));
+        String receiptKey = key();
+        long version = header.path("version").asLong();
+        var received = call(department, "POST", path(value, 0, "receive"), receipt, receiptKey, version);
+        assertEquals(200, received.statusCode(), received.body());
+        assertEquals(received.body(), call(department, "POST", path(value, 0, "receive"), receipt, receiptKey, version)
+                .body());
+        assertEquals(base + 14, jdbc.queryForObject("SELECT responsible_employee_id FROM fams_asset WHERE id=?",
+                Long.class, assetId));
+        assertEquals(0, count("SELECT COUNT(*) FROM fams_asset_business_lock WHERE asset_id=? AND released_at IS NULL",
+                assetId));
+    }
+
+    private HttpResponse<String> postIdentityChange(Session system, String path, String body, long version)
+            throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1" + path))
+                .header("Content-Type", "application/json")
+                .header("Cookie", system.cookie())
+                .header("X-CSRF-Token", system.csrf())
+                .header("Idempotency-Key", key())
+                .header("If-Match-Version", Long.toString(version))
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
     @Test
@@ -4320,9 +5134,40 @@ class HandoverHttpTest {
         String decision = "{\"result\":\"APPROVED\",\"reason\":\"Physical asset, destination and new target verified\"}";
         assertEquals(404, targetCall(admin, "POST", "/" + change.path("id").asText() + "/decision", decision, key(), 0L).statusCode());
         assertEquals(403, genericTargetCall(warehouse, "TRANSFER", "POST", "/" + change.path("id").asText() + "/decision", decision, key(), 0L).statusCode());
+        String todoSql = "SELECT * FROM fams_todo WHERE business_type='ITEM_TARGET_CHANGE' AND business_id=?"
+                + " AND todo_type='TARGET_CHANGE_APPROVAL'";
+        String changeId = change.path("id").asText();
+        var originalTodo = jdbc.queryForMap(todoSql, changeId);
+        assertEquals("OPEN", originalTodo.get("todo_status"));
+        String lockSql = "SELECT * FROM fams_asset_business_lock WHERE asset_id=? AND released_at IS NULL";
+        var originalLock = jdbc.queryForMap(lockSql, base + 50);
+        var system = login(base + 16);
+        String roles = "/system-accounts/" + (base + 13) + "/roles";
+        String role = JSON.writeValueAsString(java.util.Map.of("role", "ASSET_ADMIN", "reason", "Role recovery"));
+        long version = jdbc.queryForObject("SELECT version FROM fams_system_account WHERE id=?", Long.class, base + 13);
+        assertEquals(200, postIdentityChange(system, roles + "/revoke", role, version).statusCode());
+        assertEquals(401, genericTargetCall(admin, "TRANSFER", "GET", "", null, null, null).statusCode());
+        assertEquals(403, genericTargetCall(system, "TRANSFER", "POST", "/" + changeId + "/decision",
+                decision, key(), 0L).statusCode());
+        assertEquals(originalTodo, jdbc.queryForMap(todoSql, changeId));
+        assertEquals(200, postIdentityChange(system, roles, role, version + 1).statusCode());
+        admin = login(base + 13);
+        var list = genericTargetCall(admin, "TRANSFER", "GET", "", null, null, null);
+        assertEquals(200, list.statusCode(), list.body());
+        var visible = JSON.readTree(list.body());
+        assertTrue(visible.path("canApprove").asBoolean(), list.body());
+        assertTrue(visible.path("items").valueStream().anyMatch(change::equals), list.body());
+        assertEquals(originalTodo, jdbc.queryForMap(todoSql, changeId));
+        assertEquals(originalLock, jdbc.queryForMap(lockSql, base + 50));
+        assertTrue(hasHandoverNotice(originalRecipient, initialNotice));
+        assertTargetApprovalLink(admin, changeId, "TRANSFER", row.path("id").asText());
         String approvalKey = key();
         var approved = genericTargetCall(admin, "TRANSFER", "POST", "/" + change.path("id").asText() + "/decision", decision, approvalKey, 0L);
         assertEquals(200, approved.statusCode(), approved.body());
+        var closedTodo = jdbc.queryForMap(todoSql, changeId);
+        assertEquals(originalTodo.get("id"), closedTodo.get("id"));
+        assertEquals("CLOSED", closedTodo.get("todo_status"));
+        assertEquals(originalLock, jdbc.queryForMap(lockSql, base + 50));
         assertFalse(hasHandoverNotice(originalRecipient, initialNotice));
         assertEquals(404, readHandoverNotice(originalRecipient, initialNotice));
         long currentNotice = handoverNotice("TRANSFER_ITEM", Long.parseLong(item), base + 12, false);
@@ -4369,6 +5214,19 @@ class HandoverHttpTest {
                 """, Long.class, businessType, item, account);
         handoverNoticeFixtures.add(notice);
         return notice;
+    }
+
+    private void assertTargetApprovalLink(Session reviewer, String changeId, String type, String businessId)
+            throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/messages"))
+                .header("Cookie", reviewer.cookie()).GET().build();
+        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), response.body());
+        var item = JSON.readTree(response.body()).path("items").valueStream()
+                .filter(m -> "ITEM_TARGET_CHANGE".equals(m.path("businessType").asText())
+                        && changeId.equals(m.path("businessId").asText())).findFirst().orElseThrow();
+        assertEquals(type, item.path("parentBusinessType").asText());
+        assertEquals(businessId, item.path("parentBusinessId").asText());
     }
 
     private boolean hasHandoverNotice(Session session, long notice) throws Exception {
@@ -5016,6 +5874,8 @@ class HandoverHttpTest {
         var snapshot = proxyContext(value);
         assertProxyDraftRejected(snapshot, b -> b.put("targetOrAuthorizedProxyReceived", false), 400, "PROXY_RECEIPT_EVIDENCE_REQUIRED");
         assertProxyDraftRejected(snapshot, b -> b.put("actualReceivedAt", java.time.Instant.now().plusSeconds(60).toString()), 400, "PROXY_RECEIPT_EVIDENCE_REQUIRED");
+        assertProxyDraftRejected(snapshot, b -> b.put("evidenceKind", "AUTHORIZED_PROXY"), 400, "PROXY_RECEIPT_DELEGATION_REQUIRED");
+        assertProxyDraftRejected(snapshot, b -> b.put("evidenceKind", "SELF_STATEMENT"), 400, "PROXY_RECEIPT_EVIDENCE_REQUIRED");
         assertProxyDraftRejected(snapshot, b -> b.put("evidenceKind", "UNKNOWN"), 400, "PROXY_RECEIPT_EVIDENCE_REQUIRED");
         assertProxyDraftRejected(snapshot, b -> b.put("collectionMethod", "UNKNOWN"), 400, "PROXY_RECEIPT_EVIDENCE_REQUIRED");
         assertProxyDraftRejected(snapshot, b -> b.put("collectionMethod", "MANUAL_RECORD").put("manualReason", ""), 400, "PROXY_RECEIPT_EVIDENCE_REQUIRED");
@@ -5046,6 +5906,11 @@ class HandoverHttpTest {
         var uploaded = proxyUpload(id, 0);
         assertEquals(201, uploaded.statusCode(), uploaded.body());
         String object = JSON.readTree(uploaded.body()).path("objectId").asText();
+        jdbc.update("UPDATE fams_proxy_confirmation SET delegated_receipt=FALSE WHERE id=?", id);
+        var inconsistent = proxyCall(warehouse, "POST", "/" + id + "/submit", null, key(), 1L);
+        assertEquals(400, inconsistent.statusCode(), inconsistent.body());
+        assertTrue(inconsistent.body().contains("PROXY_RECEIPT_DELEGATION_REQUIRED"));
+        jdbc.update("UPDATE fams_proxy_confirmation SET delegated_receipt=TRUE WHERE id=?", id);
         jdbc.update("UPDATE fams_attachment SET scan_status='UNAVAILABLE' WHERE object_id=?", object);
         assertEquals(409, proxyCall(warehouse, "POST", "/" + id + "/submit", null, key(), 1L).statusCode());
         jdbc.update("UPDATE fams_attachment SET scan_status='CLEAN',size_bytes=size_bytes+1 WHERE object_id=?", object);
@@ -5073,6 +5938,52 @@ class HandoverHttpTest {
         assertEquals(200, proxyCall(warehouse, "POST", "", body.toString(), key(), null).statusCode());
         assertEquals(0, count("SELECT COUNT(*) FROM fams_business_result_notice WHERE business_id=?", snapshot.path("businessId").asText()));
         assertEquals("IN_STOCK", jdbc.queryForObject("SELECT lifecycle_status FROM fams_asset WHERE id=?", String.class, base + 50));
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "d6.15.proxy.runtime", matches = "true")
+    void proxyConfirmationLeaveWithAuthorizedSigner() throws Exception {
+        verifyNonMedicalReceipt(true);
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "d6.15.proxy.runtime", matches = "true")
+    void proxyConfirmationReminderWithPersonalSignature() throws Exception {
+        verifyNonMedicalReceipt(false);
+    }
+
+    private void verifyNonMedicalReceipt(boolean delegated) throws Exception {
+        var value = allocated(1);
+        var snapshot = proxyContext(warehouseWrite(value, 0, "deliver", delivery(value, 0)));
+        var draft = (tools.jackson.databind.node.ObjectNode) JSON.readTree(proxyDraft(snapshot));
+        String reason = delegated ? "接收人休假，已授权同事现场代收" : "接收人已签收，催办后仍未完成线上确认";
+        draft.put("cannotConfirmReason", reason);
+        if (delegated) {
+            draft.put("delegatedReceipt", true).put("actualSigner", "代收同事").putNull("actualSignerEmployeeId")
+                    .put("delegationRelationship", "同部门授权同事").put("delegationBasis", "已核对指定资产书面授权及签收单")
+                    .put("collectionMethod", "MANUAL_RECORD").put("manualReason", "标签磨损，现场逐项核对实物编号")
+                    .put("evidenceKind", "AUTHORIZED_PROXY");
+        } else {
+            draft.put("collectionMethod", "SCAN_CONFIRMED");
+        }
+        var created = proxyCall(warehouse, "POST", "", draft.toString(), key(), null);
+        assertEquals(200, created.statusCode(), created.body());
+        String id = JSON.readTree(created.body()).path("id").asText();
+        assertEquals(201, proxyUpload(id, 0).statusCode());
+        assertEquals(200, proxyCall(warehouse, "POST", "/" + id + "/submit", null, key(), 1L).statusCode());
+        var approved = proxyCall(admin, "POST", "/" + id + "/decision", proxyDecision(true), key(), 2L);
+        assertEquals(200, approved.statusCode(), approved.body());
+        assertEquals(0, count("SELECT COUNT(*) FROM fams_business_result_notice WHERE execution_id=?", id));
+        var result = proxyCall(warehouse, "POST", "/" + id + "/execute", null, key(), 3L);
+        assertEquals(200, result.statusCode(), result.body());
+        var receipt = JSON.readTree(result.body());
+        assertEquals(reason, receipt.path("cannotConfirmReason").asText());
+        assertEquals(draft.path("collectionMethod"), receipt.path("collectionMethod"));
+        assertEquals(draft.path("evidenceKind"), receipt.path("evidenceKind"));
+        assertEquals(base + 10, jdbc.queryForObject(
+                "SELECT responsible_employee_id FROM fams_asset WHERE id=?", Long.class, base + 50));
+        assertEquals(1, count("SELECT COUNT(*) FROM fams_business_result_notice WHERE execution_id=?"
+                + " AND recipient_employee_id=?", id, base + 10));
     }
 
     private void assertProxyDraftRejected(JsonNode snapshot,

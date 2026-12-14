@@ -91,6 +91,12 @@ async function send(path: string, body?: unknown, version = selected.value?.vers
 }
 function create() {
   if (!warehouse.value || !snapshot.value || !form.value.actualReceivedAt) return;
+  const proof = form.value;
+  if (proof.delegatedReceipt !== (proof.evidenceKind === "AUTHORIZED_PROXY")
+    || proof.delegatedReceipt && (!proof.delegationRelationship.trim() || !proof.delegationBasis.trim())) {
+    error.value = "授权代收须勾选代理签收、选择授权代收凭证，并填写代理关系及授权依据。";
+    return;
+  }
   const at = new Date(form.value.actualReceivedAt); if (!Number.isFinite(at.getTime())) { error.value = "请填写有效的实际签收时间。"; return; }
   void send("/proxy-confirmations", { ...form.value, snapshot: snapshot.value, businessId: snapshot.value.businessId, itemId: snapshot.value.itemId,
     actualSignerEmployeeId: form.value.delegatedReceipt ? null : form.value.actualSignerEmployeeId, actualReceivedAt: at.toISOString() }, 0);
@@ -186,7 +192,9 @@ onBeforeUnmount(() => { clear(); });
         <p>实际签收人：{{ selected.actualSigner }} · 时间：{{ receivedTimeText }}</p>
         <p>无法确认原因：{{ selected.cannotConfirmReason }}；联系记录：{{ selected.contactRecord }}</p>
         <p v-if="selected.delegatedReceipt">代理关系：{{ selected.delegationRelationship }}；授权依据：{{ selected.delegationBasis }}</p>
-        <p>凭证 {{ proxyEvidenceLabels[selected.evidenceKind] }} · 采集 {{ proxyCollectionLabels[selected.collectionMethod] }} {{ selected.manualReason }}</p>
+        <p>提交人声明的凭证类别：{{ proxyEvidenceLabels[selected.evidenceKind] || '类别未知' }} · 采集方式：{{ proxyCollectionLabels[selected.collectionMethod] || '方式未知' }}</p>
+        <p v-if="selected.manualReason">手工记录原因：{{ selected.manualReason }}</p>
+        <p class="fams-panel-subtitle">扫码仅用于识别资产。审批通过不代表凭证已鉴真，仅凭自述不能代确认。</p>
         <p>提交账号 {{ selected.creatorAccountId }} · 批准账号 {{ selected.approverAccountId ?? '待批准' }} · 执行账号 {{ selected.executorAccountId ?? '待执行' }}</p>
         <p v-if="selected.decisionReason">决定说明：{{ selected.decisionReason }}</p>
         <router-link :to="selectedBusinessLink">查看业务单据与核查入口</router-link>

@@ -2,6 +2,7 @@ package com.fams.report;
 
 import com.fams.assetimport.AssetImportWorkbook;
 import com.fams.auth.AssetActorContext;
+import com.fams.auth.AssetLedgerExportAccess;
 
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -19,9 +20,11 @@ import org.springframework.transaction.annotation.Transactional;
 class InboundTimingReportService {
     private static final int EXPORT_LIMIT = 10_000;
     private final JdbcTemplate db;
+    private final AssetLedgerExportAccess exports;
     private final Clock clock;
 
-    InboundTimingReportService(JdbcTemplate db, Clock clock) {
+    InboundTimingReportService(AssetLedgerExportAccess exports, JdbcTemplate db, Clock clock) {
+        this.exports = exports;
         this.db = db;
         this.clock = clock;
     }
@@ -36,6 +39,7 @@ class InboundTimingReportService {
 
     @Transactional
     public String export(AssetActorContext.Actor actor, Filter filter) {
+        exports.requireReportExport(actor);
         var rows = query(filter, null, EXPORT_LIMIT + 1);
         if (rows.size() > EXPORT_LIMIT) {
             throw new ExportLimit();
@@ -56,7 +60,10 @@ class InboundTimingReportService {
     }
 
     private List<Row> query(Filter filter, Long before, int limit) {
-        return db.query("SELECT * FROM (" + filter.kind().sql + """
+        return db.query("""
+                SELECT f.id,f.receipt_no,f.receipt_id,f.processor_account_id,f.stage_result,f.started_at,f.finished_at
+                FROM (
+                """ + filter.kind().sql + """
                 ) f WHERE (? IS NULL OR f.receipt_id=?)
                     AND (? IS NULL OR f.stage_result=?)
                     AND (? IS NULL OR f.id<?)
@@ -68,7 +75,8 @@ class InboundTimingReportService {
                             row.getString("processor_account_id"), row.getString("stage_result"),
                             started == null ? null : started.toInstant(), finished.toInstant(),
                             started == null || finished.before(started) ? null
-                                    : java.time.Duration.between(started.toInstant(), finished.toInstant()).toSeconds());
+                                    : java.time.Duration.between(started.toInstant(),
+                                            finished.toInstant()).toSeconds());
                 }, filter.receiptId(), filter.receiptId(), filter.status(), filter.status(), before, before, limit);
     }
 
@@ -89,6 +97,7 @@ class InboundTimingReportService {
                 JOIN fams_inbound_decision d ON d.receipt_id=r.id AND d.decision_result='APPROVED'
                 WHERE a.resource_type='INBOUND' AND a.action='INBOUND_WAREHOUSE_CLAIMED'
                 """),
+        // CHECKSTYLE.OFF: LineLength - frozen SQL/CSV literal; re-wrapping changes the value
         FIRST_EXECUTION("""
                 SELECT r.id,r.id AS receipt_id,r.receipt_no,CAST(a.accepted_by_account_id AS CHAR) AS processor_account_id,
                     'ACCEPTED' AS stage_result,o.acquired_at AS started_at,a.accepted_at AS finished_at
@@ -102,6 +111,7 @@ class InboundTimingReportService {
                     WHERE ii.receipt_id=r.id ORDER BY aa.accepted_at,aa.id LIMIT 1
                 )
                 """),
+        // CHECKSTYLE.ON: LineLength
         REASSIGNMENT("""
                 SELECT a.id,r.id AS receipt_id,r.receipt_no,
                     JSON_UNQUOTE(JSON_EXTRACT(a.detail_json,'$.processorAccountId')) AS processor_account_id,

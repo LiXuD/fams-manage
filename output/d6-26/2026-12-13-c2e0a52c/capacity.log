@@ -1,0 +1,3 @@
+D6_08_CAPACITY rows=10000 bytes=341570 generateMs=2077 uploadMs=831 previewMs=1512 peakHeapMiB=562
+D6_08_CAPACITY boundaryRows=20000 rejectedRows=20001 rejectedBytes=20971521 parsePeakHeapMiB=414
+D6_08_CAPACITY assets=100000 inStock=80000 inUse=20000 seedMs=5295 listMs=10 countMs=10 detailMs=7 scanMs=6 listKey=idx_asset_ledger detailKey=PRIMARY scanKey=uk_asset_tag_hash

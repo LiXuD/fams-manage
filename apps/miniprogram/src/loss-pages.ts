@@ -20,12 +20,12 @@ const blankTransfer = (): TransferSelection => ({
     organizations: [], people: [], places: [], warehouses: [], warehouse: "", organization: "", owner: "", person: "", place: "",
     custody: "PERSONAL", checked: false, sameCustodian: false, reason: "",
 });
-interface Data { transfer: TransferSelection; locations: Place[]; locationPage: number; locationTotal: number; selectedLocation: string; returnChecked: boolean; rows: Report[]; assets: Asset[]; detail: Report | null; page: number; total: number; assetPage: number; assetTotal: number; selectedAsset: string;
+interface Data { transfer: TransferSelection; locations: Place[]; locationPage: number; locationTotal: number; selectedLocation: string; returnChecked: boolean; rows: Report[]; assets: Asset[]; detail: Report | null; page: number; total: number; assetPage: number; assetTotal: number; assetFocused: boolean; selectedAsset: string;
     factoryChecked: boolean; factoryDamaged: boolean; observedAssetCode: string; observedSerialNumber: string; foundDate: string; foundTime: string; recoveryEvidence: string; recoveryChecked: boolean; damagedChecked: boolean; repairFault: string; repairImpact: string; followUpOnly: boolean; relatedClues: string; inabilityReason: string; responsibilityEvidence: string; findings: string; confirmDate: string; confirmTime: string; reviewDate: string; reviewTime: string; busy: boolean; stale: boolean; retry: boolean; confirmation: string; pendingLabel: string; error: string; notice: string; lastDate: string; lastTime: string; lastLocation: string; circumstances: string;
     scrapReason: string; scrapCondition: string; scrapReceiptId: string;
     reason: string; custodianVerification: string; searchedScope: string; searchDate: string; searchTime: string; nextReviewDate: string; photoPath: string; photoName: string }
 interface Context { data: Data; setData(update: Partial<Data>): void }
-const blank = (): Data => ({ transfer: blankTransfer(), locations: [], locationPage: 0, locationTotal: 0, rows: [], assets: [], detail: null, page: 1, total: 0, assetPage: 1, assetTotal: 0, selectedAsset: "", followUpOnly: false, observedAssetCode: "", observedSerialNumber: "", foundDate: "", foundTime: "", recoveryEvidence: "", recoveryChecked: false, returnChecked: false, selectedLocation: "", damagedChecked: false, factoryChecked: false, factoryDamaged: false, repairFault: "", repairImpact: "MEDIUM", relatedClues: "", inabilityReason: "", responsibilityEvidence: "", findings: "", confirmDate: "", confirmTime: "", reviewDate: "", reviewTime: "", busy: false, stale: true, retry: false, confirmation: "", pendingLabel: "", error: "", notice: "", lastDate: "", lastTime: "", lastLocation: "", circumstances: "", scrapReason: "", scrapCondition: "", scrapReceiptId: "", reason: "", custodianVerification: "", searchedScope: "", searchDate: "", searchTime: "", nextReviewDate: "", photoPath: "", photoName: "" });
+const blank = (): Data => ({ transfer: blankTransfer(), locations: [], locationPage: 0, locationTotal: 0, rows: [], assets: [], detail: null, page: 1, total: 0, assetPage: 1, assetTotal: 0, assetFocused: false, selectedAsset: "", followUpOnly: false, observedAssetCode: "", observedSerialNumber: "", foundDate: "", foundTime: "", recoveryEvidence: "", recoveryChecked: false, returnChecked: false, selectedLocation: "", damagedChecked: false, factoryChecked: false, factoryDamaged: false, repairFault: "", repairImpact: "MEDIUM", relatedClues: "", inabilityReason: "", responsibilityEvidence: "", findings: "", confirmDate: "", confirmTime: "", reviewDate: "", reviewTime: "", busy: false, stale: true, retry: false, confirmation: "", pendingLabel: "", error: "", notice: "", lastDate: "", lastTime: "", lastLocation: "", circumstances: "", scrapReason: "", scrapCondition: "", scrapReceiptId: "", reason: "", custodianVerification: "", searchedScope: "", searchDate: "", searchTime: "", nextReviewDate: "", photoPath: "", photoName: "" });
 const day = (date: Date) => [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
 const time = (date: Date) => [date.getHours(), date.getMinutes()].map(value => String(value).padStart(2, "0")).join(":");
 function actual(date: string, clock: string, original?: string) {
@@ -37,7 +37,7 @@ function actual(date: string, clock: string, original?: string) {
 
 /** Unknown outcomes retain immutable requests and identity-bound file copies through hide/show. */
 export function createLossPage(getServices: () => MiniServices) {
-    let services: MiniServices, identity = "", live = false, generation = 0, selectedId = "", photo = "", followUpOnly = false;
+    let services: MiniServices, identity = "", live = false, generation = 0, selectedId = "", focusAsset = "", photo = "", followUpOnly = false;
     let pending: Intent | null = null, prepared: Intent | null = null;
     const instants: Record<string, string> = {};
     const base = "/api/v1/mini/loss-reports";
@@ -45,7 +45,7 @@ export function createLossPage(getServices: () => MiniServices) {
     const current = (epoch: number) => live && generation === epoch && identity === owner();
     const discard = (file?: FactoryEvidenceFile) => { if (file) services.sessions.discardFactoryEvidence(file.path); };
     const clearPhoto = () => { if (photo) { const old = photo; photo = ""; services.sessions.discardInventoryPhoto(old); } };
-    const wipe = (page: Context) => { const files = new Set([pending?.file, prepared?.file]); pending = null; prepared = null; selectedId = ""; followUpOnly = false; clearPhoto(); page.setData(blank()); for (const file of files) discard(file); };
+    const wipe = (page: Context) => { const files = new Set([pending?.file, prepared?.file]); pending = null; prepared = null; selectedId = ""; focusAsset = ""; followUpOnly = false; clearPhoto(); page.setData(blank()); for (const file of files) discard(file); };
     const ensure = (page: Context) => { if (!live) return false; if (owner() === identity) return true; wipe(page); page.setData({ error: "身份已变化，原报失资料已隐藏。" }); return false; };
     const editable = (page: Context) => ensure(page) && !page.data.busy && !page.data.stale && !pending && !prepared;
     const failure = (page: Context, error: unknown) => {
@@ -57,11 +57,12 @@ export function createLossPage(getServices: () => MiniServices) {
     const readState = async (page: Context, epoch: number) => {
         const rows = await services.sessions.request("GET", base + (followUpOnly ? "/follow-ups" : "") + `?page=${page.data.page}&pageSize=20`) as { items: Report[]; total: number };
         if (!current(epoch)) return false;
-        const assets = followUpOnly ? { items: [], total: 0 } : await services.sessions.request("GET", base + `/eligible?page=${page.data.assetPage}&pageSize=20`) as { items: Asset[]; total: number };
+        const assetFilter = focusAsset ? `&assetId=${focusAsset}` : "";
+        const assets = followUpOnly ? { items: [], total: 0 } : await services.sessions.request("GET", base + `/eligible?page=${page.data.assetPage}&pageSize=20${assetFilter}`) as { items: Asset[]; total: number };
         if (!current(epoch)) return false;
         const detail = selectedId ? await services.sessions.request("GET", base + "/" + selectedId) as Report : null;
         if (!current(epoch)) return false;
-        page.setData({ followUpOnly, rows: rows.items, total: rows.total, assets: assets.items, assetTotal: assets.total, detail, stale: false, retry: !!pending, pendingLabel: pending?.label ?? "" }); return true;
+        page.setData({ followUpOnly, rows: rows.items, total: rows.total, assets: assets.items, assetTotal: assets.total, assetFocused: !!focusAsset, selectedAsset: assets.items.find(asset => asset.id === focusAsset)?.id ?? "", detail, stale: false, retry: !!pending, pendingLabel: pending?.label ?? "" }); return true;
     };
     const read = async (page: Context) => {
         if (!ensure(page) || page.data.busy || prepared) return;
@@ -321,9 +322,18 @@ export function createLossPage(getServices: () => MiniServices) {
             if (editable(this)) this.setData({ transfer: { ...this.data.transfer, sameCustodian: event.detail.value } });
         },
         onTransferReason(this: Context, event: { detail: { value: string } }) {
-            if (editable(this)) this.setData({ transfer: { ...this.data.transfer, reason: event.detail.value } });
+            if (editable(this)) this.setData({ "transfer.reason": event.detail.value } as Partial<Data>);
         },
-        onLoad(options: { id?: string }) { selectedId = /^[1-9][0-9]{0,18}$/.test(options.id ?? "") ? options.id! : ""; },
+        onLoad(options: { id?: string; assetId?: string }) {
+            selectedId = /^[1-9][0-9]{0,18}$/.test(options.id ?? "") ? options.id! : "";
+            focusAsset = /^[1-9][0-9]{0,18}$/.test(options.assetId ?? "") ? options.assetId! : "";
+        },
+        onShowAllAssets(this: Context) {
+            if (!editable(this)) return;
+            focusAsset = "";
+            this.setData({ assetPage: 1 });
+            return read(this);
+        },
         async onShow(this: Context) { live = true; const next = getServices(); if (services && identity !== JSON.stringify([next.sessions.identity,next.sessions.identityRevision])) wipe(this); services = next; identity = owner(); await read(this); },
         onHide(this: Context) { live = false; generation++; const file = prepared?.file; prepared = null; clearPhoto(); discard(file); this.setData(blank()); },
         onUnload(this: Context) { live = false; generation++; wipe(this); },

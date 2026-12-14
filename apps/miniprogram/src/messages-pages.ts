@@ -3,7 +3,7 @@ import { MiniRequestError } from "./session.ts";
 import { proxyMessage, proxyTime } from "./proxy-confirmation-pages.ts";
 
 interface Message {
-    id: string; kind: "TODO" | "REMINDER"; businessType: string; businessId: string; stage: string;
+    id: string; kind: "TODO" | "REMINDER" | "RESULT"; businessType: string; businessId: string; stage: string;
     objectStage: string; poolType: string; assigneeAccountId: string; openedAt: string; deadlineAt: string; read: boolean;
 }
 interface Row extends Message { rowKey: string; label: string; businessDisplay: string; openedDisplay: string;
@@ -20,13 +20,13 @@ const TIERS: Record<string, string> = { DUE_IN_3_DAYS: "提前3日", DUE_IN_1_DA
 const STAGES: Record<string, string> = { ADMIN_DECISION: "管理员确认", WAREHOUSE_CLAIM: "库管领取",
     FIRST_EXECUTION: "首次执行", HANDOVER_RECEIPT: "实物接收", INVENTORY_COMPLETION: "盘点完成",
     FACTORY_RETURN: "返厂收回", LOSS_REVIEW: "报失复核", SCRAP_DISPOSITION: "报废处置" };
-const TODOS: Record<string, string> = { APPROVAL: "待管理员确认", CLAIM: "待库管领取", PROCESS: "待维修处理",
+const TODOS: Record<string, string> = { SHARED_CUSTODY_TRANSFER: "公用资产责任待移交", APPROVAL: "待管理员确认", CLAIM: "待库管领取", PROCESS: "待维修处理",
     RECEIPT: "待实物接收", OPINION: "待补充技术意见", VERIFY: "待核实", SEARCH: "待查找跟进",
     HANDOVER_EXCEPTION: "交接异常待处理", RETURN_EXCEPTION: "返还异常待处理", OVERDUE: "逾期跟进",
     FACTORY_DISPATCH: "待寄出返厂", FACTORY_SCOPE_APPROVAL: "待返厂范围确认", RESTORE_REQUIRED: "待恢复保管",
     DISPOSITION: "待实际处置", LOST_FOLLOW_UP: "待遗失跟进", REASSIGNMENT_REQUIRED: "需要转派",
     INVENTORY_CONFLICT: "盘点冲突待复核", INVENTORY_DIFFERENCE: "盘点差异待复核" };
-const BUSINESSES: Record<string, string> = { INBOUND: "入库单", REQUISITION: "领用申请",
+const BUSINESSES: Record<string, string> = { PERSONNEL_HANDOVER: "人员交接", INBOUND: "入库单", REQUISITION: "领用申请",
     REQUISITION_ALLOCATION: "领用分配", LOAN: "借用", LOAN_EXTENSION: "借用延期", ASSET_RETURN: "退还",
     TRANSFER: "调拨", TRANSFER_ITEM: "调拨明细", REQUISITION_HANDOVER: "领用交接",
     INVENTORY_TASK: "盘点任务", REPAIR: "报修单", REPAIR_FACTORY_ROUND: "返厂轮次",
@@ -38,7 +38,10 @@ const LINKS: Record<string, string> = { SCRAP: "/pages/scrap-requests/index", LO
 const empty = (exception: boolean): Data => ({ rows: [], page: 1, total: 0, unread: 0, busy: false,
     retryable: false, error: "", notice: "", exception });
 
+const shortageLabels: Record<string, string> = { STOCK_SHORTAGE: "库存不足", SPECIFICATION_MISMATCH: "规格不匹配",
+    TEMPORARILY_UNAVAILABLE: "暂不可用", OTHER: "其他原因" };
 function label(row: Message): string {
+    if (row.kind === "RESULT") return `申请无法满足 · ${shortageLabels[row.stage] ?? "查看申请明细"}`;
     if (row.kind === "TODO") return `待办 · ${TODOS[row.stage] ?? row.stage}`;
     return `提醒 · ${STAGES[row.objectStage] ?? row.objectStage} ${TIERS[row.stage] ?? row.stage}`;
 }

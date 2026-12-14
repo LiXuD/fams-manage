@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ARCH 浏览器实测的可弃置真实栈：隔离 MySQL + fams-product 后端 + vite dev。
 
-用法：python3 scripts/run-arch-ui-stack.py [--web-dir apps/web] [--web-port 5173] [--seed <file.sql>]
+用法：python3 scripts/run-arch-ui-stack.py [--web-dir apps/web] [--web-port 5173] [--backend-port 8080] [--seed <file.sql>]
 启动成功后把容器名/端口/凭据写入 --info-file（默认 /tmp/fams-arch-stack.json），
 然后阻塞直到收到 SIGTERM；退出时删除自己创建的容器，不留残余。
 
@@ -21,7 +21,6 @@ import signal
 import socket
 import subprocess
 import sys
-import threading
 import time
 import urllib.error
 import urllib.request
@@ -31,8 +30,8 @@ ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "mysql:8.4.11@sha256:3466ba4a4828aa8d46fb7c3bc16b67b781c98413cf4ea0fac6feaa6e881faa26"
 CLAMAV_IMAGE = "clamav/clamav:1.4.6"
 JAR = ROOT / "backend/target/contract-generation-probe-0.1.0-SNAPSHOT.jar"
-JAVA_HOME = "/Users/lixd/Library/Java/JavaVirtualMachines/graalvm-jdk-21.0.7/Contents/Home"
-NODE_BIN = "/Users/lixd/.nvm/versions/node/v24.18.0/bin"
+JAVA_HOME = os.environ.get("FAMS_ARCH_JAVA_HOME") or os.environ.get("JAVA_HOME")
+NODE_BIN = os.environ.get("FAMS_ARCH_NODE_BIN")
 
 
 def checked(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -176,6 +175,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--web-dir", default=str(ROOT / "apps/web"))
     parser.add_argument("--web-port", type=int, default=5173)
+    parser.add_argument("--backend-port", type=int, default=8080)
     parser.add_argument("--seed", type=Path, default=None)
     parser.add_argument("--info-file", type=Path, default=Path("/tmp/fams-arch-stack.json"))
     parser.add_argument("--sql", action="store_true", help="read SQL from stdin, print result, exit")
@@ -187,11 +187,22 @@ def main() -> int:
     if args.sql:
         info = json.loads((args.from_info or args.info_file).read_text())
         result = subprocess.run(
-            ["rtk", "docker", "exec", "-i", info["container"], "mysql", "-uroot",
+            ["rtk", "docker", "exec", "-i", info["container"], "mysql", "--default-character-set=utf8mb4", "-uroot",
              f"-p{info['rootPassword']}", "--table", info["database"]],
             text=True, capture_output=True, input=sys.stdin.read(), check=False)
         print(result.stdout or result.stderr)
         return result.returncode
+
+    if args.web_port == args.backend_port:
+        parser.error("Web and backend ports must be different")
+    for port in (args.web_port, args.backend_port):
+        if not 1 <= port <= 65535:
+            parser.error("Expected TCP port in 1..65535")
+        with socket.socket() as probe:
+            try:
+                probe.bind(("127.0.0.1", port))
+            except OSError:
+                parser.error(f"Loopback port {port} is unavailable")
 
     if not JAR.is_file():
         raise RuntimeError("Build the backend jar first: ./mvnw -DskipTests package (Java 21)")
@@ -208,7 +219,7 @@ def main() -> int:
     logs: list[Path] = []
     directory = Path(f"/tmp/fams-arch-ui-{suffix}")
     directory.mkdir(parents=True, exist_ok=True)
-    stop = threading.Event()
+    stopping = False
 
     def cleanup(code: int = 0) -> int:
         for process in reversed(processes):
@@ -218,9 +229,9 @@ def main() -> int:
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 process.kill()
-        subprocess.run(["rtk", "docker", "rm", "-f", container], capture_output=True, check=False)
+        subprocess.run(["rtk", "docker", "rm", "-f", "-v", container], capture_output=True, check=False)
         if args.attachments:
-            subprocess.run(["rtk", "docker", "rm", "-f", scanner], capture_output=True, check=False)
+            subprocess.run(["rtk", "docker", "rm", "-f", "-v", scanner], capture_output=True, check=False)
         for path in (directory / "attachments",):
             subprocess.run(["rtk", "rm", "-rf", str(path)], capture_output=True, check=False)
         for log in logs:
@@ -231,8 +242,12 @@ def main() -> int:
                 print(f"== {log.name}\n" + "\n".join(text.splitlines()[-25:]), file=sys.stderr)
         return code
 
-    signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    def request_stop(_signum: int, _frame: object) -> None:
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, request_stop)
+    signal.signal(signal.SIGINT, request_stop)
     try:
         result = subprocess.run(
             ["rtk", "docker", "run", "-d", "--name", container,
@@ -262,7 +277,7 @@ def main() -> int:
             """One statement per call so a rejected row (check constraint, unknown column) only costs that block."""
             failure = ""
             for piece in [part.strip() for part in statement.split(";") if part.strip()]:
-                outcome = subprocess.run(["rtk", "docker", "exec", "-i", container, "mysql", "-uroot",
+                outcome = subprocess.run(["rtk", "docker", "exec", "-i", container, "mysql", "--default-character-set=utf8mb4", "-uroot",
                                           f"-p{root_password}", database],
                                          input=piece + ";", text=True, capture_output=True, check=False)
                 if outcome.returncode:
@@ -294,9 +309,12 @@ def main() -> int:
             (directory / "attachments").mkdir(exist_ok=True)
 
         environment = os.environ.copy()
+        if NODE_BIN:
+            environment["PATH"] = f"{NODE_BIN}{os.pathsep}{environment.get('PATH', '')}"
+        if JAVA_HOME:
+            environment["JAVA_HOME"] = JAVA_HOME
+            environment["PATH"] = f"{Path(JAVA_HOME) / 'bin'}{os.pathsep}{environment.get('PATH', '')}"
         environment.update({
-            "JAVA_HOME": JAVA_HOME,
-            "PATH": f"{JAVA_HOME}/bin:{NODE_BIN}:{environment.get('PATH', '')}",
             "SPRING_DATASOURCE_URL": (f"jdbc:mysql://127.0.0.1:{port}/{database}"
                                       "?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"),
             "SPRING_DATASOURCE_USERNAME": "arch_ui",
@@ -312,11 +330,11 @@ def main() -> int:
         with backend_log.open("wb") as handle:
             backend = subprocess.Popen(
                 ["rtk", "java", "-jar", str(JAR), "--spring.profiles.active=fams-product",
-                 "--server.address=127.0.0.1", "--server.port=8080", *attachment_args],
+                 "--server.address=127.0.0.1", f"--server.port={args.backend_port}", *attachment_args],
                 cwd=ROOT, env=environment, stdout=handle, stderr=subprocess.STDOUT, start_new_session=True)
         processes.append(backend)
         # Flyway runs at startup, so seeding only has a schema once the backend is ready.
-        wait_for(lambda: ready("http://127.0.0.1:8080/api/v1/auth/me", backend), "backend", 180)
+        wait_for(lambda: ready(f"http://127.0.0.1:{args.backend_port}/api/v1/auth/me", backend), "backend", 180)
 
         digest = checked(["rtk", "htpasswd", "-nbBC", "12", "arch", password])
         bcrypt = digest.stdout.strip().split(":", 1)[1]
@@ -325,27 +343,31 @@ def main() -> int:
         if args.seed:
             seed(args.seed.read_text(), args.seed.name)
 
+        web_environment = os.environ.copy()
+        web_environment["FAMS_ARCH_BACKEND_PORT"] = str(args.backend_port)
+        if NODE_BIN:
+            web_environment["PATH"] = f"{NODE_BIN}{os.pathsep}{web_environment.get('PATH', '')}"
         web_log = directory / "web.log"
         logs.append(web_log)
         with web_log.open("wb") as handle:
             web = subprocess.Popen(
-                ["rtk", "env", f"PATH={NODE_BIN}:{os.environ.get('PATH', '')}", "npx", "vite",
-                 "--port", str(args.web_port), "--strictPort", "--host", "127.0.0.1"],
-                cwd=web_dir, env=os.environ.copy(), stdout=handle, stderr=subprocess.STDOUT, start_new_session=True)
+                ["rtk", "npx", "vite", "--port", str(args.web_port), "--strictPort", "--host", "127.0.0.1"],
+                cwd=web_dir, env=web_environment, stdout=handle, stderr=subprocess.STDOUT, start_new_session=True)
         processes.append(web)
         wait_for(lambda: ready(f"http://127.0.0.1:{args.web_port}/login", web), "web", 120)
 
         args.info_file.write_text(json.dumps({
             "container": container, "database": database, "mysqlPort": port,
             "rootPassword": root_password, "password": password, "logDir": str(directory),
-            "webPort": args.web_port, "webDir": str(web_dir),
+            "backendPort": args.backend_port, "webPort": args.web_port, "webDir": str(web_dir),
         }, indent=2))
-        print(f"READY web=http://127.0.0.1:{args.web_port} backend=8080 mysql={port} "
+        print(f"READY web=http://127.0.0.1:{args.web_port} backend={args.backend_port} mysql={port} "
               f"accounts=admin,warehouse,employee logs={directory}", flush=True)
-        while not stop.wait(2):
+        while not stopping:
             for label, process in (("backend", backend), ("web", web)):
                 if process.poll() is not None:
                     raise RuntimeError(f"{label} exited during the sweep")
+            time.sleep(2)
         return 0
     finally:
         cleanup()

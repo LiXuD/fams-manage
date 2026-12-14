@@ -2,6 +2,7 @@ package com.fams.report;
 
 import com.fams.assetimport.AssetImportWorkbook;
 import com.fams.auth.AssetActorContext;
+import com.fams.auth.AssetLedgerExportAccess;
 
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -19,9 +20,11 @@ import org.springframework.transaction.annotation.Transactional;
 class BusinessExceptionReportService {
     private static final int EXPORT_LIMIT = 10_000;
     private final JdbcTemplate db;
+    private final AssetLedgerExportAccess exports;
     private final Clock clock;
 
-    BusinessExceptionReportService(JdbcTemplate db, Clock clock) {
+    BusinessExceptionReportService(AssetLedgerExportAccess exports, JdbcTemplate db, Clock clock) {
+        this.exports = exports;
         this.db = db;
         this.clock = clock;
     }
@@ -36,6 +39,7 @@ class BusinessExceptionReportService {
 
     @Transactional
     public String export(AssetActorContext.Actor actor, Filter filter) {
+        exports.requireReportExport(actor);
         var rows = query(filter, null, EXPORT_LIMIT + 1);
         if (rows.size() > EXPORT_LIMIT) {
             throw new ExportLimit();
@@ -55,7 +59,10 @@ class BusinessExceptionReportService {
     }
 
     private List<Row> query(Filter filter, Long before, int limit) {
-        return db.query("SELECT * FROM (" + filter.kind().sql + """
+        return db.query("""
+                SELECT f.id,f.business_type,f.business_id,f.asset_code,f.fact_status,f.registered_at,f.processed_at
+                FROM (
+                """ + filter.kind().sql + """
                 ) f WHERE (? IS NULL OR f.business_id=?)
                     AND (? IS NULL OR f.fact_status=?)
                     AND (? IS NULL OR f.id<?)
@@ -64,7 +71,8 @@ class BusinessExceptionReportService {
                     var processed = row.getTimestamp("processed_at");
                     return new Row(row.getString("id"), row.getString("business_type"), row.getString("business_id"),
                             row.getString("asset_code"), row.getString("fact_status"),
-                            row.getTimestamp("registered_at").toInstant(), processed == null ? null : processed.toInstant());
+                            row.getTimestamp("registered_at").toInstant(),
+                            processed == null ? null : processed.toInstant());
                 }, filter.businessId(), filter.businessId(), filter.status(), filter.status(), before, before, limit);
     }
 

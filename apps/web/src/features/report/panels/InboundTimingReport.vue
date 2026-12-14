@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportCsvLink from "./ReportCsvLink.vue";
 import { computed, ref, shallowRef } from "vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import { reportRequest } from "@/features/report/api";
@@ -91,7 +92,7 @@ async function load(before?: string) {
     <p v-if="error" class="fams-notice" data-state="error" role="alert"><strong>{{ error }}</strong></p>
     <p v-if="busy" role="status">正在查询</p>
     <div v-if="visible">
-      <a class="fams-button" data-kind="link" :href="csvHref">下载入库时效 CSV</a>
+      <ReportCsvLink :href="csvHref">下载入库时效 CSV</ReportCsvLink>
       <p v-if="hasNoRows">没有符合条件的记录。</p>
       <div v-else class="fams-table-scroll">
         <table class="fams-table">
@@ -99,7 +100,7 @@ async function load(before?: string) {
           <th scope="col">开始时间</th><th scope="col">完成时间</th><th scope="col">耗时（秒）</th></tr></thead>
         <tbody>
           <tr v-for="row in visible.items" :key="row.factId">
-            <th scope="row" data-column-kind="identity"><router-link class="fams-button" data-kind="link" data-size="sm" :to="{ name: 'inbound', query: { receiptId: row.receiptId } }">{{ row.receiptNo }}</router-link></th>
+            <th scope="row" data-column-kind="identity"><router-link class="fams-button" data-kind="link" data-size="sm" :to="{ name: 'inbound-detail', params: { id: row.receiptId } }">{{ row.receiptNo }}</router-link></th>
             <td>{{ row.processorAccountId ?? "—" }}</td><td>{{ statuses[row.status] ?? row.status }}</td>
             <td>{{ row.startedAt ?? "—" }}</td><td>{{ row.finishedAt }}</td><td>{{ row.elapsedSeconds ?? "—" }}</td>
           </tr>

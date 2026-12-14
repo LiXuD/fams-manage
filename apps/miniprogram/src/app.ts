@@ -1,13 +1,20 @@
 import { API_ORIGIN } from "./config.ts";
 import { MiniBindingClient } from "./binding.ts";
 import { MiniSessionClient } from "./session.ts";
-import { createUuid, createWxRuntime, deviceId, chooseInventoryPhoto } from "./wx-runtime.ts";
+import { createUuid, createWxRuntime, deviceId, chooseInventoryPhoto, requestSubscribe } from "./wx-runtime.ts";
 import type { MiniServices } from "./pages.ts";
 import { InventoryQueue } from "./inventory-queue.ts";
 import { createInventoryFiles, type InventoryFileRuntime } from "./inventory-files.ts";
 
 let services: MiniServices | null = null;
 App({
+    onError(error) { console.error("[fams-mini] uncaught error", error); },
+    onUnhandledRejection(reply) { console.error("[fams-mini] unhandled rejection", reply.reason); },
+    onLaunch() {
+        const manager = wx.getUpdateManager?.();
+        manager?.onUpdateReady(() => wx.showModal({ title: "更新提示", content: "新版本已准备好，确定后将重启小程序。",
+            success: result => { if (result.confirm) manager.applyUpdate(); } }));
+    },
     getServices() {
         if (!services) {
             const runtime = createWxRuntime(wx);
@@ -46,6 +53,7 @@ App({
                     if (!wx.scanCode) { reject(new Error("Scanner unavailable")); return; }
                     wx.scanCode({ onlyFromCamera: true, success: result => resolve(result.result), fail: reject });
                 }),
+                requestSubscribe: templateId => requestSubscribe(wx, templateId),
                 navigate: url => wx.redirectTo({ url }),
                 confirm: (title, content) => new Promise(resolve => wx.showModal({ title, content,
                     success: result => resolve(result.confirm) })),

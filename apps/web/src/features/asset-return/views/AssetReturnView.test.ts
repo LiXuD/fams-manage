@@ -34,6 +34,19 @@ describe("退还与退库列表", () => {
     f.wrapper.unmount();
   });
 
+  it.each([
+    ["PENDING_APPROVAL", "待管理员确认"], ["REJECTED", "已驳回"],
+    ["WAREHOUSE_PROCESSING", "待实物验收"], ["COMPLETED", "验收完成"],
+  ])("保留原归还终态并显示关联退库进度 %s", async (recoveryReturnStatus, label) => {
+    const f = await fixture([{ ...row, returnStatus: "TRANSFERRED", recoveryReturnStatus,
+      returnLossReport: { reportId: "61", status: "RECOVERED", recovered: true, recoveryReturnId: "71" } }]);
+    expect(f.wrapper.text()).toContain("已转后续处理");
+    expect(f.wrapper.text()).toContain("实物已找回");
+    expect(f.wrapper.text()).toContain("找回关联退库：" + label);
+    expect(api.request).toHaveBeenCalledTimes(1);
+    f.wrapper.unmount();
+  });
+
   it("没有退还单时给出下一步说明且不提供整单操作", async () => {
     const f = await fixture([]);
     expect(f.wrapper.text()).toContain("当前没有退还单");

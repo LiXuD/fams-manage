@@ -1,0 +1,248 @@
+{
+  "base": "36d5c4d5",
+  "candidate": "working tree with sampling focus and shared typography changes",
+  "backend": "1223df09",
+  "date": "2026-12-12",
+  "viewport": [
+    1440,
+    960
+  ],
+  "test": "Chrome via Playwright against loopback Vite, packaged backend and isolated MySQL. Tab and Enter for login, report and submit. Set control font sizes to 200% through inline styles. No mobile or whole-page zoom claim.",
+  "beforeOverflow": 13,
+  "afterOverflow": 0,
+  "retainedCounts": [
+    30,
+    4
+  ],
+  "chrome": "158.0.8127.108",
+  "focus": {
+    "visible": true,
+    "outline": "3px",
+    "described": true
+  },
+  "auth": [
+    {
+      "tag": "LABEL",
+      "client": 44,
+      "scroll": 44
+    },
+    {
+      "tag": "INPUT",
+      "client": 62,
+      "scroll": 62
+    },
+    {
+      "tag": "LABEL",
+      "client": 44,
+      "scroll": 44
+    },
+    {
+      "tag": "INPUT",
+      "client": 62,
+      "scroll": 62
+    },
+    {
+      "tag": "BUTTON",
+      "client": 60,
+      "scroll": 60
+    }
+  ],
+  "alertBox": {
+    "client": 76,
+    "scroll": 76
+  },
+  "loginTabs": 1,
+  "summaryTabs": 111,
+  "scopeTabs": 10,
+  "message": "原样本漏记数不能超过核实样本数。",
+  "measurements": [
+    {
+      "tag": "SUMMARY",
+      "original": 18,
+      "enlarged": 36,
+      "client": 56,
+      "scroll": 56,
+      "overflow": false
+    },
+    {
+      "tag": "BUTTON",
+      "original": 14,
+      "enlarged": 28,
+      "client": 52,
+      "scroll": 52,
+      "overflow": false
+    },
+    {
+      "tag": "SPAN",
+      "original": 14,
+      "enlarged": 28,
+      "client": 44,
+      "scroll": 44,
+      "overflow": false
+    },
+    {
+      "tag": "INPUT",
+      "original": 14,
+      "enlarged": 28,
+      "client": 64,
+      "scroll": 64,
+      "overflow": false
+    },
+    {
+      "tag": "SPAN",
+      "original": 14,
+      "enlarged": 28,
+      "client": 88,
+      "scroll": 88,
+      "overflow": false
+    },
+    {
+      "tag": "INPUT",
+      "original": 14,
+      "enlarged": 28,
+      "client": 64,
+      "scroll": 64,
+      "overflow": false
+    },
+    {
+      "tag": "SPAN",
+      "original": 14,
+      "enlarged": 28,
+      "client": 44,
+      "scroll": 44,
+      "overflow": false
+    },
+    {
+      "tag": "INPUT",
+      "original": 14,
+      "enlarged": 28,
+      "client": 62,
+      "scroll": 62,
+      "overflow": false
+    },
+    {
+      "tag": "SPAN",
+      "original": 14,
+      "enlarged": 28,
+      "client": 44,
+      "scroll": 44,
+      "overflow": false
+    },
+    {
+      "tag": "INPUT",
+      "original": 14,
+      "enlarged": 28,
+      "client": 62,
+      "scroll": 62,
+      "overflow": false
+    },
+    {
+      "tag": "SPAN",
+      "original": 14,
+      "enlarged": 28,
+      "client": 44,
+      "scroll": 44,
+      "overflow": false
+    },
+    {
+      "tag": "TEXTAREA",
+      "original": 14,
+      "enlarged": 28,
+      "client": 106,
+      "scroll": 106,
+      "overflow": false
+    },
+    {
+      "tag": "SPAN",
+      "original": 14,
+      "enlarged": 28,
+      "client": 44,
+      "scroll": 44,
+      "overflow": false
+    },
+    {
+      "tag": "TEXTAREA",
+      "original": 14,
+      "enlarged": 28,
+      "client": 106,
+      "scroll": 106,
+      "overflow": false
+    },
+    {
+      "tag": "SPAN",
+      "original": 14,
+      "enlarged": 28,
+      "client": 44,
+      "scroll": 44,
+      "overflow": false
+    },
+    {
+      "tag": "INPUT",
+      "original": 14,
+      "enlarged": 28,
+      "client": 62,
+      "scroll": 62,
+      "overflow": false
+    },
+    {
+      "tag": "SPAN",
+      "original": 14,
+      "enlarged": 28,
+      "client": 44,
+      "scroll": 44,
+      "overflow": false
+    },
+    {
+      "tag": "INPUT",
+      "original": 14,
+      "enlarged": 28,
+      "client": 62,
+      "scroll": 62,
+      "overflow": false
+    },
+    {
+      "tag": "SPAN",
+      "original": 14,
+      "enlarged": 28,
+      "client": 44,
+      "scroll": 44,
+      "overflow": false
+    },
+    {
+      "tag": "INPUT",
+      "original": 14,
+      "enlarged": 28,
+      "client": 62,
+      "scroll": 62,
+      "overflow": false
+    },
+    {
+      "tag": "SPAN",
+      "original": 14,
+      "enlarged": 28,
+      "client": 44,
+      "scroll": 44,
+      "overflow": false
+    },
+    {
+      "tag": "INPUT",
+      "original": 14,
+      "enlarged": 28,
+      "client": 62,
+      "scroll": 62,
+      "overflow": false
+    },
+    {
+      "tag": "BUTTON",
+      "original": 14,
+      "enlarged": 28,
+      "client": 52,
+      "scroll": 52,
+      "overflow": false
+    }
+  ],
+  "download": "核心业务抽样留痕率-2026-12-01.csv",
+  "rate": "96.7%",
+  "http": 8,
+  "errors": []
+}

@@ -2,6 +2,7 @@ package com.fams.report;
 
 import com.fams.assetimport.AssetImportWorkbook;
 import com.fams.auth.AssetActorContext;
+import com.fams.auth.AssetLedgerExportAccess;
 
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -19,9 +20,11 @@ import org.springframework.transaction.annotation.Transactional;
 class InventoryLateReportService {
     private static final int EXPORT_LIMIT = 10_000;
     private final JdbcTemplate db;
+    private final AssetLedgerExportAccess exports;
     private final Clock clock;
 
-    InventoryLateReportService(JdbcTemplate db, Clock clock) {
+    InventoryLateReportService(AssetLedgerExportAccess exports, JdbcTemplate db, Clock clock) {
+        this.exports = exports;
         this.db = db;
         this.clock = clock;
     }
@@ -36,6 +39,7 @@ class InventoryLateReportService {
 
     @Transactional
     public String export(AssetActorContext.Actor actor, Filter filter) {
+        exports.requireReportExport(actor);
         var rows = query(filter, null, EXPORT_LIMIT + 1);
         if (rows.size() > EXPORT_LIMIT) {
             throw new ExportLimit();
@@ -47,7 +51,8 @@ class InventoryLateReportService {
                     JSON_OBJECT('taskId',?,'result',?,'rows',?))
                 """, actor.requestId(), actor.id(), actor.role(), Timestamp.from(clock.instant()),
                 filter.taskId(), filter.resultName(), rows.size());
-        return "\uFEFFobservationId,taskId,taskName,assetCode,receivedAt,comparison,result,linkedTaskId,linkedTaskStatus\r\n"
+        return "\uFEFFobservationId,taskId,taskName,assetCode,receivedAt,comparison,result,"
+                + "linkedTaskId,linkedTaskStatus\r\n"
                 + rows.stream().map(row -> String.join(",", row.observationId(), row.taskId(), csv(row.taskName()),
                         csv(row.assetCode()), row.receivedAt().toString(), row.comparison(), row.result().name(),
                         csv(row.linkedTaskId()), csv(row.linkedTaskStatus()))).collect(Collectors.joining("\r\n"));
@@ -70,7 +75,8 @@ class InventoryLateReportService {
                     AND (? IS NULL OR c.observation_id<?)
                 ORDER BY c.observation_id DESC LIMIT ?
                 """, (row, index) -> new Row(row.getString("observation_id"), row.getString("task_id"),
-                        row.getString("task_name"), row.getString("asset_code"), row.getTimestamp("received_at").toInstant(),
+                        row.getString("task_name"), row.getString("asset_code"),
+                        row.getTimestamp("received_at").toInstant(),
                         row.getString("comparison_kind"), Result.valueOf(row.getString("result")),
                         row.getString("linked_task_id"), row.getString("linked_task_status")),
                 filter.taskId(), filter.taskId(), filter.resultName(), filter.resultName(), before, before, limit);

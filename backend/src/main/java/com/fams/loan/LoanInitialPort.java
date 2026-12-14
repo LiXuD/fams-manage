@@ -1,5 +1,7 @@
 package com.fams.loan;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -16,10 +18,14 @@ import java.util.UUID;
 @Profile("fams-product")
 @Transactional(propagation = Propagation.MANDATORY)
 public class LoanInitialPort implements com.fams.business.InitialBorrowingPort {
-    private final JdbcTemplate db;
+    private static final Logger LOG = LoggerFactory.getLogger(LoanInitialPort.class);
 
-    LoanInitialPort(JdbcTemplate db) {
+    private final JdbcTemplate db;
+    private final LoanRepository repository;
+
+    LoanInitialPort(JdbcTemplate db, LoanRepository repository) {
         this.db = db;
+        this.repository = repository;
     }
 
     public void open(long asset, long employee, long organization, UUID batch, int row,
@@ -35,24 +41,27 @@ public class LoanInitialPort implements com.fams.business.InitialBorrowingPort {
                 + " VALUES (?,?,?,'INITIAL_IMPORT',?,?,?,?,?,?,?,?)",
                 asset, employee, organization, batch.toString(), row, borrowed, due, due,
                 snapshot, Timestamp.from(time), Timestamp.from(time));
+        LOG.debug("Inserted fams_loan INITIAL_IMPORT row for asset={} batch={} row={}", asset, batch, row);
     }
 
     public void cancel(long asset, UUID batch, Instant time) {
         assertReversible(asset, batch);
         db.update("UPDATE fams_loan SET relation_status='VOID',closed_at=?,updated_at=?,version=version+1"
                 + " WHERE asset_id=?", Timestamp.from(time), Timestamp.from(time), asset);
+        LOG.debug("Voided fams_loan rows for asset={} batch={}", asset, batch);
     }
 
     public void assertReversible(long asset, UUID batch) {
-        var rows = db.queryForList("SELECT * FROM fams_loan WHERE asset_id=? FOR UPDATE", asset);
+        LOG.debug("Locking fams_loan rows FOR UPDATE for asset={} batch={}", asset, batch);
+        var rows = repository.lockInitialBorrowing(asset);
         if (rows.isEmpty()) {
             return;
         }
         var loan = rows.getFirst();
-        if (rows.size() != 1 || !"INITIAL_IMPORT".equals(loan.get("source_type"))
-                || !batch.toString().equals(loan.get("initial_batch_id"))
-                || !"OPEN".equals(loan.get("relation_status"))
-                || ((Number) loan.get("version")).longValue() != 0) {
+        if (rows.size() != 1 || !"INITIAL_IMPORT".equals(loan.sourceType())
+                || !batch.toString().equals(loan.initialBatchId())
+                || !"OPEN".equals(loan.relationStatus())
+                || loan.version() != 0) {
             throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_DOWNSTREAM");
         }
     }

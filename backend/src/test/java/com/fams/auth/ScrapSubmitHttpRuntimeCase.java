@@ -101,7 +101,87 @@ class ScrapSubmitHttpRuntimeCase {
         db.update("DELETE FROM fams_scrap_event WHERE request_id" + requests);
         db.update("DELETE FROM fams_scrap_receipt WHERE scrap_request_id" + requests);
         db.update("DELETE FROM fams_scrap_request WHERE asset_id BETWEEN 951020 AND 951023");
+        db.update("DELETE t FROM fams_todo t JOIN fams_asset_return r ON t.business_id=r.id"
+                + " WHERE t.business_type='ASSET_RETURN' AND r.asset_id IN (951020,951022)");
+        db.update("DELETE FROM fams_asset_return WHERE asset_id IN (951020,951022)");
+        db.update("DELETE FROM fams_idempotency_record WHERE actor_account_id IN (951006,951007)");
         fixture.cleanup();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"asset-returns", "scrap-requests"})
+    void departmentDelegateCanSubmitOnlyForLocalCustody(String action) throws Exception {
+        var json = new tools.jackson.databind.ObjectMapper();
+        db.update("UPDATE fams_asset SET using_organization_id=951099 WHERE id=951021");
+        db.update("UPDATE fams_account_role SET role_code='DEPARTMENT_ASSET_MANAGER' WHERE account_id IN (951006,951007)");
+        String local = fixture.departmentMiniToken(951006);
+        String foreign = fixture.departmentMiniToken(951007);
+        String route = "/api/v1/mini/" + action;
+        boolean scrap = action.equals("scrap-requests");
+        String picker = route + (scrap ? "/eligible" : "/eligible-assets") + "?assetId=";
+        var department = fixture.departmentMiniRead(local, "/api/v1/mini/department-assets?scope=DEPARTMENT");
+        assertEquals(200, department.statusCode(), department.body());
+        var rows = json.readTree(department.body()).path("items");
+        assertEquals(2, rows.size());
+        assertEquals("951022", rows.get(0).path("id").asText());
+        assertEquals("951020", rows.get(1).path("id").asText());
+        for (String asset : List.of("951020", "951022")) {
+            var choice = fixture.departmentMiniRead(local, picker + asset);
+            assertEquals(200, choice.statusCode(), choice.body());
+            assertEquals(asset, json.readTree(choice.body()).path("items").get(0).path("id").asText());
+            var outside = fixture.departmentMiniRead(foreign, picker + asset);
+            assertEquals(200, outside.statusCode(), outside.body());
+            assertEquals(0, json.readTree(outside.body()).path("total").asInt(-1));
+            String body = scrap ? INPUT.replace("951020", asset)
+                    : """
+                      {"assetId":"%s","assetVersion":0,"reason":"部门代办退库"}
+                      """.formatted(asset);
+            var denied = departmentSubmit(foreign, route, body);
+            assertEquals(403, denied.statusCode(), denied.body());
+            var submitted = departmentSubmit(local, route, body);
+            assertEquals(200, submitted.statusCode(), submitted.body());
+            String id = json.readTree(submitted.body()).path("id").asText();
+            String path = route + "/" + id;
+            assertEquals(200, fixture.departmentMiniRead(local, path).statusCode());
+            assertEquals(404, fixture.departmentMiniRead(foreign, path).statusCode());
+        }
+        assertEquals(951005L, db.queryForObject("SELECT department_responsible_employee_id FROM fams_asset"
+                + " WHERE id=951022", Long.class));
+        assertEquals(951002L, db.queryForObject("SELECT responsible_employee_id FROM fams_asset WHERE id=951020", Long.class));
+    }
+
+    @Test
+    void departmentDelegateNeedsSeparatePermissionForActualScrapEvidence() throws Exception {
+        db.update("UPDATE fams_account_role SET role_code='DEPARTMENT_ASSET_MANAGER' WHERE account_id=951006");
+        String token = fixture.departmentMiniToken(951006);
+        String route = "/api/v1/mini/scrap-requests";
+        var submitted = departmentSubmit(token, route, INPUT);
+        assertEquals(200, submitted.statusCode(), submitted.body());
+        var json = new tools.jackson.databind.ObjectMapper();
+        String id = json.readTree(submitted.body()).path("id").asText();
+        var uploaded = upload(fixture.login(6), id, "request", 0, UUID.randomUUID().toString());
+        assertEquals(200, uploaded.statusCode(), uploaded.body());
+        String object = json.readTree(uploaded.body()).path("objectId").asText();
+        assertTrue(!object.isBlank());
+        String path = route + "/" + id;
+        var detail = fixture.departmentMiniRead(token, path);
+        assertEquals(200, detail.statusCode(), detail.body());
+        assertTrue(!detail.body().contains(object));
+        String evidence = path + "/attachments/request";
+        assertEquals(403, fixture.departmentMiniRead(token, evidence).statusCode());
+        grantField(951006, "DEPARTMENT_ASSET_MANAGER");
+        var granted = fixture.departmentMiniRead(token, evidence);
+        assertEquals(200, granted.statusCode(), granted.body());
+        assertTrue(granted.body().contains(object));
+        db.update("DELETE FROM fams_account_field_permission WHERE authorization_id=951006");
+        assertEquals(403, fixture.departmentMiniRead(token, evidence).statusCode());
+    }
+
+    private HttpResponse<String> departmentSubmit(String token, String route, String body) throws Exception {
+        return http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + route))
+                .header("X-FAMS-Mini-Session", token).header("Content-Type", "application/json")
+                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
     }
 
     @Test
@@ -186,6 +266,12 @@ class ScrapSubmitHttpRuntimeCase {
     void employeeSubmissionIsAtomicAndOriginalReceiptSurvivesAssetFreeze() throws Exception {
         String key = UUID.randomUUID().toString();
         var before = db.queryForMap("SELECT * FROM fams_asset WHERE id=951020");
+        var originalSnapshot = db.queryForMap("""
+                SELECT id,asset_code,name,serial_number,lifecycle_status,exception_status,card_stage,
+                       custody_type,storage_warehouse_id,current_location_id,using_organization_id,
+                       responsible_employee_id,department_responsible_employee_id,version
+                FROM fams_asset WHERE id=951020
+                """);
         assertEquals(403, submit(fixture.other, key, INPUT).statusCode());
         assertEquals(400, submit(fixture.employee, key, INPUT.replace("\"assetVersion\":0,", "")).statusCode());
         db.execute("CREATE TRIGGER owned_scrap_audit_failure BEFORE INSERT ON fams_audit_event"
@@ -203,6 +289,9 @@ class ScrapSubmitHttpRuntimeCase {
         }
         var first = submit(fixture.employee, key, INPUT);
         assertEquals(200, first.statusCode(), first.body());
+        assertEquals(new tools.jackson.databind.ObjectMapper().writeValueAsString(originalSnapshot),
+                db.queryForObject("SELECT source_snapshot_json FROM fams_scrap_request WHERE asset_id=951020",
+                        String.class));
         assertEquals(first.body(), submit(fixture.employee, key, INPUT).body());
         assertEquals(409, submit(fixture.employee, key, INPUT.replace("原机损坏", "情况有变化")).statusCode());
         assertEquals("PENDING_SCRAP", db.queryForObject(
@@ -218,8 +307,19 @@ class ScrapSubmitHttpRuntimeCase {
     @Test
     void approvalKeepsFrozenStateAndOnlyOneWarehouseCanClaim() throws Exception {
         var json = new tools.jackson.databind.ObjectMapper();
-        var submitted = json.readTree(submit(fixture.employee, UUID.randomUUID().toString(), INPUT).body());
+        var submission = submit(fixture.employee, UUID.randomUUID().toString(), INPUT);
+        assertEquals(200, submission.statusCode(), submission.body());
+        var submitted = json.readTree(submission.body());
         String id = submitted.path("id").asText();
+        var secondAdmin = secondAssetAdmin();
+        var pending = scrapWorkbenchItem(fixture.admin, "approvals", "PENDING", id).orElseThrow();
+        assertEquals("PENDING_ADMIN_DECISION", pending.path("status").asText());
+        assertEquals(pending, scrapWorkbenchItem(secondAdmin, "approvals", "PENDING", id).orElseThrow());
+        assertEquals(200, get(secondAdmin, "/" + id).statusCode());
+        assertEquals(403, scrapWorkbench(fixture.warehouse, "approvals", "PENDING").statusCode());
+        assertEquals(403, scrapWorkbench(fixture.admin, "execution", "ALL").statusCode());
+        assertTrue(scrapWorkbenchItem(fixture.warehouse, "execution", "ALL", id).isEmpty());
+
         String decision = "{\"assetVersion\":1,\"lockVersion\":0,\"result\":\"APPROVE\","
                 + "\"reason\":\"已核对实物状态与报废依据\",\"approvedDisposition\":\"待处置保管\"}";
         String key = UUID.randomUUID().toString();
@@ -227,6 +327,14 @@ class ScrapSubmitHttpRuntimeCase {
         var approved = write(fixture.admin, id, "decision", 0, key, decision);
         assertEquals(200, approved.statusCode(), approved.body());
         assertEquals(approved.body(), write(fixture.admin, id, "decision", 0, key, decision).body());
+        assertEquals(409, write(secondAdmin, id, "decision", 0, UUID.randomUUID().toString(), decision).statusCode());
+        assertTrue(scrapWorkbenchItem(secondAdmin, "approvals", "PENDING", id).isEmpty());
+        assertEquals("WAITING_WAREHOUSE_CLAIM", scrapWorkbenchItem(secondAdmin, "approvals", "PROCESSING", id)
+                .orElseThrow().path("status").asText());
+        var unclaimed = scrapWorkbenchItem(fixture.warehouse, "execution", "UNCLAIMED", id).orElseThrow();
+        assertEquals("CLAIM", unclaimed.path("action").asText());
+        assertTrue(unclaimed.path("processorAccountId").isNull());
+        assertEquals(unclaimed, scrapWorkbenchItem(fixture.otherWarehouse, "execution", "UNCLAIMED", id).orElseThrow());
         assertEquals("PENDING_SCRAP", db.queryForObject(
                 "SELECT lifecycle_status FROM fams_asset WHERE id=951020", String.class));
         assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM fams_scrap_disposition", Long.class));
@@ -239,6 +347,14 @@ class ScrapSubmitHttpRuntimeCase {
                 UUID.randomUUID().toString(), claim).statusCode());
         assertEquals(1L, db.queryForObject("SELECT ownership_version FROM fams_scrap_request"
                 + " WHERE id=?", Long.class, Long.parseLong(id)));
+        assertTrue(scrapWorkbenchItem(fixture.otherWarehouse, "execution", "UNCLAIMED", id).isEmpty());
+        assertTrue(scrapWorkbenchItem(fixture.otherWarehouse, "execution", "MINE", id).isEmpty());
+        var owner = scrapWorkbenchItem(fixture.warehouse, "execution", "MINE", id).orElseThrow();
+        assertEquals("CONTINUE", owner.path("action").asText());
+        assertEquals("951003", owner.path("processorAccountId").asText());
+        var observer = scrapWorkbenchItem(fixture.otherWarehouse, "execution", "ALL", id).orElseThrow();
+        assertEquals("VIEW", observer.path("action").asText());
+        assertEquals(owner.path("processorAccountId"), observer.path("processorAccountId"));
 
         var execution = json.createObjectNode().put("assetVersion", 1).put("lockVersion", 0)
                 .put("ownershipVersion", 1).put("observedCode", "REP-ASSET-951020")
@@ -274,6 +390,39 @@ class ScrapSubmitHttpRuntimeCase {
                 + " WHERE asset_id=951020 AND released_at IS NULL", Long.class));
         assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM fams_todo WHERE business_type='SCRAP'"
                 + " AND business_id=? AND todo_type='DISPOSITION' AND todo_status='OPEN'", Long.class, Long.parseLong(id)));
+        assertEquals("EXECUTED", scrapWorkbenchItem(secondAdmin, "approvals", "HISTORY", id)
+                .orElseThrow().path("status").asText());
+        var disposition = scrapWorkbenchItem(fixture.warehouse, "execution", "MINE", id).orElseThrow();
+        assertEquals("DISPOSITION", disposition.path("stage").asText());
+        assertEquals("VIEW", scrapWorkbenchItem(fixture.otherWarehouse, "execution", "ALL", id)
+                .orElseThrow().path("action").asText());
+    }
+
+    private Session secondAssetAdmin() throws Exception {
+        var json = new tools.jackson.databind.ObjectMapper();
+        String body = json.writeValueAsString(java.util.Map.of("username", "rep10", "password",
+                RepairHttpRuntimeCase.PASSWORD));
+        var response = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/auth/login"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), response.body());
+        return new Session(response.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0],
+                json.readTree(response.body()).path("csrfToken").asText());
+    }
+
+    private HttpResponse<String> scrapWorkbench(Session session, String pool, String queue) throws Exception {
+        var uri = URI.create("http://127.0.0.1:" + port + "/api/v1/workbench/" + pool + "?businessType=SCRAP&queue="
+                + queue);
+        return http.send(HttpRequest.newBuilder(uri).header("Cookie", session.cookie()).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private java.util.Optional<tools.jackson.databind.JsonNode> scrapWorkbenchItem(
+            Session session, String pool, String queue, String id) throws Exception {
+        var response = scrapWorkbench(session, pool, queue);
+        assertEquals(200, response.statusCode(), response.body());
+        return new tools.jackson.databind.ObjectMapper().readTree(response.body()).path("items").valueStream()
+                .filter(row -> id.equals(row.path("businessId").asText())).findFirst();
     }
 
     @Test
@@ -350,6 +499,10 @@ class ScrapSubmitHttpRuntimeCase {
         assertEquals(200, frozen.statusCode(), frozen.body());
         assertEquals("RESTORE_REQUIRED", json.readTree(frozen.body()).path("status").asText());
         assertEquals(404, get(fixture.warehouse, "/" + id).statusCode());
+        var scrapPool = getWorkbench(fixture.warehouse, "/execution?queue=ALL&businessType=SCRAP");
+        assertEquals(200, scrapPool.statusCode());
+        assertTrue(json.readTree(scrapPool.body()).path("items").valueStream()
+                .noneMatch(item -> id.equals(item.path("businessId").asText())));
         String open = "{\"assetVersion\":1,\"lockVersion\":0,\"locationId\":\"951000\",\"locationVersion\":0,"
                 + "\"reason\":\"原保管人已停用，指定有效仓位重新入库\"}";
         assertEquals(403, write(fixture.other, id, "corrections", 1, UUID.randomUUID().toString(), open).statusCode());
@@ -365,6 +518,7 @@ class ScrapSubmitHttpRuntimeCase {
         assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM fams_scrap_correction WHERE request_id=?"
                 + " AND active_guard=1", Long.class, Long.parseLong(id)));
         String cid = json.readTree(get(fixture.admin, "/" + id).body()).path("correction").path("id").asText();
+        assertEquals(404, getWorkbench(fixture.otherWarehouse, "/execution/scrap-corrections/" + cid).statusCode());
         assertEquals(List.of("CORRECTION_DECIDE"), db.queryForList("SELECT todo_type FROM fams_todo"
                 + " WHERE business_type='SCRAP' AND business_id=? AND todo_status='OPEN'", String.class, id));
         String decide = "{\"assetVersion\":1,\"lockVersion\":0,\"result\":\"APPROVE\","
@@ -377,6 +531,7 @@ class ScrapSubmitHttpRuntimeCase {
                 decide.replace("\"APPROVE\"", "\"REJECT\"").replace("批准按有效仓位受控纠正恢复在库", "仓位需重新核实"));
         assertEquals(200, bounced.statusCode(), bounced.body());
         assertEquals("REJECTED", json.readTree(bounced.body()).path("status").asText());
+        assertEquals(404, getWorkbench(fixture.otherWarehouse, "/execution/scrap-corrections/" + cid).statusCode());
         assertEquals(List.of("RESTORE_REQUIRED"), db.queryForList("SELECT todo_type FROM fams_todo"
                 + " WHERE business_type='SCRAP' AND business_id=? AND todo_status='OPEN'", String.class, id));
         var retried = write(fixture.admin, id, "corrections", 1, UUID.randomUUID().toString(), open);
@@ -390,6 +545,13 @@ class ScrapSubmitHttpRuntimeCase {
         assertEquals(200, shared.statusCode(), shared.body());
         assertEquals(true, json.readTree(shared.body()).path("actions").path("claimCorrection").asBoolean());
         assertEquals(200, get(fixture.otherWarehouse, "/" + id).statusCode());
+        String readonly = "/execution/scrap-corrections/" + cid;
+        var awaitingClaim = getWorkbench(fixture.otherWarehouse, readonly);
+        assertEquals(200, awaitingClaim.statusCode(), awaitingClaim.body());
+        assertTrue(json.readTree(awaitingClaim.body()).path("processorName").isNull());
+        assertEquals("WAITING_WAREHOUSE_CLAIM", json.readTree(awaitingClaim.body()).path("status").asText());
+        assertEquals(403, getWorkbench(fixture.other, readonly).statusCode());
+        assertEquals(403, getWorkbench(fixture.admin, readonly).statusCode());
         assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM fams_todo WHERE business_type='SCRAP'"
                 + " AND business_id=? AND todo_type='CORRECTION_CLAIM' AND todo_status='OPEN'", Long.class, id));
         String claim = "{\"assetVersion\":1,\"lockVersion\":0}";
@@ -400,6 +562,20 @@ class ScrapSubmitHttpRuntimeCase {
         assertEquals(200, claimed.statusCode(), claimed.body());
         assertEquals(claimed.body(), write(fixture.warehouse, "corrections/" + cid, "claim", 1, claimKey, claim).body());
         assertEquals(404, get(fixture.otherWarehouse, "/" + id).statusCode());
+        var summary = getWorkbench(fixture.otherWarehouse, readonly);
+        assertEquals(200, summary.statusCode(), summary.body());
+        assertEquals("no-store", summary.headers().firstValue("Cache-Control").orElseThrow());
+        var data = json.readTree(summary.body());
+        assertEquals(9, data.size());
+        assertEquals(id, data.path("scrapRequestId").asText());
+        assertEquals(cid, data.path("correctionId").asText());
+        assertEquals("REP-ASSET-951020", data.path("assetCode").asText());
+        assertEquals("PROCESSING", data.path("status").asText());
+        assertTrue(data.path("processorName").isString());
+        assertTrue(data.path("assetName").isString());
+        assertTrue(data.path("targetCode").isString());
+        assertTrue(data.path("targetName").isString());
+        assertTrue(data.path("changedAt").isString());
         assertEquals(409, write(fixture.otherWarehouse, "corrections/" + cid, "claim", 1,
                 UUID.randomUUID().toString(), claim).statusCode());
         var execution = json.createObjectNode().put("assetVersion", 1).put("lockVersion", 0)
@@ -449,6 +625,9 @@ class ScrapSubmitHttpRuntimeCase {
         var corrected = json.readTree(get(fixture.warehouse, "/" + id).body());
         assertEquals(cid, corrected.path("correction").path("id").asText());
         assertEquals("COMPLETED", corrected.path("correction").path("status").asText());
+        var archived = getWorkbench(fixture.otherWarehouse, readonly);
+        assertEquals(200, archived.statusCode(), archived.body());
+        assertEquals("COMPLETED", json.readTree(archived.body()).path("status").asText());
         assertEquals(false, corrected.path("actions").path("executeCorrection").asBoolean());
         assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM fams_asset_business_lock"
                 + " WHERE asset_id=951020 AND released_at IS NULL", Long.class));
@@ -458,6 +637,12 @@ class ScrapSubmitHttpRuntimeCase {
                 + " AND business_id=? AND todo_status='OPEN'", Long.class, id));
         assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM fams_asset_timeline_event WHERE asset_id=951020"
                 + " AND event_type='SCRAP_CORRECTED_RESTORED'", Long.class));
+    }
+
+    private HttpResponse<String> getWorkbench(Session session, String path) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/workbench" + path))
+                .header("Cookie", session.cookie()).GET().build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
     @Test
@@ -698,7 +883,29 @@ class ScrapSubmitHttpRuntimeCase {
     }
 
     @Test
-    void nativePageUsesOpaqueSessionsAndReplaysCommittedExecution() throws Exception {
+    void normalBorrowingAndAnotherEmployeesAssetCannotEnterStandaloneScrap() throws Exception {
+        fixture.borrowing(false);
+        var loan = db.queryForMap("SELECT * FROM fams_loan WHERE asset_id=951020");
+        String token = fixture.departmentMiniToken(951002);
+        String route = "/api/v1/mini/scrap-requests";
+        var json = new tools.jackson.databind.ObjectMapper();
+        for (String asset : List.of("951020", "951021")) {
+            var choices = fixture.departmentMiniRead(token, route + "/eligible?assetId=" + asset);
+            assertEquals(200, choices.statusCode(), choices.body());
+            assertEquals(0, json.readTree(choices.body()).path("total").asInt(-1));
+            var response = departmentSubmit(token, route, INPUT.replace("951020", asset));
+            assertEquals(asset.equals("951020") ? 409 : 403, response.statusCode(), response.body());
+        }
+        assertEquals(loan, db.queryForMap("SELECT * FROM fams_loan WHERE asset_id=951020"));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM fams_scrap_request WHERE asset_id IN (951020,951021)",
+                Integer.class));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM fams_asset_business_lock WHERE asset_id IN (951020,951021)",
+                Integer.class));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"request-center", "loans"})
+    void nativePageUsesOpaqueSessionsAndReplaysCommittedExecution(String entryPage) throws Exception {
         var json = new tools.jackson.databind.ObjectMapper();
         var grants = new java.util.LinkedHashMap<String, Object>();
         grantField(951001, "ASSET_ADMIN");
@@ -745,6 +952,7 @@ class ScrapSubmitHttpRuntimeCase {
                 System.getenv().getOrDefault("FAMS_TEST_NODE_EXECUTABLE", "node")), script.toString())
                 .redirectErrorStream(true);
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
+        builder.environment().put("FAMS_TEST_SCRAP_ENTRY", entryPage);
         builder.environment().put("FAMS_TEST_SCRAP_GRANTS", json.writeValueAsString(grants));
         builder.environment().put("FAMS_TEST_SCRAP_CORRECTION_REQUEST", correctionRequest);
         builder.environment().put("FAMS_TEST_SCRAP_REVERSAL_REQUEST", reversalRequest);
@@ -937,6 +1145,9 @@ class ScrapSubmitHttpRuntimeCase {
         var capabilities = json.readTree(get(fixture.warehouse, "/" + id + "/attachment-capabilities").body());
         org.junit.jupiter.api.Assertions.assertTrue(capabilities.path("canUploadDisposition").asBoolean());
         org.junit.jupiter.api.Assertions.assertFalse(capabilities.path("canRead").asBoolean());
+        var extra = upload(fixture.warehouse, id, "disposition", 1, UUID.randomUUID().toString());
+        assertEquals(200, extra.statusCode(), extra.body());
+        String unused = json.readTree(extra.body()).path("objectId").asText();
         var complete = json.createObjectNode().put("requestVersion", 4).put("ownershipVersion", 1)
                 .put("observedCode", "REP-ASSET-951020").put("method", "待处置保管")
                 .put("recipient", "现场处置对象").put("operatorEmployeeId", "951003").put("operatorVersion", 0)
@@ -945,13 +1156,13 @@ class ScrapSubmitHttpRuntimeCase {
         complete.putArray("evidenceObjectIds").add(object);
         String action = "disposition/complete", completeKey = UUID.randomUUID().toString();
         String body = json.writeValueAsString(complete);
-        assertEquals(403, write(fixture.otherWarehouse, id, action, 1, completeKey, body).statusCode());
-        assertEquals(403, write(fixture.warehouse, id, action, 1, completeKey, body).statusCode());
+        assertEquals(403, write(fixture.otherWarehouse, id, action, 2, completeKey, body).statusCode());
+        assertEquals(403, write(fixture.warehouse, id, action, 2, completeKey, body).statusCode());
         grantField(951003, "WAREHOUSE_OPERATOR");
         assertEquals(409, write(fixture.warehouse, id, action, 0, completeKey, body).statusCode());
-        assertEquals(409, write(fixture.warehouse, id, action, 1, completeKey,
+        assertEquals(409, write(fixture.warehouse, id, action, 2, completeKey,
                 body.replace(object, UUID.randomUUID().toString())).statusCode());
-        assertEquals(409, write(fixture.warehouse, id, action, 1, completeKey,
+        assertEquals(409, write(fixture.warehouse, id, action, 2, completeKey,
                 body.replace("REP-ASSET-951020", "WRONG-ORIGINAL")).statusCode());
         assertEquals(200, get(fixture.warehouse, "/" + id + "/execution-catalog/employee").statusCode());
         assertEquals(403, get(fixture.otherWarehouse, "/" + id + "/execution-catalog/employee").statusCode());
@@ -960,24 +1171,39 @@ class ScrapSubmitHttpRuntimeCase {
         db.execute("CREATE TRIGGER owned_scrap_audit_failure BEFORE INSERT ON fams_audit_event"
                 + " FOR EACH ROW BEGIN IF NEW.action='SCRAP_DISPOSITION_COMPLETED' THEN SIGNAL"
                 + " SQLSTATE '45000' SET MESSAGE_TEXT='owned disposition audit failure'; END IF; END");
-        assertEquals(500, write(fixture.warehouse, id, action, 1, completeKey, body).statusCode());
+        assertEquals(500, write(fixture.warehouse, id, action, 2, completeKey, body).statusCode());
         db.execute("DROP TRIGGER owned_scrap_audit_failure");
         assertEquals(pending, db.queryForMap("SELECT * FROM fams_scrap_disposition WHERE request_id=?", Long.parseLong(id)));
         assertEquals("OPEN", db.queryForObject("SELECT todo_status FROM fams_todo WHERE business_type='SCRAP'"
                 + " AND business_id=? AND todo_type='DISPOSITION'", String.class, Long.parseLong(id)));
-        var closed = write(fixture.warehouse, id, action, 1, completeKey, body);
+        var closed = write(fixture.warehouse, id, action, 2, completeKey, body);
         assertEquals(200, closed.statusCode(), closed.body());
         assertEquals("DISPOSED", json.readTree(closed.body()).path("status").asText());
         assertEquals(0, json.readTree(get(fixture.admin, overdue).body()).path("total").asInt());
-        assertEquals(2, json.readTree(closed.body()).path("version").asInt());
-        assertEquals(closed.body(), write(fixture.warehouse, id, action, 1, completeKey, body).body());
-        assertEquals(409, write(fixture.warehouse, id, action, 1, completeKey,
+        assertEquals(3, json.readTree(closed.body()).path("version").asInt());
+        assertEquals(closed.body(), write(fixture.warehouse, id, action, 2, completeKey, body).body());
+        assertEquals(409, write(fixture.warehouse, id, action, 2, completeKey,
                 body.replace("现场处置对象", "另一处置对象")).statusCode());
-        assertEquals(409, write(fixture.warehouse, id, action, 2, UUID.randomUUID().toString(), body).statusCode());
+        assertEquals(409, write(fixture.warehouse, id, action, 3, UUID.randomUUID().toString(), body).statusCode());
         assertEquals(before, db.queryForMap("SELECT * FROM fams_scrap_request WHERE id=?", Long.parseLong(id)));
         assertEquals(asset, db.queryForMap("SELECT * FROM fams_asset WHERE id=951020"));
         assertEquals("CLOSED", db.queryForObject("SELECT todo_status FROM fams_todo WHERE business_type='SCRAP'"
                 + " AND business_id=? AND todo_type='DISPOSITION'", String.class, Long.parseLong(id)));
+        String path = "/" + id + "/attachments/disposition";
+        assertEquals(403, get(fixture.employee, path).statusCode());
+        var files = json.readTree(get(fixture.warehouse, path).body());
+        assertEquals(2, files.size());
+        for (var file : files) {
+            String fileId = file.path("objectId").asText();
+            assertTrue(List.of(object, unused).contains(fileId));
+            assertTrue(file.path("usedForCompletion").isBoolean());
+            assertEquals(object.equals(fileId), file.path("usedForCompletion").asBoolean());
+        }
+        db.update("UPDATE fams_scrap_disposition SET completion_snapshot_json="
+                + "JSON_REMOVE(completion_snapshot_json,'$.facts.evidenceObjectIds') WHERE request_id=?", Long.parseLong(id));
+        var historical = get(fixture.warehouse, path);
+        assertEquals(200, historical.statusCode(), historical.body());
+        assertTrue(!historical.body().contains("usedForCompletion"));
         String publicDetail = get(fixture.employee, "/" + id).body();
         assertEquals("现场处置对象", json.readTree(publicDetail).path("disposition").path("completion").path("recipient").asText());
         org.junit.jupiter.api.Assertions.assertFalse(publicDetail.contains(object));

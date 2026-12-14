@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from "vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
+import { useSessionStore } from "@/auth/sessionStore";
 import { reportRequest } from "@/features/report/api";
 import InventoryExecutorBreakdown from "./InventoryExecutorBreakdown.vue";
 
@@ -14,6 +15,8 @@ const statuses: Record<string, string> = { READY: "待开始", IN_PROGRESS: "进
 const hasNoRows = computed(() => !page.value?.items.length);
 
 const liveness = useRequestLiveness();
+const session = useSessionStore();
+const canExport = computed(() => session.permissions?.fieldPermissions.includes("BULK_EXPORT") ?? false);
 
 async function load(before?: string) {
   const turn = liveness.begin();
@@ -47,6 +50,7 @@ async function load(before?: string) {
     <p v-if="busy" role="status">正在查询</p>
     <p v-if="error" class="fams-notice" data-state="error" role="alert"><strong>{{ error }}</strong></p>
     <template v-if="page">
+      <a v-if="canExport" class="fams-button" data-kind="link" href="/api/v1/operations-reports/inventory-progress.csv">下载当前盘点进度 CSV</a>
       <p v-if="hasNoRows">没有进行中的盘点任务。</p>
       <div v-else class="fams-table-scroll">
         <table class="fams-table">

@@ -297,3 +297,16 @@ test("native repair summary labels retired opening rounds and retains unknown st
     assert.equal(labels.state("INITIAL_RETIRED"), "期初批次已撤销");
     assert.equal(labels.state("FUTURE_ROUND_STATE"), "FUTURE_ROUND_STATE");
 });
+
+test("未获维修费用授权时可登记实收，不提交金额或列出费用凭证用途", async () => {
+    const f = fixture("receive");
+    f.detail.costSummary = null;
+    await physical(f, true);
+    assert.deepEqual(f.page.data.purposeKinds, ["FAULT", "RECEIPT"]);
+    f.page.onCondition({ detail: { value: "1" } });
+    f.page.onChecked({ detail: { value: ["original"] } });
+    f.page.onPrepare(event({ action: "receive" }));
+    await f.page.onConfirm();
+    assert.equal(writes(f)[0].body.actualCost, null);
+    assert.equal(writes(f)[0].body.costUnassessed, true);
+});

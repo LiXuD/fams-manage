@@ -4,9 +4,7 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
@@ -22,10 +20,12 @@ public class DurableJobService {
     public record Claim(UUID id, String kind, String businessReference, long actorId,
                         String owner, long generation, int attempts, Instant leaseUntil) { }
     private final JdbcTemplate db;
+    private final DurableJobRepository repository;
     private final Clock clock;
 
-    public DurableJobService(JdbcTemplate db, Clock clock) {
+    public DurableJobService(JdbcTemplate db, DurableJobRepository repository, Clock clock) {
         this.db = db;
+        this.repository = repository;
         this.clock = clock;
     }
 
@@ -42,12 +42,11 @@ public class DurableJobService {
                 + "request_sha256,next_attempt_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?) "
                 + "ON DUPLICATE KEY UPDATE id=id", UUID.randomUUID().toString(), kind, businessReference,
                 actorId, key, requestHash, now, now, now);
-        var row = db.queryForMap("SELECT id,job_status,business_reference,request_sha256 FROM fams_durable_job "
-                + "WHERE actor_account_id=? AND job_kind=? AND request_key=? FOR UPDATE", actorId, kind, key);
-        if (!businessReference.equals(row.get("business_reference")) || !requestHash.equals(row.get("request_sha256"))) {
+        var row = repository.lockSubmission(actorId, kind, key);
+        if (!businessReference.equals(row.businessReference()) || !requestHash.equals(row.requestSha256())) {
             throw new IllegalStateException("JOB_REQUEST_CONFLICT");
         }
-        return new Ticket(UUID.fromString((String) row.get("id")), (String) row.get("job_status"));
+        return new Ticket(UUID.fromString(row.id()), row.jobStatus());
     }
 
     @Transactional
@@ -56,21 +55,17 @@ public class DurableJobService {
         requireToken(owner, 128);
         requireLease(lease);
         Instant now = clock.instant();
-        var rows = db.queryForList("SELECT * FROM fams_durable_job WHERE job_kind=? AND "
-                + "((job_status IN ('QUEUED','RETRY_WAIT') AND next_attempt_at<=?) "
-                + "OR (job_status='RUNNING' AND lease_until<=?)) ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED",
-                kind, Timestamp.from(now), Timestamp.from(now));
-        if (rows.isEmpty()) { return Optional.empty(); }
-        var row = rows.getFirst();
-        UUID id = UUID.fromString((String) row.get("id"));
-        long generation = ((Number) row.get("execution_generation")).longValue() + 1;
-        int attempts = ((Number) row.get("attempts")).intValue() + 1;
+        var row = repository.lockCandidate(kind, now);
+        if (row == null) { return Optional.empty(); }
+        UUID id = UUID.fromString(row.id());
+        long generation = row.executionGeneration() + 1;
+        int attempts = row.attempts() + 1;
         Instant until = now.plus(lease);
         db.update("UPDATE fams_durable_job SET job_status='RUNNING',execution_generation=?,attempts=?,"
                 + "lease_owner=?,lease_until=?,updated_at=? WHERE id=?", generation, attempts, owner,
                 Timestamp.from(until), Timestamp.from(now), id.toString());
-        return Optional.of(new Claim(id, kind, (String) row.get("business_reference"),
-                ((Number) row.get("actor_account_id")).longValue(), owner, generation, attempts, until));
+        return Optional.of(new Claim(id, kind, row.businessReference(),
+                row.actorAccountId(), owner, generation, attempts, until));
     }
 
     @Transactional
@@ -100,7 +95,7 @@ public class DurableJobService {
     public void fail(Claim claim, String errorCode, boolean retryable) {
         requireToken(errorCode, 100);
         var row = current(claim);
-        int attempts = ((Number) row.get("attempts")).intValue();
+        int attempts = row.attempts();
         long delay = Math.min(3600, 30L << Math.min(7, Math.max(0, attempts - 1)));
         Instant now = clock.instant();
         db.update("UPDATE fams_durable_job SET job_status=?,last_error_code=?,next_attempt_at=?,"
@@ -109,17 +104,13 @@ public class DurableJobService {
                 Timestamp.from(now), claim.id().toString());
     }
 
-    private Map<String, Object> current(Claim claim) {
+    private DurableJobRepository.Lease current(Claim claim) {
         if (claim == null) { throw new IllegalArgumentException("Missing job claim"); }
-        var rows = db.queryForList("SELECT * FROM fams_durable_job WHERE id=? FOR UPDATE", claim.id().toString());
-        if (rows.isEmpty()) { throw new IllegalStateException("JOB_LEASE_LOST"); }
-        var row = rows.getFirst();
-        if (!"RUNNING".equals(row.get("job_status")) || !claim.owner().equals(row.get("lease_owner"))
-                || !claim.kind().equals(row.get("job_kind"))
-                || !claim.businessReference().equals(row.get("business_reference"))
-                || claim.actorId() != ((Number) row.get("actor_account_id")).longValue()
-                || claim.generation() != ((Number) row.get("execution_generation")).longValue()
-                || !((LocalDateTime) row.get("lease_until")).toInstant(ZoneOffset.UTC).isAfter(clock.instant())) {
+        var row = repository.lockLease(claim.id());
+        if (row == null || !"RUNNING".equals(row.jobStatus()) || !claim.owner().equals(row.leaseOwner())
+                || !claim.kind().equals(row.jobKind()) || !claim.businessReference().equals(row.businessReference())
+                || claim.actorId() != row.actorAccountId() || claim.generation() != row.executionGeneration()
+                || !row.leaseUntil().toInstant(ZoneOffset.UTC).isAfter(clock.instant())) {
             throw new IllegalStateException("JOB_LEASE_LOST");
         }
         return row;

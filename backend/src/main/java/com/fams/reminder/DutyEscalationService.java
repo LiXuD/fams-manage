@@ -27,9 +27,7 @@ import tools.jackson.databind.ObjectMapper;
  */
 @Service
 @Profile("fams-product")
-@Transactional(isolation = Isolation.READ_COMMITTED)
 public class DutyEscalationService {
-    private static final int PAGE = 200;
     private static final ZoneId FALLBACK_ZONE = ZoneId.of("Asia/Shanghai");
     private static final String UNREAD = " SELECT 1 FROM fams_message_receipt c WHERE c.account_id=?"
             + " AND c.message_kind='REMINDER' AND c.message_id=?";
@@ -42,15 +40,18 @@ public class DutyEscalationService {
             + " AND e.status='ACTIVE' AND o.status='ACTIVE' ORDER BY a.id";
 
     private final JdbcTemplate db;
+    private final ReminderScanRepository repository;
     private final ObjectMapper json;
     private final Clock clock;
 
-    DutyEscalationService(JdbcTemplate db, ObjectMapper json, Clock clock) {
+    DutyEscalationService(JdbcTemplate db, ReminderScanRepository repository, ObjectMapper json, Clock clock) {
         this.db = db;
+        this.repository = repository;
         this.json = json;
         this.clock = clock;
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public void escalate() {
         var now = clock.instant();
         var stages = List.of(
@@ -135,7 +136,8 @@ public class DutyEscalationService {
      */
     private void escalateUnread(Stage stage, Instant now) {
         for (var entry : stage.cases()) {
-            int threshold = entry.snapshot().path("notificationEscalationThresholds").path(stage.thresholdKey()).asInt(0);
+            int threshold = entry.snapshot().path("notificationEscalationThresholds")
+                    .path(stage.thresholdKey()).asInt(0);
             if (threshold <= 0) {
                 continue;
             }
@@ -179,8 +181,8 @@ public class DutyEscalationService {
                 WHERE f.id=(SELECT MAX(p.id) FROM fams_reminder_followup p
                     WHERE p.business_type=? AND p.business_id=? AND p.stage=? AND p.deadline_at=?)
                     AND f.next_followup_at>?
-                """, stage.businessType(), entry.businessId(), stage.stage(), Timestamp.from(entry.deadlineAt()),
-                Timestamp.from(now)).isEmpty();
+                """, Integer.class, stage.businessType(), entry.businessId(), stage.stage(),
+                Timestamp.from(entry.deadlineAt()), Timestamp.from(now)).isEmpty();
     }
 
     /**
@@ -191,7 +193,7 @@ public class DutyEscalationService {
     private boolean reassigned(Case entry) {
         return !db.queryForList(" SELECT 1 FROM fams_audit_event ae WHERE ae.resource_type='INBOUND'"
                 + " AND ae.resource_id=? AND ae.action='INBOUND_CONTROLLED_REASSIGNMENT'"
-                + " AND ae.occurred_at>?", entry.businessId(), Timestamp.from(entry.noticeAt())).isEmpty();
+                + " AND ae.occurred_at>?", Integer.class, entry.businessId(), Timestamp.from(entry.noticeAt())).isEmpty();
     }
 
     private void record(String businessType, long businessId, String stage, String pool, String type,
@@ -209,47 +211,35 @@ public class DutyEscalationService {
      */
     private List<Long> targets(String pool) {
         var effective = db.queryForList(EFFECTIVE_MEMBER, Long.class, pool);
-        var duty = db.queryForList(" SELECT primary_account_id,backup_account_id FROM fams_duty_assignment"
-                + " WHERE role_code=? AND duty_status='ACTIVE'", pool);
-        if (duty.isEmpty()) {
+        var duty = repository.activeDutyContacts(pool);
+        if (duty == null) {
             return effective;
         }
-        var primary = number(duty.getFirst().get("primary_account_id"));
-        if (effective.contains(primary)) {
-            return List.of(primary);
+        if (effective.contains(duty.primaryAccountId())) {
+            return List.of(duty.primaryAccountId());
         }
-        var backup = duty.getFirst().get("backup_account_id");
-        var backupId = backup == null ? 0L : number(backup);
-        return backupId != 0 && effective.contains(backupId) ? List.of(backupId) : effective;
+        Long backup = duty.backupAccountId();
+        return backup != null && backup != 0 && effective.contains(backup) ? List.of(backup) : effective;
     }
 
     private List<Case> staged(String select) {
         var cases = new ArrayList<Case>();
         long after = 0;
         while (true) {
-            var rows = db.queryForList(select + " AND x.id>? ORDER BY x.id LIMIT " + PAGE, after);
+            var rows = repository.escalationPage(select, after);
             if (rows.isEmpty()) {
                 return List.copyOf(cases);
             }
             for (var row : rows) {
-                cases.add(new Case(number(row.get("notice_id")), number(row.get("business_id")),
-                        instant(row.get("deadline_at")), instant(row.get("notice_at")),
-                        json.readTree(String.valueOf(row.get("snapshot_json")))));
+                cases.add(new Case(row.noticeId(), row.businessId(), instant(row.deadlineAt()),
+                        instant(row.noticeAt()), json.readTree(String.valueOf(row.snapshotJson()))));
             }
-            after = number(rows.getLast().get("business_id"));
+            after = rows.getLast().businessId();
         }
     }
 
-    private static Instant instant(Object value) {
-        if (value instanceof Timestamp timestamp) {
-            return timestamp.toInstant();
-        }
-        // MySQL DATETIME columns are read back as UTC wall-clock by the driver's LocalDateTime mapping.
-        return value == null ? null : ((LocalDateTime) value).toInstant(ZoneOffset.UTC);
-    }
-
-    private static long number(Object value) {
-        return ((Number) value).longValue();
+    private static Instant instant(LocalDateTime value) {
+        return value == null ? null : value.toInstant(ZoneOffset.UTC);
     }
 
     private record Stage(String businessType, String stage, String pool, String thresholdKey, List<Case> cases) { }

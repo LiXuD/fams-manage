@@ -275,6 +275,20 @@ class RepairCollaborationHttpRuntimeCase {
         var tech = login(9);
         var invitation = invite(repair, 0);
         String id = invitation.path("invitationId").asText();
+        var messages = ok(api(tech, "GET", "/messages", null, 0, null));
+        assertEquals(1, messages.path("total").asInt());
+        String todo = messages.path("items").get(0).path("id").asText();
+        String read = "/messages/TODO/" + todo + "/read";
+        try {
+            assertEquals(200, api(tech, "POST", read, null, 0, key()).statusCode());
+            assertEquals(0, ok(api(tech, "GET", "/messages", null, 0, null)).path("unread").asInt());
+        } finally {
+            db.update("DELETE FROM fams_message_receipt WHERE account_id=951009"
+                    + " AND message_kind='TODO' AND message_id=?", todo);
+        }
+        assertEquals(403, api(tech, "GET", "/messages?view=EXCEPTION", null, 0, null).statusCode());
+        assertEquals(404, api(tech, "POST", "/messages/RESULT/1/read", null, 0, key()).statusCode());
+        assertEquals(404, api(tech, "POST", "/messages/REMINDER/1/read", null, 0, key()).statusCode());
         var detail = ok(api(tech, "GET", "/repair-collaborations/" + id, null, 0, null));
         assertEquals(repair, detail.path("repairId").asText());
         assertEquals("REP-ASSET-951020", detail.path("asset").path("assetCode").asText());
@@ -297,6 +311,9 @@ class RepairCollaborationHttpRuntimeCase {
                 "INSERT INTO fams_account_role(account_id,role_code,granted_at) VALUES"
                         + " (951007,'TECH_ASSISTANT',NOW(3))");
         var uninvited = login(7);
+        assertEquals(404, api(uninvited, "POST", read, null, 0, key()).statusCode());
+        assertFalse(ok(api(uninvited, "GET", "/messages", null, 0, null)).path("items").valueStream()
+                .anyMatch(m -> "REPAIR_TECH".equals(m.path("businessType").asText())));
         assertEquals(
                 403,
                 api(uninvited, "GET", "/repair-collaborations/" + id, null, 0, null).statusCode());
@@ -336,6 +353,11 @@ class RepairCollaborationHttpRuntimeCase {
         String repair = submit(employee, 951020).path("id").asText(),
                 id = invite(repair, 0).path("invitationId").asText();
         var tech = login(9);
+        var assigned = ok(api(tech, "GET", "/messages", null, 0, null)).path("items").valueStream()
+                .filter(m -> "REPAIR_TECH".equals(m.path("businessType").asText())).findFirst().orElseThrow();
+        assertEquals(id, assigned.path("businessId").asText());
+        assertEquals("OPINION", assigned.path("stage").asText());
+        assertEquals("", assigned.path("parentBusinessId").asText());
         String request = key(), body = opinion("RESTORED");
         var first =
                 ok(
@@ -370,13 +392,39 @@ class RepairCollaborationHttpRuntimeCase {
         assertEquals("PENDING_ADMIN_DECISION", detail(admin, repair).path("status").asText());
         assertEquals(
                 1, count("fams_asset_business_lock", "asset_id=951020 AND released_at IS NULL"));
+        var response = ok(api(admin, "GET", "/messages", null, 0, null)).path("items").valueStream()
+                .filter(m -> "REPAIR_OPINION".equals(m.path("businessType").asText())).findFirst().orElseThrow();
+        assertEquals(repair, response.path("parentBusinessId").asText());
+        assertFalse(ok(api(tech, "GET", "/messages", null, 0, null)).path("items").valueStream()
+                .anyMatch(m -> "REPAIR_TECH".equals(m.path("businessType").asText())));
         ok(post(admin, "/" + repair + "/decision", decision(), 2, key()));
         String frozen =
                 db.queryForObject(
                         "SELECT approval_snapshot_json FROM fams_repair_request WHERE id=?",
                         String.class,
                         repair);
-        assertEquals(1, JSON.readTree(frozen).path("technicalOpinions").size());
+        var opinions = JSON.readTree(frozen).path("technicalOpinions");
+        assertEquals(1, opinions.size());
+        var stored = db.queryForMap("""
+                SELECT id, invitation_id, judgement, method, opinion_result, occurred_at,
+                    attachment_ids_json, actor_account_id, actor_username, recorded_at
+                FROM fams_repair_opinion WHERE repair_id=?
+                """, repair);
+        var legacy = new java.util.LinkedHashMap<String, Object>();
+        stored.forEach((key, value) -> {
+            if (key.equals("id") || key.endsWith("_id")) {
+                legacy.put(key, value.toString());
+            } else if (key.endsWith("_json")) {
+                legacy.put(key, JSON.readValue(value.toString(), Object.class));
+            } else if (value instanceof java.sql.Timestamp time) {
+                legacy.put(key, time.toInstant().toString());
+            } else if (value instanceof java.time.LocalDateTime time) {
+                legacy.put(key, time.toInstant(java.time.ZoneOffset.UTC).toString());
+            } else {
+                legacy.put(key, value);
+            }
+        });
+        assertEquals(JSON.writeValueAsString(legacy), JSON.writeValueAsString(opinions.get(0)));
         ok(
                 api(
                         tech,

@@ -126,6 +126,13 @@ class RepairProxyHttpRuntimeCase {
                         "SELECT * FROM fams_repair_return_handover WHERE repair_id=?", repair);
         assertTrue(row.path("actions").path("proxyReturn").asBoolean());
         String id = approved(row);
+        var summary = ok(call(fixture.otherWarehouse, "GET", "/workbench/execution/proxy-confirmations/" + id,
+                0, null, null));
+        assertEquals("REPAIR", summary.path("businessType").asText());
+        assertEquals(repair, summary.path("businessId").asText());
+        assertEquals("APPROVED", summary.path("status").asText());
+        assertTrue(summary.path("processorName").isString());
+        assertEquals(404, call(fixture.otherWarehouse, "GET", "/proxy-confirmations/" + id, 0, null, null).statusCode());
         assertEquals("UNDER_REPAIR", asset().get("lifecycle_status"));
         assertEquals(
                 1, count("fams_asset_business_lock", "asset_id=951020 AND released_at IS NULL"));

@@ -14,48 +14,8 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 interface AuthAccountMapper {
 
-    @Select("""
-            SELECT account.id, account.username, account.password_hash,
-                   CASE WHEN employee.status = 'ACTIVE' THEN account.status ELSE 'DISABLED' END AS status,
-                   account.initial_password_required, account.failed_attempts, account.locked_until,
-                   account.auth_epoch, account.authorization_version
-            FROM fams_system_account account
-            JOIN fams_employee employee ON employee.id = account.employee_id
-            WHERE account.username_normalized = #{normalizedUsername}
-            """)
-    @ConstructorArgs({
-        @Arg(column = "id", javaType = long.class, id = true),
-        @Arg(column = "username", javaType = String.class),
-        @Arg(column = "password_hash", javaType = String.class),
-        @Arg(column = "status", javaType = AccountStatus.class),
-        @Arg(column = "initial_password_required", javaType = boolean.class),
-        @Arg(column = "failed_attempts", javaType = int.class),
-        @Arg(column = "locked_until", javaType = Instant.class),
-        @Arg(column = "auth_epoch", javaType = long.class),
-        @Arg(column = "authorization_version", javaType = long.class)
-    })
     AuthAccountRow findByNormalizedUsername(String normalizedUsername);
 
-    @Select("""
-            SELECT account.id, account.username, account.password_hash,
-                   CASE WHEN employee.status = 'ACTIVE' THEN account.status ELSE 'DISABLED' END AS status,
-                   account.initial_password_required, account.failed_attempts, account.locked_until,
-                   account.auth_epoch, account.authorization_version
-            FROM fams_system_account account
-            JOIN fams_employee employee ON employee.id = account.employee_id
-            WHERE account.id = #{accountId}
-            """)
-    @ConstructorArgs({
-        @Arg(column = "id", javaType = long.class, id = true),
-        @Arg(column = "username", javaType = String.class),
-        @Arg(column = "password_hash", javaType = String.class),
-        @Arg(column = "status", javaType = AccountStatus.class),
-        @Arg(column = "initial_password_required", javaType = boolean.class),
-        @Arg(column = "failed_attempts", javaType = int.class),
-        @Arg(column = "locked_until", javaType = Instant.class),
-        @Arg(column = "auth_epoch", javaType = long.class),
-        @Arg(column = "authorization_version", javaType = long.class)
-    })
     AuthAccountRow findById(long accountId);
 
     @Select("""

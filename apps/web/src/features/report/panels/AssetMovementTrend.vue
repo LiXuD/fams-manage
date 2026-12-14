@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from "vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
+import { useSessionStore } from "@/auth/sessionStore";
 import AssetMovementReport from "./AssetMovementReport.vue";
 import { reportRequest } from "@/features/report/api";
 
@@ -37,6 +38,8 @@ function chooseCell(month: Month, kind: Kind) {
 }
 
 const liveness = useRequestLiveness();
+const session = useSessionStore();
+const canExport = computed(() => session.permissions?.fieldPermissions.includes("BULK_EXPORT") ?? false);
 
 async function load() {
   const turn = liveness.begin();
@@ -69,6 +72,7 @@ async function load() {
     <p v-if="error" class="fams-notice" data-state="error" role="alert"><strong>{{ error }}</strong></p>
     <p v-if="busy" role="status">正在查询</p>
     <template v-if="months">
+      <a v-if="canExport" class="fams-button" data-kind="link" href="/api/v1/operations-reports/movement-trend.csv">下载六个月趋势 CSV</a>
       <p>按 UTC 月统计。入库、领用和调拨按实物记录计数，报修和报废按单计数。</p>
       <div class="fams-table-scroll">
       <table class="fams-table">

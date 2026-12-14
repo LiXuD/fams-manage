@@ -7,13 +7,14 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.Role;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -23,70 +24,70 @@ import tools.jackson.databind.ObjectMapper;
 /** Transfers ownership only; approval, acceptance facts, deadlines and asset locks remain intact. */
 @Profile("fams-product")
 @Service
-@Transactional
 class RequisitionReassignmentService {
+    private static final Logger LOG = LoggerFactory.getLogger(RequisitionReassignmentService.class);
+
     private final JdbcTemplate db;
+    private final RequisitionReassignmentRepository repository;
     private final RequisitionActorContext actors;
     private final RequisitionService requisitions;
     private final ObjectMapper json;
     private final Clock clock;
 
-    RequisitionReassignmentService(JdbcTemplate db, RequisitionActorContext actors,
+    RequisitionReassignmentService(JdbcTemplate db, RequisitionReassignmentRepository repository,
+            RequisitionActorContext actors,
             RequisitionService requisitions, ObjectMapper json, Clock authClock) {
         this.db = db;
+        this.repository = repository;
         this.actors = actors;
         this.requisitions = requisitions;
         this.json = json;
         this.clock = authClock;
     }
 
-    Map<String, Object> inspect(Actor actor, long id) {
+    @Transactional
+    public RequisitionViews.ReassignmentSnapshot inspect(Actor actor, long id) {
+        LOG.debug("Inspecting requisition reassignment candidate actor={} requestId={}", actor.id(), id);
         admin(actor);
         var row = processing(id);
         var owner = owner(id);
-        var operators = db.queryForList("SELECT a.id,e.name FROM fams_system_account a "
-                + "JOIN fams_employee e ON e.id=a.employee_id JOIN fams_organization o "
-                + "ON o.id=e.organization_id JOIN fams_account_role r ON r.account_id=a.id "
-                + "WHERE a.status='ENABLED' AND a.initial_password_required=FALSE "
-                + "AND e.status='ACTIVE' AND o.status='ACTIVE' AND r.role_code='WAREHOUSE_OPERATOR' "
-                + "AND a.id<>? ORDER BY a.id", owner.get("processor_account_id"));
-        var snapshot = new LinkedHashMap<String, Object>(Map.of("id", Long.toString(id), "version", row.get("version"),
-                "ownershipVersion", owner.get("ownership_version"),
-                "processorAccountId", owner.get("processor_account_id").toString(),
-                "items", checks(id), "operators", operators.stream().map(o -> Map.of(
-                        "id", o.get("id").toString(), "name", o.get("name"))).toList()));
-        var declared = unavailabilityReason(id, number(owner, "ownership_version"),
-                number(owner, "processor_account_id"));
-        if (declared != null) { snapshot.put("unavailableReason", declared); }
-        return snapshot;
+        var operators = repository.operators(owner.processorAccountId());
+        // Evaluation order frozen: checks() takes the demand/allocation/asset locks before the
+        // unavailability audit read, exactly as the pre-JAVA-14c Map.of argument order did.
+        var items = checks(id);
+        var declared = unavailabilityReason(id, owner.ownershipVersion(),
+                owner.processorAccountId());
+        return new RequisitionViews.ReassignmentSnapshot(
+                Long.toString(id),
+                row.version(),
+                owner.ownershipVersion(),
+                Long.toString(owner.processorAccountId()),
+                items,
+                operators,
+                declared);
     }
 
-    Map<String, Object> declareUnavailable(Actor actor, long id, long version, String key,
+    @Transactional(rollbackFor = Exception.class)
+    public RequisitionViews.Detail declareUnavailable(Actor actor, long id, long version, String key,
             RequisitionUnavailabilityController.Input input) {
         var current = actors.revalidateLocked(actor);
         if (!current.has(Role.WAREHOUSE_OPERATOR)) { throw RequisitionFailure.forbidden(); }
         var row = processing(id);
         var owner = owner(id);
-        if (number(owner, "processor_account_id") != current.id()) { throw RequisitionFailure.forbidden(); }
-        if (number(owner, "ownership_version") != input.ownershipVersion()) {
+        if (owner.processorAccountId() != current.id()) { throw RequisitionFailure.forbidden(); }
+        if (owner.ownershipVersion() != input.ownershipVersion()) {
             throw RequisitionFailure.conflict("REQUISITION_OWNERSHIP_CHANGED");
         }
         String reason = input.reason().strip();
         String digest = digest(id, version, List.of(input.ownershipVersion(), reason));
-        var prior = db.queryForList("""
-                SELECT payload_sha256,response_body_json FROM fams_idempotency_record
-                WHERE actor_account_id=? AND operation_id='declareRequisitionProcessorUnavailable'
-                    AND idempotency_key=? FOR UPDATE
-                """, current.id(), key);
-        if (!prior.isEmpty()) {
-            var receipt = prior.getFirst();
-            if (!digest.equals(receipt.get("payload_sha256"))) {
+        var prior = repository.lockDeclarationReply(current.id(), key);
+        if (prior != null) {
+            if (!digest.equals(prior.payloadSha256())) {
                 throw RequisitionFailure.conflict("REQUISITION_IDEMPOTENCY_CONFLICT");
             }
-            return json.readValue(receipt.get("response_body_json").toString(),
-                    new tools.jackson.core.type.TypeReference<Map<String, Object>>() {});
+            return json.readValue(prior.responseBodyJson(), RequisitionViews.Detail.class);
         }
-        if (number(row, "version") != version) {
+        if (row.version() != version) {
             throw RequisitionFailure.conflict("REQUISITION_VERSION_CONFLICT");
         }
         Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
@@ -106,7 +107,7 @@ class RequisitionReassignmentService {
                 VALUES ('ASSET_ADMIN','REQUISITION',?,'REASSIGNMENT_REQUIRED','OPEN',?)
                 ON DUPLICATE KEY UPDATE id=fams_todo.id
                 """, id, now);
-        var result = requisitions.get(actor, id);
+        var result = requisitions.getDetail(actor, id);
         db.update("""
                 INSERT INTO fams_idempotency_record (actor_account_id,operation_id,idempotency_key,payload_sha256,
                     result_status,http_status,response_body_json,resource_type,resource_id,resource_version,
@@ -114,6 +115,8 @@ class RequisitionReassignmentService {
                 VALUES (?,'declareRequisitionProcessorUnavailable',?,?,'SUCCEEDED',200,?,'REQUISITION',?,?,?,?,?)
                 """, current.id(), key, digest, json.writeValueAsString(result), id, version,
                 now, now, now.plus(24, ChronoUnit.HOURS));
+        LOG.info("Declared requisition processor unavailable actor={} requestId={} version={}",
+                current.id(), id, version);
         return result;
     }
 
@@ -126,55 +129,50 @@ class RequisitionReassignmentService {
                 """, String.class, id, processor, ownershipVersion).stream().findFirst().orElse(null);
     }
 
-    @SuppressWarnings("unchecked")
-    Map<String, Object> reassign(Actor actor, long id, long version, String key,
+    @Transactional(rollbackFor = Exception.class)
+    public RequisitionViews.Detail reassign(Actor actor, long id, long version, String key,
             RequisitionReassignmentController.Reassignment input) {
         admin(actor);
         String digest = digest(id, version, input);
-        var prior = db.queryForList("SELECT payload_sha256,response_body_json FROM fams_idempotency_record "
-                + "WHERE actor_account_id=? AND operation_id='reassignRequisition' "
-                + "AND idempotency_key=? AND expires_at>CURRENT_TIMESTAMP(3) FOR UPDATE", actor.id(), key);
-        if (!prior.isEmpty()) {
-            if (!digest.equals(prior.getFirst().get("payload_sha256"))) {
-                throw RequisitionFailure.conflict("REQUISITION_IDEMPOTENCY_CONFLICT"); }
-            return json.readValue(prior.getFirst().get("response_body_json").toString(), Map.class);
+        var prior = repository.lockReassignmentReply(actor.id(), key);
+        if (prior != null) {
+            if (!digest.equals(prior.payloadSha256())) {
+                throw RequisitionFailure.conflict("REQUISITION_IDEMPOTENCY_CONFLICT");
+            }
+            return json.readValue(prior.responseBodyJson(), RequisitionViews.Detail.class);
         }
         // Account locks precede receipt/ownership/item/asset locks, matching execution.
-        var target = db.queryForList("SELECT id,employee_id,status,initial_password_required "
-                + "FROM fams_system_account WHERE id=? FOR UPDATE", input.processorAccountId());
-        if (target.isEmpty() || !"ENABLED".equals(target.getFirst().get("status"))
-                || Boolean.TRUE.equals(target.getFirst().get("initial_password_required"))) {
-            throw RequisitionFailure.conflict("REQUISITION_PROCESSOR_INVALID"); }
-        var eligible = db.queryForList("SELECT e.id FROM fams_employee e JOIN fams_organization o "
-                + "ON o.id=e.organization_id JOIN fams_account_role r ON r.account_id=? "
-                + "WHERE e.id=? AND e.status='ACTIVE' AND o.status='ACTIVE' "
-                + "AND r.role_code='WAREHOUSE_OPERATOR' FOR UPDATE",
-                input.processorAccountId(), target.getFirst().get("employee_id"));
-        if (eligible.isEmpty()) { throw RequisitionFailure.conflict("REQUISITION_PROCESSOR_INVALID"); }
+        var target = repository.lockTargetAccount(input.processorAccountId());
+        if (target == null || !"ENABLED".equals(target.status()) || Boolean.TRUE.equals(target.initialPasswordRequired())
+                || !repository.lockEligibleOperator(input.processorAccountId(), target.employeeId())) {
+            throw RequisitionFailure.conflict("REQUISITION_PROCESSOR_INVALID");
+        }
         var row = processing(id);
         var owner = owner(id);
-        if (number(row, "version") != version) { throw RequisitionFailure.conflict("REQUISITION_VERSION_CONFLICT"); }
-        if (number(owner, "ownership_version") != input.ownershipVersion()
-                || number(owner, "processor_account_id") == input.processorAccountId()) {
+        if (row.version() != version) { throw RequisitionFailure.conflict("REQUISITION_VERSION_CONFLICT"); }
+        if (owner.ownershipVersion() != input.ownershipVersion()
+                || owner.processorAccountId() == input.processorAccountId()) {
             throw RequisitionFailure.conflict("REQUISITION_OWNERSHIP_CHANGED"); }
         if (!Boolean.TRUE.equals(input.unsynchronizedResultsChecked())) {
             throw RequisitionFailure.invalid("REQUISITION_REASSIGNMENT_CHECK_REQUIRED"); }
         var checks = checks(id);
         if (checks.size() != input.items().size()
                 || input.items().stream().map(RequisitionReassignmentController.Item::id).distinct().count()
-                    != checks.size()) { throw RequisitionFailure.conflict("REQUISITION_REASSIGNMENT_SNAPSHOT_CHANGED"); }
+                    != checks.size()) { throw RequisitionFailure.conflict(
+                            "REQUISITION_REASSIGNMENT_SNAPSHOT_CHANGED"); }
         for (var item : checks) {
-            var submitted = input.items().stream().filter(i -> Long.toString(i.id()).equals(item.get("id")))
-                    .findFirst().orElseThrow(() -> RequisitionFailure.conflict("REQUISITION_REASSIGNMENT_SNAPSHOT_CHANGED"));
-            if (submitted.version() != number(item, "version") || !submitted.status().equals(item.get("status"))
-                    || submitted.assetVersion() != number(item, "assetVersion")
-                    || submitted.lockVersion() != number(item, "lockVersion")) {
+            var submitted = input.items().stream().filter(i -> Long.toString(i.id()).equals(item.id()))
+                    .findFirst().orElseThrow(() -> RequisitionFailure.conflict(
+                            "REQUISITION_REASSIGNMENT_SNAPSHOT_CHANGED"));
+            if (submitted.version() != item.version() || !submitted.status().equals(item.status())
+                    || submitted.assetVersion() != item.assetVersion()
+                    || submitted.lockVersion() != item.lockVersion()) {
                 throw RequisitionFailure.conflict("REQUISITION_REASSIGNMENT_SNAPSHOT_CHANGED"); }
         }
         Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
         db.update("UPDATE fams_requisition_ownership SET processor_account_id=?,"
                 + "ownership_version=ownership_version+1 WHERE id=?",
-                input.processorAccountId(), owner.get("id"));
+                input.processorAccountId(), owner.id());
         db.update("UPDATE fams_requisition SET version=version+1,updated_at=? WHERE id=?",
                 now, id);
         db.update("UPDATE fams_todo SET assignee_account_id=? WHERE business_type='REQUISITION' "
@@ -185,23 +183,26 @@ class RequisitionReassignmentService {
                 WHERE business_type='REQUISITION' AND business_id=?
                     AND todo_type='REASSIGNMENT_REQUIRED' AND active_guard=1
                 """, now, id);
-        var details = Map.of("previousProcessorAccountId", owner.get("processor_account_id").toString(),
+        var details = Map.of("previousProcessorAccountId", Long.toString(owner.processorAccountId()),
                 "processorAccountId", Long.toString(input.processorAccountId()),
                 "ownershipVersionBefore", input.ownershipVersion(),
                 "ownershipVersionAfter", input.ownershipVersion() + 1, "reason", input.reason(),
-                "evidence", input.evidence(), "unsynchronizedResultsChecked", true, "items", checks);
+                "evidence", input.evidence(), "unsynchronizedResultsChecked", true,
+                "items", checks.stream().map(RequisitionReassignmentService::auditItem).toList());
         db.update("INSERT INTO fams_audit_event (request_id,actor_account_id,actor_role,action,"
                 + "resource_type,resource_id,before_version,after_version,occurred_at,detail_json) "
                 + "VALUES (?,?,'ASSET_ADMIN','REQUISITION_CONTROLLED_REASSIGNMENT','REQUISITION',?,?,?,?,?)",
                 actor.requestId().toString(), actor.id(), id, version, version + 1, now,
                 json.writeValueAsString(details));
-        var result = requisitions.get(actor, id);
+        var result = requisitions.getDetail(actor, id);
         db.update("INSERT INTO fams_idempotency_record (actor_account_id,operation_id,idempotency_key,"
                 + "payload_sha256,result_status,http_status,response_body_json,resource_type,resource_id,"
                 + "resource_version,created_at,completed_at,expires_at) "
                 + "VALUES (?,'reassignRequisition',?,?,'SUCCEEDED',200,?,'REQUISITION',?,?,?,?,?)",
                 actor.id(), key, digest, json.writeValueAsString(result), id, version + 1,
                 now, now, now.plus(24, ChronoUnit.HOURS));
+        LOG.info("Controlled reassignment of requisition id={} to processor={} actor={}",
+                id, input.processorAccountId(), actor.id());
         return result;
     }
 
@@ -211,43 +212,43 @@ class RequisitionReassignmentService {
         return current;
     }
 
-    private Map<String, Object> processing(long id) {
-        var rows = db.queryForList("SELECT * FROM fams_requisition WHERE id=? FOR UPDATE", id);
-        if (rows.isEmpty()) { throw RequisitionFailure.unavailable(); }
-        if (!List.of("WAREHOUSE_PROCESSING", "WAITING_HANDOVER").contains(rows.getFirst().get("request_status"))) {
-            throw RequisitionFailure.conflict("REQUISITION_NOT_PROCESSING"); }
-        return rows.getFirst();
+    private RequisitionReassignmentRepository.Header processing(long id) {
+        var row = repository.lockHeader(id);
+        if (row == null) { throw RequisitionFailure.unavailable(); }
+        if (!List.of("WAREHOUSE_PROCESSING", "WAITING_HANDOVER").contains(row.requestStatus())) {
+            throw RequisitionFailure.conflict("REQUISITION_NOT_PROCESSING");
+        }
+        return row;
     }
 
-    private Map<String, Object> owner(long id) {
-        var rows = db.queryForList("SELECT * FROM fams_requisition_ownership "
-                + "WHERE request_id=? AND archived_at IS NULL FOR UPDATE", id);
+    private RequisitionReassignmentRepository.Owner owner(long id) {
+        var rows = repository.lockOwners(id);
         if (rows.size() != 1) { throw RequisitionFailure.conflict("REQUISITION_OWNERSHIP_CHANGED"); }
         return rows.getFirst();
     }
 
-    private List<Map<String, Object>> checks(long id) {
+    private List<RequisitionViews.ReassignmentItem> checks(long id) {
         // Lock demands too: an unallocated quantity is still part of the approved whole order.
-        db.queryForList("SELECT id FROM fams_requisition_demand WHERE request_id=? ORDER BY id FOR UPDATE", id);
-        var rows = db.queryForList("SELECT * FROM fams_requisition_allocation WHERE request_id=? ORDER BY asset_id,id FOR UPDATE", id);
-        List<Map<String, Object>> result = new ArrayList<>();
+        repository.lockDemands(id);
+        var rows = repository.lockAllocations(id);
+        List<RequisitionViews.ReassignmentItem> result = new ArrayList<>();
         for (var row : rows) {
-            var asset = db.queryForMap("SELECT version,asset_code FROM fams_asset WHERE id=? FOR UPDATE", row.get("asset_id"));
-            var locks = db.queryForList("SELECT lock_version FROM fams_asset_business_lock WHERE "
-                    + "business_type='REQUISITION' AND business_id=? AND business_item_id=? "
-                    + "AND asset_id=? AND id=? AND released_at IS NULL FOR UPDATE", id, row.get("demand_id"), row.get("asset_id"), row.get("business_lock_id"));
-            boolean pending = !List.of("RECEIVED", "CANCELLED").contains(row.get("allocation_status"));
+            var asset = repository.lockAsset(row.assetId());
+            var locks = repository.lockActiveAssetLinks(id, row);
+            boolean pending = !List.of("RECEIVED", "CANCELLED").contains(row.allocationStatus());
             if ((pending && locks.size() != 1) || (!pending && !locks.isEmpty())) {
-                throw RequisitionFailure.conflict("REQUISITION_ASSET_LOCK_CONFLICT"); }
-            result.add(Map.of("id", row.get("id").toString(), "version", row.get("version"),
-                    "status", row.get("allocation_status"), "assetVersion", asset.get("version"),
-                    "lockVersion", pending ? locks.getFirst().get("lock_version") : -1L,
-                    "assetCode", asset.get("asset_code")));
+                throw RequisitionFailure.conflict("REQUISITION_ASSET_LOCK_CONFLICT");
+            }
+            result.add(new RequisitionViews.ReassignmentItem(Long.toString(row.id()), row.version(),
+                    row.allocationStatus(), asset.version(), pending ? locks.getFirst() : -1L, asset.assetCode()));
         }
         return result;
     }
 
-    private long number(Map<String, Object> row, String key) { return ((Number) row.get(key)).longValue(); }
+    static Map<String, Object> auditItem(RequisitionViews.ReassignmentItem item) {
+        return Map.of("id", item.id(), "version", item.version(), "status", item.status(),
+                "assetVersion", item.assetVersion(), "lockVersion", item.lockVersion(), "assetCode", item.assetCode());
+    }
 
     private String digest(long id, long version, Object input) {
         try {

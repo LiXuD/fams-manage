@@ -2,6 +2,7 @@ package com.fams.attachment;
 
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -14,12 +15,18 @@ public final class AttachmentUploadKeys {
         Replay(AttachmentIntake.QuarantinedAttachment attachment) { this.attachment = attachment; }
         public AttachmentIntake.QuarantinedAttachment attachment() { return attachment; }
     }
+    record UploadReceipt(String objectId, String businessType, long businessId, long expectedBusinessVersion,
+            String originalFilename, String contentType, String contentSha256, long sizeBytes, String fileFormat,
+            String scanStatus, String previousObjectId, String correctionReason) {}
+
+    private static final DataClassRowMapper<UploadReceipt> RECEIPT_ROW = new DataClassRowMapper<>(UploadReceipt.class);
+
     private final JdbcTemplate db;
     public AttachmentUploadKeys(JdbcTemplate db) { this.db = db; }
 
     public boolean exists(long actorId, String key) {
         return !db.queryForList("SELECT object_id FROM fams_attachment_upload_key "
-                + "WHERE uploader_account_id=? AND idempotency_key=?", actorId, key).isEmpty();
+                + "WHERE uploader_account_id=? AND idempotency_key=?", String.class, actorId, key).isEmpty();
     }
 
     public void replay(long actorId, String key, String businessType, long businessId, long version,
@@ -30,29 +37,32 @@ public final class AttachmentUploadKeys {
     public void replay(long actorId, String key, String businessType, long businessId, long version,
             String filename, String mime, AttachmentIntake.QuarantinedAttachment incoming,
             UUID previousObjectId, String correctionReason) {
-        var rows = db.queryForList("SELECT a.*,k.expected_business_version,r.previous_object_id,r.correction_reason "
-                + "FROM fams_attachment_upload_key k "
-                + "JOIN fams_attachment a ON a.object_id=k.object_id "
-                + "LEFT JOIN fams_attachment_revision r ON r.object_id=a.object_id "
-                + "WHERE k.uploader_account_id=? AND k.idempotency_key=? FOR UPDATE", actorId, key);
+        var rows = db.query("""
+                SELECT a.object_id,a.business_type,a.business_id,k.expected_business_version,a.original_filename,
+                       a.content_type,a.content_sha256,a.size_bytes,a.file_format,a.scan_status,
+                       r.previous_object_id,r.correction_reason
+                FROM fams_attachment_upload_key k JOIN fams_attachment a ON a.object_id=k.object_id
+                LEFT JOIN fams_attachment_revision r ON r.object_id=a.object_id
+                WHERE k.uploader_account_id=? AND k.idempotency_key=? FOR UPDATE
+                """, RECEIPT_ROW, actorId, key);
         if (rows.isEmpty()) { return; }
         var row = rows.getFirst();
         if (!java.util.Objects.equals(previousObjectId == null ? null : previousObjectId.toString(),
-                    row.get("previous_object_id"))
-                || !java.util.Objects.equals(correctionReason, row.get("correction_reason"))
-                || !businessType.equals(row.get("business_type"))
-                || businessId != ((Number) row.get("business_id")).longValue()
-                || version != ((Number) row.get("expected_business_version")).longValue()
-                || !filename.equals(row.get("original_filename")) || !mime.equals(row.get("content_type"))
-                || !incoming.file().sha256().equals(row.get("content_sha256"))
-                || incoming.file().size() != ((Number) row.get("size_bytes")).longValue()) {
+                    row.previousObjectId())
+                || !java.util.Objects.equals(correctionReason, row.correctionReason())
+                || !businessType.equals(row.businessType())
+                || businessId != row.businessId()
+                || version != row.expectedBusinessVersion()
+                || !filename.equals(row.originalFilename()) || !mime.equals(row.contentType())
+                || !incoming.file().sha256().equals(row.contentSha256())
+                || incoming.file().size() != row.sizeBytes()) {
             throw new AttachmentUploadConflict();
         }
         throw new Replay(new AttachmentIntake.QuarantinedAttachment(
-                new AttachmentStorage.StoredFile(UUID.fromString((String) row.get("object_id")),
-                    ((Number) row.get("size_bytes")).longValue(), (String) row.get("content_sha256")),
-                AttachmentFormat.valueOf((String) row.get("file_format")),
-                MalwareScanner.Result.valueOf((String) row.get("scan_status"))));
+                new AttachmentStorage.StoredFile(UUID.fromString(row.objectId()),
+                    row.sizeBytes(), row.contentSha256()),
+                AttachmentFormat.valueOf(row.fileFormat()),
+                MalwareScanner.Result.valueOf(row.scanStatus())));
     }
 
     public void save(long actorId, String key, long version, UUID objectId) {

@@ -92,6 +92,28 @@ class RepairPhysicalHttpRuntimeCase {
     }
 
     @Test
+    void physicalCatalogKeepsWarehouseAndLocationFields() throws Exception {
+        var warehouses = ok(get(fixture.warehouse, "physical-catalog/warehouse?pageSize=100"));
+        var warehouse = warehouses.path("items").valueStream()
+                .filter(item -> "951000".equals(item.path("id").asText())).findFirst().orElseThrow();
+        assertEquals(JSON.readTree("""
+                {"id":"951000","name":"Repair fixture","version":0}
+                """), warehouse);
+
+        var locations = ok(get(fixture.warehouse, "physical-catalog/location?pageSize=100"));
+        var bin = locations.path("items").valueStream()
+                .filter(item -> "951000".equals(item.path("id").asText())).findFirst().orElseThrow();
+        var room = locations.path("items").valueStream()
+                .filter(item -> "951001".equals(item.path("id").asText())).findFirst().orElseThrow();
+        assertEquals(JSON.readTree("""
+                {"id":"951000","name":"Original bin","version":0,"warehouse_id":"951000","location_type":"BIN"}
+                """), bin);
+        assertEquals(JSON.readTree("""
+                {"id":"951001","name":"Original room","version":0,"warehouse_id":null,"location_type":"ROOM"}
+                """), room);
+    }
+
+    @Test
     void physicalDepartureRequiresActualInboundAndPreservesOriginalTargetUntilClosure()
             throws Exception {
         var row = processing();

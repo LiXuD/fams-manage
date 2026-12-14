@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { computed, reactive, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useSessionStore } from "@/auth/sessionStore";
+import AppCommandPalette from "./AppCommandPalette.vue";
+import AppDock from "./AppDock.vue";
+import { useGlowTilt } from "@/composables/useGlowTilt";
+import { useLiquidNavHighlight } from "@/composables/useLiquidNavHighlight";
 
 const router = useRouter();
 const route = useRoute();
@@ -26,6 +30,8 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { label: "组织人员导入", path: "/identity-imports", roles: ["SYSTEM_ADMIN"] },
       { label: "资料目录", path: "/catalogs", roles: ["SYSTEM_ADMIN"] },
       { label: "编号规则", path: "/numbering-rules", roles: ["SYSTEM_ADMIN"] },
+      { label: "通知通道", path: "/notification-channels", roles: ["SYSTEM_ADMIN"] },
+      { label: "系统操作日志", path: "/operation-logs", roles: ["SYSTEM_ADMIN", "AUDIT_READ_ONLY"] },
     ],
   },
   {
@@ -150,6 +156,16 @@ const navGroups = computed(() => NAV_GROUPS
 
 const layoutMode = computed(() => session.isAuthenticated ? null : "anonymous");
 
+/** 液态高亮胶囊跟随当前条目或折叠变化落位；条目与分组都由 navGroups 驱动。 */
+const navRef = ref<HTMLElement | null>(null);
+useLiquidNavHighlight(navRef, () => [route.path, navGroups.value]);
+
+/** 主内容区整域委托随光倾斜，视图模板不需要为卡片单独挂指令。 */
+const mainRef = ref<HTMLElement | null>(null);
+useGlowTilt(mainRef);
+
+const paletteRef = ref<InstanceType<typeof AppCommandPalette> | null>(null);
+
 
 const showSessionError = computed(() => session.isAuthenticated && !!session.error && route.name !== "password-change");
 const sessionErrorText = computed(() => session.error?.message ?? "");
@@ -188,7 +204,8 @@ async function handleLogout(): Promise<void> {
     </header>
     <div class="fams-layout" :data-mode="layoutMode">
       <nav v-if="session.isAuthenticated" class="fams-sidebar" aria-label="主导航">
-        <div class="fams-navigation" data-mode="sidebar">
+        <div ref="navRef" class="fams-navigation" data-mode="sidebar">
+          <span class="fams-nav-liquid" aria-hidden="true"></span>
           <div v-for="group in navGroups" :key="group.label" class="fams-navigation-group">
             <button class="fams-button fams-navigation-toggle" type="button" :aria-expanded="group.expanded"
               :aria-controls="group.navId" :disabled="group.collapseLocked" @click="toggleGroup(group.label)">
@@ -206,7 +223,7 @@ async function handleLogout(): Promise<void> {
           </div>
         </div>
       </nav>
-      <main class="fams-main">
+      <main ref="mainRef" class="fams-main">
         <header v-if="pageHead" class="fams-page-head">
           <div class="fams-page-head-text">
             <p class="fams-breadcrumb">{{ pageHead.group }} <span aria-hidden="true">/</span> {{ pageHead.title }}</p>
@@ -222,5 +239,7 @@ async function handleLogout(): Promise<void> {
         <slot />
       </main>
     </div>
+    <AppCommandPalette v-if="session.isAuthenticated" ref="paletteRef" />
+    <AppDock v-if="session.isAuthenticated" :groups="navGroups" @command="paletteRef?.openPanel()" />
   </div>
 </template>

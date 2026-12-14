@@ -1695,7 +1695,16 @@ class LossHttpRuntimeCase {
                         "SELECT * FROM fams_loan_reminder WHERE loan_id=? AND"
                                 + " reminder_type<>'LOST_LIABILITY' ORDER BY id",
                         loanId));
-        assertEquals(1, ok(get(employee, "/follow-ups")).path("total").asInt());
+        var reportPage = ok(get(employee, "?page=1&pageSize=1"));
+        assertEquals(1, reportPage.path("total").asInt());
+        assertEquals(result, reportPage.path("items").get(0));
+        assertEquals(0, ok(get(other, "")).path("total").asInt());
+        var followUpPage = ok(get(employee, "/follow-ups?page=1&pageSize=1"));
+        assertEquals(1, followUpPage.path("total").asInt());
+        assertEquals(result, followUpPage.path("items").get(0));
+        var nextPage = ok(get(employee, "/follow-ups?page=2&pageSize=1"));
+        assertEquals(1, nextPage.path("total").asInt());
+        assertEquals(0, nextPage.path("items").size());
         assertEquals(0, ok(get(other, "/follow-ups")).path("total").asInt());
         assertEquals(400, get(admin, "/follow-ups?pageSize=101").statusCode());
         assertEquals(
@@ -2084,7 +2093,11 @@ class LossHttpRuntimeCase {
             long version = row.path("version").asLong();
             var result =
                     ok(post(employee, "/" + id + "/recovery-requests", body, version, request));
-            String path = "/recoveries/" + result.path("recoveryId").asText() + "/" + action;
+            String recoveryId = result.path("recoveryId").asText();
+            String path = "/recoveries/" + recoveryId + "/" + action;
+            var pending = recoveryApproval("PENDING", recoveryId);
+            assertEquals("PENDING_ADMIN_DECISION", pending.path("status").asText());
+            assertEquals(id, pending.path("parentId").asText());
             ok(
                     post(
                             action.equals("decision") ? admin : employee,
@@ -2094,6 +2107,8 @@ class LossHttpRuntimeCase {
                                     : "{\"reason\":\"发现信息需重新核对\"}",
                             0,
                             key()));
+            assertEquals(action.equals("decision") ? "REJECTED" : "CANCELLED",
+                    recoveryApproval("HISTORY", recoveryId).path("status").asText());
             assertEquals(
                     result,
                     ok(post(employee, "/" + id + "/recovery-requests", body, version, request)));
@@ -2117,6 +2132,14 @@ class LossHttpRuntimeCase {
                             Long.class,
                             id));
         }
+    }
+
+    private JsonNode recoveryApproval(String queue, String recoveryId) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/workbench/approvals?businessType=LOSS_RECOVERY&queue=" + queue))
+                .header("Cookie", admin.cookie()).GET().build();
+        return ok(http.send(request, HttpResponse.BodyHandlers.ofString())).path("items").valueStream()
+                .filter(item -> item.path("businessId").asText().equals(recoveryId)).findFirst().orElseThrow();
     }
 
     @Test
@@ -2775,6 +2798,74 @@ class LossHttpRuntimeCase {
     }
 
     @Test
+    void originalMissingReturnShowsActualRecoveryWithoutLeakingEvidenceOrCountingTwice() throws Exception {
+        borrowing(false);
+        db.update("UPDATE fams_loan SET parameter_snapshot_json=? WHERE asset_id=951020",
+                JSON.writeValueAsString(Map.of("timezone", "Asia/Shanghai")));
+        var proposal = ok(http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/asset-returns"))
+                .header("Cookie", employee.cookie()).header("X-CSRF-Token", employee.csrf())
+                .header("Idempotency-Key", key()).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of(
+                        "assetId", "951020", "assetVersion", 0, "reason", "借用归还核对实物")))).build(),
+                HttpResponse.BodyHandlers.ofString()));
+        String original = proposal.path("id").asText();
+        ok(returnWrite(admin, original + "/decision", Map.of("approved", true, "reason", "批准归还"), 0));
+        ok(returnWrite(warehouse, original + "/claim", null, 1));
+        ok(returnWrite(warehouse, original + "/inspect", Map.of("result", "MISSING", "reason", "交还时发现缺失",
+                "assetVersion", 0, "lockVersion", 0, "missingLoss", Map.of("lastSeenAt",
+                        Instant.now().minusSeconds(3600).truncatedTo(java.time.temporal.ChronoUnit.MILLIS).toString(),
+                        "lastLocation", "原借用现场", "circumstances", "已核对原借用人并复查交接位置仍无法找到实物")), 2));
+        String report = db.queryForObject("SELECT CAST(id AS CHAR) FROM fams_loss_report WHERE asset_id=951020", String.class);
+        var row = ok(upload(warehouse, report, 0, key(), png()));
+        row = ok(post(admin, "/" + report + "/decision", decision(), row.path("version").asLong(), key()));
+        ok(post(warehouse, "/" + report + "/claim", null, row.path("version").asLong(), key()));
+        row = ok(get(warehouse, "/" + report));
+        ok(post(warehouse, "/" + report + "/search", search(row), row.path("version").asLong(), key()));
+        row = ok(get(warehouse, "/" + report));
+        var found = ok(post(warehouse, "/" + report + "/recover-to-return", returnBody(row, null),
+                row.path("version").asLong(), key()));
+        String linked = found.path("returnId").asText();
+        assertRecoveryProgress(original, linked, "PENDING_APPROVAL", 0);
+        ok(returnWrite(admin, linked + "/decision", Map.of("approved", true, "reason", "批准实物回库"), 0));
+        ok(returnWrite(warehouse, linked + "/claim", null, 1));
+        assertRecoveryProgress(original, linked, "WAREHOUSE_PROCESSING", 0);
+        var inspection = Map.of("result", "NORMAL", "reason", "实际接收原机", "observedCode", "REP-ASSET-951020",
+                "warehouseId", 951000, "warehouseVersion", 0, "locationId", 951000, "locationVersion", 0,
+                "assetVersion", found.path("assetVersion").asLong(), "lockVersion", readReturn("/" + linked).get("lockVersion").asLong());
+        ok(returnWrite(warehouse, linked + "/inspect", inspection, 2));
+        assertEquals(409, returnWrite(warehouse, linked + "/inspect", inspection, 2).statusCode());
+        assertRecoveryProgress(original, linked, "COMPLETED", 1);
+    }
+
+    private void assertRecoveryProgress(String original, String linked, String expected, int accepted) throws Exception {
+        var rows = readReturn("?page=1&pageSize=20").path("items");
+        assertEquals(2, rows.size());
+        var source = rows.get(0).path("id").asText().equals(original) ? rows.get(0) : rows.get(1);
+        assertEquals(original, source.path("id").asText());
+        assertEquals("TRANSFERRED", source.path("returnStatus").asText());
+        assertEquals(expected, source.path("recoveryReturnStatus").asText());
+        var followup = readReturn("/" + original).path("followups").get(0);
+        assertEquals(expected, followup.path("recoveryReturnStatus").asText());
+        assertEquals(linked, followup.path("lossReport").path("recoveryReturnId").asText());
+        var recovery = readReturn("/" + linked);
+        assertEquals("找回后关联退库", recovery.path("reason").asText());
+        assertFalse(recovery.path("lossRecovery").has("evidenceJson"));
+        assertEquals(accepted, db.queryForObject("SELECT COUNT(*) FROM fams_asset_timeline_event"
+                + " WHERE asset_id=951020 AND event_type='RETURN_ACCEPTED'", Integer.class));
+        assertEquals(accepted == 0 ? "OPEN" : "RETURNED",
+                db.queryForObject("SELECT relation_status FROM fams_loan WHERE asset_id=951020", String.class));
+    }
+
+    private JsonNode readReturn(String path) throws Exception {
+        var response = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/asset-returns" + path))
+                .header("Cookie", employee.cookie()).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertFalse(response.body().contains("原机实物已找回"));
+        assertFalse(response.body().contains("evidenceJson"));
+        assertFalse(response.body().contains("objectId"));
+        return ok(response);
+    }
+
+    @Test
     void changedCustodyRecoveryReturnsBorrowedAssetOnlyAfterApprovalAndActualAcceptance() throws Exception {
         borrowing(true);
         db.update("UPDATE fams_loan SET parameter_snapshot_json=? WHERE asset_id=951020",
@@ -3120,6 +3211,8 @@ class LossHttpRuntimeCase {
     private void cleanLinkedReturns() {
         String ids = "SELECT id FROM fams_asset_return WHERE asset_id BETWEEN 951020 AND 951023";
         db.update("DELETE FROM fams_todo WHERE business_type='ASSET_RETURN' AND business_id IN (" + ids + ")");
+        db.update("DELETE FROM fams_loss_return_source WHERE followup_id IN"
+                + " (SELECT id FROM fams_return_followup WHERE return_id IN (" + ids + "))");
         db.update("DELETE FROM fams_return_followup WHERE return_id IN (" + ids + ")");
         db.update("DELETE FROM fams_idempotency_record WHERE actor_account_id BETWEEN 951001 AND 951010");
         db.update("DELETE FROM fams_asset_return WHERE asset_id BETWEEN 951020 AND 951023");

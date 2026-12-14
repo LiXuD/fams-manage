@@ -7,15 +7,23 @@ import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
 
+import com.fams.inventory.InventoryNormalReviewRepository.Observation;
+import com.fams.inventory.InventorySelectionRepository.Review;
+import com.fams.inventory.InventoryTaskRepository.Item;
+import com.fams.inventory.InventoryTaskRepository.Task;
 import com.fams.loss.InventoryLossPort;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -23,6 +31,7 @@ import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -34,19 +43,23 @@ import java.util.UUID;
 /** Task lock freezes reports, accepted dates and original receipts in one transaction. */
 @Service
 @Profile("fams-product")
-@Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = InventoryReviewConflict.class)
 public class InventorySealService {
+    private static final Logger LOG = LoggerFactory.getLogger(InventorySealService.class);
+    private record ReviewedItem(Item item, Review review) {}
+
     private record Evaluation(
-            List<Map<String, Object>> items,
-            List<Map<String, Object>> reviews,
+            List<ReviewedItem> items,
             Map<Long, AssetInventoryReviewPort.Context> contexts,
-            List<Map<String, Object>> observations,
-            List<Map<String, Object>> synchronization,
+            List<Observation> observations,
+            List<SealViews.SyncParticipant> synchronization,
             Map<Long, InventoryLossPort.Progress> lossProgress,
             String synchronizationDigest,
-            List<Map<String, String>> blockers) {}
+            List<SealViews.Blocker> blockers) {}
 
     private final JdbcTemplate db;
+    private final InventorySealRepository sealed;
+    private final InventorySealSourceRepository sources;
+    private final InventoryTaskRepository tasks;
     private final ObjectMapper json;
     private final RequisitionActorContext actors;
     private final AssetInventoryReviewPort assets;
@@ -58,6 +71,9 @@ public class InventorySealService {
 
     public InventorySealService(
             JdbcTemplate db,
+            InventorySealRepository sealed,
+            InventorySealSourceRepository sources,
+            InventoryTaskRepository tasks,
             ObjectMapper json,
             RequisitionActorContext actors,
             AssetInventoryReviewPort assets,
@@ -66,6 +82,9 @@ public class InventorySealService {
             InventorySynchronizationService synchronization,
             Clock clock, InventoryLossPort losses) {
         this.db = db;
+        this.sealed = sealed;
+        this.sources = sources;
+        this.tasks = tasks;
         this.json = json;
         this.actors = actors;
         this.assets = assets;
@@ -76,61 +95,55 @@ public class InventorySealService {
         this.losses = losses;
     }
 
-    public Map<String, Object> preflight(Actor actor, long taskId) {
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public SealViews.Preflight preflight(Actor actor, long taskId) {
         admin(actor);
-        var task = task(taskId);
-        if ("COMPLETED".equals(task.get("task_status"))) {
-            return Map.of("task", wire(task), "sealed", true, "report", report(actor, taskId));
+        var task = sources.task(taskId);
+        if ("COMPLETED".equals(task.taskStatus())) {
+            return new SealViews.Preflight(
+                    SealViews.taskRow(json, task),
+                    true,
+                    report(actor, taskId),
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null);
         }
         var evaluation = evaluate(actor, task);
         long missing =
-                evaluation.synchronization().stream()
-                        .filter(row -> !Boolean.TRUE.equals(row.get("current")))
-                        .count();
-        return Map.of(
-                "task",
-                wire(task),
-                "sealed",
+                evaluation.synchronization().stream().filter(row -> !row.current()).count();
+        LOG.debug("Seal preflight requested for task {} by actor {}.", taskId, actor.id());
+        return new SealViews.Preflight(
+                SealViews.taskRow(json, task),
                 false,
-                "blockers",
+                null,
                 evaluation.blockers().stream().limit(200).toList(),
-                "blockerCount",
                 evaluation.blockers().size(),
-                "synchronization",
                 evaluation.synchronization(),
-                "synchronizationDigest",
                 evaluation.synchronizationDigest(),
-                "missingSynchronizationCount",
                 missing,
-                "declarationOnly",
                 true,
-                "canSealWithoutWaiver",
                 evaluation.blockers().isEmpty() && missing == 0);
     }
 
-    public Map<String, Object> seal(
+    @Transactional(
+        isolation = Isolation.REPEATABLE_READ,
+        rollbackFor = Exception.class,
+        noRollbackFor = InventoryReviewConflict.class)
+    public SealViews.SealReceipt seal(
             Actor actor, long taskId, long version, UUID key, InventorySealInput input) {
         var current = admin(actor);
-        var task = task(taskId);
+        var task = sources.task(taskId);
         String payload = hash(version + "\n" + json.writeValueAsString(input));
-        var prior =
-                db.queryForList(
-                        "SELECT payload_sha256,CAST(response_json AS CHAR) AS response FROM"
-                                + " fams_inventory_review_receipt WHERE task_id=? AND"
-                                + " actor_account_id=? AND operation='SEAL' AND request_id=?",
-                        taskId,
-                        current.id(),
-                        key.toString());
-        if (!prior.isEmpty()) {
-            if (!payload.equals(prior.getFirst().get("payload_sha256"))) {
-                conflict(actor, current, task, "INVENTORY_SEAL_IDEMPOTENCY_CONFLICT");
-            }
-            return json.readValue(
-                    prior.getFirst().get("response").toString(),
-                    new tools.jackson.core.type.TypeReference<Map<String, Object>>() {});
+        var replay = replay(actor, current, task, key, payload, SealViews.SealReceipt.class);
+        if (replay != null) {
+            return replay;
         }
-        if (number(task, "version") != version
-                || !"WAITING_REVIEW".equals(task.get("task_status"))) {
+        if (task.version() != version
+                || !"WAITING_REVIEW".equals(task.taskStatus())) {
             conflict(actor, current, task, "INVENTORY_SEAL_TASK_CHANGED");
         }
         if (input.reason().strip().length() < 3) {
@@ -138,15 +151,13 @@ public class InventorySealService {
         }
         var evaluation = evaluate(actor, task);
         if (!evaluation.blockers().isEmpty()) {
-            throw new InventoryFailure(409, evaluation.blockers().getFirst().get("code"));
+            throw new InventoryFailure(409, evaluation.blockers().getFirst().code());
         }
         if (!evaluation.synchronizationDigest().equals(input.synchronizationDigest())) {
             conflict(actor, current, task, "INVENTORY_SEAL_SYNCHRONIZATION_CHANGED");
         }
         long missing =
-                evaluation.synchronization().stream()
-                        .filter(row -> !Boolean.TRUE.equals(row.get("current")))
-                        .count();
+                evaluation.synchronization().stream().filter(row -> !row.current()).count();
         String waiver =
                 input.missingSynchronizationReason() == null
                         ? ""
@@ -157,18 +168,15 @@ public class InventorySealService {
         if (missing == 0 && !waiver.isEmpty()) {
             throw new InventoryFailure(400, "INVENTORY_SEAL_UNNECESSARY_WAIVER");
         }
-        ZoneId zone = ZoneId.of(task.get("timezone_id").toString());
+        ZoneId zone = ZoneId.of(task.timezoneId());
         var changes = new LinkedHashMap<Long, AssetInventorySealPort.DateChange>();
-        var accepted =
-                evaluation.reviews().stream()
-                        .filter(row -> "ACCEPTED".equals(row.get("review_status")))
-                        .map(
-                                row ->
-                                        new AssetInventorySealPort.AcceptedObservation(
-                                                number(row, "asset_id"),
-                                                number(row, "observation_id"),
-                                                instant(row.get("verified_observed_at"))))
-                        .toList();
+        var accepted = evaluation.items().stream()
+                .filter(row -> "ACCEPTED".equals(row.review().reviewStatus()))
+                .map(row -> new AssetInventorySealPort.AcceptedObservation(
+                        row.item().assetId(),
+                        row.review().observationId(),
+                        instant(row.review().verifiedObservedAt())))
+                .toList();
         for (int offset = 0; offset < accepted.size(); offset += 200) {
             for (var change :
                     dates.advance(
@@ -178,49 +186,39 @@ public class InventorySealService {
             }
         }
         var frozenItems = new ArrayList<Map<String, Object>>();
-        for (int index = 0; index < evaluation.items().size(); index++) {
-            var item = evaluation.items().get(index);
+        for (var reviewed : evaluation.items()) {
+            var item = reviewed.item();
             var packet = new LinkedHashMap<String, Object>();
-            packet.put("item", wire(item));
-            packet.put("review", wire(evaluation.reviews().get(index)));
-            packet.put(
-                    "current",
-                    json.readValue(
-                            evaluation.contexts().get(number(item, "asset_id")).snapshotJson(),
-                            Object.class));
-            packet.put(
-                    "selectionHistory",
-                    wire(
-                            db.queryForList(
-                                    "SELECT * FROM fams_inventory_selection_event WHERE item_id=?"
-                                            + " ORDER BY recheck_generation,review_version",
-                                    item.get("id"))));
-            var unobservedHistory = db.queryForList(
-                    "SELECT * FROM fams_inventory_unobserved_reason WHERE item_id=?"
-                            + " ORDER BY recheck_generation",
-                    item.get("id"));
-            packet.put("unobservedHistory", wire(unobservedHistory));
+            packet.put("item", FindingViews.item(item, snapshotJson(item.snapshotJson())));
+            ObjectNode reviewSnapshot = json.valueToTree(FindingViews.normalReviewState(reviewed.review()));
+            reviewSnapshot.put("asset_id", Long.toString(item.assetId()));
+            packet.put("review", reviewSnapshot);
+            packet.put("current",
+                    json.readValue(evaluation.contexts().get(item.assetId()).snapshotJson(), Object.class));
+            packet.put("selectionHistory", sources.selectionHistory(item.id()).stream().map(this::selectionSnapshot).toList());
+            var unobservedHistory = sources.reasonHistory(item.id());
+            packet.put("unobservedHistory", unobservedHistory.stream().map(SelectionViews::unobservedReason).toList());
             var reports = unobservedHistory.stream()
-                    .filter(row -> evaluation.lossProgress().containsKey(number(row, "id")))
-                    .map(row -> Map.of("reasonId", row.get("id").toString(), "report",
-                            evaluation.lossProgress().get(number(row, "id"))))
+                    .filter(row -> evaluation.lossProgress().containsKey(row.id()))
+                    .map(row -> Map.of("reasonId", Long.toString(row.id()), "report",
+                            evaluation.lossProgress().get(row.id())))
                     .toList();
             if (!reports.isEmpty()) {
                 packet.put("missingLosses", reports);
             }
-            var change = changes.get(number(item, "asset_id"));
+            var change = changes.get(item.assetId());
             packet.put("dateChange", change == null ? null : dateChange(change));
             frozenItems.add(packet);
         }
         var frozenEvidence = evaluation.observations().stream().map(this::evidencePacket).toList();
-        var frozenTask = new LinkedHashMap<>(task);
+        ObjectNode frozenTask = json.valueToTree(FindingViews.task(task, snapshotJson(task.rangeJson())));
         frozenTask.put("task_status", "COMPLETED");
         frozenTask.put("version", version + 1);
         var now = now();
         var header =
                 Map.of(
                         "task",
-                        wire(frozenTask),
+                        frozenTask,
                         "sealedAt",
                         now.toInstant().toString(),
                         "processedBy",
@@ -252,15 +250,16 @@ public class InventorySealService {
         db.update(
                 "INSERT INTO"
                     + " fams_inventory_sealed_report(task_id,task_version,timezone_id,expected_count,accepted_count,"
-                    + "not_observed_count,captured_count,actor_account_id,actor_username,seal_reason,missing_sync_reason,sync_digest,report_sha256,snapshot_json,created_at)"
+                    + "not_observed_count,captured_count,actor_account_id,actor_username,seal_reason,"
+                    + "missing_sync_reason,sync_digest,report_sha256,snapshot_json,created_at)"
                     + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 taskId,
                 version + 1,
                 zone.getId(),
-                task.get("expected_count"),
+                task.expectedCount(),
                 accepted.size(),
                 evaluation.items().size() - accepted.size(),
-                task.get("captured_result_count"),
+                task.capturedResultCount(),
                 current.id(),
                 current.username(),
                 input.reason().strip(),
@@ -270,15 +269,16 @@ public class InventorySealService {
                 headerText,
                 now);
         for (int index = 0; index < itemTexts.size(); index++) {
-            var item = evaluation.items().get(index);
+            var item = evaluation.items().get(index).item();
             db.update(
                     "INSERT INTO"
-                        + " fams_inventory_sealed_item(task_id,item_id,asset_id,recheck_generation,snapshot_json,snapshot_sha256)"
+                        + " fams_inventory_sealed_item(task_id,item_id,asset_id,recheck_generation,snapshot_json,"
+                        + "snapshot_sha256)"
                         + " VALUES (?,?,?,?,?,?)",
                     taskId,
-                    item.get("id"),
-                    item.get("asset_id"),
-                    item.get("recheck_generation"),
+                    item.id(),
+                    item.assetId(),
+                    item.recheckGeneration(),
                     itemTexts.get(index),
                     hash(itemTexts.get(index)));
         }
@@ -288,7 +288,7 @@ public class InventorySealService {
                         + " fams_inventory_sealed_evidence(task_id,observation_id,snapshot_json,snapshot_sha256)"
                         + " VALUES (?,?,?,?)",
                     taskId,
-                    evaluation.observations().get(index).get("id"),
+                    evaluation.observations().get(index).id(),
                     evidenceTexts.get(index),
                     hash(evidenceTexts.get(index)));
         }
@@ -298,7 +298,7 @@ public class InventorySealService {
                         + " fams_inventory_sealed_sync(task_id,account_id,snapshot_json,snapshot_sha256)"
                         + " VALUES (?,?,?,?)",
                     taskId,
-                    evaluation.synchronization().get(index).get("accountId"),
+                    evaluation.synchronization().get(index).accountId(),
                     syncTexts.get(index),
                     hash(syncTexts.get(index)));
         }
@@ -308,25 +308,19 @@ public class InventorySealService {
                 now,
                 taskId);
         var response =
-                Map.<String, Object>of(
-                        "taskId",
+                new SealViews.SealReceipt(
                         Long.toString(taskId),
-                        "version",
                         version + 1,
-                        "status",
                         "COMPLETED",
-                        "reportSha256",
                         checksum,
-                        "acceptedCount",
                         accepted.size(),
-                        "notObservedCount",
                         evaluation.items().size() - accepted.size(),
-                        "missingSynchronizationCount",
                         missing);
         audit(actor, current, task, "INVENTORY_SEALED", version + 1, response);
         db.update(
                 "INSERT INTO"
-                    + " fams_inventory_review_receipt(task_id,actor_account_id,operation,request_id,payload_sha256,response_json,created_at)"
+                    + " fams_inventory_review_receipt(task_id,actor_account_id,operation,request_id,payload_sha256,"
+                    + "response_json,created_at)"
                     + " VALUES (?,?,'SEAL',?,?,?,?)",
                 taskId,
                 current.id(),
@@ -334,199 +328,154 @@ public class InventorySealService {
                 payload,
                 json.writeValueAsString(response),
                 now);
+        LOG.info("Inventory task sealed for task {} by actor {}.", taskId, actor.id());
         return response;
     }
 
-    public Map<String, Object> report(Actor actor, long taskId) {
+    /** Replays the original seal response with the same task lock and payload digest. */
+    private <T> T replay(Actor actor, Current current, Task task, UUID key, String payload, Class<T> type) {
+        var receipt = sources.receipt(task.id(), current.id(), key);
+        if (receipt == null) {
+            return null;
+        }
+        if (!payload.equals(receipt.payloadSha256())) {
+            conflict(actor, current, task, "INVENTORY_SEAL_IDEMPOTENCY_CONFLICT");
+        }
+        return json.readValue(receipt.responseJson(), type);
+    }
+
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public SealViews.SealedReportRow report(Actor actor, long taskId) {
         admin(actor);
-        task(taskId);
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_sealed_report WHERE task_id=? FOR SHARE",
-                        taskId);
-        if (rows.isEmpty()) {
+        tasks.lockedReviewTask(taskId);
+        var report = sealed.report(taskId);
+        if (report == null) {
             throw new InventoryFailure(404, "INVENTORY_SEALED_REPORT_NOT_FOUND");
         }
-        return cast(wire(rows.getFirst()));
+        LOG.debug("Sealed report row requested for task {}.", taskId);
+        return SealViews.sealedReportRow(json, report);
     }
 
-    public Map<String, Object> reportRows(
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public SealViews.Page<SealViews.SnapshotRow> reportRows(
             Actor actor, long taskId, String section, int page, int size) {
         report(actor, taskId);
-        String table =
-                switch (section) {
-                    case "items" -> "fams_inventory_sealed_item";
-                    case "evidence" -> "fams_inventory_sealed_evidence";
-                    case "synchronization" -> "fams_inventory_sealed_sync";
-                    default -> throw new InventoryFailure(400, "INVENTORY_REPORT_SECTION_INVALID");
-                };
-        String order =
-                switch (section) {
-                    case "items" -> "asset_id";
-                    case "evidence" -> "observation_id";
-                    default -> "account_id";
-                };
-        var rows =
-                db.queryForList(
-                        "SELECT snapshot_json,snapshot_sha256 FROM "
-                                + table
-                                + " WHERE task_id=? ORDER BY "
-                                + order
-                                + " LIMIT ? OFFSET ? FOR SHARE",
-                        taskId,
-                        size,
-                        (page - 1) * size);
-        return Map.of(
-                "items",
-                wire(rows),
-                "total",
-                Objects.requireNonNull(
-                        db.queryForObject(
-                                "SELECT COUNT(*) FROM " + table + " WHERE task_id=? FOR SHARE",
-                                Long.class,
-                                taskId)),
-                "page",
-                page,
-                "pageSize",
-                size);
+        var reportSection = switch (section) {
+            case "items" -> InventorySealRepository.Section.ITEMS;
+            case "evidence" -> InventorySealRepository.Section.EVIDENCE;
+            case "synchronization" -> InventorySealRepository.Section.SYNCHRONIZATION;
+            default -> throw new InventoryFailure(400, "INVENTORY_REPORT_SECTION_INVALID");
+        };
+        var rows = sealed.snapshots(taskId, reportSection, size, (page - 1) * size);
+        LOG.debug("Sealed report rows requested for task {} section {} page {} size {}.", taskId, section, page, size);
+        return new SealViews.Page<>(
+                rows.stream().map(row -> SealViews.snapshotRow(json, row)).toList(),
+                sealed.snapshotCount(taskId, reportSection), page, size);
     }
 
-    private Evaluation evaluate(Actor actor, Map<String, Object> task) {
-        var blockers = new ArrayList<Map<String, String>>();
-        if (!"WAITING_REVIEW".equals(task.get("task_status"))) {
-            blockers.add(Map.of("code", "INVENTORY_SEAL_WAITING_REVIEW_REQUIRED"));
+    private Evaluation evaluate(Actor actor, Task task) {
+        var blockers = new ArrayList<SealViews.Blocker>();
+        if (!"WAITING_REVIEW".equals(task.taskStatus())) {
+            blockers.add(new SealViews.Blocker("INVENTORY_SEAL_WAITING_REVIEW_REQUIRED", null, null));
         }
-        var missingReasons = db.queryForList(
-                "SELECT id FROM fams_inventory_unobserved_reason WHERE task_id=? AND reason_kind='ASSET_NOT_FOUND'",
-                Long.class, task.get("id"));
+        var missingReasons = sources.missingReasonIds(task.id());
         var lossProgress = losses.progress(missingReasons);
         if (missingReasons.stream().anyMatch(id -> {
             var report = lossProgress.get(id);
             return report == null || !report.transferred();
         })) {
-            blockers.add(Map.of("code", "INVENTORY_SEAL_PHYSICAL_MISSING_OPEN"));
+            blockers.add(new SealViews.Blocker("INVENTORY_SEAL_PHYSICAL_MISSING_OPEN", null, null));
         }
-        var items =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_item WHERE task_id=? ORDER BY asset_id FOR"
-                                + " SHARE",
-                        task.get("id"));
-        if (items.isEmpty() || items.size() != number(task, "expected_count")) {
-            blockers.add(Map.of("code", "INVENTORY_SEAL_FROZEN_RANGE_MISMATCH"));
+        var items = sources.items(task.id());
+        if (items.isEmpty() || items.size() != task.expectedCount()) {
+            blockers.add(new SealViews.Blocker("INVENTORY_SEAL_FROZEN_RANGE_MISMATCH", null, null));
         }
         var contexts = new LinkedHashMap<Long, AssetInventoryReviewPort.Context>();
         for (int offset = 0; offset < items.size(); offset += 200) {
-            var ids =
-                    items.subList(offset, Math.min(offset + 200, items.size())).stream()
-                            .map(row -> number(row, "asset_id"))
-                            .toList();
+            var ids = items.subList(offset, Math.min(offset + 200, items.size())).stream()
+                    .map(Item::assetId)
+                    .toList();
             if (dates.lock(ids)) {
-                contexts.putAll(assets.contexts(ids, instant(task.get("published_at"))));
+                contexts.putAll(assets.contexts(ids, instant(task.publishedAt())));
             } else {
-                blockers.add(Map.of("code", "INVENTORY_SEAL_ASSET_UNAVAILABLE"));
+                blockers.add(new SealViews.Blocker("INVENTORY_SEAL_ASSET_UNAVAILABLE", null, null));
             }
         }
-        var reviews = new ArrayList<Map<String, Object>>();
+        var reviewedItems = new ArrayList<ReviewedItem>();
         for (var item : items) {
-            var rows =
-                    db.queryForList(
-                            "SELECT * FROM fams_inventory_item_review WHERE item_id=? AND"
-                                    + " recheck_generation=? FOR SHARE",
-                            item.get("id"),
-                            item.get("recheck_generation"));
-            var review =
-                    rows.isEmpty()
-                            ? new LinkedHashMap<String, Object>()
-                            : new LinkedHashMap<>(rows.getFirst());
-            review.put("asset_id", item.get("asset_id"));
-            reviews.add(review);
+            var review = sources.review(item.id(), item.recheckGeneration());
+            reviewedItems.add(new ReviewedItem(item, review));
             try {
-                evidence.validate(
-                        task,
-                        item,
-                        rows.isEmpty() ? Map.of() : rows.getFirst(),
-                        contexts.get(number(item, "asset_id")));
+                evidence.validate(task, item, review, contexts.get(item.assetId()));
             } catch (InventoryFailure failure) {
-                blockers.add(
-                        Map.of("code", failure.getMessage(), "itemId", item.get("id").toString()));
+                blockers.add(new SealViews.Blocker(failure.getMessage(), Long.toString(item.id()), null));
             }
         }
-        var observations =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_observation WHERE task_id=? ORDER BY id FOR"
-                                + " SHARE",
-                        task.get("id"));
-        for (var raw : observations) {
+        var observations = sources.observations(task.id());
+        for (var row : observations) {
             try {
-                evidence.subjects(task, raw);
+                evidence.subjects(task, row.id(), new InventoryDifferenceService.DimensionEvidence(
+                        row.itemId(), row.recheckGeneration(), row.outcome(), row.receiptJson(), row.factsJson()));
             } catch (InventoryFailure failure) {
-                blockers.add(
-                        Map.of(
-                                "code",
-                                failure.getMessage(),
-                                "observationId",
-                                raw.get("id").toString()));
+                blockers.add(new SealViews.Blocker(failure.getMessage(), null, Long.toString(row.id())));
             }
         }
-        var roster = new ArrayList<Map<String, Object>>();
+        var roster = new ArrayList<SealViews.SyncParticipant>();
         int page = 1;
         while (true) {
-            var result = synchronization.status(actor, number(task, "id"), page++, 100);
-            Object rows = result.get("items");
-            if (!(rows instanceof List<?> list)) {
-                throw new IllegalStateException("Inventory synchronization result invalid");
-            }
-            for (Object row : list) {
-                roster.add(cast(row));
-            }
-            if (roster.size() >= number(result, "total")) {
+            var result = synchronization.status(actor, task.id(), page++, 100);
+            roster.addAll(result.items());
+            if (roster.size() >= result.total()) {
                 break;
             }
-            if (list.isEmpty()) {
+            if (result.items().isEmpty()) {
                 throw new IllegalStateException("Inventory synchronization page incomplete");
             }
         }
-        return new Evaluation(
-                items,
-                reviews,
-                contexts,
-                observations,
-                roster,
-                lossProgress,
-                hash(json.writeValueAsString(roster)),
-                blockers);
+        return new Evaluation(reviewedItems, contexts, observations, roster, lossProgress,
+                hash(json.writeValueAsString(roster)), blockers);
     }
 
-    private Map<String, Object> evidencePacket(Map<String, Object> observation) {
+    private Map<String, Object> evidencePacket(Observation observation) {
         var result = new LinkedHashMap<String, Object>();
-        result.put("observation", wire(observation));
-        for (var relation :
-                Map.of(
-                                "subjects",
-                                "fams_inventory_review_subject",
-                                "decisions",
-                                "fams_inventory_review_decision",
-                                "transfers",
-                                "fams_inventory_review_transfer",
-                                "repairs",
-                                "fams_inventory_review_repair",
-                                "disposition",
-                                "fams_inventory_evidence_disposition",
-                                "findingLinks",
-                                "fams_inventory_finding_link",
-                                "recollections",
-                                "fams_inventory_finding_recollection")
-                        .entrySet()) {
-            result.put(
-                    relation.getKey(),
-                    wire(
-                            db.queryForList(
-                                    "SELECT * FROM "
-                                            + relation.getValue()
-                                            + " WHERE observation_id=?",
-                                    observation.get("id"))));
-        }
+        result.put("observation", FindingViews.observation(observation,
+                snapshotJson(observation.factsJson()), snapshotJson(observation.receiptJson())));
+        long id = observation.id();
+        var relations = Map.<String, java.util.function.Supplier<List<?>>>of(
+                "subjects", () -> sources.subjects(id).stream().map(FindingViews::subject).toList(),
+                "decisions", () -> sources.decisions(id).stream().map(SelectionViews::decision).toList(),
+                "transfers", () -> sources.transfers(id).stream().map(SelectionViews::transferLink).toList(),
+                "repairs", () -> sources.repairs(id).stream().map(SelectionViews::repairLink).toList(),
+                "disposition", () -> sources.dispositions(id).stream().map(SelectionViews::evidenceDisposition).toList(),
+                "findingLinks", () -> sources.findingLinks(id).stream().map(this::findingLinkSnapshot).toList(),
+                "recollections", () -> sources.recollections(id).stream().map(this::recollectionSnapshot).toList());
+        relations.forEach((key, projection) -> result.put(key, projection.get()));
         return result;
+    }
+
+    private SelectionViews.SelectionEventRow selectionSnapshot(InventorySelectionRepository.Event row) {
+        return new SelectionViews.SelectionEventRow(Long.toString(row.itemId()), row.recheckGeneration(),
+                row.reviewVersion(), Long.toString(row.taskId()), Long.toString(row.observationId()), row.reviewStatus(),
+                snapshotTime(row.verifiedObservedAt()), row.timeSource(), row.reviewedAssetVersion(),
+                snapshotJson(row.physicalSnapshotJson()),
+                row.movementDigest(), row.movementCount(), row.reason(), row.evidence(), Long.toString(row.actorAccountId()),
+                row.actorUsername(), snapshotTime(row.recordedAt()));
+    }
+
+    private SealViews.FindingLinkSnapshot findingLinkSnapshot(InventorySealSourceRepository.FindingLink row) {
+        return new SealViews.FindingLinkSnapshot(Long.toString(row.observationId()), row.dimension(), row.decisionVersion(),
+                Long.toString(row.taskId()), row.linkKind(), Long.toString(row.assetId()),
+                Objects.toString(row.inboundReceiptId(), null), row.ownerVersion(), snapshotTime(row.createdAt()));
+    }
+
+    private SealViews.RecollectionSnapshot recollectionSnapshot(InventorySealSourceRepository.Recollection row) {
+        return new SealViews.RecollectionSnapshot(Long.toString(row.observationId()), row.dimension(), row.decisionVersion(),
+                Long.toString(row.taskId()), Long.toString(row.counterObservationId()), snapshotTime(row.counterObservedAt()),
+                snapshotTime(row.createdAt()));
+    }
+
+    private String snapshotTime(LocalDateTime time) {
+        return time == null ? null : instant(time).toString();
     }
 
     private Map<String, Object> dateChange(AssetInventorySealPort.DateChange change) {
@@ -550,31 +499,15 @@ public class InventorySealService {
         return current;
     }
 
-    private Map<String, Object> task(long id) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_task WHERE id=? AND task_status NOT IN"
-                                + " ('DRAFT','DELETED') FOR UPDATE",
-                        id);
-        if (rows.isEmpty()) {
-            throw new InventoryFailure(404, "INVENTORY_REVIEW_TASK_NOT_FOUND");
-        }
-        return rows.getFirst();
-    }
-
-    private void conflict(Actor actor, Current current, Map<String, Object> task, String code) {
+    private void conflict(Actor actor, Current current, Task task, String code) {
         var fields = new LinkedHashMap<String, String>();
-        fields.put("taskVersion", task.get("version").toString());
-        fields.put("result", task.get("task_status").toString());
-        fields.put("readOnlyUrl", InventoryReviewLinks.task(actor, number(task, "id")));
-        var reports =
-                db.queryForList(
-                        "SELECT actor_username,created_at FROM fams_inventory_sealed_report WHERE"
-                                + " task_id=? FOR SHARE",
-                        task.get("id"));
-        if (!reports.isEmpty()) {
-            fields.put("processedBy", reports.getFirst().get("actor_username").toString());
-            fields.put("processedAt", instant(reports.getFirst().get("created_at")).toString());
+        fields.put("taskVersion", Long.toString(task.version()));
+        fields.put("result", task.taskStatus());
+        fields.put("readOnlyUrl", InventoryReviewLinks.task(actor, task.id()));
+        var processor = sealed.processor(task.id());
+        if (processor != null) {
+            fields.put("processedBy", processor.actorUsername());
+            fields.put("processedAt", instant(processor.createdAt()).toString());
             fields.put("method", "SEAL");
         }
         audit(
@@ -582,7 +515,7 @@ public class InventorySealService {
                 current,
                 task,
                 "INVENTORY_SEAL_CONFLICT_REJECTED",
-                number(task, "version"),
+                task.version(),
                 Map.of("code", code, "fields", fields));
         throw new InventoryReviewConflict(code, fields);
     }
@@ -590,7 +523,7 @@ public class InventorySealService {
     private void audit(
             Actor actor,
             Current current,
-            Map<String, Object> task,
+            Task task,
             String action,
             long after,
             Object detail) {
@@ -600,23 +533,28 @@ public class InventorySealService {
                 "INSERT INTO"
                     + " fams_inventory_task_event(task_id,actor_account_id,action,detail_json,occurred_at)"
                     + " VALUES (?,?,?,?,?)",
-                task.get("id"),
+                task.id(),
                 current.id(),
                 action,
                 value,
                 time);
         db.update(
                 "INSERT INTO"
-                    + " fams_audit_event(request_id,actor_account_id,actor_role,action,resource_type,resource_id,before_version,after_version,occurred_at,detail_json)"
+                    + " fams_audit_event(request_id,actor_account_id,actor_role,action,resource_type,resource_id,"
+                    + "before_version,after_version,occurred_at,detail_json)"
                     + " VALUES (?,?,'ASSET_ADMIN',?,'INVENTORY_TASK',?,?,?,?,?)",
                 actor.requestId().toString(),
                 current.id(),
                 action,
-                task.get("id"),
-                task.get("version"),
+                task.id(),
+                task.version(),
                 after,
                 time,
                 value);
+    }
+
+    private JsonNode snapshotJson(String value) {
+        return value == null ? null : json.valueToTree(wire(json.readValue(value, Object.class)));
     }
 
     private Object wire(Object value) {
@@ -644,19 +582,6 @@ public class InventorySealService {
             return instant(value).toString();
         }
         return value;
-    }
-
-    private Map<String, Object> cast(Object value) {
-        if (!(value instanceof Map<?, ?> source)) {
-            throw new IllegalStateException("Inventory seal map expected");
-        }
-        var result = new LinkedHashMap<String, Object>();
-        source.forEach((key, item) -> result.put(key.toString(), item));
-        return result;
-    }
-
-    private long number(Map<String, Object> row, String field) {
-        return ((Number) row.get(field)).longValue();
     }
 
     private Timestamp now() {

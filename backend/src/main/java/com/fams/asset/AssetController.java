@@ -55,7 +55,8 @@ class AssetController {
     ResponseEntity<PageAsset> list(@RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "50") @Min(1) @Max(200) int pageSize,
             @RequestParam Map<String, String> filters) {
-        return ResponseEntity.ok(service.list(actors.requireRead(), page, pageSize, filters));
+        return ResponseEntity.ok(service.list(actors.requireRead(), page, pageSize,
+                AssetSearchRequest.fromParameters(filters)));
     }
 
     @PostMapping("/assets")

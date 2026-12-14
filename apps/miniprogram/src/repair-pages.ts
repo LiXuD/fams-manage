@@ -1,5 +1,6 @@
 import type { MiniServices } from "./pages.ts";
 import { MiniRequestError } from "./session.ts";
+import { subscribeReminder, subscriptionTemplate, subscriptionUpdate } from "./subscription.ts";
 import type { FactorySummary } from "./repair-factory-types.ts";
 interface Asset { initialSource?: { batchId: string; sheetRow: number; stage: string; evidence: string; factoryDestination?: string }; id: string; assetCode: string; name: string; version: number; locationId: string | null; locationName: string | null }
 interface Repair { latestLossReportId?: string; inventoryEvidence?: { taskId: string; observationId: string; photoIds: string[] }[]; id: string; source: Asset; fault: string; status: string; version: number; assetVersion: number; ownershipVersion: number; lockVersion: number | null; processorAccountId?: string;
@@ -12,7 +13,7 @@ interface PhysicalPlace { id: string; name: string; version: number; warehouse_i
 interface ReturnTarget { employeeName: string; organizationName: string; locationName: string; employeeVersion: number; organizationVersion: number; locationVersion: number }
 interface ReturnHandover { id: string; handover_status: string; target_snapshot_json: ReturnTarget; delivered_at: string; delivery_evidence: string; receipt_at?: string; receipt_evidence?: string }
 type ReturnMode = "delivery" | "receipt" | "refusal" | "recollection";
-interface Data { lossDate?: string; lossTime?: string; lossLocation?: string; lossCircumstances?: string; scrapReason: string; scrapCondition: string; scrapMethod: string; scrapReceiptId: string; rows: Repair[]; assets: Asset[]; detail: Repair | null; selectedAsset: string; assetPage: number; assetTotal: number;
+interface Data { lossDate?: string; lossTime?: string; lossLocation?: string; lossCircumstances?: string; scrapReason: string; scrapCondition: string; scrapMethod: string; scrapReceiptId: string; rows: Repair[]; assets: Asset[]; detail: Repair | null; selectedAsset: string; assetPage: number; assetTotal: number; assetFocused: boolean;
     approvalMethod: "INTERNAL_NO_COST" | "INTERNAL_OR_FACTORY"; approvalMethodIndex: number; factoryCostPolicyIndex: number; factoryCostPolicyLabels: string[]; factoryCostLimit: string;
     page: number; total: number; busy: boolean; retry: boolean; error: string; fault: string; impact: string; occurredAt: string;
     reason: string; unavailableReason: string; canDeclareUnavailable: boolean; observedCode: string; evidence: string; locationConfirmed: boolean; neverLeft: boolean; photoPath: string; photoName: string;
@@ -20,20 +21,23 @@ interface Data { lossDate?: string; lossTime?: string; lossLocation?: string; lo
     warehouses: PhysicalPlace[]; physicalLocations: PhysicalPlace[]; physicalWarehouseId: string; physicalLocationId: string;
     warehousePage: number; warehouseTotal: number; physicalLocationPage: number; physicalLocationTotal: number;
     returnMode: ReturnMode; returnTarget: ReturnTarget | null; returnObservedCode: string; returnAt: string; returnEvidence: string; returnChecked: boolean;
-    returnLocations: PhysicalPlace[]; returnLocationId: string; returnLocationPage: number; returnLocationTotal: number; reassignment: Reassignment | null; reassignTarget: string; reassignReason: string; reassignEvidence: string; reassignChecked: boolean }
+    returnLocations: PhysicalPlace[]; returnLocationId: string; returnLocationPage: number; returnLocationTotal: number; reassignment: Reassignment | null; reassignTarget: string; reassignReason: string; reassignEvidence: string; reassignChecked: boolean;
+    subscriptionTemplate: string; subscriptionNotice: string }
 interface Reassignment { unavailableReason?: string; snapshot: { version: number; acceptedAt: string | null; physicalHandling: unknown[]; outstandingReturn: { handover_status: string } | null }; operators: { id: string; name: string }[] }
 interface Context { data: Data; setData(data: Partial<Data>): void }
 const costPolicies = ["NO_COST", "LIMITED", "UNLIMITED"] as const;
 const moneyPattern = /^(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?$/;
-const blank = (): Data => ({ scrapReason: "", scrapCondition: "", scrapMethod: "", scrapReceiptId: "", rows: [], assets: [], detail: null, selectedAsset: "", assetPage: 1, assetTotal: 0, page: 1, total: 0,
+const blank = (): Data => ({ scrapReason: "", scrapCondition: "", scrapMethod: "", scrapReceiptId: "", rows: [], assets: [], detail: null, selectedAsset: "", assetPage: 1, assetTotal: 0, assetFocused: false, page: 1, total: 0,
     approvalMethod: "INTERNAL_NO_COST", approvalMethodIndex: 0, factoryCostPolicyIndex: 0, factoryCostPolicyLabels: ["返厂无费用", "所有返厂轮次累计限额", "不限费用"], factoryCostLimit: "",
     busy: false, retry: false, error: "", fault: "", impact: "MEDIUM", occurredAt: "", reason: "", unavailableReason: "", canDeclareUnavailable: false, observedCode: "", evidence: "",
     locationConfirmed: false, neverLeft: false, photoPath: "", photoName: "", physicalMode: "away", physicalObservedCode: "", physicalAt: "", physicalEvidence: "",
     warehouses: [], physicalLocations: [], physicalWarehouseId: "", physicalLocationId: "", warehousePage: 1, warehouseTotal: 0, physicalLocationPage: 1, physicalLocationTotal: 0,
     returnMode: "delivery", returnTarget: null, returnObservedCode: "", returnAt: "", returnEvidence: "", returnChecked: false,
-    returnLocations: [], returnLocationId: "", returnLocationPage: 1, returnLocationTotal: 0, reassignment: null, reassignTarget: "", reassignReason: "", reassignEvidence: "", reassignChecked: false });
+    returnLocations: [], returnLocationId: "", returnLocationPage: 1, returnLocationTotal: 0, reassignment: null, reassignTarget: "", reassignReason: "", reassignEvidence: "", reassignChecked: false,
+    subscriptionTemplate: "", subscriptionNotice: "" });
 export function createRepairPage(getServices: () => MiniServices) {
     let services: MiniServices, identity = "", live = false, generation = 0, pending: Pending | null = null, selectedId = "", photo = "";
+    let focusAssetId = "";
     const owner = () => JSON.stringify([services.sessions.identity, services.sessions.identityRevision]);
     const current = (epoch: number) => live && epoch === generation && identity === owner();
     const clearPhoto = () => { if (photo) { services.sessions.discardInventoryPhoto(photo); photo = ""; } };
@@ -59,17 +63,22 @@ export function createRepairPage(getServices: () => MiniServices) {
             approvalMethod: originalMethod === "INTERNAL_OR_FACTORY" ? "INTERNAL_OR_FACTORY" : "INTERNAL_NO_COST", approvalMethodIndex: originalMethod === "INTERNAL_OR_FACTORY" ? 1 : 0, factoryCostPolicyIndex: originalPolicy, factoryCostLimit: originalDecision?.factoryCostLimit ?? "",
             warehouses: [], physicalLocations: [], physicalWarehouseId: "", physicalLocationId: "", physicalObservedCode: "", physicalAt: "", physicalEvidence: "",
             returnTarget: null, returnObservedCode: "", returnAt: "", returnEvidence: "", returnChecked: false,
-            returnLocations: [], returnLocationId: "", returnLocationPage: 1, returnLocationTotal: 0, reassignment: null, reassignTarget: "", reassignReason: "", reassignEvidence: "", reassignChecked: false });
+            returnLocations: [], returnLocationId: "", returnLocationPage: 1, returnLocationTotal: 0, reassignment: null, reassignTarget: "", reassignReason: "", reassignEvidence: "", reassignChecked: false,
+    subscriptionTemplate: "", subscriptionNotice: "" });
         try {
             const rows = await services.sessions.request("GET", `/api/v1/mini/repairs?page=${page.data.page}&pageSize=20`) as { items: Repair[]; total: number };
             if (!current(epoch)) return;
-            const assets = await services.sessions.request("GET", `/api/v1/mini/repairs/eligible?page=${page.data.assetPage}&pageSize=20`) as { items: Asset[]; total: number };
+            const focus = focusAssetId ? `&assetId=${encodeURIComponent(focusAssetId)}` : "";
+            const assets = await services.sessions.request("GET", `/api/v1/mini/repairs/eligible?page=${page.data.assetPage}&pageSize=20${focus}`) as { items: Asset[]; total: number };
             if (!current(epoch)) return;
             const detail = selectedId ? await services.sessions.request("GET", `/api/v1/mini/repairs/${selectedId}`) as Repair : null;
+            const template = detail ? await subscriptionTemplate(services) : "";
             if (current(epoch)) page.setData({ rows: rows.items, total: rows.total, assets: assets.items, assetTotal: assets.total, detail,
                 canDeclareUnavailable: detail?.status === "WAREHOUSE_PROCESSING" && detail.lockVersion != null && !!detail.processorAccountId
                     && detail.processorAccountId === services.sessions.identity?.accountId,
-                selectedAsset: "", retry: !!pending, observedCode: "", evidence: "", locationConfirmed: false, neverLeft: false });
+                selectedAsset: assets.items.find(asset => asset.id === focusAssetId)?.id ?? "",
+                assetFocused: !!focusAssetId, retry: !!pending, observedCode: "", evidence: "", locationConfirmed: false, neverLeft: false,
+                subscriptionTemplate: template, subscriptionNotice: "" });
         } catch (error) { if (current(epoch)) failure(page, error); } finally { finish(page, epoch); }
     };
     const send = async (page: Context, operation: Pending, epoch: number) => {
@@ -94,15 +103,33 @@ export function createRepairPage(getServices: () => MiniServices) {
     };
     return {
         data: blank(),
-        onLoad(_options: { id?: string }) { if (/^[1-9][0-9]*$/.test(_options.id ?? "")) selectedId = _options.id!; },
+        onLoad(options: { id?: string; assetId?: string }) {
+            if (/^[1-9][0-9]{0,18}$/.test(options.id ?? "")) selectedId = options.id!;
+            if (/^[1-9][0-9]{0,18}$/.test(options.assetId ?? "")) focusAssetId = options.assetId!;
+        },
         async onShow(this: Context) { live = true; services = getServices(); const next = owner();
-            if (next !== identity) { pending = null; if (identity) selectedId = ""; clearPhoto(); this.setData(blank()); } identity = next; await read(this); },
+            if (next !== identity) { pending = null; if (identity) { selectedId = ""; focusAssetId = ""; } clearPhoto(); this.setData(blank()); } identity = next; await read(this); },
         onHide(this: Context) { live = false; generation++; clearPhoto(); this.setData(blank()); },
-        onUnload(this: Context) { live = false; generation++; clearPhoto(); pending = null; selectedId = ""; this.setData(blank()); },
+        onUnload(this: Context) { live = false; generation++; clearPhoto(); pending = null; selectedId = ""; focusAssetId = ""; this.setData(blank()); },
+        onShowAllAssets(this: Context) {
+            if (this.data.busy || pending || !current(generation)) return;
+            focusAssetId = "";
+            this.setData({ assetPage: 1 });
+            return read(this);
+        },
         async onRefresh(this: Context) { if (!this.data.busy) await read(this); },
         async onOpen(this: Context, event: { currentTarget: { dataset: { id: string } } }) {
             if (this.data.busy || pending || !current(generation) || !this.data.rows.some(row => row.id === event.currentTarget.dataset.id)) return;
             selectedId = event.currentTarget.dataset.id; await read(this);
+        },
+        async onSubscribeProgress(this: Context) {
+            const row = this.data.detail;
+            if (this.data.busy || pending || !current(generation) || !row || !this.data.subscriptionTemplate) return;
+            const epoch = generation; this.setData({ busy: true, error: "", subscriptionNotice: "" });
+            try {
+                const outcome = await subscribeReminder(services, { scene: "PROGRESS", businessType: "REPAIR", businessId: row.id }, this.data.subscriptionTemplate);
+                if (current(epoch)) this.setData(subscriptionUpdate(outcome));
+            } catch (error) { if (current(epoch)) failure(this, error); } finally { finish(this, epoch); }
         },
         onFactory(this: Context) {
             if (this.data.busy || pending || !current(generation) || !this.data.detail?.actions.manageFactory) return;

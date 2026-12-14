@@ -23,6 +23,7 @@ async function fixture(over: Record<string, unknown> = {}, id = "8") {
     if (mutation) { writes.push(structuredClone(mutation)); return { id: "8", version: 4 }; }
     if (path.startsWith("/transfers/catalog/organization")) return { items: [{ id: "o1", name: "使用部", version: 4 }, { id: "o2", name: "目标部", version: 5 }] };
     if (path.startsWith("/transfers/catalog/location")) return { items: [{ id: "l1", name: "301", version: 6 }, { id: "l2", name: "402", version: 7 }] };
+    if (path.startsWith("/transfers/catalog/warehouse")) return { items: [{ id: "w1", name: "中心仓", version: 1 }] };
     if (path.startsWith("/transfers/catalog/employee")) return { items: [{ id: "e2", name: "李四", version: 9 }] };
     if (path === "/transfers/8") return structuredClone({ ...row, ...over });
     throw new Error("unexpected read " + path);
@@ -49,16 +50,30 @@ describe("调拨详情", () => {
     f.wrapper.unmount();
   });
 
-  it("详情只取本单调拨与两类目录，返回入口指向列表", async () => {
+  it("详情取本单调拨与分组目录，返回入口指向列表", async () => {
     const f = await fixture();
     expect(api.request).toHaveBeenCalledWith("/transfers/8");
     expect(api.request).toHaveBeenCalledWith("/transfers/catalog/organization?page=1&pageSize=200");
-    expect(api.request).not.toHaveBeenCalledWith("/transfers/catalog/warehouse?page=1&pageSize=200");
+    expect(api.request).toHaveBeenCalledWith("/transfers/catalog/warehouse?page=1&pageSize=200");
     expect(f.wrapper.text()).toContain("调拨 8 · 待管理员确认");
     expect(f.wrapper.text()).toContain("A21 · 未交出");
     expect(f.wrapper.text()).toContain("目标：个人 / 目标部 / 李四 / 402");
     expect(f.wrapper.findAll("a[data-destination]").map(item2 => [item2.text(), item2.attributes("data-destination")]))
       .toEqual([["返回调拨列表", "/transfers"]]);
+    f.wrapper.unmount();
+  });
+
+  it("待审批详情展示按仓位汇总的数量和无目录的原位置", async () => {
+    const f = await fixture({
+      sourceLocationGroups: [{ warehouseId: "w1", locationId: "l1", quantity: 12 }],
+      targetLocationGroups: [
+        { warehouseId: null, locationId: "l2", quantity: 8 },
+        { warehouseId: null, locationId: "9007199254740993", quantity: 4 },
+      ],
+    });
+    expect(f.wrapper.get('[aria-label="来源分组"]').text()).toContain("中心仓 / 301 · 12 项");
+    expect(f.wrapper.get('[aria-label="目标分组"]').findAll("li").map(group => group.text()))
+      .toEqual(["402 · 8 项", "位置 9007199254740993 · 4 项"]);
     f.wrapper.unmount();
   });
 

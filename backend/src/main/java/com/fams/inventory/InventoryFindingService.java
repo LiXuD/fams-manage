@@ -6,8 +6,13 @@ import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
+import com.fams.inventory.InventoryNormalReviewRepository.Observation;
+import com.fams.inventory.InventorySelectionRepository.Subject;
+import com.fams.inventory.InventoryTaskRepository.Task;
 import com.fams.inbound.InventoryInboundPort;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -20,7 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
-import java.time.Instant;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -34,9 +39,13 @@ import java.util.UUID;
  */
 @Service
 @Profile("fams-product")
-@Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = InventoryReviewConflict.class)
 public class InventoryFindingService {
+    private static final Logger LOG = LoggerFactory.getLogger(InventoryFindingService.class);
     private final JdbcTemplate db;
+    private final InventoryTaskRepository tasks;
+    private final InventoryNormalReviewRepository reads;
+    private final InventorySelectionRepository selections;
+    private final InventoryFindingRepository findings;
     private final ObjectMapper json;
     private final RequisitionActorContext actors;
     private final AssetInventoryReviewPort assets;
@@ -44,8 +53,27 @@ public class InventoryFindingService {
     private final InventoryInboundPort inbounds;
     private final Clock clock;
 
+    /**
+     * Injects the collaborators the finding review flow needs.
+     *
+     * @param db reads and writes the observation, review subject, decision, link and receipt tables
+     * @param tasks locks inventory tasks
+     * @param reads reads finding observations and recollection candidates
+     * @param selections reads review subjects and locked receipts
+     * @param findings reads decisions, links and recollections
+     * @param json projects the flat finding wire and serializes stored receipt texts
+     * @param actors revalidates the caller session and proves the ASSET_ADMIN role
+     * @param assets proves the owner version of a duplicate asset card still matches
+     * @param cards identifies an asset by code and reads its authoritative current snapshot
+     * @param inbounds resolves and validates the formal inbound acceptance a finding is linked to
+     * @param clock stamps every persisted decision instant
+     */
     public InventoryFindingService(
             JdbcTemplate db,
+            InventoryTaskRepository tasks,
+            InventoryNormalReviewRepository reads,
+            InventorySelectionRepository selections,
+            InventoryFindingRepository findings,
             ObjectMapper json,
             RequisitionActorContext actors,
             AssetInventoryReviewPort assets,
@@ -53,6 +81,10 @@ public class InventoryFindingService {
             InventoryInboundPort inbounds,
             Clock clock) {
         this.db = db;
+        this.tasks = tasks;
+        this.reads = reads;
+        this.selections = selections;
+        this.findings = findings;
         this.json = json;
         this.actors = actors;
         this.assets = assets;
@@ -61,120 +93,142 @@ public class InventoryFindingService {
         this.clock = clock;
     }
 
-    public Map<String, Object> targets(
+    /**
+     * Searches the candidates an admin may bind a finding to. A non-blank receipt number switches to
+     * the formal-inbound lookup and returns at most one FORMAL_INBOUND target; otherwise the asset code
+     * drives a card lookup and returns at most one DUPLICATE_ASSET target read from the authoritative
+     * current snapshot. An unmatched search is an empty list, never an error, because the admin still
+     * has to be able to close the finding as NON_ENTERPRISE.
+     *
+     * @param actor caller who must hold the ASSET_ADMIN role
+     * @param taskId inventory task the finding belongs to; locked but not written
+     * @param assetCode asset code to search, trimmed before the lookup
+     * @param receiptNumber formal inbound receipt number, or null to search by asset code only
+     * @return the single matching target, or an empty list when nothing matches
+     * @throws InventoryFailure 403 INVENTORY_REVIEW_ADMIN_REQUIRED without the ASSET_ADMIN role, or
+     *     404 INVENTORY_REVIEW_TASK_NOT_FOUND when the task is missing, DRAFT or DELETED
+     */
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public FindingViews.FindingTargets targets(
             Actor actor, long taskId, String assetCode, String receiptNumber) {
         admin(actor);
         task(taskId);
         if (receiptNumber != null && !receiptNumber.isBlank()) {
             var row = inbounds.find(actor, receiptNumber.strip(), assetCode.strip());
-            return Map.of(
-                    "items",
+            return new FindingViews.FindingTargets(
                     row == null
                             ? List.of()
                             : List.of(
-                                    Map.of(
-                                            "kind",
-                                            "FORMAL_INBOUND",
-                                            "assetId",
+                                    FindingViews.formalInboundTarget(
                                             row.assetId(),
-                                            "assetCode",
                                             row.assetCode(),
-                                            "ownerVersion",
                                             row.version(),
-                                            "inboundReceiptId",
                                             row.receiptId(),
-                                            "receiptNumber",
                                             receiptNumber.strip(),
-                                            "status",
                                             row.status())));
         }
         var rows = cards.identify("CODE", assetCode.strip());
         if (rows.isEmpty()) {
-            return Map.of("items", List.of());
+            return new FindingViews.FindingTargets(List.of());
         }
-        String id = rows.getFirst().get("id").toString();
+        String id = rows.getFirst().id();
         String snapshot = cards.currentSnapshot(Long.parseLong(id));
         if (snapshot == null) {
-            return Map.of("items", List.of());
+            return new FindingViews.FindingTargets(List.of());
         }
         var row = json.readTree(snapshot);
-        return Map.of(
-                "items",
+        LOG.debug("Finding targets searched for task {} code {} receipt {}.", taskId, assetCode, receiptNumber);
+        return new FindingViews.FindingTargets(
                 List.of(
-                        Map.of(
-                                "kind",
-                                "DUPLICATE_ASSET",
-                                "assetId",
+                        FindingViews.duplicateAssetTarget(
                                 id,
-                                "assetCode",
                                 row.path("assetCode").asText(),
-                                "assetName",
                                 row.path("name").asText(),
-                                "ownerVersion",
                                 row.path("version").asLong())));
     }
 
-    public Map<String, Object> detail(Actor actor, long taskId, long observationId) {
+    /**
+     * Assembles the finding review page of one observation. The subject is the empty/full union, so a
+     * finding that was never prepared is emitted as a zero-key object rather than an all-null row. The
+     * read order stays frozen - FINDING subject, decision history, TIME subjects, recollections, history
+     * count - because the history is capped at the newest 100 decisions while the total still counts
+     * every one.
+     *
+     * @param actor caller who must hold the ASSET_ADMIN role
+     * @param taskId inventory task the finding belongs to
+     * @param observationId finding observation, which must be unassigned and in FINDING_REVIEW or
+     *     TIME_REVIEW
+     * @return TIME subjects, recollections, task version, the observation row, the FINDING subject
+     *     projection, the newest decision history and its total
+     * @throws InventoryFailure 403 INVENTORY_REVIEW_ADMIN_REQUIRED without the ASSET_ADMIN role, 404
+     *     INVENTORY_REVIEW_TASK_NOT_FOUND when the task is missing, DRAFT or DELETED, or 404
+     *     INVENTORY_FINDING_NOT_FOUND when the observation is not an unassigned finding of this task
+     */
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public FindingViews.FindingDetail detail(Actor actor, long taskId, long observationId) {
         admin(actor);
         var task = task(taskId);
         var observation = observation(taskId, observationId);
-        var subject =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_review_subject WHERE"
-                                + " observation_id=? AND dimension='FINDING'",
-                        observationId);
-        var history =
-                db.queryForList(
-                        "SELECT d.*,CAST(l.asset_id AS CHAR) AS assetId, CAST(l.inbound_receipt_id"
-                            + " AS CHAR) AS inboundReceiptId,l.link_kind,l.owner_version FROM"
-                            + " fams_inventory_review_decision d LEFT JOIN"
-                            + " fams_inventory_finding_link l ON l.observation_id=d.observation_id"
-                            + " AND l.dimension=d.dimension AND l.decision_version=d.after_version"
-                            + " WHERE d.observation_id=? AND d.dimension='FINDING' ORDER BY"
-                            + " d.after_version DESC LIMIT 100",
-                        observationId);
-        return Map.of(
-                "timeSubject",
-                db
-                        .queryForList(
-                                "SELECT * FROM fams_inventory_review_subject WHERE observation_id=?"
-                                        + " AND dimension='TIME'",
-                                observationId)
-                        .stream()
-                        .map(this::wire)
-                        .toList(),
-                "recollections",
-                db
-                        .queryForList(
-                                "SELECT d.*,CAST(l.counter_observation_id AS CHAR) AS"
-                                    + " counterObservationId,l.counter_observed_at FROM"
-                                    + " fams_inventory_finding_recollection l JOIN"
-                                    + " fams_inventory_review_decision d ON"
-                                    + " d.observation_id=l.observation_id AND"
-                                    + " d.dimension=l.dimension AND"
-                                    + " d.after_version=l.decision_version WHERE l.observation_id=?"
-                                    + " ORDER BY l.decision_version DESC LIMIT 100",
-                                observationId)
-                        .stream()
-                        .map(this::wire)
-                        .toList(),
-                "taskVersion",
-                task.get("version"),
-                "observation",
-                wire(observation),
-                "subject",
-                subject.isEmpty() ? Map.of() : wire(subject.getFirst()),
-                "history",
-                history.stream().map(this::wire).toList(),
-                "historyTotal",
-                db.queryForObject(
-                        "SELECT COUNT(*) FROM fams_inventory_review_decision WHERE"
-                                + " observation_id=? AND dimension='FINDING'",
-                        Long.class,
-                        observationId));
+        var subject = selections.findingSubject(observationId, "FINDING", false);
+        var history = findings.history(observationId);
+        var timeSubject = selections.findingSubject(observationId, "TIME", false);
+        var recollections = findings.recollections(observationId);
+        long historyTotal = findings.historyCount(observationId);
+        LOG.debug("Finding detail requested for task {} observation {}.", taskId, observationId);
+        return new FindingViews.FindingDetail(
+                timeSubject == null ? List.of() : List.of(FindingViews.subject(timeSubject)),
+                recollections.stream().map(FindingViews::decisionRecollection).toList(),
+                task.version(),
+                FindingViews.observation(json, observation),
+                subject == null ? FindingViews.noSubject() : FindingViews.subject(subject),
+                history.stream().map(FindingViews::decisionHistory).toList(),
+                historyTotal);
     }
 
-    public Map<String, Object> decide(
+    /**
+     * Decides one finding subject. The operation key FINDING:{observationId} plus the request id makes
+     * the call idempotent: a stored receipt with the same fingerprint replays, a different one is
+     * rejected as an idempotency conflict. Closure never trusts free text - NON_ENTERPRISE closes
+     * without a target, DUPLICATE_ASSET closes only against a card whose owner version still matches,
+     * and LINK_INBOUND derives the status from the actual inbound acceptance: CLOSED for an accepted
+     * item on an active card, PROCESSING while the acceptance is still open, OPEN when a refresh meets
+     * a cancelled or rejected receipt. REFRESH_INBOUND is the only method allowed to re-decide a
+     * PROCESSING subject and must point at the same link.
+     *
+     * <p>State impact: the FINDING subject row is updated to the new status and version, a decision row
+     * and, for a targeted method, a finding link row are appended, the task version is bumped, the
+     * decision is audited as INVENTORY_FINDING_DECIDED and stored as the review receipt.
+     *
+     * @param actor caller who must hold the ASSET_ADMIN role
+     * @param taskId inventory task the finding belongs to
+     * @param observationId finding observation to decide
+     * @param version task version the caller read, compared against the locked task row
+     * @param key client request id used for the review receipt
+     * @param input method, subject version, reason, evidence and the optional asset, inbound receipt
+     *     and owner version of the chosen target
+     * @return receipt with the task id, observation id, the bumped task version, the new subject
+     *     version and the resulting subject status
+     * @throws InventoryReviewConflict INVENTORY_REVIEW_IDEMPOTENCY_CONFLICT when the request id was
+     *     already used with a different payload, INVENTORY_REVIEW_TASK_CHANGED when the task version
+     *     differs or the task is not IN_PROGRESS or WAITING_REVIEW, or
+     *     INVENTORY_REVIEW_VERSION_CONFLICT when the subject version differs or the subject is already
+     *     CLOSED or TRANSFERRED; all are audited and do not roll the transaction back
+     * @throws InventoryFailure 403 INVENTORY_REVIEW_ADMIN_REQUIRED without the ASSET_ADMIN role, 404
+     *     INVENTORY_REVIEW_TASK_NOT_FOUND or INVENTORY_FINDING_NOT_FOUND, 400
+     *     INVENTORY_REVIEW_METHOD_INVALID for an unknown method, 400
+     *     INVENTORY_FINDING_TARGET_INVALID when the target fields do not match the method, 409
+     *     INVENTORY_FINDING_PREPARATION_REQUIRED when no FINDING subject exists yet, 409
+     *     INVENTORY_FINDING_PROGRESS_REQUIRED when a PROCESSING subject is re-decided without
+     *     REFRESH_INBOUND, 409 INVENTORY_REVIEW_ASSET_CHANGED for a moved duplicate card, 409
+     *     INVENTORY_FINDING_LINK_REQUIRED when a refresh does not match the previous link, 409
+     *     INVENTORY_FINDING_OWNER_CHANGED for a moved or refused inbound owner, or 409
+     *     INVENTORY_FINDING_ALREADY_LINKED when the asset is already linked to another finding
+     */
+    @Transactional(
+        isolation = Isolation.REPEATABLE_READ,
+        rollbackFor = Exception.class,
+        noRollbackFor = InventoryReviewConflict.class)
+    public FindingViews.DecisionReceipt decide(
             Actor actor,
             long taskId,
             long observationId,
@@ -186,47 +240,28 @@ public class InventoryFindingService {
         observation(taskId, observationId);
         String operation = "FINDING:" + observationId;
         String hash = hash(version, input);
-        var prior =
-                db.queryForList(
-                        "SELECT payload_sha256,CAST(response_json AS CHAR) AS response FROM"
-                                + " fams_inventory_review_receipt WHERE task_id=? AND"
-                                + " actor_account_id=? AND operation=? AND request_id=? FOR UPDATE",
-                        taskId,
-                        current.id(),
-                        operation,
-                        key.toString());
-        if (!prior.isEmpty()) {
-            if (!hash.equals(prior.getFirst().get("payload_sha256"))) {
-                reject(actor, current, task, "INVENTORY_REVIEW_IDEMPOTENCY_CONFLICT", Map.of());
+        var prior = selections.receipt(taskId, current.id(), operation, key);
+        if (prior != null) {
+            if (!hash.equals(prior.payloadSha256())) {
+                reject(actor, current, task, "INVENTORY_REVIEW_IDEMPOTENCY_CONFLICT", null);
             }
-            return json.readValue(
-                    prior.getFirst().get("response").toString(),
-                    new tools.jackson.core.type.TypeReference<Map<String, Object>>() {});
+            return json.readValue(prior.responseJson(), FindingViews.DecisionReceipt.class);
         }
-        var subjects =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_review_subject WHERE"
-                                + " observation_id=? AND dimension='FINDING' FOR UPDATE",
-                        observationId);
-        if (subjects.isEmpty()) {
+        var subject = selections.findingSubject(observationId, "FINDING", true);
+        if (subject == null) {
             throw new InventoryFailure(409, "INVENTORY_FINDING_PREPARATION_REQUIRED");
         }
-        var subject = subjects.getFirst();
-        if (number(task, "version") != version
-                || !List.of("IN_PROGRESS", "WAITING_REVIEW").contains(task.get("task_status"))) {
+        if (task.version() != version
+                || !List.of("IN_PROGRESS", "WAITING_REVIEW").contains(task.taskStatus())) {
             reject(actor, current, task, "INVENTORY_REVIEW_TASK_CHANGED", subject);
         }
-        if (number(subject, "version") != input.subjectVersion()
-                || List.of("CLOSED", "TRANSFERRED").contains(subject.get("subject_status"))) {
+        if (subject.version() != input.subjectVersion()
+                || List.of("CLOSED", "TRANSFERRED").contains(subject.subjectStatus())) {
             reject(actor, current, task, "INVENTORY_REVIEW_VERSION_CONFLICT", subject);
         }
-        var previous =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_finding_link WHERE observation_id=? ORDER BY"
-                                + " decision_version DESC LIMIT 1 FOR UPDATE",
-                        observationId);
-        if ("PROCESSING".equals(subject.get("subject_status"))
-                && !previous.isEmpty()
+        var previous = findings.lockedLatestLink(observationId);
+        if ("PROCESSING".equals(subject.subjectStatus())
+                && previous != null
                 && !"REFRESH_INBOUND".equals(input.method())) {
             throw new InventoryFailure(409, "INVENTORY_FINDING_PROGRESS_REQUIRED");
         }
@@ -259,22 +294,17 @@ public class InventoryFindingService {
                     throw new InventoryFailure(400, "INVENTORY_FINDING_TARGET_INVALID");
                 }
                 if ("REFRESH_INBOUND".equals(input.method())
-                        && (previous.isEmpty()
-                                || !"FORMAL_INBOUND".equals(previous.getFirst().get("link_kind"))
-                                || number(previous.getFirst(), "asset_id") != asset
-                                || number(previous.getFirst(), "inbound_receipt_id") != receipt)) {
+                        && (previous == null
+                                || !"FORMAL_INBOUND".equals(previous.linkKind())
+                                || previous.assetId() != asset
+                                || !receipt.equals(previous.inboundReceiptId()))) {
                     throw new InventoryFailure(409, "INVENTORY_FINDING_LINK_REQUIRED");
                 }
                 var context = inbounds.context(actor, receipt, asset);
                 if (context == null || context.version() != ownerVersion) {
                     throw new InventoryFailure(409, "INVENTORY_FINDING_OWNER_CHANGED");
                 }
-                if (!db.queryForList(
-                                "SELECT observation_id FROM fams_inventory_finding_link WHERE"
-                                        + " asset_id=? AND observation_id<>? LIMIT 1 FOR UPDATE",
-                                asset,
-                                observationId)
-                        .isEmpty()) {
+                if (findings.hasLockedLinkForAnotherObservation(asset, observationId)) {
                     throw new InventoryFailure(409, "INVENTORY_FINDING_ALREADY_LINKED");
                 }
                 if (List.of("CANCELLED", "REJECTED").contains(context.status())) {
@@ -344,12 +374,13 @@ public class InventoryFindingService {
                 "UPDATE fams_inventory_task SET version=version+1,updated_at=? WHERE id=?",
                 now,
                 taskId);
-        var result = new LinkedHashMap<String, Object>();
-        result.put("taskId", Long.toString(taskId));
-        result.put("observationId", Long.toString(observationId));
-        result.put("version", version + 1);
-        result.put("subjectVersion", after);
-        result.put("status", status);
+        var result =
+                new FindingViews.DecisionReceipt(
+                        Long.toString(taskId),
+                        Long.toString(observationId),
+                        version + 1,
+                        after,
+                        status);
         audit(actor, current, task, "INVENTORY_FINDING_DECIDED", result);
         db.update(
                 "INSERT INTO fams_inventory_review_receipt(task_id,actor_account_id,operation,"
@@ -361,50 +392,50 @@ public class InventoryFindingService {
                 hash,
                 json.writeValueAsString(result),
                 now);
+        LOG.info("Finding decision committed for observation {} by actor {}.", observationId, actor.id());
         return result;
     }
 
-    public Map<String, Object> recollectionTargets(
+    /**
+     * Lists the unassigned FINDING_REVIEW observations a TIME_REVIEW finding may be recollected
+     * against. Only observations of the same task that arrived after the original one and whose
+     * calibrated observed time is at or after the original reception are eligible, so a recollection can
+     * never borrow an earlier fact. Nothing is written.
+     *
+     * @param actor caller who must hold the ASSET_ADMIN role
+     * @param taskId inventory task both observations belong to
+     * @param observationId original TIME_REVIEW observation the recollection starts from
+     * @param page one-based page number
+     * @param size maximum number of observations per page
+     * @return candidate observation rows in ascending observation id order, the total count and the
+     *     paging echo
+     * @throws InventoryFailure 403 INVENTORY_REVIEW_ADMIN_REQUIRED without the ASSET_ADMIN role, 404
+     *     INVENTORY_REVIEW_TASK_NOT_FOUND when the task is missing, DRAFT or DELETED, 404
+     *     INVENTORY_FINDING_NOT_FOUND when the observation is not an unassigned finding of this task,
+     *     or 409 INVENTORY_FINDING_TIME_REQUIRED when its outcome is not TIME_REVIEW
+     */
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public FindingViews.ObservationPage recollectionTargets(
             Actor actor, long taskId, long observationId, int page, int size) {
         admin(actor);
         task(taskId);
         var original = observation(taskId, observationId);
-        if (!"TIME_REVIEW".equals(original.get("outcome"))) {
+        if (!"TIME_REVIEW".equals(original.outcome())) {
             throw new InventoryFailure(409, "INVENTORY_FINDING_TIME_REQUIRED");
         }
-        String where =
-                " FROM fams_inventory_observation WHERE task_id=? AND item_id IS NULL AND id>? AND"
-                    + " outcome='FINDING_REVIEW' AND calibrated_observed_at IS NOT NULL AND"
-                    + " calibrated_persisted_at IS NOT NULL AND calibrated_observed_at>=?";
-        return Map.of(
-                "items",
-                db
-                        .queryForList(
-                                "SELECT *" + where + " ORDER BY id LIMIT ? OFFSET ? FOR SHARE",
-                                taskId,
-                                observationId,
-                                original.get("received_at"),
-                                size,
-                                ((long) page - 1) * size)
-                        .stream()
-                        .map(this::wire)
-                        .toList(),
-                "total",
-                java.util.Objects.requireNonNull(
-                        db.queryForObject(
-                                "SELECT COUNT(*)" + where,
-                                Long.class,
-                                taskId,
-                                observationId,
-                                original.get("received_at"))),
-                "page",
-                page,
-                "pageSize",
-                size);
+        var rows = reads.recollectionTargets(taskId, observationId, original.receivedAt(), size, (page - 1L) * size);
+        LOG.debug("Recollection targets requested for observation {} page {} size {}.", observationId, page, size);
+        return new FindingViews.ObservationPage(
+                rows.items().stream().map(row -> FindingViews.observation(json, row)).toList(),
+                rows.total(), page, size);
     }
 
     /** Recollection resolves uncertainty without assigning a new timestamp to the original fact. */
-    public Map<String, Object> recollect(
+    @Transactional(
+        isolation = Isolation.REPEATABLE_READ,
+        rollbackFor = Exception.class,
+        noRollbackFor = InventoryReviewConflict.class)
+    public FindingViews.RecollectionReceipt recollect(
             Actor actor,
             long taskId,
             long observationId,
@@ -416,67 +447,46 @@ public class InventoryFindingService {
         var observation = observation(taskId, observationId);
         String operation = "FINDING_TIME:" + observationId;
         String fingerprint = hash(version, input);
-        var prior =
-                db.queryForList(
-                        "SELECT payload_sha256,CAST(response_json AS CHAR) AS response FROM"
-                                + " fams_inventory_review_receipt WHERE task_id=? AND"
-                                + " actor_account_id=? AND operation=? AND request_id=? FOR UPDATE",
-                        taskId,
-                        current.id(),
-                        operation,
-                        key.toString());
-        if (!prior.isEmpty()) {
-            if (!fingerprint.equals(prior.getFirst().get("payload_sha256"))) {
-                reject(actor, current, task, "INVENTORY_REVIEW_IDEMPOTENCY_CONFLICT", Map.of());
+        var prior = selections.receipt(taskId, current.id(), operation, key);
+        if (prior != null) {
+            if (!fingerprint.equals(prior.payloadSha256())) {
+                reject(actor, current, task, "INVENTORY_REVIEW_IDEMPOTENCY_CONFLICT", null);
             }
-            return json.readValue(
-                    prior.getFirst().get("response").toString(),
-                    new tools.jackson.core.type.TypeReference<Map<String, Object>>() {});
+            return json.readValue(prior.responseJson(), FindingViews.RecollectionReceipt.class);
         }
-        if (!"TIME_REVIEW".equals(observation.get("outcome"))) {
+        if (!"TIME_REVIEW".equals(observation.outcome())) {
             throw new InventoryFailure(409, "INVENTORY_FINDING_TIME_REQUIRED");
         }
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_review_subject WHERE"
-                                + " observation_id=? AND dimension='TIME' FOR UPDATE",
-                        observationId);
-        if (rows.isEmpty()) {
+        var subject = selections.findingSubject(observationId, "TIME", true);
+        if (subject == null) {
             throw new InventoryFailure(409, "INVENTORY_FINDING_PREPARATION_REQUIRED");
         }
-        var subject = rows.getFirst();
-        if (number(task, "version") != version
-                || !List.of("IN_PROGRESS", "WAITING_REVIEW").contains(task.get("task_status"))) {
+        if (task.version() != version
+                || !List.of("IN_PROGRESS", "WAITING_REVIEW").contains(task.taskStatus())) {
             reject(actor, current, task, "INVENTORY_REVIEW_TASK_CHANGED", subject);
         }
-        if (number(subject, "version") != input.subjectVersion()
-                || !List.of("OPEN", "PROCESSING").contains(subject.get("subject_status"))) {
+        if (subject.version() != input.subjectVersion()
+                || !List.of("OPEN", "PROCESSING").contains(subject.subjectStatus())) {
             reject(actor, current, task, "INVENTORY_REVIEW_VERSION_CONFLICT", subject);
         }
         if (input.counterObservationId() == observationId) {
             throw new InventoryFailure(400, "INVENTORY_FINDING_RECOLLECTION_INVALID");
         }
-        var counters =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_observation WHERE task_id=? AND id=? AND"
-                                + " item_id IS NULL AND outcome='FINDING_REVIEW' FOR SHARE",
-                        taskId,
-                        input.counterObservationId());
-        if (counters.isEmpty()) {
+        var counter = reads.findingObservation(taskId, input.counterObservationId(), true);
+        if (counter == null) {
             throw new InventoryFailure(409, "INVENTORY_FINDING_RECOLLECTION_INVALID");
         }
-        var counter = counters.getFirst();
-        if (counter.get("calibrated_observed_at") == null
-                || counter.get("calibrated_persisted_at") == null) {
+        if (counter.calibratedObservedAt() == null
+                || counter.calibratedPersistedAt() == null) {
             throw new InventoryFailure(409, "INVENTORY_REVIEW_RECOLLECTION_REQUIRED");
         }
-        var observed = instant(counter.get("calibrated_observed_at"));
-        var persisted = instant(counter.get("calibrated_persisted_at"));
-        var received = instant(counter.get("received_at"));
-        if (observed.isBefore(instant(observation.get("received_at")))) {
+        var observed = counter.calibratedObservedAt().toInstant(ZoneOffset.UTC);
+        var persisted = counter.calibratedPersistedAt().toInstant(ZoneOffset.UTC);
+        var received = counter.receivedAt().toInstant(ZoneOffset.UTC);
+        if (observed.isBefore(observation.receivedAt().toInstant(ZoneOffset.UTC))) {
             throw new InventoryFailure(409, "INVENTORY_FINDING_RECOLLECTION_INVALID");
         }
-        if (observed.isBefore(instant(task.get("published_at")))
+        if (observed.isBefore(task.publishedAt().toInstant(ZoneOffset.UTC))
                 || observed.isAfter(persisted.plusSeconds(2))
                 || persisted.isAfter(received.plusSeconds(2))
                 || !received.isBefore(persisted.plus(java.time.Duration.ofHours(72)))) {
@@ -499,7 +509,8 @@ public class InventoryFindingService {
         db.update(
                 "INSERT INTO"
                     + " fams_inventory_review_decision(task_id,observation_id,dimension,before_version,"
-                    + "after_version,method,subject_status,reason,evidence,reviewed_asset_version,actor_account_id,actor_username,occurred_at)"
+                    + "after_version,method,subject_status,reason,evidence,reviewed_asset_version,actor_account_id,"
+                    + "actor_username,occurred_at)"
                     + " VALUES (?,?,'TIME',?,?,'RECOLLECTED','CLOSED',?,?,0,?,?,?)",
                 taskId,
                 observationId,
@@ -512,7 +523,8 @@ public class InventoryFindingService {
                 now);
         db.update(
                 "INSERT INTO"
-                    + " fams_inventory_finding_recollection(observation_id,dimension,decision_version,task_id,counter_observation_id,counter_observed_at,created_at)"
+                    + " fams_inventory_finding_recollection(observation_id,dimension,decision_version,task_id,"
+                    + "counter_observation_id,counter_observed_at,created_at)"
                     + " VALUES (?,'TIME',?,?,?,?,?)",
                 observationId,
                 after,
@@ -525,27 +537,20 @@ public class InventoryFindingService {
                 now,
                 taskId);
         var result =
-                Map.<String, Object>of(
-                        "taskId",
+                new FindingViews.RecollectionReceipt(
                         Long.toString(taskId),
-                        "observationId",
                         Long.toString(observationId),
-                        "version",
                         version + 1,
-                        "subjectVersion",
                         after,
-                        "status",
                         "CLOSED",
-                        "method",
                         "RECOLLECTED",
-                        "counterObservationId",
                         Long.toString(input.counterObservationId()),
-                        "originalTimeConfidence",
                         "UNVERIFIED");
         audit(actor, current, task, "INVENTORY_FINDING_TIME_RECOLLECTED", result);
         db.update(
                 "INSERT INTO"
-                    + " fams_inventory_review_receipt(task_id,actor_account_id,operation,request_id,payload_sha256,response_json,created_at)"
+                    + " fams_inventory_review_receipt(task_id,actor_account_id,operation,request_id,payload_sha256,"
+                    + "response_json,created_at)"
                     + " VALUES (?,?,?,?,?,?,?)",
                 taskId,
                 current.id(),
@@ -554,13 +559,8 @@ public class InventoryFindingService {
                 fingerprint,
                 json.writeValueAsString(result),
                 now);
+        LOG.info("Observation recollection committed for observation {} actor {}.", observationId, actor.id());
         return result;
-    }
-
-    private Instant instant(Object value) {
-        return value instanceof java.sql.Timestamp time
-                ? time.toInstant()
-                : ((java.time.LocalDateTime) value).toInstant(java.time.ZoneOffset.UTC);
     }
 
     private Current admin(Actor actor) {
@@ -571,46 +571,37 @@ public class InventoryFindingService {
         return current;
     }
 
-    private Map<String, Object> task(long id) {
-        var rows = db.queryForList("SELECT * FROM fams_inventory_task WHERE id=? FOR UPDATE", id);
-        if (rows.isEmpty()
-                || List.of("DRAFT", "DELETED").contains(rows.getFirst().get("task_status"))) {
+    private Task task(long id) {
+        var task = tasks.findTask(id, true);
+        if (task == null || List.of("DRAFT", "DELETED").contains(task.taskStatus())) {
             throw new InventoryFailure(404, "INVENTORY_REVIEW_TASK_NOT_FOUND");
         }
-        return rows.getFirst();
+        return task;
     }
 
-    private Map<String, Object> observation(long task, long id) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_inventory_observation WHERE task_id=? AND id=? AND"
-                            + " item_id IS NULL AND outcome IN ('FINDING_REVIEW','TIME_REVIEW') FOR"
-                            + " SHARE",
-                        task,
-                        id);
-        if (rows.isEmpty()) {
+    private Observation observation(long task, long id) {
+        var observation = reads.findingObservation(task, id, false);
+        if (observation == null) {
             throw new InventoryFailure(404, "INVENTORY_FINDING_NOT_FOUND");
         }
-        return rows.getFirst();
+        return observation;
     }
 
     private void reject(
             Actor actor,
             Current current,
-            Map<String, Object> task,
+            Task task,
             String code,
-            Map<String, Object> subject) {
+            Subject subject) {
         var fields = new LinkedHashMap<String, String>();
-        fields.put("taskVersion", task.get("version").toString());
-        fields.put(
-                "result",
-                subject.getOrDefault("subject_status", task.get("task_status")).toString());
-        if (subject.get("reviewer_username") != null) {
-            fields.put("processedBy", subject.get("reviewer_username").toString());
-            fields.put("processedAt", wire(subject).get("reviewed_at").toString());
+        fields.put("taskVersion", Long.toString(task.version()));
+        fields.put("result", subject == null ? task.taskStatus() : subject.subjectStatus());
+        if (subject != null && subject.reviewerUsername() != null) {
+            fields.put("processedBy", subject.reviewerUsername());
+            fields.put("processedAt", subject.reviewedAt().toInstant(ZoneOffset.UTC).toString());
         }
         fields.put(
-                "readOnlyUrl", InventoryReviewLinks.task(actor, number(task, "id")) + "/findings");
+                "readOnlyUrl", InventoryReviewLinks.task(actor, task.id()) + "/findings");
         audit(
                 actor,
                 current,
@@ -621,13 +612,13 @@ public class InventoryFindingService {
     }
 
     private void audit(
-            Actor actor, Current current, Map<String, Object> task, String action, Object detail) {
+            Actor actor, Current current, Task task, String action, Object detail) {
         var now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
         String body = json.writeValueAsString(detail);
         db.update(
                 "INSERT INTO fams_inventory_task_event(task_id,actor_account_id,action,detail_json,"
                         + " occurred_at) VALUES (?,?,?,?,?)",
-                task.get("id"),
+                task.id(),
                 current.id(),
                 action,
                 body,
@@ -639,12 +630,12 @@ public class InventoryFindingService {
                 actor.requestId().toString(),
                 current.id(),
                 action,
-                task.get("id"),
-                task.get("version"),
+                task.id(),
+                task.version(),
                 db.queryForObject(
                         "SELECT version FROM fams_inventory_task WHERE id=?",
                         Long.class,
-                        task.get("id")),
+                        task.id()),
                 now,
                 body);
     }
@@ -660,33 +651,5 @@ public class InventoryFindingService {
         } catch (NoSuchAlgorithmException error) {
             throw new IllegalStateException(error);
         }
-    }
-
-    private long number(Map<String, Object> row, String key) {
-        return ((Number) row.get(key)).longValue();
-    }
-
-    private Map<String, Object> wire(Map<String, Object> row) {
-        var result = new LinkedHashMap<String, Object>();
-        row.forEach(
-                (key, value) ->
-                        result.put(
-                                key,
-                                value != null
-                                                && (key.equals("facts_json")
-                                                        || key.equals("receipt_json"))
-                                        ? json.readValue(value.toString(), Object.class)
-                                        : value instanceof java.time.LocalDateTime time
-                                                ? time.toInstant(java.time.ZoneOffset.UTC)
-                                                        .toString()
-                                                : value instanceof java.sql.Timestamp time
-                                                        ? time.toInstant().toString()
-                                                        : value instanceof Number
-                                                                        && (key.equals("id")
-                                                                                || key.endsWith(
-                                                                                        "_id"))
-                                                                ? value.toString()
-                                                                : value));
-        return result;
     }
 }

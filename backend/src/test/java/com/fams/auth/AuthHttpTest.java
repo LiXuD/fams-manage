@@ -115,6 +115,16 @@ class AuthHttpTest {
     }
 
     @Test
+    void managementMetricsStayAbsentOnTheProductBusinessPort() throws Exception {
+        HttpResponse<String> response = request("GET", "/actuator/prometheus", null, null, Map.of());
+        assertEquals(404, response.statusCode());
+        JsonNode error = JSON.readTree(response.body());
+        assertEquals("NOT_FOUND", error.path("code").asText());
+        assertFalse(error.path("requestId").asText().isBlank());
+        assertFalse(response.body().contains("prometheus"));
+    }
+
+    @Test
     void realCookieCsrfPasswordRotationAndLogoutFlow() throws Exception {
         HttpResponse<String> login = request(
                 "POST",

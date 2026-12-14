@@ -1,0 +1,458 @@
+package com.fams.loan;
+
+import com.fams.business.ReturnLossOpeningPort;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonSubTypes;
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
+
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Typed wire shapes of the loan domain, mirroring contracts/fams-core-v1.yaml.
+ * Loan rows follow the frozen LoanService.clean projection (DATE columns become
+ * toString date strings); asset-return rows follow the frozen AssetReturnService.view
+ * projection (identifiers stringified, timestamps ISO instants, no DATE columns exist).
+ * Conditional keys use NON_NULL; explicit null keys keep default inclusion.
+ */
+public final class LoanViews {
+    private LoanViews() {
+    }
+
+    /** Responses persisted in idempotency records expose their resource identity. */
+    public sealed interface Reply permits Extension, AssetReturn, AssetReturnDetail {
+        String id();
+
+        long version();
+    }
+
+    public record Page<T>(List<T> items, long total, int page, int pageSize) {
+        public Page {
+            items = items == null ? null : List.copyOf(items);
+        }
+    }
+
+    /** List rows carry the loan plus joined asset columns; detail adds extensions and reminders. */
+    public record Loan(
+            String id,
+            String assetId,
+            String borrowerEmployeeId,
+            String usingOrganizationId,
+            String sourceType,
+            String sourceRequestId,
+            String sourceAllocationId,
+            String initialBatchId,
+            Long initialSheetRow,
+            String borrowedDate,
+            String originalReturnDate,
+            String expectedReturnDate,
+            String relationStatus,
+            String closedAt,
+            long version,
+            String createdAt,
+            String updatedAt,
+            String openAssetId,
+            String assetCode,
+            String name,
+            String lifecycleStatus,
+            String exceptionStatus,
+            long currentAssetVersion,
+            boolean overdue,
+            boolean lostLiability) {
+    }
+
+    public record LoanDetail(
+            String id,
+            String assetId,
+            String borrowerEmployeeId,
+            String usingOrganizationId,
+            String sourceType,
+            String sourceRequestId,
+            String sourceAllocationId,
+            String initialBatchId,
+            Long initialSheetRow,
+            String borrowedDate,
+            String originalReturnDate,
+            String expectedReturnDate,
+            String relationStatus,
+            String closedAt,
+            long version,
+            String createdAt,
+            String updatedAt,
+            String openAssetId,
+            String assetCode,
+            String name,
+            String lifecycleStatus,
+            String exceptionStatus,
+            long currentAssetVersion,
+            boolean overdue,
+            boolean lostLiability,
+            List<Extension> extensions,
+            List<Reminder> reminders) {
+        public LoanDetail {
+            extensions = extensions == null ? null : List.copyOf(extensions);
+            reminders = reminders == null ? null : List.copyOf(reminders);
+        }
+    }
+
+    public record Extension(
+            String id,
+            String loanId,
+            String requestId,
+            long targetVersion,
+            String originalDueDate,
+            String requestedDueDate,
+            String reason,
+            String proposedBy,
+            String extensionStatus,
+            String decidedBy,
+            String decisionReason,
+            String decidedBusinessDate,
+            String overdueFrom,
+            String overdueThrough,
+            String createdAt,
+            String decidedAt,
+            long version) implements Reply {
+    }
+
+    public record Reminder(
+            String id,
+            String loanId,
+            String expectedReturnDate,
+            String reminderBusinessDate,
+            String reminderType,
+            String overdueFrom,
+            String createdAt) {
+    }
+
+    // Older idempotency receipts also contain private execution evidence.
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    public record LossRecoveryLink(String reportId, String lossItemId, long lockVersion) {}
+
+    public record AssetReturn(
+            String id,
+            String assetId,
+            String loanId,
+            long assetVersion,
+            String responsibleEmployeeId,
+            String usingOrganizationId,
+            String proposedBy,
+            String reason,
+            String returnStatus,
+            String decidedBy,
+            String decisionReason,
+            String processorAccountId,
+            String inspectionResult,
+            String inspectionReason,
+            String warehouseId,
+            String locationId,
+            String createdAt,
+            String decidedAt,
+            String completedAt,
+            long version,
+            long ownershipVersion,
+            @JsonInclude(JsonInclude.Include.NON_NULL) LossRecoveryLink lossRecovery,
+            @JsonInclude(JsonInclude.Include.NON_NULL) ReturnLossOpeningPort.Summary returnLossReport,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String recoveryReturnStatus)
+            implements Reply {
+        public AssetReturn {
+            if (lossRecovery != null) { reason = "找回后关联退库"; }
+        }
+    }
+
+    public record AssetReturnDetail(
+            String id,
+            String assetId,
+            String loanId,
+            long assetVersion,
+            String responsibleEmployeeId,
+            String usingOrganizationId,
+            String proposedBy,
+            String reason,
+            String returnStatus,
+            String decidedBy,
+            String decisionReason,
+            String processorAccountId,
+            String inspectionResult,
+            String inspectionReason,
+            String warehouseId,
+            String locationId,
+            String createdAt,
+            String decidedAt,
+            String completedAt,
+            long version,
+            long ownershipVersion,
+            @JsonInclude(JsonInclude.Include.NON_NULL) LossRecoveryLink lossRecovery,
+            ReturnAsset asset,
+            Long lockVersion,
+            boolean canReportMissing,
+            List<Followup> followups) implements Reply {
+        public AssetReturnDetail {
+            if (lossRecovery != null) { reason = "找回后关联退库"; }
+            followups = followups == null ? null : List.copyOf(followups);
+        }
+    }
+
+    public record ReturnAsset(
+            String id, String assetCode, String name, long version, String lifecycleStatus, String exceptionStatus) {
+    }
+
+    public record ReturnAssetChoice(String id, String assetCode, String name, long version, String lifecycleStatus) {
+    }
+
+    public sealed interface ReturnCatalogChoice permits WarehouseChoice, LocationChoice {
+    }
+
+    public record WarehouseChoice(String id, String name, long version) implements ReturnCatalogChoice {
+    }
+
+    public record LocationChoice(String id, String name, long version, String warehouseId)
+            implements ReturnCatalogChoice {
+    }
+
+    public record ReturnCatalogPage(List<ReturnCatalogChoice> items, int page, int pageSize) {
+        public ReturnCatalogPage {
+            items = items == null ? null : List.copyOf(items);
+        }
+    }
+
+    /**
+     * REPAIR followups never carry loss-report keys; LOST_REPORT always carries lossReport
+     * (explicit null when no report exists). Replay resolves the subtype through the
+     * businessType key already present on the wire, so stored JSON gains no extra property.
+     */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY,
+            property = "businessType", visible = true)
+    @JsonSubTypes({
+            @JsonSubTypes.Type(value = RepairFollowup.class, name = "REPAIR"),
+            @JsonSubTypes.Type(value = LostReportFollowup.class, name = "LOST_REPORT")})
+    public sealed interface Followup permits RepairFollowup, LostReportFollowup {
+    }
+
+    public record RepairFollowup(
+            String id,
+            String returnId,
+            String assetId,
+            String loanId,
+            String businessType,
+            String followupStatus,
+            String processorAccountId,
+            String reason,
+            String createdAt,
+            long version,
+            String linkedRepairId,
+            String lastRepairId,
+            String repairStatus) implements Followup {
+    }
+
+    public record LostReportFollowup(
+            String id,
+            String returnId,
+            String assetId,
+            String loanId,
+            String businessType,
+            String followupStatus,
+            String processorAccountId,
+            String reason,
+            String createdAt,
+            long version,
+            String linkedRepairId,
+            String lastRepairId,
+            String repairStatus,
+            ReturnLossOpeningPort.Summary lossReport,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String recoveryReturnStatus,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Long missingLossLockVersion,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean canRetryMissingLoss) implements Followup {
+    }
+
+    public record ReassignmentItem(
+            String id, long version, String status, long assetVersion, long lockVersion, String assetCode) {
+    }
+
+    /**
+     * REPAIR followup rows exposed cross-domain by LoanReturnRepairPort.list. Frozen pre-JAVA-08
+     * wire() projection: raw snake_case column keys, every {@code id}/{@code *_id} value
+     * stringified, version kept as a number, and all keys always present (explicit nulls included).
+     */
+    public record RepairFollowupSource(
+            @JsonProperty("id") String id,
+            @JsonProperty("return_id") String returnId,
+            @JsonProperty("asset_id") String assetId,
+            @JsonProperty("loan_id") String loanId,
+            @JsonProperty("followup_status") String followupStatus,
+            @JsonProperty("processor_account_id") String processorAccountId,
+            @JsonProperty("reason") String reason,
+            @JsonProperty("version") long version,
+            @JsonProperty("linked_repair_id") String linkedRepairId,
+            @JsonProperty("last_repair_id") String lastRepairId,
+            @JsonProperty("repair_status") String repairStatus) {
+    }
+
+    public record Operator(String id, String name) {
+    }
+
+    public record ReassignmentSnapshot(
+            String id,
+            long version,
+            long ownershipVersion,
+            String processorAccountId,
+            List<ReassignmentItem> items,
+            List<Operator> operators,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String unavailableReason) {
+        public ReassignmentSnapshot {
+            items = items == null ? null : List.copyOf(items);
+            operators = operators == null ? null : List.copyOf(operators);
+        }
+    }
+
+    static Loan loan(ObjectMapper json, Clock clock, LoanRepository.LoanRow loan, LoanRepository.AssetRow asset) {
+        boolean open = "OPEN".equals(loan.relationStatus()) && !"SCRAPPED".equals(asset.lifecycleStatus());
+        boolean lost = "LOST".equals(asset.exceptionStatus());
+        boolean overdue = open && !lost
+                && loan.expectedReturnDate().isBefore(today(json, clock, loan.parameterSnapshotJson()));
+        return new Loan(Long.toString(loan.id()), Long.toString(loan.assetId()), Long.toString(loan.borrowerEmployeeId()),
+                Long.toString(loan.usingOrganizationId()), loan.sourceType(), Objects.toString(loan.sourceRequestId(), null),
+                Objects.toString(loan.sourceAllocationId(), null), loan.initialBatchId(), loan.initialSheetRow(),
+                loan.borrowedDate().toString(), loan.originalReturnDate().toString(), loan.expectedReturnDate().toString(),
+                loan.relationStatus(), time(loan.closedAt()), loan.version(), time(loan.createdAt()), time(loan.updatedAt()),
+                Objects.toString(loan.openAssetId(), null), asset.assetCode(), asset.name(), asset.lifecycleStatus(),
+                asset.exceptionStatus(), asset.currentAssetVersion(), overdue, open && lost);
+    }
+
+    static Extension extension(LoanRepository.ExtensionRow row) {
+        return new Extension(Long.toString(row.id()), Objects.toString(row.loanId(), null),
+                Objects.toString(row.requestId(), null), row.targetVersion(), row.originalDueDate().toString(),
+                row.requestedDueDate().toString(), row.reason(), Long.toString(row.proposedBy()), row.extensionStatus(),
+                Objects.toString(row.decidedBy(), null), row.decisionReason(), Objects.toString(row.decidedBusinessDate(), null),
+                Objects.toString(row.overdueFrom(), null), Objects.toString(row.overdueThrough(), null),
+                time(row.createdAt()), time(row.decidedAt()), row.version());
+    }
+
+    static Reminder reminder(LoanRepository.ReminderRow row) {
+        return new Reminder(Long.toString(row.id()), Long.toString(row.loanId()), row.expectedReturnDate().toString(),
+                row.reminderBusinessDate().toString(), row.reminderType(), Objects.toString(row.overdueFrom(), null),
+                time(row.createdAt()));
+    }
+
+    private static String time(LocalDateTime value) {
+        return value == null ? null : value.toInstant(ZoneOffset.UTC).toString();
+    }
+
+    static LoanDetail loanDetail(Loan base, List<Extension> extensions, List<Reminder> reminders) {
+        return new LoanDetail(
+                base.id(),
+                base.assetId(),
+                base.borrowerEmployeeId(),
+                base.usingOrganizationId(),
+                base.sourceType(),
+                base.sourceRequestId(),
+                base.sourceAllocationId(),
+                base.initialBatchId(),
+                base.initialSheetRow(),
+                base.borrowedDate(),
+                base.originalReturnDate(),
+                base.expectedReturnDate(),
+                base.relationStatus(),
+                base.closedAt(),
+                base.version(),
+                base.createdAt(),
+                base.updatedAt(),
+                base.openAssetId(),
+                base.assetCode(),
+                base.name(),
+                base.lifecycleStatus(),
+                base.exceptionStatus(),
+                base.currentAssetVersion(),
+                base.overdue(),
+                base.lostLiability(),
+                extensions,
+                reminders);
+    }
+
+    static AssetReturn assetReturn(ObjectMapper json, AssetReturnRepository.ReturnRow row,
+            ReturnLossOpeningPort.Summary returnLossReport) {
+        return assetReturn(json, row, returnLossReport, null);
+    }
+
+    static AssetReturn assetReturn(ObjectMapper json, AssetReturnRepository.ReturnRow row,
+            ReturnLossOpeningPort.Summary returnLossReport, String recoveryReturnStatus) {
+        var recovery = json.readTree(row.parameterSnapshotJson()).get("lossRecovery");
+        return new AssetReturn(Long.toString(row.id()), Long.toString(row.assetId()), Objects.toString(row.loanId(), null),
+                row.assetVersion(), Long.toString(row.responsibleEmployeeId()), Long.toString(row.usingOrganizationId()),
+                Long.toString(row.proposedBy()), row.reason(), row.returnStatus(), Objects.toString(row.decidedBy(), null),
+                row.decisionReason(), Objects.toString(row.processorAccountId(), null), row.inspectionResult(),
+                row.inspectionReason(), Objects.toString(row.warehouseId(), null), Objects.toString(row.locationId(), null),
+                time(row.createdAt()), time(row.decidedAt()), time(row.completedAt()), row.version(), row.ownershipVersion(),
+                recovery == null ? null : json.treeToValue(recovery, LossRecoveryLink.class),
+                returnLossReport, recoveryReturnStatus);
+    }
+
+    static RepairFollowup repairFollowup(AssetReturnRepository.FollowupRow row) {
+        return new RepairFollowup(Long.toString(row.id()), Long.toString(row.returnId()), Long.toString(row.assetId()),
+                Objects.toString(row.loanId(), null), row.businessType(), row.followupStatus(),
+                Long.toString(row.processorAccountId()), row.reason(), time(row.createdAt()), row.version(),
+                Objects.toString(row.linkedRepairId(), null), Objects.toString(row.lastRepairId(), null), row.repairStatus());
+    }
+
+    static LostReportFollowup lostReportFollowup(AssetReturnRepository.FollowupRow row,
+            ReturnLossOpeningPort.Summary lossReport, String recoveryReturnStatus, Long missingLossLockVersion,
+            Boolean canRetryMissingLoss) {
+        return new LostReportFollowup(Long.toString(row.id()), Long.toString(row.returnId()), Long.toString(row.assetId()),
+                Objects.toString(row.loanId(), null), row.businessType(), row.followupStatus(),
+                Long.toString(row.processorAccountId()), row.reason(), time(row.createdAt()), row.version(),
+                Objects.toString(row.linkedRepairId(), null), Objects.toString(row.lastRepairId(), null), row.repairStatus(),
+                lossReport, recoveryReturnStatus, missingLossLockVersion, canRetryMissingLoss);
+    }
+
+    static AssetReturnDetail assetReturnDetail(AssetReturn base, ReturnAsset asset, Long lockVersion,
+            boolean canReportMissing, List<Followup> followups) {
+        return new AssetReturnDetail(
+                base.id(),
+                base.assetId(),
+                base.loanId(),
+                base.assetVersion(),
+                base.responsibleEmployeeId(),
+                base.usingOrganizationId(),
+                base.proposedBy(),
+                base.reason(),
+                base.returnStatus(),
+                base.decidedBy(),
+                base.decisionReason(),
+                base.processorAccountId(),
+                base.inspectionResult(),
+                base.inspectionReason(),
+                base.warehouseId(),
+                base.locationId(),
+                base.createdAt(),
+                base.decidedAt(),
+                base.completedAt(),
+                base.version(),
+                base.ownershipVersion(),
+                base.lossRecovery(),
+                asset,
+                lockVersion,
+                canReportMissing,
+                followups);
+    }
+
+    static RepairFollowupSource repairFollowupSource(AssetReturnRepository.FollowupRow row) {
+        return new RepairFollowupSource(Long.toString(row.id()), Long.toString(row.returnId()), Long.toString(row.assetId()),
+                Objects.toString(row.loanId(), null), row.followupStatus(), Long.toString(row.processorAccountId()),
+                row.reason(), row.version(), Objects.toString(row.linkedRepairId(), null),
+                Objects.toString(row.lastRepairId(), null), row.repairStatus());
+    }
+
+    static LocalDate today(ObjectMapper json, Clock clock, String parameterSnapshotJson) {
+        var zone = ZoneId.of(json.readTree(parameterSnapshotJson).get("timezone").asText());
+        return clock.instant().atZone(zone).toLocalDate();
+    }
+}

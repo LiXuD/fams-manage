@@ -7,7 +7,7 @@
   min-width: 0;
   width: 100%;
   font-size: 14px;
-  line-height: 22px;
+  line-height: calc(22 / 14);
 }
 
 .fams-field > label,
@@ -31,7 +31,7 @@
   border-radius: var(--fams-radius-8);
   background: var(--fams-bg-surface);
   color: var(--fams-text-primary);
-  line-height: 22px;
+  line-height: calc(22 / 14);
   transition: border-color var(--fams-motion-feedback) var(--fams-motion-ease);
 }
 

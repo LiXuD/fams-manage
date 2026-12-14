@@ -3,7 +3,6 @@ package com.fams.assetimport;
 import com.fams.job.DurableJobService;
 import java.sql.Timestamp;
 import java.time.Clock;
-import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -19,38 +18,67 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 @Profile("fams-product")
 public class AssetImportReviewService {
+    /**
+     * Review state projection: status, the preview version under review, the requesting
+     * processor, the deciding administrator and the queued publication job id once approved.
+     */
     public record Review(UUID batchId, String status, long previewVersion,
                          String processorAccountId, String decidedBy, UUID jobId) { }
+    /** One administrator work-queue entry: batch identity, row counters and requesting operator. */
     public record Pending(UUID batchId, long previewVersion, int readyRows, int errorRows,
                           String operatorUsername, java.time.Instant requestedAt) { }
 
     private final JdbcTemplate db;
+    private final AssetImportIntakeRepository intake;
     private final DurableJobService jobs;
     private final ObjectMapper json;
     private final Clock clock;
 
-    public AssetImportReviewService(JdbcTemplate db, DurableJobService jobs, ObjectMapper json, Clock clock) {
+    /**
+     * Wires the service to its persistence, job, JSON and clock collaborators.
+     *
+     * @param db JDBC template for the batch, review, window and event tables
+     * @param intake fixed upload, preview and workflow reads
+     * @param jobs durable job service receiving the publication task on approval
+     * @param json mapper used to project stored row JSON and event details
+     * @param clock timestamp source for window expiry checks
+     */
+    public AssetImportReviewService(JdbcTemplate db, AssetImportIntakeRepository intake,
+            DurableJobService jobs, ObjectMapper json, Clock clock) {
         this.db = db;
+        this.intake = intake;
         this.jobs = jobs;
         this.json = json;
         this.clock = clock;
     }
 
+    /**
+     * Loads the review state of a batch owned by the calling operator.
+     *
+     * @param operatorId owning operator account id
+     * @param batchId batch whose review is loaded
+     * @return current review projection
+     * @throws IllegalStateException with code {@code ASSET_IMPORT_REVIEW_NOT_FOUND} when the
+     *         review does not exist or the batch belongs to another operator
+     */
     @Transactional(readOnly = true)
     public Review getOwned(long operatorId, UUID batchId) {
-        var rows = db.queryForList("SELECT r.review_status,r.preview_version,r.processor_account_id,"
-                + "r.decided_by,b.job_id FROM fams_asset_import_review r "
-                + "JOIN fams_asset_import_batch b ON b.id=r.batch_id "
-                + "WHERE r.batch_id=? AND b.actor_account_id=?", batchId.toString(), operatorId);
-        if (rows.isEmpty()) { throw new IllegalStateException("ASSET_IMPORT_REVIEW_NOT_FOUND"); }
-        var row = rows.getFirst();
-        return new Review(batchId, (String) row.get("review_status"),
-                ((Number) row.get("preview_version")).longValue(),
-                row.get("processor_account_id").toString(),
-                row.get("decided_by") == null ? null : row.get("decided_by").toString(),
-                row.get("job_id") == null ? null : UUID.fromString((String) row.get("job_id")));
+        var row = intake.findOwnedReview(operatorId, batchId);
+        if (row == null) { throw new IllegalStateException("ASSET_IMPORT_REVIEW_NOT_FOUND"); }
+        return new Review(batchId, row.reviewStatus(), row.previewVersion(),
+                Long.toString(row.processorAccountId()), row.decidedBy() == null ? null : row.decidedBy().toString(),
+                row.jobId() == null ? null : UUID.fromString(row.jobId()));
     }
 
+    /**
+     * Pages the administrator work queue of PENDING reviews, ordered by request time then batch
+     * id, 50 entries per page.
+     *
+     * @param page 1-based page number, at most 1,000,000
+     * @return the pending entries of the requested page
+     * @throws IllegalArgumentException with code {@code ASSET_IMPORT_REQUEST_INVALID} for an
+     *         out-of-range page number
+     */
     @Transactional(readOnly = true)
     public List<Pending> pending(int page) {
         if (page < 1 || page > 1_000_000) {
@@ -67,6 +95,20 @@ public class AssetImportReviewService {
                         result.getTimestamp("requested_at").toInstant()), (page - 1) * 50);
     }
 
+    /**
+     * Pages the persisted preview rows of a batch for the reviewing administrator, filtered to
+     * READY or ERROR rows, 50 entries per page ordered by sheet row. Only batches with a PENDING
+     * review are readable through this entrance.
+     *
+     * @param batchId batch under review
+     * @param status row-status filter, either READY or ERROR
+     * @param page 1-based page number, at most 1,000,000
+     * @return page of preview rows plus the total count under the same filter
+     * @throws IllegalArgumentException with code {@code ASSET_IMPORT_REQUEST_INVALID} for bad
+     *         arguments or an unknown status filter
+     * @throws IllegalStateException with code {@code ASSET_IMPORT_REVIEW_NOT_FOUND} when the
+     *         batch has no pending review
+     */
     @Transactional(readOnly = true)
     public AssetImportBatchService.RowPage rowsForAdmin(UUID batchId, String status, int page) {
         if (batchId == null || status == null || page < 1 || page > 1_000_000
@@ -94,39 +136,49 @@ public class AssetImportReviewService {
         return new AssetImportBatchService.RowPage(total, items);
     }
 
+    /**
+     * Submits a previewed batch for administrator review under the operator's currently open
+     * initialization window. A PENDING review at the same preview version is an idempotent
+     * replay; only a REJECTED review may be requested again.
+     *
+     * @param operatorId requesting operator account id, must own the batch and the open window
+     * @param batchId batch to submit
+     * @param expectedVersion preview version being submitted, must match the stored version
+     * @return review projection with status PENDING
+     * @throws IllegalArgumentException with code {@code ASSET_IMPORT_REQUEST_INVALID} for a bad
+     *         operator id, null batch id or expected version below 1
+     * @throws IllegalStateException with code {@code ASSET_IMPORT_NOT_FOUND} when unowned,
+     *         {@code ASSET_IMPORT_NOT_READY} when the batch is not PREVIEWED or has no ready
+     *         rows, {@code ASSET_IMPORT_VERSION_CONFLICT} on a stale version,
+     *         {@code ASSET_IMPORT_WINDOW_CLOSED} without an open unexpired window assigned to
+     *         the operator, or {@code ASSET_IMPORT_REVIEW_LOCKED} when a non-rejected review
+     *         already exists
+     */
     @Transactional
     public Review request(long operatorId, UUID batchId, long expectedVersion) {
         if (operatorId < 1 || batchId == null || expectedVersion < 1) {
             throw new IllegalArgumentException("ASSET_IMPORT_REQUEST_INVALID");
         }
-        var batch = db.queryForList("SELECT batch_status,preview_version,ready_rows FROM fams_asset_import_batch "
-                + "WHERE id=? AND actor_account_id=? FOR UPDATE", batchId.toString(), operatorId);
-        if (batch.isEmpty()) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
-        var state = batch.getFirst();
-        if (!"PREVIEWED".equals(state.get("batch_status"))
-                || ((Number) state.get("ready_rows")).intValue() == 0) {
+        var batch = intake.lockReviewRequestBatch(operatorId, batchId);
+        if (batch == null) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
+        if (!"PREVIEWED".equals(batch.batchStatus()) || batch.readyRows() == 0) {
             throw new IllegalStateException("ASSET_IMPORT_NOT_READY");
         }
-        if (((Number) state.get("preview_version")).longValue() != expectedVersion) {
+        if (batch.previewVersion() != expectedVersion) {
             throw new IllegalStateException("ASSET_IMPORT_VERSION_CONFLICT");
         }
-        var windows = db.queryForList("SELECT id,expires_at FROM fams_initialization_window "
-                + "WHERE window_status='OPEN' AND assigned_operator_id=? FOR UPDATE", operatorId);
-        if (windows.isEmpty() || !((LocalDateTime) windows.getFirst().get("expires_at"))
-                .toInstant(ZoneOffset.UTC).isAfter(clock.instant())) {
+        var window = intake.lockAssignedWindow(operatorId);
+        if (window == null || !window.expiresAt().toInstant(ZoneOffset.UTC).isAfter(clock.instant())) {
             throw new IllegalStateException("ASSET_IMPORT_WINDOW_CLOSED");
         }
-        long windowId = ((Number) windows.getFirst().get("id")).longValue();
-        var reviews = db.queryForList("SELECT review_status,preview_version,processor_account_id,decided_by "
-                + "FROM fams_asset_import_review WHERE batch_id=? FOR UPDATE", batchId.toString());
-        if (!reviews.isEmpty()) {
-            var previous = reviews.getFirst();
-            if ("PENDING".equals(previous.get("review_status"))
-                    && ((Number) previous.get("preview_version")).longValue() == expectedVersion) {
+        long windowId = window.id();
+        var previous = intake.lockReviewState(batchId);
+        if (previous != null) {
+            if ("PENDING".equals(previous.reviewStatus()) && previous.previewVersion() == expectedVersion) {
                 return new Review(batchId, "PENDING", expectedVersion,
                         Long.toString(operatorId), null, null);
             }
-            if (!"REJECTED".equals(previous.get("review_status"))) {
+            if (!"REJECTED".equals(previous.reviewStatus())) {
                 throw new IllegalStateException("ASSET_IMPORT_REVIEW_LOCKED");
             }
             db.update("UPDATE fams_asset_import_review SET window_id=?,processor_account_id=?,"
@@ -144,6 +196,32 @@ public class AssetImportReviewService {
         return new Review(batchId, "PENDING", expectedVersion, Long.toString(operatorId), null, null);
     }
 
+    /**
+     * Records the administrator decision on a PENDING review. The decision reason is mandatory;
+     * the deciding administrator must differ from the requesting processor and the review must
+     * still target the current preview version. Approval additionally requires the operator's
+     * initialization window to be open and unexpired, an explicit sampling confirmation and
+     * both row counters to match the stored values; it submits the durable publication job
+     * fenced by the source digest and moves the batch to QUEUED.
+     *
+     * @param administratorId deciding asset-admin account id
+     * @param batchId batch under review
+     * @param approve true to approve and queue publication, false to reject
+     * @param reason mandatory decision reason, at most 500 characters after trimming
+     * @param confirmedReadyRows ready-row count the administrator confirmed, required to approve
+     * @param confirmedErrorRows error-row count the administrator confirmed, required to approve
+     * @param sampleVerified explicit confirmation that sample rows were verified, required to
+     *        approve
+     * @return review projection with the recorded decision and, on approval, the job id
+     * @throws IllegalArgumentException with code {@code ASSET_IMPORT_DECISION_INVALID} for a
+     *         missing or oversized reason, or when approval confirmations are absent or the
+     *         counters disagree with the stored values
+     * @throws IllegalStateException with code {@code ASSET_IMPORT_NOT_FOUND} when the batch does
+     *         not exist, {@code ASSET_IMPORT_REVIEW_LOCKED} when no PENDING review exists, the
+     *         batch left PREVIEWED, the administrator is the processor or the version moved on,
+     *         or {@code ASSET_IMPORT_WINDOW_CLOSED} when approving outside an open unexpired
+     *         window
+     */
     @Transactional
     public Review decide(long administratorId, UUID batchId, boolean approve, String reason,
             Integer confirmedReadyRows, Integer confirmedErrorRows, boolean sampleVerified) {
@@ -151,39 +229,29 @@ public class AssetImportReviewService {
                 || reason.strip().length() > 500) {
             throw new IllegalArgumentException("ASSET_IMPORT_DECISION_INVALID");
         }
-        var batches = db.queryForList("SELECT batch_status,preview_version,source_sha256,"
-                + "ready_rows,error_rows FROM "
-                + "fams_asset_import_batch WHERE id=? FOR UPDATE", batchId.toString());
-        if (batches.isEmpty()) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
-        var reviews = db.queryForList("SELECT r.review_status,r.preview_version,r.processor_account_id,"
-                + "w.window_status,w.expires_at FROM fams_asset_import_review r "
-                + "JOIN fams_initialization_window w ON w.id=r.window_id "
-                + "WHERE r.batch_id=? FOR UPDATE", batchId.toString());
-        if (reviews.isEmpty() || !"PENDING".equals(reviews.getFirst().get("review_status"))
-                || !"PREVIEWED".equals(batches.getFirst().get("batch_status"))) {
+        var batch = intake.lockReviewDecisionBatch(batchId);
+        if (batch == null) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
+        var review = intake.lockReviewWithWindow(batchId);
+        if (review == null || !"PENDING".equals(review.reviewStatus()) || !"PREVIEWED".equals(batch.batchStatus())) {
             throw new IllegalStateException("ASSET_IMPORT_REVIEW_LOCKED");
         }
-        var review = reviews.getFirst();
-        long processorId = ((Number) review.get("processor_account_id")).longValue();
-        long version = ((Number) review.get("preview_version")).longValue();
-        if (processorId == administratorId
-                || version != ((Number) batches.getFirst().get("preview_version")).longValue()) {
+        long processorId = review.processorAccountId();
+        long version = review.previewVersion();
+        if (processorId == administratorId || version != batch.previewVersion()) {
             throw new IllegalStateException("ASSET_IMPORT_REVIEW_LOCKED");
         }
-        if (approve && (!"OPEN".equals(review.get("window_status"))
-                || !((LocalDateTime) review.get("expires_at"))
-                        .toInstant(ZoneOffset.UTC).isAfter(clock.instant()))) {
+        if (approve && (!"OPEN".equals(review.windowStatus())
+                || !review.expiresAt().toInstant(ZoneOffset.UTC).isAfter(clock.instant()))) {
             throw new IllegalStateException("ASSET_IMPORT_WINDOW_CLOSED");
         }
         if (approve && (!sampleVerified || confirmedReadyRows == null || confirmedErrorRows == null
-                || confirmedReadyRows != ((Number) batches.getFirst().get("ready_rows")).intValue()
-                || confirmedErrorRows != ((Number) batches.getFirst().get("error_rows")).intValue())) {
+                || confirmedReadyRows != batch.readyRows() || confirmedErrorRows != batch.errorRows())) {
             throw new IllegalArgumentException("ASSET_IMPORT_DECISION_INVALID");
         }
         UUID jobId = null;
         if (approve) {
             var job = jobs.submit("ASSET_IMPORT", batchId.toString(), processorId,
-                    batchId.toString(), (String) batches.getFirst().get("source_sha256"));
+                    batchId.toString(), batch.sourceSha256());
             jobId = job.id();
             db.update("UPDATE fams_asset_import_batch SET batch_status='QUEUED',job_id=?,updated_at=? "
                     + "WHERE id=?", jobId.toString(), Timestamp.from(clock.instant()), batchId.toString());

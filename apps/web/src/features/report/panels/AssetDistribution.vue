@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from "vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
+import { useSessionStore } from "@/auth/sessionStore";
 import { reportRequest } from "@/features/report/api";
 
 type Dimension = "organizationId" | "categoryId" | "custody" | "custodyComplete";
@@ -14,6 +15,8 @@ interface Distribution {
 interface GroupRow extends Group { maxCount: number; nameText: string }
 interface CustodyRow { custodyType: string; count: number; label: string }
 const custodyLabels = { PERSONAL: "个人使用及借出", SHARED: "部门公用" };
+const session = useSessionStore();
+const canExport = computed(() => session.permissions?.fieldPermissions.includes("BULK_EXPORT") ?? false);
 const emit = defineEmits<{ select: [dimension: Dimension, id: string] }>();
 const distribution = ref<Distribution>();
 const busy = shallowRef(false);
@@ -69,6 +72,7 @@ async function load() {
     <p v-if="error" class="fams-notice" data-state="error" role="alert"><strong>{{ error }}</strong></p>
     <p v-if="busy" role="status">正在查询</p>
     <template v-if="distribution">
+      <a v-if="canExport" class="fams-button" data-kind="link" href="/api/v1/operations-reports/asset-distribution.csv">下载资产分布 CSV</a>
       <section v-if="custodyQuality" aria-label="保管信息完整率" class="fams-stack">
         <h4>保管信息完整率</h4>
         <p>{{ custodyQualityRate }} · 完整 {{ custodyQuality.complete }} / 有效 {{ custodyQuality.effective }} · 排除 {{ custodyQuality.excluded }} 件</p>

@@ -5,6 +5,7 @@ import com.fams.asset.AssetRepairPort;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.targetchange.TargetChangeFailure;
 import com.fams.targetchange.TargetChangePort;
+import com.fams.targetchange.TargetChangeViews.TargetDisplay;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
@@ -14,7 +15,6 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.function.Supplier;
 
 /** The shared workflow owns the decision; repair owns frozen scope and physical execution. */
@@ -55,7 +55,7 @@ class RepairTargetChangePort implements TargetChangePort {
     }
 
     @Override
-    public Map<String, Object> context(Actor actor, long business, long item) {
+    public com.fams.targetchange.TargetChangeViews.Context context(Actor actor, long business, long item) {
         return translated(() -> repairs.targetChangeContext(actor, business, item));
     }
 
@@ -91,8 +91,11 @@ class RepairTargetChangePort implements TargetChangePort {
     }
 
     @Override
-    public Map<String, String> targetDisplay(JsonNode target) {
-        return assets.describeReturnTarget(target);
+    public TargetDisplay targetDisplay(JsonNode target) {
+        var labels = assets.describeReturnTarget(new AssetRepairPort.ReturnTargetReferences(
+                target.path("organizationId").asLong(), target.path("employeeId").asLong(),
+                target.path("locationId").asLong()));
+        return new TargetDisplay(labels.organizationName(), labels.employeeName(), labels.locationName());
     }
 
     @Override

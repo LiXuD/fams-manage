@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportCsvLink from "./ReportCsvLink.vue";
 import { computed, ref, shallowRef } from "vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import { reportRequest } from "@/features/report/api";
@@ -56,7 +57,7 @@ async function load(before?: string) {
   <section class="fams-card fams-stack" aria-label="封存盘点明细">
     <div class="fams-inline">
       <button class="fams-button" data-kind="secondary" data-size="sm" type="button" :disabled="busy" @click="load()">查看封存任务明细</button>
-      <a class="fams-button" data-kind="link" :href="csvHref">下载封存任务明细 CSV</a>
+      <ReportCsvLink :href="csvHref">下载封存任务明细 CSV</ReportCsvLink>
     </div>
     <p v-if="busy" role="status">正在查询</p>
     <p v-if="error" class="fams-notice" data-state="error" role="alert"><strong>{{ error }}</strong></p>

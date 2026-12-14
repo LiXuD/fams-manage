@@ -2,24 +2,28 @@
 import { computed, onMounted, ref, shallowRef } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AppChrome from "@/components/AppChrome.vue";
+import InitialImportIssues from "@/features/asset-import/views/InitialImportIssues.vue";
 import { useRequestLiveness } from "@/composables/useRequestLiveness";
 import {
-  downloadImportResult, downloadImportTemplate, downloadPreflightReport,
+  confirmDailyImport, downloadImportResult, downloadImportTemplate, downloadPreflightReport,
   getImport, importColumns, importRows,
   ownImportReview, ownImportRollback, previewImport, queueImportRollback,
   requestImportReview, requestImportRollback, uploadImport,
   importReviewLabels, importRollbackLabels,
-  type ImportReview, type ImportRollback, type ImportRow, type ImportTicket,
+  type ImportMode, type ImportReview, type ImportRollback, type ImportRow, type ImportTicket,
 } from "@/features/asset-import/api";
 
 const route = useRoute();
 const router = useRouter();
-const fields = [
+const dailyFields = [
   { key: "assetCode", label: "资产编码" }, { key: "name", label: "名称" },
   { key: "category", label: "分类编码" }, { key: "organization", label: "所属组织编码" },
   { key: "model", label: "型号" }, { key: "unit", label: "单位" },
   { key: "serialNumber", label: "序列号" }, { key: "state", label: "资产状态" },
   { key: "warehouse", label: "仓库编码" }, { key: "location", label: "位置编码" },
+];
+const initialFields = [
+  ...dailyFields,
   { key: "usingOrganization", label: "使用组织编码" }, { key: "employee", label: "使用人编号" },
   { key: "borrowedDate", label: "借出日期" }, { key: "expectedReturnDate", label: "预计归还日" },
   { key: "preScrapState", label: "报废前状态" }, { key: "scrapReason", label: "报废原因" },
@@ -39,8 +43,11 @@ const fields = [
   { key: "factoryDispositionEvidence", label: "厂家处置凭证" },
 ];
 const file = ref<File | null>(null);
-const uploadKey = ref(crypto.randomUUID());
+const uploadMode = ref<ImportMode>("INITIAL");
+const uploadKeys = ref({ INITIAL: crypto.randomUUID(), DAILY: crypto.randomUUID() });
 const ticket = ref<ImportTicket | null>(null);
+const isDaily = computed(() => ticket.value?.importMode === "DAILY");
+const fields = computed(() => isDaily.value ? dailyFields : initialFields);
 const columns = ref<string[]>([]);
 const mapping = ref<Record<string, string>>({});
 const rows = ref<ImportRow[]>([]);
@@ -74,9 +81,9 @@ const canDownloadResult = computed(() =>
   !!ticket.value && resultDownloadableStatuses.includes(ticket.value.status));
 const ticketNoticeText = computed(() => {
   const status = ticket.value?.status;
-  if (status === "PUBLISHED") return "资产已发布。";
+  if (status === "PUBLISHED") return isDaily.value ? "已生成待入库资产。" : "资产已发布。";
   if (status === "ROLLED_BACK") return "批次已撤销，资产编码永久保留为废号。";
-  if (status === "QUEUED") return "管理员已批准，后台发布排队中。";
+  if (status === "QUEUED") return isDaily.value ? "已确认导入，后台任务排队中。" : "管理员已批准，后台发布排队中。";
   if (status === "FAILED") return "后台发布失败，请联系管理员处理。";
   return "当前仅保存预检结果，尚未发布资产。";
 });
@@ -100,7 +107,7 @@ const nextPageDisabled = computed(() => page.value * 50 >= total.value);
 
 function selectedFile(event: Event): void {
   file.value = (event.target as HTMLInputElement).files?.[0] ?? null;
-  uploadKey.value = crypto.randomUUID();
+  uploadKeys.value = { INITIAL: crypto.randomUUID(), DAILY: crypto.randomUUID() };
   error.value = "";
 }
 
@@ -109,7 +116,8 @@ async function loadBatch(id: string): Promise<void> {
   const loaded = await getImport(id);
   if (!liveness.isCurrent(turn)) return;
   ticket.value = loaded;
-  const loadedReview = await ownImportReview(id).catch((cause: unknown) => {
+  uploadMode.value = loaded.importMode ?? "INITIAL";
+  const loadedReview = loaded.importMode === "DAILY" ? null : await ownImportReview(id).catch((cause: unknown) => {
     if (cause instanceof Error && "code" in cause && cause.code === "ASSET_IMPORT_REVIEW_NOT_FOUND") return null;
     throw cause;
   });
@@ -124,10 +132,14 @@ async function loadBatch(id: string): Promise<void> {
   const loadedColumns = await importColumns(id);
   if (!liveness.isCurrent(turn)) return;
   columns.value = loadedColumns;
-  mapping.value = Object.fromEntries(fields.map((field) =>
+  mapping.value = Object.fromEntries(fields.value.map((field) =>
     [field.key, ticket.value?.mapping?.[field.key] ??
       (columns.value.includes(field.label) ? field.label : "")]));
-  if (ticket.value.status !== "UPLOADED") {
+  if (loaded.status === "UPLOADED") {
+    readyRows.value = 0;
+    errorRows.value = 0;
+    rows.value = [];
+  } else {
     const [ready, errors] = await Promise.all([
       importRows(id, "READY", 1), importRows(id, "ERROR", 1),
     ]);
@@ -158,6 +170,19 @@ async function submitReview(): Promise<void> {
   finally { busy.value = false; }
 }
 
+async function confirmDaily(): Promise<void> {
+  const batch = ticket.value;
+  if (!batch || !isDaily.value || busy.value || !isPreviewed.value || !readyRows.value) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    await confirmDailyImport(batch.id, batch.previewVersion);
+    ticket.value = { ...batch, status: "QUEUED" };
+    notice.value = "已确认导入正确行，后台任务完成后可查看结果。";
+  } catch (cause) { error.value = cause instanceof Error ? cause.message : "确认导入失败"; }
+  finally { busy.value = false; }
+}
+
 async function submitRollback(): Promise<void> {
   if (!ticket.value) return;
   busy.value = true; error.value = "";
@@ -184,7 +209,7 @@ async function upload(): Promise<void> {
   busy.value = true;
   error.value = "";
   try {
-    const created = await uploadImport(file.value, uploadKey.value);
+    const created = await uploadImport(file.value, uploadKeys.value[uploadMode.value], uploadMode.value);
     await router.replace({ name: "asset-import", query: { batch: created.id } });
     await loadBatch(created.id);
     notice.value = `批次 ${created.id} 已保存，请检查字段映射并预检。`;
@@ -227,7 +252,7 @@ async function selectRows(status: "READY" | "ERROR"): Promise<void> {
 
 async function template(): Promise<void> {
   error.value = "";
-  try { await downloadImportTemplate(); }
+  try { await downloadImportTemplate(uploadMode.value); }
   catch (cause) { error.value = cause instanceof Error ? cause.message : "模板下载失败"; }
 }
 
@@ -269,6 +294,12 @@ onMounted(async () => {
           <p class="fams-panel-subtitle">单个文件最多 20 MB、20,000 行。批次保存后可用页面地址重新打开。</p>
         </div>
       </div>
+      <label class="fams-field"><span class="fams-field-label">导入类型</span>
+        <select v-model="uploadMode" class="fams-control" :disabled="busy">
+          <option value="INITIAL">期初导入</option>
+          <option value="DAILY">日常导入</option>
+        </select>
+      </label>
       <label class="fams-file"><input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         aria-label="选择资产 XLSX 文件" @change="selectedFile" /></label>
       <div class="fams-form-actions">
@@ -280,7 +311,7 @@ onMounted(async () => {
       <div class="fams-panel-head">
         <div>
           <h2 class="fams-panel-title">2. 字段映射</h2>
-          <p class="fams-panel-subtitle">批次 {{ ticket.id }} · 预检版本 {{ ticket.previewVersion }}。编码优先匹配；名称仅在目标范围唯一时采用。</p>
+          <p class="fams-panel-subtitle">{{ isDaily ? "日常导入" : "期初导入" }} · 批次 {{ ticket.id }} · 预检版本 {{ ticket.previewVersion }}。编码优先匹配；名称仅在目标范围唯一时采用。</p>
         </div>
       </div>
       <div class="fams-field-grid">
@@ -312,10 +343,17 @@ onMounted(async () => {
       </div>
       <p>正确 {{ readyRows }} 行 · 错误 {{ errorRows }} 行。
         {{ ticketNoticeText }}</p>
-      <div v-if="isPreviewed" class="fams-form-actions">
+      <div v-if="isDaily && isPreviewed" class="fams-form-actions">
+        <button v-if="readyRows > 0" class="fams-button" data-kind="primary" type="button"
+          :disabled="busy" @click="confirmDaily">确认导入 {{ readyRows }} 行</button>
+      </div>
+      <div v-else-if="isPreviewed" class="fams-form-actions">
         <p v-if="review">核验状态：{{ importReviewLabels[review.status] }}。{{ reviewRejectedHint }}</p>
         <button v-if="canSubmitReview"
           class="fams-button" data-kind="primary" type="button" :disabled="busy" @click="submitReview">提交管理员核验</button>
+      </div>
+      <div v-if="isDaily && isPublished" class="fams-form-actions">
+        <RouterLink class="fams-button" data-kind="secondary" :to="{ name: 'inbound-new' }">建立入库单</RouterLink>
       </div>
       <div v-if="isPublished" class="fams-field-row">
         <p v-if="rollback">整批撤销：{{ importRollbackLabels[rollback.status] }}。</p>
@@ -357,5 +395,6 @@ onMounted(async () => {
         </div>
       </div>
     </section>
+    <InitialImportIssues scope="mine" />
   </AppChrome>
 </template>

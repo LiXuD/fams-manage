@@ -44,6 +44,22 @@ describe("recipient result notice", () => {
     complete({ items: [{ id: "7", businessType: "REPAIR", businessId: "8", content: { result: { assetCode: "PRIVATE-REPAIR" } } }], total: 1, unread: 1 }); await flushPromises();
     expect(wrapper.text()).not.toContain("PRIVATE-REPAIR"); expect(wrapper.findAll("article")).toHaveLength(0); wrapper.unmount();
   });
+  it("shows the recorded executor for every source without inferring a historical executor", async () => {
+    const items = ["REQUISITION", "TRANSFER", "REPAIR", "REQUISITION"].map((businessType, index) => ({
+      id: String(index + 1), businessType, businessId: "8", itemId: "9", read: true, reviewRequested: true,
+      content: { result: { assetCode: "FA-1" }, approvedBy: "21", submittedBy: "43",
+        executedBy: index === 3 ? undefined : "9007199254740993", metadata: {} },
+    }));
+    api.request.mockResolvedValue({ items, total: items.length, unread: 0 });
+    const wrapper = mount(BusinessResultNoticeView, { global: { stubs: { RouterLink: true } } });
+    await flushPromises();
+    const cards = wrapper.findAll("article");
+    expect(cards).toHaveLength(4);
+    for (const card of cards.slice(0, 3)) expect(card.text()).toContain("代确认执行账号 9007199254740993");
+    expect(cards[3]!.text()).toContain("代确认执行账号 未记录");
+    wrapper.unmount();
+  });
+
   it("links repair recipients to the repair while transfer recipients retain the minimal result", async () => {
     api.request.mockResolvedValue({ items: ["REPAIR", "TRANSFER"].map((businessType, index) => ({ id: String(index + 1), businessType, businessId: "8", itemId: "9", content: { result: { assetCode: "FA-1" }, metadata: {} }, read: true, reviewRequested: true })), total: 2, unread: 0 });
     const wrapper = mount(BusinessResultNoticeView, { global: { stubs: { RouterLink: { props: ["to"], template: '<a :data-destination="JSON.stringify(to)"><slot /></a>' } } } }); await flushPromises();

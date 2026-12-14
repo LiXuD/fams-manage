@@ -1,6 +1,8 @@
 package com.fams.report;
 
+import com.fams.assetimport.AssetImportWorkbook;
 import com.fams.auth.AssetActorContext;
+import com.fams.auth.AssetLedgerExportAccess;
 
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -23,9 +25,11 @@ class OperationsReportService {
             WHERE s.created_at >= ? AND s.created_at < ?
             """;
     private final JdbcTemplate db;
+    private final AssetLedgerExportAccess exports;
     private final Clock clock;
 
-    OperationsReportService(JdbcTemplate db, Clock clock) {
+    OperationsReportService(AssetLedgerExportAccess exports, JdbcTemplate db, Clock clock) {
+        this.exports = exports;
         this.db = db;
         this.clock = clock;
     }
@@ -42,7 +46,7 @@ class OperationsReportService {
         var openings = db.query("""
                 SELECT e.action, COUNT(DISTINCT e.batch_id) AS quantity
                 FROM fams_asset_import_event e JOIN fams_asset_import_batch b ON b.id = e.batch_id
-                WHERE e.occurred_at >= ? AND e.occurred_at < ?
+                WHERE b.import_mode = 'INITIAL' AND e.occurred_at >= ? AND e.occurred_at < ?
                   AND ((e.action = 'ASSET_IMPORT_PUBLISHED' AND b.batch_status = 'PUBLISHED')
                      OR e.action = 'ASSET_IMPORT_ROLLED_BACK')
                 GROUP BY e.action ORDER BY e.action
@@ -83,12 +87,15 @@ class OperationsReportService {
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public String exportInventory(AssetActorContext.Actor actor, LocalDate start, LocalDate end) {
+        exports.requireReportExport(actor);
         var rows = db.query("""
                 SELECT s.task_id, s.created_at, s.expected_count, s.accepted_count, s.not_observed_count
                 """ + INVENTORY + " ORDER BY s.created_at, s.task_id LIMIT 10001",
-                (row, index) -> String.join(",", row.getString("task_id"),
-                        row.getTimestamp("created_at").toInstant().toString(), row.getString("expected_count"),
-                        row.getString("accepted_count"), row.getString("not_observed_count")), start(start), start(end));
+                (row, index) -> String.join(",", csv(row.getString("task_id")),
+                        csv(row.getTimestamp("created_at").toInstant().toString()),
+                        csv(row.getString("expected_count")),
+                        csv(row.getString("accepted_count")), csv(row.getString("not_observed_count"))),
+                start(start), start(end));
         if (rows.size() > 10000) {
             throw new IllegalArgumentException("REPORT_EXPORT_LIMIT");
         }
@@ -104,6 +111,10 @@ class OperationsReportService {
 
     private static Timestamp start(LocalDate date) {
         return Timestamp.from(date.atStartOfDay().toInstant(ZoneOffset.UTC));
+    }
+
+    private static String csv(String value) {
+        return value == null ? "" : "\"" + AssetImportWorkbook.safeExportCell(value).replace("\"", "\"\"") + "\"";
     }
 
     record Inventory(long sealedTasks, long expected, long accepted, long notObserved) {}

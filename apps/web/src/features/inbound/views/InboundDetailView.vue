@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ExecutionAssistance from "@/components/ExecutionAssistance.vue";
 import { computed, onMounted, ref, shallowRef } from "vue";
 import AppChrome from "@/components/AppChrome.vue";
 import InboundReassignment from "@/features/inbound/panels/InboundReassignment.vue";
@@ -14,7 +15,7 @@ import {
 } from "@/features/inbound/api";
 
 type Decision = "cancel" | "reject";
-const props = defineProps<{ id: string }>();
+const props = defineProps<{ id: string; approvalView?: boolean }>();
 const session = useSessionStore();
 const liveness = useRequestLiveness(() => [props.id]);
 const selected = ref<InboundReceipt | null>(null);
@@ -57,7 +58,7 @@ async function open(): Promise<void> {
   if (!/^[1-9][0-9]{0,18}$/.test(props.id)) { error.value = "详情加载失败"; return; }
   const turn = liveness.begin();
   try {
-    const receipt = await getReceipt(props.id);
+    const receipt = await (props.approvalView ? getReceipt(props.id, true) : getReceipt(props.id));
     if (!liveness.isCurrent(turn)) return;
     selected.value = receipt; error.value = "";
   }
@@ -147,6 +148,8 @@ onMounted(async () => {
       <p v-if="selected.factoryReplacement" class="fams-panel-subtitle">
         换机来源入库 · 原机资产 {{ selected.factoryReplacement.originalAssetId }} · 返厂轮次 {{ selected.factoryReplacement.roundId }}。新机独立验收入库；旧机责任及原机实际收回另行办理。
       </p>
+      <ExecutionAssistance v-if="selected.currentProcessor && selected.status === 'WAREHOUSE_PROCESSING'"
+        business-type="INBOUND" :business-id="selected.id" :processor="selected.currentProcessor.processor.id" />
       <p v-if="selected.currentProcessor">当前处理人：{{ selected.currentProcessor.processor.username }}</p>
       <p v-if="selected.decision">管理员决定：{{ inboundDecisionLabels[selected.decision.result] }}</p>
       <div class="fams-panel-actions">

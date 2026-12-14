@@ -1,0 +1,548 @@
+{
+  "base": "032647ed + report export changes",
+  "browser": "158.0.8127.108",
+  "mode": "development",
+  "errors": [],
+  "summary": {
+    "sealedTasks": 3,
+    "expected": 6,
+    "accepted": 3,
+    "notObserved": 3
+  },
+  "reports": {
+    "inventory": {
+      "items": 3,
+      "next": false,
+      "csv": {
+        "href": "/api/v1/operations-reports/inventory-detail.csv?from=2026-11-01&toExclusive=2026-12-01",
+        "bom": true,
+        "bytes": 270,
+        "lines": 4
+      },
+      "summary": {
+        "href": "/api/v1/operations-reports/inventory.csv?from=2026-11-01&toExclusive=2026-12-01",
+        "bom": false,
+        "bytes": 180,
+        "lines": 4
+      },
+      "rendered": 3,
+      "ids": [
+        "931016",
+        "931014",
+        "931000"
+      ],
+      "executors": [
+        [
+          "9007199254741201",
+          "1",
+          "1",
+          "1",
+          "0"
+        ],
+        [
+          "未分配",
+          "1",
+          "0",
+          "0",
+          "1"
+        ]
+      ],
+      "executorCsv": {
+        "href": "/api/v1/operations-reports/inventory/931000/executors.csv",
+        "bom": false,
+        "bytes": 116,
+        "lines": 3
+      },
+      "exportedRows": 3,
+      "matchesOrderedIds": true
+    },
+    "inventory-progress": {
+      "items": 2,
+      "next": false,
+      "csv": {
+        "href": "/api/v1/operations-reports/inventory-progress.csv",
+        "bom": true,
+        "bytes": 165,
+        "lines": 3
+      },
+      "rendered": 2,
+      "ids": [
+        "931002",
+        "931001"
+      ],
+      "exportedRows": 2,
+      "matchesOrderedIds": true
+    },
+    "assets": {
+      "items": 20,
+      "next": true,
+      "csv": {
+        "href": "/api/v1/operations-reports/assets.csv?",
+        "bom": true,
+        "bytes": 2983,
+        "lines": 27
+      },
+      "rendered": 20,
+      "ids": [
+        "9007199254740993",
+        "9007199254740992",
+        "935024",
+        "935023",
+        "935022",
+        "935021",
+        "935020",
+        "935019",
+        "935018",
+        "935017",
+        "935016",
+        "935015",
+        "935014",
+        "935013",
+        "935012",
+        "935011",
+        "935010",
+        "935009",
+        "935008",
+        "935007"
+      ],
+      "nextIds": [
+        "935006",
+        "935005",
+        "935004",
+        "935003",
+        "935002",
+        "935001"
+      ],
+      "secondPage": 6,
+      "exportedRows": 26,
+      "matchesOrderedIds": true
+    },
+    "asset-distribution": {
+      "items": [
+        "organizations",
+        "categories",
+        "custody",
+        "custodyQuality"
+      ],
+      "next": false,
+      "csv": {
+        "href": "/api/v1/operations-reports/asset-distribution.csv",
+        "bom": true,
+        "bytes": 280,
+        "lines": 9
+      },
+      "exportedRows": 8
+    },
+    "movements": {
+      "items": 2,
+      "next": false,
+      "csv": {
+        "href": "/api/v1/operations-reports/movements.csv?kind=TRANSFER&from=2026-11-01&toExclusive=2026-12-01",
+        "bom": true,
+        "bytes": 272,
+        "lines": 3
+      },
+      "rendered": 2,
+      "ids": [
+        "9007199254740993",
+        "9007199254740992"
+      ],
+      "exportedRows": 2,
+      "matchesOrderedIds": true
+    },
+    "movement-trend": {
+      "items": 6,
+      "next": false,
+      "csv": {
+        "href": "/api/v1/operations-reports/movement-trend.csv",
+        "bom": true,
+        "bytes": 1032,
+        "lines": 31
+      },
+      "exportedRows": 30
+    },
+    "overdue-loans": {
+      "items": 20,
+      "next": true,
+      "csv": {
+        "href": "/api/v1/operations-reports/overdue-loans.csv?",
+        "bom": true,
+        "bytes": 2052,
+        "lines": 25
+      },
+      "rendered": 20,
+      "ids": [
+        "935024",
+        "935023",
+        "935022",
+        "935021",
+        "935020",
+        "935019",
+        "935018",
+        "935017",
+        "935016",
+        "935015",
+        "935014",
+        "935013",
+        "935012",
+        "935011",
+        "935010",
+        "935009",
+        "935008",
+        "935007",
+        "935006",
+        "935005"
+      ],
+      "nextIds": [
+        "935004",
+        "935003",
+        "935002",
+        "935001"
+      ],
+      "secondPage": 4,
+      "exportedRows": 24,
+      "matchesOrderedIds": true
+    },
+    "loss": {
+      "items": 3,
+      "next": false,
+      "csv": {
+        "href": "/api/v1/operations-reports/loss.csv?",
+        "bom": true,
+        "bytes": 404,
+        "lines": 4
+      },
+      "rendered": 3,
+      "ids": [
+        "9007199254740995",
+        "9007199254740994",
+        "9007199254740993"
+      ],
+      "exportedRows": 3,
+      "matchesOrderedIds": true
+    },
+    "scrap-dispositions": {
+      "items": 5,
+      "next": false,
+      "csv": {
+        "href": "/api/v1/operations-reports/scrap-dispositions.csv?",
+        "bom": true,
+        "bytes": 674,
+        "lines": 6
+      },
+      "rendered": 5,
+      "ids": [
+        "9007199254740995",
+        "9007199254740994",
+        "9007199254740993",
+        "9007199254740992",
+        "9007199254740991"
+      ],
+      "exportedRows": 5,
+      "matchesOrderedIds": true
+    },
+    "inbound-timing": {
+      "items": 1,
+      "next": false,
+      "csv": {
+        "href": "/api/v1/operations-reports/inbound-timing.csv?kind=APPROVAL",
+        "bom": true,
+        "bytes": 185,
+        "lines": 2
+      },
+      "rendered": 1,
+      "ids": [
+        "1"
+      ],
+      "exportedRows": 1,
+      "matchesOrderedIds": true
+    },
+    "business-exceptions": {
+      "items": 1,
+      "next": false,
+      "csv": {
+        "href": "/api/v1/operations-reports/business-exceptions.csv?kind=PROXY_CONFIRMATION",
+        "bom": true,
+        "bytes": 194,
+        "lines": 2
+      },
+      "rendered": 1,
+      "ids": [
+        "9007199254740993"
+      ],
+      "exportedRows": 1,
+      "matchesOrderedIds": true
+    },
+    "inventory-late": {
+      "items": 2,
+      "next": false,
+      "csv": {
+        "href": "/api/v1/operations-reports/inventory-late.csv?",
+        "bom": true,
+        "bytes": 317,
+        "lines": 3
+      },
+      "rendered": 2,
+      "ids": [
+        "9007199254740994",
+        "9007199254740993"
+      ],
+      "exportedRows": 2,
+      "matchesOrderedIds": true
+    },
+    "asset-timeline": {
+      "items": 4,
+      "next": false,
+      "csv": {
+        "href": "/api/v1/operations-reports/asset-timeline.csv?assetId=9007199254740993",
+        "bom": true,
+        "bytes": 591,
+        "lines": 5
+      },
+      "rendered": 4,
+      "ids": [
+        "9007199254740996",
+        "9007199254740994",
+        "9007199254740993",
+        "9007199254740997"
+      ],
+      "exportedRows": 4,
+      "matchesOrderedIds": true
+    },
+    "repair-operations": {
+      "items": 1,
+      "next": false,
+      "csv": {
+        "href": "/api/v1/operations-reports/repair-operations.csv?kind=INTERNAL&from=2026-11-01&toExclusive=2026-12-01",
+        "bom": true,
+        "bytes": 179,
+        "lines": 2
+      },
+      "rendered": 1,
+      "ids": [
+        "9007199254740993"
+      ],
+      "exportedRows": 1,
+      "matchesOrderedIds": true
+    },
+    "inventory-traceability": {
+      "items": 7,
+      "next": false,
+      "csv": {
+        "href": "/api/v1/operations-reports/inventory-traceability.csv?from=2026-11-01&toExclusive=2026-12-01",
+        "bom": false,
+        "bytes": 583,
+        "lines": 8
+      },
+      "rendered": 7,
+      "ids": [
+        "931016",
+        "931014",
+        "931013",
+        "931011",
+        "931010",
+        "931001",
+        "931000"
+      ],
+      "exportedRows": 7,
+      "matchesOrderedIds": true
+    },
+    "exception-discovery": {
+      "items": [
+        "evaluatedAt",
+        "total",
+        "onTime",
+        "categories"
+      ],
+      "next": false,
+      "csv": {
+        "href": "/api/v1/operations-reports/exception-discovery.csv?from=2026-11-01&toExclusive=2026-12-01",
+        "bom": false,
+        "bytes": 47,
+        "lines": 1
+      },
+      "exportedRows": 0
+    },
+    "tag-coverage": {
+      "items": [
+        "evaluatedAt",
+        "total",
+        "covered",
+        "placement",
+        "inventory",
+        "withoutTag"
+      ],
+      "next": false,
+      "csv": {
+        "href": "/api/v1/operations-reports/tag-coverage.csv",
+        "bom": false,
+        "bytes": 805,
+        "lines": 27
+      },
+      "exportedRows": 26
+    }
+  },
+  "incomplete": 1,
+  "before": [
+    [
+      "inventory-detail.csv",
+      200
+    ],
+    [
+      "inventory.csv",
+      200
+    ],
+    [
+      "executors.csv",
+      200
+    ],
+    [
+      "inventory-progress.csv",
+      403
+    ],
+    [
+      "assets.csv",
+      200
+    ],
+    [
+      "asset-distribution.csv",
+      403
+    ],
+    [
+      "movements.csv",
+      200
+    ],
+    [
+      "movement-trend.csv",
+      403
+    ],
+    [
+      "overdue-loans.csv",
+      200
+    ],
+    [
+      "loss.csv",
+      200
+    ],
+    [
+      "scrap-dispositions.csv",
+      200
+    ],
+    [
+      "inbound-timing.csv",
+      200
+    ],
+    [
+      "business-exceptions.csv",
+      200
+    ],
+    [
+      "inventory-late.csv",
+      200
+    ],
+    [
+      "asset-timeline.csv",
+      200
+    ],
+    [
+      "repair-operations.csv",
+      200
+    ],
+    [
+      "inventory-traceability.csv",
+      200
+    ],
+    [
+      "exception-discovery.csv",
+      200
+    ],
+    [
+      "tag-coverage.csv",
+      200
+    ]
+  ],
+  "after": [
+    [
+      "inventory-detail.csv",
+      403
+    ],
+    [
+      "inventory.csv",
+      403
+    ],
+    [
+      "executors.csv",
+      403
+    ],
+    [
+      "inventory-progress.csv",
+      403
+    ],
+    [
+      "assets.csv",
+      403
+    ],
+    [
+      "asset-distribution.csv",
+      403
+    ],
+    [
+      "movements.csv",
+      403
+    ],
+    [
+      "movement-trend.csv",
+      403
+    ],
+    [
+      "overdue-loans.csv",
+      403
+    ],
+    [
+      "loss.csv",
+      403
+    ],
+    [
+      "scrap-dispositions.csv",
+      403
+    ],
+    [
+      "inbound-timing.csv",
+      403
+    ],
+    [
+      "business-exceptions.csv",
+      403
+    ],
+    [
+      "inventory-late.csv",
+      403
+    ],
+    [
+      "asset-timeline.csv",
+      403
+    ],
+    [
+      "repair-operations.csv",
+      403
+    ],
+    [
+      "inventory-traceability.csv",
+      403
+    ],
+    [
+      "exception-discovery.csv",
+      403
+    ],
+    [
+      "tag-coverage.csv",
+      403
+    ]
+  ],
+  "source": "DutyHttpRuntimeCase plus 24 synthetic overdue loans",
+  "firstExportAudit": {
+    "events": 19,
+    "distinctResources": 19,
+    "actor": 931003
+  }
+}

@@ -4,9 +4,10 @@ import { BusinessApiError } from "@/api/business";
 import { reactive } from "vue";
 import ProxyConfirmationView from "./ProxyConfirmationView.vue";
 
+const routeQuery = vi.hoisted(() => ({ id: "41" } as Record<string, string>));
 const state = vi.hoisted(() => ({ request: vi.fn(), session: { user: { id: "2", roles: ["ASSET_ADMIN"] } as { id: string; roles: string[] } | null, csrfToken: "csrf" } }));
 vi.mock("@/components/AppChrome.vue", () => ({ default: { template: "<main><slot name=\"actions\" /><slot /></main>" } }));
-vi.mock("vue-router", () => ({ useRoute: () => ({ query: { id: "41" } }),
+vi.mock("vue-router", () => ({ useRoute: () => ({ query: routeQuery }),
   useRouter: () => ({ replace: vi.fn() }) }));
 vi.mock("@/auth/sessionStore", () => ({ useSessionStore: () => state.session }));
 vi.mock("@/api/business", async importOriginal => ({ ...await importOriginal<typeof import("@/api/business")>(), businessRequest: state.request, businessMessage: () => "结果尚未确认" }));
@@ -15,6 +16,22 @@ vi.mock("@/features/exception/api", async importOriginal => ({ ...await importOr
 
 describe("proxy confirmation approval", () => {
   beforeEach(() => { state.session = reactive({ user: { id: "2", roles: ["ASSET_ADMIN"] }, csrfToken: "csrf" }); state.request.mockReset(); });
+  it.each([
+    ["SIGNED_RECEIPT", "SCAN_CONFIRMED", "签收单", "扫描核对"],
+    ["LOGISTICS_RECEIPT", "CODE_CONFIRMED", "物流签收", "核对编码"],
+    ["AUTHORIZED_PROXY", "MANUAL_RECORD", "授权代收", "手工记录"],
+    [undefined, "LEGACY", "类别未知", "方式未知"],
+  ])("shows declared evidence %s and collection %s without inferring trust", async (evidenceKind, collectionMethod, kind, method) => {
+    const manualReason = collectionMethod === "MANUAL_RECORD" ? "标签损坏" : "";
+    state.request.mockImplementation(async (path: string) => path.includes("?page=") || path.endsWith("/attachments")
+      ? { items: [], total: 0 } : { id: "41", businessSnapshotJson: {}, evidenceKind, collectionMethod, manualReason });
+    const wrapper = mount(ProxyConfirmationView, { global: { stubs: { RouterLink: true } } });
+    await flushPromises();
+    expect(wrapper.text()).toContain(`提交人声明的凭证类别：${kind} · 采集方式：${method}`);
+    expect(wrapper.text()).toContain("仅凭自述不能代确认");
+    expect(wrapper.text().includes("手工记录原因：标签损坏")).toBe(Boolean(manualReason));
+    wrapper.unmount();
+  });
   it("requires evidence checks and retries the original approved snapshot after a lost reply", async () => {
     const writes: unknown[] = []; let lose = true; let status = "SUBMITTED";
     const record = () => ({ id: "41", version: 3, businessId: "8", itemId: "9",
@@ -66,4 +83,27 @@ describe("proxy confirmation approval", () => {
     expect(wrapper.text()).not.toContain("signed-private.pdf"); expect(wrapper.findAll("fieldset")).toHaveLength(0); wrapper.unmount();
   });
 
+});
+
+
+it("未勾选代理签收时不能单独使用授权代收凭证", async () => {
+  state.session = reactive({ user: { id: "3", roles: ["WAREHOUSE_OPERATOR"] }, csrfToken: "csrf" });
+  state.request.mockReset().mockResolvedValueOnce({ items: [], total: 0 })
+    .mockResolvedValueOnce({ businessId: "1", itemId: "2", targetEmployeeId: "4", assetCode: "FA-1" });
+  delete routeQuery.id;
+  Object.assign(routeQuery, { businessId: "1", itemId: "2" });
+  const wrapper = mount(ProxyConfirmationView);
+  try {
+    await flushPromises();
+    await wrapper.get('input[type="datetime-local"]').setValue("2026-10-12T08:00");
+    await wrapper.get("form select").setValue("AUTHORIZED_PROXY");
+    await wrapper.get("form").trigger("submit");
+    expect(wrapper.text()).toContain("授权代收须勾选代理签收");
+    expect(state.request).toHaveBeenCalledTimes(2);
+  } finally {
+    wrapper.unmount();
+    delete routeQuery.businessId;
+    delete routeQuery.itemId;
+    routeQuery.id = "41";
+  }
 });

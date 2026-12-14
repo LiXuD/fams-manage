@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.fams.masterdata.IdentityMasterDataMapper">
+    <resultMap id="organizationRow" type="com.fams.masterdata.OrganizationRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="code" javaType="java.lang.String"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="parent_id" javaType="java.lang.Long"/>
+            <arg column="parent_version" javaType="java.lang.Long"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="version" javaType="_long"/>
+            <arg column="created_at" javaType="java.time.Instant"/>
+            <arg column="updated_at" javaType="java.time.Instant"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="employeeRow" type="com.fams.masterdata.EmployeeRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="employee_no" javaType="java.lang.String"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="organization_id" javaType="_long"/>
+            <arg column="organization_version" javaType="_long"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="version" javaType="_long"/>
+            <arg column="created_at" javaType="java.time.Instant"/>
+            <arg column="updated_at" javaType="java.time.Instant"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="organizationProjection">
+        SELECT o.id, o.code, o.name, o.parent_id,
+               p.version AS parent_version, o.status, o.version, o.created_at, o.updated_at
+          FROM fams_organization o
+          LEFT JOIN fams_organization p ON p.id = o.parent_id
+    </sql>
+
+    <select id="listOrganizations" resultMap="organizationRow">
+        <include refid="organizationProjection"/>
+        ORDER BY o.id
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="findOrganization" resultMap="organizationRow">
+        <include refid="organizationProjection"/>
+        WHERE o.id = #{id}
+    </select>
+
+    <select id="findOrganizationByCode" resultMap="organizationRow">
+        <include refid="organizationProjection"/>
+        WHERE o.code_normalized = #{code}
+    </select>
+
+    <sql id="employeeProjection">
+        SELECT e.id, e.employee_no, e.name, e.organization_id,
+               o.version AS organization_version, e.status, e.version, e.created_at, e.updated_at
+          FROM fams_employee e
+          JOIN fams_organization o ON o.id = e.organization_id
+    </sql>
+
+    <select id="listEmployees" resultMap="employeeRow">
+        <include refid="employeeProjection"/>
+        ORDER BY e.id
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="findEmployee" resultMap="employeeRow">
+        <include refid="employeeProjection"/>
+        WHERE e.id = #{id}
+    </select>
+
+    <select id="findEmployeeByNumber" resultMap="employeeRow">
+        <include refid="employeeProjection"/>
+        WHERE e.employee_no_normalized = #{employeeNo}
+    </select>
+
+    <select id="countActiveAuthorizationScopes" resultType="_int">
+        SELECT COUNT(*)
+          FROM fams_account_scope_organization aso
+          JOIN fams_account_data_scope ads ON ads.id = aso.data_scope_id
+          JOIN fams_account_authorization aa ON aa.id = ads.authorization_id
+         WHERE aso.organization_id = #{id}
+           AND aa.superseded_at IS NULL
+           AND aa.authorization_status = 'ACTIVE'
+    </select>
+
+    <select id="countOrganizationCycle" resultType="_int">
+        WITH RECURSIVE ancestors AS (
+            SELECT id, parent_id FROM fams_organization WHERE id = #{parentId}
+            UNION ALL
+            SELECT o.id, o.parent_id
+              FROM fams_organization o
+              JOIN ancestors a ON o.id = a.parent_id
+        )
+        SELECT COUNT(*) FROM ancestors WHERE id = #{organizationId}
+    </select>
+</mapper>

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createLoanPage } from "../src/loan-pages.ts";
@@ -12,11 +14,52 @@ function fixture() {
         if (lose) { lose = false; throw new Error("lost response"); }
         return { id: "61", version: 0 };
     } };
-    const services = { sessions, createKey: () => `loan-mutation-key-${++key}`, navigate() {} };
+    const services = { sessions, createKey: () => `loan-mutation-key-${++key}`, navigate() {}, confirm: async () => true };
     const page = createLoanPage(() => services);
     page.data = structuredClone(page.data); page.setData = data => Object.assign(page.data, data);
     return { page, sessions, writes, loseNext() { lose = true; } };
 }
+
+test("department return uses the eligible asset retrieved for the selected id", async () => {
+    const f = fixture();
+    const asset = { id: "9007199254740993", assetCode: "DEPT-21", name: "资产", version: 8 };
+    const request = f.sessions.request;
+    f.sessions.request = (method, path, ...args) => path.includes("eligible-assets") && path.endsWith(`&assetId=${asset.id}`)
+        ? Promise.resolve({ items: [asset], total: 1 }) : request(method, path, ...args);
+    f.page.onLoad({ assetId: asset.id });
+    await f.page.onShow();
+    assert.equal(f.page.data.selectedAsset?.id, asset.id);
+    f.page.data.reason = "部门设备退库";
+    await f.page.onReturn();
+    assert.deepEqual(f.writes[0].body, { assetId: asset.id, assetVersion: 8, reason: "部门设备退库" });
+    await f.page.onShowAllReturnAssets();
+    assert.equal(f.page.data.selectedAsset, null);
+});
+
+test("my asset opens scrap only for the current in-use asset approved by the eligibility query", async () => {
+    const f = fixture();
+    const asset = { id: "9007199254740993", assetCode: "A-21", name: "资产", lifecycleStatus: "IN_USE", version: 8 };
+    const borrowed = { ...asset, id: "52", lifecycleStatus: "BORROWED" };
+    let checked = 0;
+    const request = f.sessions.request;
+    f.sessions.request = async (method, path, ...args) => {
+        if (path.includes("eligible-assets")) return { items: [asset, borrowed], total: 2 };
+        if (path.includes("scrap-requests/eligible")) {
+            assert.ok(path.endsWith(`&assetId=${asset.id}`));
+            return { items: ++checked === 1 ? [asset] : [], total: 1 };
+        }
+        return request(method, path, ...args);
+    };
+    await f.page.onShow();
+    await f.page.onSelectAsset({ currentTarget: { dataset: { id: asset.id } } });
+    assert.equal(f.page.data.scrapEligible, true);
+    await f.page.onRefresh();
+    assert.equal(f.page.data.scrapEligible, false);
+    await f.page.onSelectAsset({ currentTarget: { dataset: { id: borrowed.id } } });
+    assert.equal(f.page.data.scrapEligible, false);
+    assert.equal(checked, 2);
+    assert.equal(f.writes.length, 0);
+});
 
 test("native extension retries the immutable date, reason, version and key after an uncertain response", async () => {
     const f = fixture(); await f.page.onShow(); await f.page.onSelect({ currentTarget: { dataset: { id: "41" } } });
@@ -50,4 +93,13 @@ test("source progress arriving after a binding change cannot expose the old retu
     const reading = f.page.onReturnProgress({ currentTarget: { dataset: { id: "61" } } });
     f.sessions.identity = { accountId: "2" }; complete({ id: "61", reason: "private old source" }); await reading;
     assert.equal(f.page.data.returnProgress, null);
+});
+
+test("original and linked returns display independent physical acceptance states", () => {
+    const template = readFileSync(new URL("../native/pages/loans/index.wxml", import.meta.url), "utf8");
+    const module = { exports: {} };
+    runInNewContext(template.split('<wxs module="progress">')[1].split("</wxs>")[0], { module });
+    assert.deepEqual(["TRANSFERRED", "REJECTED", "WAREHOUSE_PROCESSING", "COMPLETED", undefined].map(module.exports.label),
+        ["已转后续处理", "已驳回", "待实物验收", "已验收入库", "状态待核实"]);
+    assert.equal(template.split("progress.label(item.recoveryReturnStatus)").length - 1, 2);
 });

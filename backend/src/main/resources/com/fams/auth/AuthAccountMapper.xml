@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.fams.auth.AuthAccountMapper">
+    <resultMap id="authAccountRow" type="com.fams.auth.AuthAccountRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="username" javaType="java.lang.String"/>
+            <arg column="password_hash" javaType="java.lang.String"/>
+            <arg column="status" javaType="com.fams.auth.AccountStatus"/>
+            <arg column="initial_password_required" javaType="_boolean"/>
+            <arg column="failed_attempts" javaType="_int"/>
+            <arg column="locked_until" javaType="java.time.Instant"/>
+            <arg column="auth_epoch" javaType="_long"/>
+            <arg column="authorization_version" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="authAccountProjection">
+        SELECT account.id, account.username, account.password_hash,
+               CASE WHEN employee.status = 'ACTIVE' THEN account.status ELSE 'DISABLED' END AS status,
+               account.initial_password_required, account.failed_attempts, account.locked_until,
+               account.auth_epoch, account.authorization_version
+        FROM fams_system_account account
+        JOIN fams_employee employee ON employee.id = account.employee_id
+    </sql>
+
+    <select id="findByNormalizedUsername" resultMap="authAccountRow">
+        <include refid="authAccountProjection"/>
+        WHERE account.username_normalized = #{normalizedUsername}
+    </select>
+
+    <select id="findById" resultMap="authAccountRow">
+        <include refid="authAccountProjection"/>
+        WHERE account.id = #{accountId}
+    </select>
+</mapper>

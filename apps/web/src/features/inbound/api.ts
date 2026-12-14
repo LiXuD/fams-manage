@@ -43,8 +43,9 @@ function request<T>(path: string, method: HttpMethod = "GET", body?: unknown, ve
 export function listReceipts(): Promise<Page<InboundReceipt>> {
   return request<Page<InboundReceipt>>("/inbound-receipts?page=1&pageSize=50");
 }
-export function getReceipt(id: string): Promise<InboundReceipt> {
-  return request<InboundReceipt>("/inbound-receipts/" + encodeURIComponent(id));
+export function getReceipt(id: string, approvalView = false): Promise<InboundReceipt> {
+  const detail = "/inbound-receipts/" + encodeURIComponent(id);
+  return request<InboundReceipt>(approvalView ? detail + "?approvalView=true" : detail);
 }
 export function createReceipt(payload: unknown): Promise<InboundReceipt> {
   return request<InboundReceipt>("/inbound-receipts", "POST", payload);

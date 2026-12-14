@@ -18,14 +18,13 @@ import java.io.ByteArrayInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import com.fams.auth.AttachmentActorContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
@@ -36,13 +35,11 @@ class AttachmentCorrectionTest {
         var db = mock(JdbcTemplate.class);
         UUID id = UUID.randomUUID();
         UUID previous = UUID.randomUUID();
-        var row = new HashMap<String, Object>(Map.of("business_type", "INBOUND", "business_id", 10L,
-                "expected_business_version", 4L, "original_filename", "doc.pdf", "content_type", "application/pdf",
-                "content_sha256", "a".repeat(64), "size_bytes", 8L, "object_id", id.toString(),
-                "file_format", "PDF", "scan_status", "UNAVAILABLE"));
-        row.put("previous_object_id", previous.toString());
-        row.put("correction_reason", "Missing page");
-        when(db.queryForList(anyString(), eq(7L), eq("correction-key-0001"))).thenReturn(List.of(row));
+        var row = new AttachmentUploadKeys.UploadReceipt(id.toString(), "INBOUND", 10L, 4L,
+                "doc.pdf", "application/pdf", "a".repeat(64), 8L, "PDF", "UNAVAILABLE",
+                previous.toString(), "Missing page");
+        when(db.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<AttachmentUploadKeys.UploadReceipt>>any(),
+                eq(7L), eq("correction-key-0001"))).thenReturn(List.of(row));
         var keys = new AttachmentUploadKeys(db);
         var incoming = new AttachmentIntake.QuarantinedAttachment(
                 new AttachmentStorage.StoredFile(UUID.randomUUID(), 8, "a".repeat(64)),

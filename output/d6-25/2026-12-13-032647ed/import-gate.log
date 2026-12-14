@@ -1,0 +1,8 @@
+[job] exit=0
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[import] exit=0
+  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[import.http] exit=0
+  [INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
+[Compose cleanup] exit=0
+[Compose cleanup] task container, network, and named volume removed

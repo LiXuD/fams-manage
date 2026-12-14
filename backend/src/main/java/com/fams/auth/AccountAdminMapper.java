@@ -18,45 +18,10 @@ interface AccountAdminMapper {
     @Select("SELECT COUNT(*) FROM fams_system_account")
     long countAccounts();
 
-    @Select("""
-            SELECT id, username, employee_id, status, version, initial_password_required,
-                   failed_attempts, created_at, updated_at
-            FROM fams_system_account
-            ORDER BY id
-            LIMIT #{limit} OFFSET #{offset}
-            """)
-    @ConstructorArgs({
-        @Arg(column = "id", javaType = long.class, id = true),
-        @Arg(column = "username", javaType = String.class),
-        @Arg(column = "employee_id", javaType = long.class),
-        @Arg(column = "status", javaType = AccountStatus.class),
-        @Arg(column = "version", javaType = long.class),
-        @Arg(column = "initial_password_required", javaType = boolean.class),
-        @Arg(column = "failed_attempts", javaType = int.class),
-        @Arg(column = "created_at", javaType = Instant.class),
-        @Arg(column = "updated_at", javaType = Instant.class)
-    })
     List<SystemAccountAdminRow> listAccounts(
             @Param("offset") int offset,
             @Param("limit") int limit);
 
-    @Select("""
-            SELECT id, username, employee_id, status, version, initial_password_required,
-                   failed_attempts, created_at, updated_at
-            FROM fams_system_account
-            WHERE id = #{accountId}
-            """)
-    @ConstructorArgs({
-        @Arg(column = "id", javaType = long.class, id = true),
-        @Arg(column = "username", javaType = String.class),
-        @Arg(column = "employee_id", javaType = long.class),
-        @Arg(column = "status", javaType = AccountStatus.class),
-        @Arg(column = "version", javaType = long.class),
-        @Arg(column = "initial_password_required", javaType = boolean.class),
-        @Arg(column = "failed_attempts", javaType = int.class),
-        @Arg(column = "created_at", javaType = Instant.class),
-        @Arg(column = "updated_at", javaType = Instant.class)
-    })
     SystemAccountAdminRow findAccount(long accountId);
 
     @Select("SELECT id, status, version FROM fams_employee WHERE id = #{employeeId}")
@@ -190,57 +155,14 @@ interface AccountAdminMapper {
             @Param("now") Instant now,
             @Param("expiresAt") Instant expiresAt);
 
-    @Select("""
-            SELECT id, account_id, role_code, authorization_status, generation_no, created_at
-            FROM fams_account_authorization
-            WHERE account_id = #{accountId} AND role_code = #{role} AND superseded_at IS NULL
-            """)
-    @ConstructorArgs({
-        @Arg(column = "id", javaType = long.class, id = true),
-        @Arg(column = "account_id", javaType = long.class),
-        @Arg(column = "role_code", javaType = Role.class),
-        @Arg(column = "authorization_status", javaType = String.class),
-        @Arg(column = "generation_no", javaType = long.class),
-        @Arg(column = "created_at", javaType = Instant.class)
-    })
     AuthorizationAdminRow findCurrentAuthorization(
             @Param("accountId") long accountId,
             @Param("role") Role role);
 
-    @Select("""
-            SELECT id, scope_type
-            FROM fams_account_data_scope
-            WHERE authorization_id = #{authorizationId}
-            ORDER BY scope_type
-            """)
-    @ConstructorArgs({
-        @Arg(column = "id", javaType = long.class, id = true),
-        @Arg(column = "scope_type", javaType = DataScope.class)
-    })
     List<AuthorizationScopeRow> findScopes(long authorizationId);
 
-    @Select("""
-            SELECT organization_id AS id, organization_version_at_grant AS version
-            FROM fams_account_scope_organization
-            WHERE data_scope_id = #{scopeId}
-            ORDER BY organization_id
-            """)
-    @ConstructorArgs({
-        @Arg(column = "id", javaType = long.class, id = true),
-        @Arg(column = "version", javaType = long.class)
-    })
     List<VersionedReferenceRow> findOrganizationReferences(long scopeId);
 
-    @Select("""
-            SELECT warehouse_id AS id, warehouse_version_at_grant AS version
-            FROM fams_account_scope_warehouse
-            WHERE data_scope_id = #{scopeId}
-            ORDER BY warehouse_id
-            """)
-    @ConstructorArgs({
-        @Arg(column = "id", javaType = long.class, id = true),
-        @Arg(column = "version", javaType = long.class)
-    })
     List<VersionedReferenceRow> findWarehouseReferences(long scopeId);
 
     @Select("""
@@ -251,27 +173,6 @@ interface AccountAdminMapper {
             """)
     List<String> findFieldPermissions(long authorizationId);
 
-    @Select("""
-            SELECT authorization.id, authorization.account_id, authorization.role_code,
-                   authorization.authorization_status, authorization.generation_no,
-                   authorization.created_at
-            FROM fams_account_authorization authorization
-            JOIN fams_account_role role
-              ON role.account_id = authorization.account_id
-             AND role.role_code = authorization.role_code
-            WHERE authorization.account_id = #{accountId}
-              AND authorization.superseded_at IS NULL
-              AND authorization.authorization_status = 'ACTIVE'
-            ORDER BY authorization.role_code
-            """)
-    @ConstructorArgs({
-        @Arg(column = "id", javaType = long.class, id = true),
-        @Arg(column = "account_id", javaType = long.class),
-        @Arg(column = "role_code", javaType = Role.class),
-        @Arg(column = "authorization_status", javaType = String.class),
-        @Arg(column = "generation_no", javaType = long.class),
-        @Arg(column = "created_at", javaType = Instant.class)
-    })
     List<AuthorizationAdminRow> findActiveAuthorizations(long accountId);
 
     @Select("""

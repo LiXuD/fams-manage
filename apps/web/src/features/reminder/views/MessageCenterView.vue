@@ -8,10 +8,11 @@ import { useSessionStore } from "@/auth/sessionStore";
 import { AuthApiError } from "@/auth/api";
 import { BusinessApiError, businessMessage, businessRequest } from "@/api/business";
 import { useConfirmedSubmit } from "@/composables/useConfirmedSubmit";
+import { useCountUp } from "@/composables/useCountUp";
 import { useRequestLiveness, type LivenessToken } from "@/composables/useRequestLiveness";
 import { formatProxyTime } from "@/features/exception/time";
 import { dutyRequest, ReminderApiError, reminderMessage,
-  messageBusinessLabels, messageDestinations, messageRepairSegmentTypes, messageStageLabels,
+  messageBusinessLabels, messageDestinations, messageStageLabels,
   messageTierLabels, messageTodoLabels,
   type DutyAssignment, type DutyList, type ReminderMessage, type ReminderPage } from "@/features/reminder/api";
 
@@ -36,7 +37,7 @@ const identity = computed(() => JSON.stringify([session.user?.id, session.user?.
 const privileged = computed(() => session.user?.roles.some(
   role => ["ASSET_ADMIN", "WAREHOUSE_OPERATOR"].includes(role)) ?? false);
 const canSeeInbox = computed(() => privileged.value || (session.user?.roles.some(
-  role => role === "EMPLOYEE" || role === "DEPARTMENT_ASSET_MANAGER") ?? false));
+  role => role === "EMPLOYEE" || role === "DEPARTMENT_ASSET_MANAGER" || role === "TECH_ASSISTANT") ?? false));
 const administrator = computed(() => session.user?.roles.includes("SYSTEM_ADMIN") ?? false);
 const canSeeDuty = computed(() => session.user?.roles.some(
   role => ["SYSTEM_ADMIN", "ASSET_ADMIN", "WAREHOUSE_OPERATOR"].includes(role)) ?? false);
@@ -60,27 +61,40 @@ const { pending: pendingRead, prepare: draftRead, confirm: adoptRead, settle: se
 const { pending: pendingDuty, prepare: draftDuty, confirm: adoptDuty, settle: settleDuty, fail: failDuty, reset: resetDuty } =
   useConfirmedSubmit<DutyIntent>({ failure: dutyDeterministic });
 
+const shortageLabels: Record<string, string> = { STOCK_SHORTAGE: "库存不足", SPECIFICATION_MISMATCH: "规格不匹配",
+  TEMPORARILY_UNAVAILABLE: "暂不可用", OTHER: "其他原因" };
 function titleOf(message: ReminderMessage): string {
+  if (message.kind === "RESULT") return `申请无法满足 · ${shortageLabels[message.stage] ?? "查看申请明细"}`;
   if (message.kind === "TODO") return `待办 · ${messageTodoLabels[message.stage] ?? message.stage}`;
   return `提醒 · ${messageStageLabels[message.objectStage] ?? message.objectStage} ${messageTierLabels[message.stage] ?? message.stage}`;
 }
 /** 维修分段落报修详情；派生单据按父单落宿主页，借用/退还/盘点任务等按功能线口径落各自查询串；无映射则不给链接。 */
 function destinationOf(message: ReminderMessage): RouteLocationRaw | undefined {
+  if (!ACCOUNT_NUMBER.test(message.businessId)) return undefined;
   const parent = ACCOUNT_NUMBER.test(message.parentBusinessId ?? "") ? message.parentBusinessId : undefined;
-  if (messageRepairSegmentTypes.has(message.businessType)) return { path: `/repairs/${message.businessId}` };
-  if (message.businessType === "REPAIR_FACTORY_ROUND") return parent ? { path: `/repairs/${parent}` } : undefined;
+  if (message.businessType === "PERSONNEL_HANDOVER") return { path: "/transfers", query: { employeeId: message.businessId } };
+  if (message.businessType === "REPAIR") return { path: `/repairs/${message.businessId}` };
+  if (message.businessType === "REPAIR_TECH") return { path: `/repair-assistance/${message.businessId}` };
+  if (message.businessType === "REPAIR_FACTORY_ROUND" || message.businessType === "REPAIR_OPINION") {
+    return parent ? { path: `/repairs/${parent}` } : undefined;
+  }
   if (message.businessType === "PROXY_CONFIRMATION") {
     return { path: "/proxy-confirmations", query: { id: message.businessId } };
   }
   if (message.businessType === "REQUISITION_ALLOCATION" || message.businessType === "TRANSFER_ITEM") {
-    return parent ? { path: message.businessType === "TRANSFER_ITEM" ? "/transfers" : "/requisitions",
-      query: { id: parent } } : undefined;
+    const base = message.businessType === "TRANSFER_ITEM" ? "/transfers" : "/requisitions";
+    return parent ? { path: `${base}/${parent}` } : undefined;
   }
-  if (message.businessType === "LOAN") return { path: "/loans", query: { loan: message.businessId } };
+  if (message.businessType === "ITEM_TARGET_CHANGE") {
+    if (!parent || !["TRANSFER", "REQUISITION"].includes(message.parentBusinessType ?? "")) return undefined;
+    return { path: message.parentBusinessType === "TRANSFER" ? "/transfer-target-changes" : "/requisition-target-changes",
+      query: { businessId: parent, approvalId: message.businessId } };
+  }
+  if (message.businessType === "LOAN") return { name: "loan-detail", params: { id: message.businessId } };
   if (message.businessType === "LOAN_EXTENSION") {
     if (!parent) return undefined;
-    if (message.parentBusinessType === "LOAN") return { path: "/loans", query: { loan: parent } };
-    if (message.parentBusinessType === "REQUISITION") return { path: "/requisitions", query: { id: parent } };
+    if (message.parentBusinessType === "LOAN") return { name: "loan-detail", params: { id: parent } };
+    if (message.parentBusinessType === "REQUISITION") return { path: `/requisitions/${parent}` };
     return undefined;
   }
   if (message.businessType === "INVENTORY_TASK") {
@@ -90,7 +104,7 @@ function destinationOf(message: ReminderMessage): RouteLocationRaw | undefined {
     return { path: "/loans", query: { return: message.businessId } };
   }
   const base = messageDestinations[message.businessType];
-  return base === undefined ? undefined : { path: base, query: { id: message.businessId } };
+  return base === undefined ? undefined : { path: `${base}/${message.businessId}` };
 }
 const FOLLOWUP_STAGES = new Set(["OVERDUE", "OVERDUE_UNRESOLVED_WORKDAY"]);
 const FOLLOWUP_BUSINESS_TYPES = new Set(["INBOUND", "REQUISITION_ALLOCATION", "TRANSFER_ITEM"]);
@@ -117,7 +131,9 @@ const dutyRows = computed<DutyRow[]>(() => duties.value.map((duty) => ({
   effectiveText: `生效 ${formatProxyTime(duty.effectiveAt)} · 版本 ${duty.version}`,
 })));
 
-const unreadText = computed(() => `未读 ${unread.value} 条`);
+const unreadShown = useCountUp(unread);
+const totalShown = useCountUp(total);
+const unreadText = computed(() => `未读 ${unreadShown.value} 条`);
 const showEmpty = computed(() => rows.value.length === 0);
 const emptyText = computed(() => view.value === "EXCEPTION" ? EMPTY_EXCEPTION_TEXT : EMPTY_INBOX_TEXT);
 const inboxDisabled = computed(() => busy.value || view.value === "INBOX");
@@ -162,11 +178,11 @@ async function switchTo(next: MessageView) {
   view.value = next; await refresh();
 }
 async function reload() { await refresh(); await loadDuty(); }
-async function read(id: string) {
+async function read(id: string, kind?: ReminderMessage["kind"]) {
   if (busy.value || pendingRead.value && pendingRead.value.payload.id !== id) return;
   let operation = pendingRead.value;
   if (!operation) {
-    const kind = rows.value.find(message => message.id === id)?.kind ?? "TODO";
+    if (!kind) return;
     draftRead(() => ({ id, path: `/messages/${kind}/${id}/read`, version: 0 }));
     operation = adoptRead();
   }
@@ -246,12 +262,12 @@ onBeforeUnmount(clear);
         </div>
         <p>{{ row.timeText }}</p>
         <router-link v-if="row.to" :to="row.to">查看业务单据</router-link>
-        <button v-if="!row.read" class="fams-button" data-kind="secondary" type="button" :disabled="readDisabled" @click="read(row.id)">标记已读</button>
+        <button v-if="!row.read" class="fams-button" data-kind="secondary" type="button" :disabled="readDisabled" @click="read(row.id, row.kind)">标记已读</button>
         <ExceptionFollowup v-if="row.canFollowup" :reminder-id="row.id" @saved="refresh()" />
       </article>
       <p v-if="showEmpty">{{ emptyText }}</p>
       <div class="fams-pagination">
-        <span class="fams-pagination-summary">{{ page }} 页 / 共 {{ total }} 条</span>
+        <span class="fams-pagination-summary">{{ page }} 页 / 共 {{ totalShown }} 条</span>
         <div class="fams-pagination-actions">
           <button class="fams-button" data-kind="secondary" data-size="sm" type="button" :disabled="prevDisabled" @click="refresh(-1)">上一页</button>
           <button class="fams-button" data-kind="secondary" data-size="sm" type="button" :disabled="nextDisabled" @click="refresh(1)">下一页</button>

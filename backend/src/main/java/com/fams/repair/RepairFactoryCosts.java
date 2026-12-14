@@ -3,8 +3,6 @@ package com.fams.repair;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -14,28 +12,22 @@ import java.util.Objects;
  */
 final class RepairFactoryCosts {
     private final JdbcTemplate db;
+    private final RepairFactoryScopeRepository scopes;
 
-    RepairFactoryCosts(JdbcTemplate db) {
+    RepairFactoryCosts(JdbcTemplate db, RepairFactoryScopeRepository scopes) {
         this.db = db;
+        this.scopes = scopes;
     }
 
-    Map<String, Object> approved(long repair) {
-        var rows =
-                db.queryForList(
-                        "SELECT * FROM fams_repair_factory_scope WHERE repair_id=? AND"
-                            + " scope_status='APPROVED' ORDER BY id DESC LIMIT 1 FOR UPDATE",
-                        repair);
-        return rows.isEmpty() ? null : rows.getFirst();
+    RepairFactoryScopeRepository.Scope approved(long repair) {
+        return scopes.lockLatest(repair, "APPROVED");
     }
 
-    RepairFactoryCostPolicy policy(Map<String, Object> scope) {
+    RepairFactoryCostPolicy policy(RepairFactoryScopeRepository.Scope scope) {
         return scope == null
                 ? RepairFactoryCostPolicy.parse(null, null)
-                : RepairFactoryCostPolicy.parse(
-                        scope.get("cost_policy").toString(),
-                        scope.get("cost_limit") == null
-                                ? null
-                                : scope.get("cost_limit").toString());
+                : RepairFactoryCostPolicy.parse(scope.costPolicy(),
+                        scope.costLimit() == null ? null : scope.costLimit().toPlainString());
     }
 
     BigDecimal total(long repair) {
@@ -43,11 +35,9 @@ final class RepairFactoryCosts {
                 .queryForList(
                         "SELECT actual_cost FROM fams_repair_factory_round WHERE repair_id=? FOR"
                             + " UPDATE",
-                        repair)
+                        BigDecimal.class, repair)
                 .stream()
-                .map(row -> row.get("actual_cost"))
                 .filter(Objects::nonNull)
-                .map(value -> (BigDecimal) value)
                 .reduce(new BigDecimal("0.00"), BigDecimal::add);
     }
 
@@ -55,7 +45,7 @@ final class RepairFactoryCosts {
         return db.queryForList(
                         "SELECT id FROM fams_repair_factory_round WHERE repair_id=? AND"
                             + " round_status='RECEIVED' AND actual_cost IS NULL FOR UPDATE",
-                        repair)
+                        Long.class, repair)
                 .size();
     }
 
@@ -63,39 +53,38 @@ final class RepairFactoryCosts {
         return unassessed(repair) != 0 || !policy(approved(repair)).covers(total(repair));
     }
 
-    Map<String, Object> basis(long repair) {
-        var result = new LinkedHashMap<String, Object>();
-        result.put("confirmedTotal", total(repair).toPlainString());
-        result.put("unassessedCount", unassessed(repair));
-        result.put(
-                "confirmedRoundCount",
-                db.queryForList(
-                                "SELECT id FROM fams_repair_factory_round WHERE repair_id=?"
-                                        + " AND actual_cost IS NOT NULL FOR UPDATE",
-                                repair)
-                        .size());
-        var quotes =
-                db.queryForList(
-                        "SELECT q.id FROM fams_repair_factory_quote q JOIN"
-                            + " fams_repair_factory_round r ON r.id=q.round_id WHERE r.repair_id=?"
-                            + " ORDER BY q.id DESC LIMIT 1 FOR UPDATE",
-                        repair);
-        result.put(
-                "latestQuoteId", quotes.isEmpty() ? "0" : quotes.getFirst().get("id").toString());
-        return result;
+    record Basis(String confirmedTotal, long unassessedCount, long confirmedRoundCount, String latestQuoteId) {}
+
+    Basis basis(long repair) {
+        String confirmedTotal = total(repair).toPlainString();
+        long unassessedCount = unassessed(repair);
+        long confirmedRoundCount = db.queryForList("""
+                SELECT id FROM fams_repair_factory_round WHERE repair_id=? AND actual_cost IS NOT NULL FOR UPDATE
+                """, Long.class, repair).size();
+        var quotes = db.queryForList("""
+                SELECT q.id FROM fams_repair_factory_quote q
+                JOIN fams_repair_factory_round r ON r.id=q.round_id WHERE r.repair_id=?
+                ORDER BY q.id DESC LIMIT 1 FOR UPDATE
+                """, Long.class, repair);
+        return new Basis(confirmedTotal, unassessedCount, confirmedRoundCount,
+                quotes.isEmpty() ? "0" : quotes.getFirst().toString());
     }
 
-    Map<String, Object> summary(long repair) {
+    RepairViews.FactoryCostSummary summary(long repair) {
         var policy = policy(approved(repair));
-        var result = new LinkedHashMap<String, Object>(basis(repair));
-        result.put("costPolicy", policy.mode());
-        result.put("costLimit", policy.limit() == null ? null : policy.limit().toPlainString());
-        result.put("overrun", !policy.covers(total(repair)));
-        result.put("followupOpen", blocked(repair));
-        return result;
+        var result = basis(repair);
+        return new RepairViews.FactoryCostSummary(
+                result.confirmedTotal(),
+                result.unassessedCount(),
+                result.confirmedRoundCount(),
+                result.latestQuoteId(),
+                policy.mode(),
+                policy.limit() == null ? null : policy.limit().toPlainString(),
+                !policy.covers(total(repair)),
+                blocked(repair));
     }
 
-    Map<String, Object> dispatchScope(long repair, Map<String, Object> round) {
+    RepairFactoryScopeRepository.Scope dispatchScope(long repair, RepairFactoryRoundRepository.Round round) {
         var scope = approved(repair);
         if (scope == null || blocked(repair)) {
             throw new RepairFailure(409, "REPAIR_FACTORY_COST_SCOPE_REQUIRED");
@@ -105,16 +94,13 @@ final class RepairFactoryCosts {
                 db.queryForList(
                         "SELECT amount FROM fams_repair_factory_quote WHERE round_id=?"
                                 + " ORDER BY id DESC LIMIT 1 FOR UPDATE",
-                        round.get("id"));
+                        BigDecimal.class, round.id());
         if ("LIMITED".equals(policy.mode()) && quotes.isEmpty()) {
             throw new RepairFailure(409, "REPAIR_FACTORY_QUOTE_REQUIRED");
         }
-        BigDecimal current =
-                round.get("actual_cost") == null
-                        ? BigDecimal.ZERO
-                        : (BigDecimal) round.get("actual_cost");
+        BigDecimal current = round.actualCost() == null ? BigDecimal.ZERO : round.actualCost();
         BigDecimal projected =
-                quotes.isEmpty() ? current : (BigDecimal) quotes.getFirst().get("amount");
+                quotes.isEmpty() ? current : quotes.getFirst();
         if (!policy.covers(total(repair).subtract(current).add(projected))) {
             throw new RepairFailure(409, "REPAIR_FACTORY_COST_SCOPE_REQUIRED");
         }

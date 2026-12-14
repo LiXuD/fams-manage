@@ -1,0 +1,41 @@
+{
+  "mode": "development",
+  "platform": "macOS-15.8.1-arm64-arm-64bit",
+  "logical_cpus": 10,
+  "mysql": "8.4.11",
+  "buffer_pool_bytes": 134217728,
+  "max_connections": 151,
+  "assets": 47,
+  "users": 2,
+  "wall_seconds": 2.687,
+  "requests": 200,
+  "writes_persisted": 40,
+  "errors": {},
+  "timings": {
+    "list": {
+      "n": 40,
+      "median_ms": 21.26,
+      "p95_ms": 28.05
+    },
+    "detail": {
+      "n": 40,
+      "median_ms": 17.7,
+      "p95_ms": 28.09
+    },
+    "lookup": {
+      "n": 40,
+      "median_ms": 17.68,
+      "p95_ms": 25.46
+    },
+    "requests": {
+      "n": 40,
+      "median_ms": 21.79,
+      "p95_ms": 34.25
+    },
+    "draft": {
+      "n": 40,
+      "median_ms": 33.96,
+      "p95_ms": 41.26
+    }
+  }
+}

@@ -693,6 +693,17 @@ class RepairFactoryHttpRuntimeCase {
         fixture.miniSessions = miniSessions;
         fixture.port = port;
         fixture.seed();
+        db.update("""
+                INSERT INTO fams_account_authorization (id,account_id,role_code,generation_no,
+                    authorization_status,change_reason,created_at)
+                SELECT account_id,account_id,role_code,1,'ACTIVE','Repair expense fixture',NOW(3)
+                FROM fams_account_role WHERE account_id IN (951001,951003,951004,951010)
+                """);
+        db.update("""
+                INSERT INTO fams_account_field_permission (authorization_id,permission_code,granted_at)
+                SELECT id,'REPAIR_COST',NOW(3) FROM fams_account_authorization
+                WHERE id IN (951001,951003,951004,951010)
+                """);
         db.update("UPDATE fams_business_parameter_version SET snapshot_json=? WHERE id=951000",
                 "{\"timezone\":\"Asia/Shanghai\",\"workWeek\":[\"MONDAY\",\"TUESDAY\",\"WEDNESDAY\",\"THURSDAY\",\"FRIDAY\"],"
                         + "\"holidays\":[],\"adjustedWorkdays\":[],\"adminDecisionDeadlineWorkdays\":2,"
@@ -741,6 +752,7 @@ class RepairFactoryHttpRuntimeCase {
                         "fams_repair_physical_handling")) {
             db.update("DELETE FROM " + table + " WHERE repair_id" + owned);
         }
+        db.update("DELETE FROM fams_account_authorization WHERE id IN (951001,951003,951004,951010)");
         fixture.cleanup();
     }
 
@@ -1138,11 +1150,15 @@ class RepairFactoryHttpRuntimeCase {
         expenseScope(id, "LIMITED", "100.00");
         approve(id);
         String first = create(id, fixture.warehouse);
+        assertFactoryExecutionStage(id, "FACTORY_DISPATCH");
         money(id, first, "quotes", "40.10", "QUOTE");
         dispatch(id, first, fixture.warehouse);
+        assertFactoryExecutionStage(id, "FACTORY_RETURN");
         money(id, first, "cost", "39.99", "COST_RECEIPT");
         paidReceipt(id, first, "39.99", "STILL_FAULTY");
+        assertFactoryExecutionStage(id, "EXECUTION");
         String second = create(id, fixture.warehouse);
+        assertFactoryExecutionStage(id, "FACTORY_DISPATCH");
         money(id, second, "quotes", "60.01", "QUOTE");
         dispatch(id, second, fixture.warehouse);
         money(id, second, "cost", "65.02", "COST_RECEIPT");
@@ -1184,6 +1200,23 @@ class RepairFactoryHttpRuntimeCase {
                         inbound(row, now())));
         assertEquals("COMPLETED", root(fixture.employee, id).path("status").asText());
         assertEquals(0, activeLocks());
+    }
+
+    private void assertFactoryExecutionStage(String id, String stage) throws Exception {
+        assertEquals(stage, factoryExecutionRow(fixture.warehouse, "MINE", id).path("stage").asText());
+        var readOnly = factoryExecutionRow(fixture.otherWarehouse, "ALL", id);
+        assertEquals(stage, readOnly.path("stage").asText());
+        assertEquals("VIEW", readOnly.path("action").asText());
+        assertFalse(readOnly.has("providerName"));
+        assertFalse(readOnly.has("servicePhone"));
+    }
+
+    private JsonNode factoryExecutionRow(Session actor, String queue, String id) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                        + "/api/v1/workbench/execution?businessType=REPAIR&queue=" + queue))
+                .header("Cookie", actor.cookie()).GET().build();
+        return ok(http.send(request, HttpResponse.BodyHandlers.ofString())).path("items").valueStream()
+                .filter(row -> id.equals(row.path("businessId").asText())).findFirst().orElseThrow();
     }
 
     @Test
@@ -1652,6 +1685,13 @@ class RepairFactoryHttpRuntimeCase {
         String id = approved(), round = create(id, fixture.warehouse);
         String creationScope = privateRound(fixture.warehouse, id, round).path("scopeId").asText();
         expenseScope(id, "LIMITED", "100.00");
+        String frozen = db.queryForObject("""
+                SELECT request_snapshot_json FROM fams_repair_factory_scope
+                WHERE repair_id=? AND scope_status='PENDING'
+                """, String.class, id);
+        assertEquals(
+                "{\"confirmedTotal\":\"0.00\",\"unassessedCount\":0,\"confirmedRoundCount\":0,\"latestQuoteId\":\"0\"}",
+                JSON.writeValueAsString(JSON.readTree(frozen).path("costBasis")));
         money(id, round, "quotes", "10.00", "QUOTE");
         var detail = privateDetail(fixture.admin, id);
         assertEquals(
@@ -1720,6 +1760,30 @@ class RepairFactoryHttpRuntimeCase {
         var first = ok(post(fixture.warehouse, url, version, nonce, body));
         assertEquals(first, ok(post(fixture.warehouse, url, version, nonce, body)));
         assertEquals(403, post(fixture.employee, url, version, nonce, body).statusCode());
+        var grantPath = path(id, "/rounds/" + round + "/evidence/" + original + "/grant");
+        var token = original == null ? null : ok(get(fixture.warehouse, grantPath)).path("token").asText();
+        db.update("DELETE FROM fams_account_field_permission WHERE authorization_id=951003 AND permission_code='REPAIR_COST'");
+        try {
+            assertEquals(403, post(fixture.warehouse, url, version, nonce, body).statusCode());
+            assertTrue(privateDetail(fixture.warehouse, id).path("costSummary").isNull());
+            var hidden = privateRound(fixture.warehouse, id, round);
+            assertTrue(hidden.path("actualCost").isNull());
+            assertTrue(hidden.path("costFact").isNull());
+            assertEquals(0, hidden.path("quotes").size());
+            assertFalse(hidden.path("actions").path("recordQuote").asBoolean());
+            if (original != null) {
+                assertFalse(hidden.toString().contains(original));
+                assertEquals(403, get(fixture.warehouse, grantPath).statusCode());
+                assertEquals(403, content(fixture.warehouse, id, round, original, token).statusCode());
+            }
+            var history = ok(get(fixture.warehouse, path(id, "/history?page=1&pageSize=20")));
+            assertTrue(history.path("items").get(0).path("detail_json").isNull());
+            var rounds = ok(get(fixture.warehouse, path(id, "/rounds?page=1&pageSize=20")));
+            assertTrue(rounds.path("items").get(0).path("actualCost").isNull());
+        } finally {
+            db.update("INSERT INTO fams_account_field_permission VALUES (951003,'REPAIR_COST',NOW(3))");
+        }
+        assertEquals(first, ok(post(fixture.warehouse, url, version, nonce, body)));
         if ("cost".equals(operation)) {
             var current = privateDetail(fixture.warehouse, id);
             body.put(
@@ -1742,6 +1806,26 @@ class RepairFactoryHttpRuntimeCase {
                 "treatmentResult",
                 "Original physical identity and actual receipt checked against the selected"
                         + " evidence and recorded final cost");
+        if ("39.99".equals(amount)) {
+            String url = path(id, "/rounds/" + round + "/receive-original");
+            long version = row.path("version").asLong();
+            String nonce = key();
+            db.update("DELETE FROM fams_account_field_permission WHERE authorization_id=951003 AND permission_code='REPAIR_COST'");
+            try {
+                assertEquals(403, post(fixture.warehouse, url, version, key(), body).statusCode());
+                body.putNull("actualCost");
+                body.put("costUnassessed", true);
+                var received = ok(post(fixture.warehouse, url, version, nonce, body));
+                assertTrue(received.path("round").path("actualCost").isNull());
+                assertTrue(received.path("scope").path("costLimit").isNull());
+                assertEquals(received, ok(post(fixture.warehouse, url, version, nonce, body)));
+            } finally {
+                db.update("INSERT INTO fams_account_field_permission VALUES (951003,'REPAIR_COST',NOW(3))");
+            }
+            var restored = ok(post(fixture.warehouse, url, version, nonce, body));
+            assertEquals(amount, restored.path("round").path("actualCost").asText());
+            return;
+        }
         ok(
                 post(
                         fixture.warehouse,

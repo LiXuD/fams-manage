@@ -3,14 +3,15 @@ import { createPinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Role } from "@/auth/types";
 import { useSessionStore } from "@/auth/sessionStore";
+import { AssetApiError } from "@/features/asset/api";
 import AssetDetailView from "./AssetDetailView.vue";
 
 const api = vi.hoisted(() => ({ asset: vi.fn(), tag: vi.fn(), update: vi.fn(), copy: vi.fn(), cancel: vi.fn(),
-  reprint: vi.fn(), qr: vi.fn(), query: {} as Record<string, string>, roles: ["WAREHOUSE_OPERATOR"] as Role[] }));
+  reprint: vi.fn(), timeline: vi.fn(), records: vi.fn(), qr: vi.fn(), query: {} as Record<string, string>, roles: ["WAREHOUSE_OPERATOR"] as Role[] }));
 vi.mock("@/features/asset/api", async importOriginal => ({
   ...await importOriginal<typeof import("@/features/asset/api")>(),
   getAsset: api.asset, getTag: api.tag, updateAsset: api.update, copyAsset: api.copy,
-  cancelAsset: api.cancel, reprintTag: api.reprint }));
+  cancelAsset: api.cancel, reprintTag: api.reprint, listAssetTimeline: api.timeline, listAssetRelatedRecords: api.records }));
 vi.mock("qrcode", () => ({ default: { toDataURL: api.qr } }));
 vi.mock("vue-router", () => ({ useRoute: () => ({ query: api.query }), useRouter: () => ({ push: vi.fn() }) }));
 
@@ -42,7 +43,7 @@ async function fixture(over: Record<string, unknown> = {}, id = "21") {
   await flushPromises();
   return { wrapper, button: (text: string) => wrapper.findAll("button").find(b => b.text() === text)!,
     field: () => wrapper.find("div[role=\"group\"] input"),
-    labels: () => wrapper.findAll("button").map(b => b.text()) };
+    labels: () => wrapper.findAll('button:not([role="tab"])').map(b => b.text()) };
 }
 
 describe("资产详情", () => {
@@ -72,6 +73,62 @@ describe("资产详情", () => {
     expect(f.wrapper.find("img[alt=\"资产二维码\"]").attributes("src")).toBe("data:image/png;base64,qr");
     expect(f.wrapper.findAll("a[data-destination]").map(a => [a.text(), a.attributes("data-destination")]))
       .toEqual([["返回台账列表", "/assets"]]);
+    f.wrapper.unmount();
+  });
+
+  it("切换页签后按本资产读取操作日志，可分页且不打开其他单据", async () => {
+    api.timeline.mockImplementation(async (_id: string, page: number) => ({
+      page, pageSize: 20, total: 21,
+      items: [{ id: String(page), eventType: "BORROW_RECEIVED", occurredAt: "2026-10-01T02:00:00Z",
+        summary: page === 1 ? "现场核对接收" : "原始记录" }],
+    }));
+    const f = await fixture();
+    expect(api.timeline).not.toHaveBeenCalled();
+    await f.button("操作日志").trigger("click");
+    await flushPromises();
+    expect(api.timeline).toHaveBeenCalledWith("21", 1);
+    expect(f.wrapper.get("#asset-panel-history").text()).toContain("现场核对接收");
+    await f.button("下一页").trigger("click");
+    await flushPromises();
+    expect(api.timeline).toHaveBeenLastCalledWith("21", 2);
+    expect(f.wrapper.text()).toContain("原始记录");
+    await f.wrapper.get("#asset-tab-history").trigger("keydown", { key: "Home" });
+    expect(f.wrapper.get("#asset-tab-basic").attributes("aria-selected")).toBe("true");
+    expect(f.wrapper.get("#asset-panel-history").isVisible()).toBe(false);
+    f.wrapper.unmount();
+  });
+
+  it("各业务页签只查询本资产与所选类型，原单入口由用户主动打开", async () => {
+    api.records.mockResolvedValue({ page: 1, pageSize: 20, total: 1,
+      items: [{ kind: "LOAN", id: "9007199254740993", occurredAt: "2026-10-01T02:00:00Z", status: "OPEN" }] });
+    const f = await fixture();
+    expect(f.wrapper.findAll('[role="tab"]')).toHaveLength(9);
+    expect(api.records).not.toHaveBeenCalled();
+    await f.button("领用、借还与调拨").trigger("click");
+    await flushPromises();
+    expect(api.records).toHaveBeenCalledWith("21", "CUSTODY", 1);
+    const original = f.wrapper.get('#asset-panel-transactions [data-destination]');
+    expect(original.attributes("data-destination")).toBe("/loans/9007199254740993");
+    expect(f.wrapper.get("#asset-panel-transactions").text()).toContain("借用中");
+    api.records.mockResolvedValue({ page: 1, pageSize: 20, total: 0, items: [] });
+    await f.button("盘点记录").trigger("click");
+    await flushPromises();
+    expect(api.records).toHaveBeenLastCalledWith("21", "INVENTORY", 1);
+    expect(f.wrapper.get("#asset-panel-inventory").text()).toContain("暂无该资产的可见记录");
+    f.wrapper.unmount();
+  });
+
+  it("标签不可用只影响标签面板，切换资产后清除旧卡", async () => {
+    const f = await fixture();
+    api.asset.mockResolvedValueOnce(card({ id: "22", assetCode: "FA-22" }));
+    api.tag.mockRejectedValueOnce(new AssetApiError(404, "ASSET_NOT_FOUND", "Not found"));
+    await f.wrapper.setProps({ id: "22" });
+    await flushPromises();
+    expect(f.wrapper.text()).toContain("FA-22");
+    expect(f.wrapper.find('[role="alert"]').exists()).toBe(false);
+    await f.button("标签与附件").trigger("click");
+    expect(f.wrapper.get("#asset-panel-tag").text()).toContain("该资产暂无可用标签");
+    expect(f.wrapper.find("img[alt=资产二维码]").exists()).toBe(false);
     f.wrapper.unmount();
   });
 

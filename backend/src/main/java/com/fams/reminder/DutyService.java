@@ -9,7 +9,6 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -35,32 +34,17 @@ import tools.jackson.databind.ObjectMapper;
  */
 @Service
 @Profile("fams-product")
-@Transactional(isolation = Isolation.READ_COMMITTED)
 public class DutyService {
     private static final String OPERATION = "replaceDutyAssignment";
     private static final List<String> POOLS = List.of("ASSET_ADMIN", "WAREHOUSE_OPERATOR");
-    private static final String ACTIVE_MEMBER =
-            " SELECT a.id FROM fams_system_account a"
-            + " JOIN fams_employee e ON e.id=a.employee_id"
-            + " JOIN fams_organization o ON o.id=e.organization_id"
-            + " JOIN fams_account_role r ON r.account_id=a.id AND r.role_code=?"
-            + " WHERE a.id=? AND a.status='ENABLED' AND a.initial_password_required=FALSE"
-            + " AND e.status='ACTIVE' AND o.status='ACTIVE'";
-    private static final String ACTIVE_ROW =
-            " SELECT d.id,d.sequence_no,d.primary_account_id,d.backup_account_id,d.effective_at,"
-            + " p.name primary_name,b.name backup_name FROM fams_duty_assignment d"
-            + " JOIN fams_system_account pa ON pa.id=d.primary_account_id"
-            + " JOIN fams_employee p ON p.id=pa.employee_id"
-            + " LEFT JOIN fams_system_account ba ON ba.id=d.backup_account_id"
-            + " LEFT JOIN fams_employee b ON b.id=ba.employee_id"
-            + " WHERE d.role_code=? AND d.duty_status='ACTIVE'";
-
     private final JdbcTemplate db;
+    private final DutyRepository repository;
     private final ObjectMapper json;
     private final Clock clock;
 
-    DutyService(JdbcTemplate db, ObjectMapper json, Clock clock) {
+    DutyService(JdbcTemplate db, DutyRepository repository, ObjectMapper json, Clock clock) {
         this.db = db;
+        this.repository = repository;
         this.json = json;
         this.clock = clock;
     }
@@ -74,6 +58,7 @@ public class DutyService {
         public DutyAssignmentList { items = List.copyOf(items); }
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.READ_COMMITTED)
     public DutyAssignmentList current(long accountId) {
         var roles = roles(accountId);
         var administrator = roles.contains(Role.SYSTEM_ADMIN) || roles.contains(Role.ASSET_ADMIN);
@@ -87,6 +72,7 @@ public class DutyService {
         return new DutyAssignmentList(items);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public DutyAssignment replace(long actorId, UUID requestId, String roleCode,
             long primaryAccountId, Long backupAccountId, long expectedVersion, String key) {
         if (!POOLS.contains(roleCode) || primaryAccountId < 1
@@ -98,10 +84,9 @@ public class DutyService {
         if (replay != null) {
             return replay;
         }
-        var locked = db.queryForList(" SELECT id,sequence_no FROM fams_duty_assignment"
-                + " WHERE role_code=? AND duty_status='ACTIVE' FOR UPDATE", roleCode);
-        var previousId = locked.isEmpty() ? null : number(locked.getFirst().get("id"));
-        var sequence = locked.isEmpty() ? 0L : number(locked.getFirst().get("sequence_no"));
+        var locked = repository.lockActive(roleCode);
+        Long previousId = locked == null ? null : locked.id();
+        long sequence = locked == null ? 0L : locked.sequenceNo();
         if (sequence != expectedVersion) {
             throw new ReminderFailure(409, "DUTY_VERSION_CONFLICT");
         }
@@ -118,8 +103,7 @@ public class DutyService {
                 + "backup_account_id,duty_status,effective_at,created_by,created_at)"
                 + " VALUES (?,?,?,?, 'ACTIVE',?,?,?)", roleCode, sequence + 1, primaryAccountId,
                 backupAccountId, Timestamp.from(now), actorId, Timestamp.from(now));
-        var created = number(db.queryForList(" SELECT id FROM fams_duty_assignment WHERE role_code=?"
-                + " AND sequence_no=?", roleCode, sequence + 1).getFirst().get("id"));
+        long created = repository.assignmentId(roleCode, sequence + 1);
         audit(actorId, requestId, roleCode, created, sequence, now);
         var result = read(roleCode);
         record(actorId, key, digest, result, created, sequence + 1, now);
@@ -134,29 +118,21 @@ public class DutyService {
     }
 
     private DutyAssignment read(String roleCode) {
-        var rows = db.queryForList(ACTIVE_ROW, roleCode);
-        if (rows.isEmpty()) {
+        var row = repository.activeAssignment(roleCode);
+        if (row == null) {
             return null;
         }
-        var row = rows.getFirst();
-        var primaryId = number(row.get("primary_account_id"));
-        var backupId = row.get("backup_account_id") == null ? null : number(row.get("backup_account_id"));
-        return new DutyAssignment(roleCode, Long.toString(number(row.get("sequence_no"))),
-                new DutyAccount(Long.toString(primaryId), (String) row.get("primary_name"),
-                        isMember(roleCode, primaryId)),
-                backupId == null ? null : new DutyAccount(Long.toString(backupId),
-                        (String) row.get("backup_name"), isMember(roleCode, backupId)),
-                OffsetDateTime.ofInstant(instant(row.get("effective_at")), ZoneOffset.UTC));
-    }
-
-    // MySQL DATETIME columns come back as UTC wall-clock LocalDateTime through the driver mapping.
-    private Instant instant(Object value) {
-        return value instanceof LocalDateTime local ? local.toInstant(ZoneOffset.UTC)
-                : ((Timestamp) value).toInstant();
+        long primaryId = row.primaryAccountId();
+        Long backupId = row.backupAccountId();
+        return new DutyAssignment(roleCode, Long.toString(row.sequenceNo()),
+                new DutyAccount(Long.toString(primaryId), row.primaryName(), isMember(roleCode, primaryId)),
+                backupId == null ? null : new DutyAccount(Long.toString(backupId), row.backupName(),
+                        isMember(roleCode, backupId)),
+                row.effectiveAt().atOffset(ZoneOffset.UTC));
     }
 
     private boolean isMember(String roleCode, long accountId) {
-        return !db.queryForList(ACTIVE_MEMBER, roleCode, accountId).isEmpty();
+        return repository.isMember(roleCode, accountId);
     }
 
     private void requireMember(String roleCode, long accountId) {
@@ -166,17 +142,14 @@ public class DutyService {
     }
 
     private DutyAssignment replay(long actorId, String key, String digest) {
-        var rows = db.queryForList(" SELECT payload_sha256,response_body_json FROM fams_idempotency_record"
-                + " WHERE actor_account_id=? AND operation_id=? AND idempotency_key=? AND expires_at>?",
-                actorId, OPERATION, key, Timestamp.from(clock.instant()));
-        if (rows.isEmpty()) {
+        var row = repository.findReplay(actorId, OPERATION, key, clock.instant());
+        if (row == null) {
             return null;
         }
-        var row = rows.getFirst();
-        if (!digest.equals(row.get("payload_sha256"))) {
+        if (!digest.equals(row.payloadSha256())) {
             throw new ReminderFailure(409, "IDEMPOTENCY_PAYLOAD_CONFLICT");
         }
-        return json.readValue(String.valueOf(row.get("response_body_json")), DutyAssignment.class);
+        return json.readValue(row.responseBodyJson(), DutyAssignment.class);
     }
 
     private void record(long actorId, String key, String digest, DutyAssignment result,
@@ -208,9 +181,5 @@ public class DutyService {
         } catch (NoSuchAlgorithmException failure) {
             throw new IllegalStateException(failure);
         }
-    }
-
-    private long number(Object value) {
-        return ((Number) value).longValue();
     }
 }

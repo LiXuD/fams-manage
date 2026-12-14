@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportCsvLink from "./ReportCsvLink.vue";
 import { computed, ref, shallowRef, watch } from "vue";
 import AssetDistribution from "./AssetDistribution.vue";
 import { useSessionStore } from "@/auth/sessionStore";
@@ -154,7 +155,7 @@ watch(identity, () => {
     </form>
     <p v-if="error" class="fams-notice" data-state="error" role="alert"><strong>{{ error }}</strong></p>
     <div v-if="showResults">
-      <a class="fams-button" data-kind="link" :href="csvHref">下载当前筛选的保管清单 CSV</a>
+      <ReportCsvLink :href="csvHref">下载当前筛选的保管清单 CSV</ReportCsvLink>
       <p v-if="hasNoRows">没有符合条件的有效资产。</p>
       <div v-else class="fams-table-scroll">
         <table class="fams-table">

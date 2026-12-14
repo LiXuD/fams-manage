@@ -22,6 +22,40 @@ import java.util.UUID;
 @Profile("fams-product")
 @Transactional(propagation = Propagation.MANDATORY)
 public class AssetFactoryReplacementPort {
+    /** Created replacement identity read field-by-field by repair; never serialized as a whole. */
+    public record Replaced(String id, long version) {
+    }
+
+    /**
+     * Immutable replacement provenance. This record is the whole HTTP body of
+     * {@code GET /api/v1/assets/{id}/factory-replacements}; component names mirror the frozen
+     * camelCase wire keys (JAVA-09 ExecutorChoice precedent) and null serials keep explicit keys.
+     */
+    public record TraceItem(
+            String sourceId,
+            String originalAssetId,
+            String replacementAssetId,
+            String repairId,
+            String roundId,
+            String originalAssetCode,
+            String replacementAssetCode,
+            String originalSerialNumber,
+            String replacementSerialNumber) {
+    }
+
+    /** Frozen {@code Map.of("items", ...)} envelope of the trace endpoint. */
+    public record Trace(List<TraceItem> items) {
+        /**
+         * Freezes the item list of the response envelope. The copy makes the published body
+         * immutable, so a later mutation of the caller's list cannot change what was serialized.
+         *
+         * @param items ordered provenance rows to publish; copied, never retained by reference
+         */
+        public Trace {
+            items = List.copyOf(items);
+        }
+    }
+
     private final AssetService service;
     private final AssetMapper mapper;
     private final RequisitionActorContext actors;
@@ -29,6 +63,18 @@ public class AssetFactoryReplacementPort {
     private final ObjectMapper json;
     private final Clock clock;
 
+    /**
+     * Wires the port to the asset write path, the mapper, the requisition actor context, raw JDBC
+     * for the provenance table and the clock. The class-level {@code MANDATORY} propagation means
+     * the caller must already have opened the transaction that this port joins.
+     *
+     * @param service asset service used to create the replacement card and to gate trace reads
+     * @param mapper fams_asset locking and timeline-event writer
+     * @param actors context that revalidates the requisition actor against the live account
+     * @param db raw JDBC handle for fams_asset_factory_replacement_origin and the trace query
+     * @param json codec used to copy the typed create request before forcing its source
+     * @param clock timestamp source for provenance rows and events
+     */
     public AssetFactoryReplacementPort(AssetService service, AssetMapper mapper,
             RequisitionActorContext actors, JdbcTemplate db, ObjectMapper json, Clock clock) {
         this.service = service;
@@ -39,7 +85,27 @@ public class AssetFactoryReplacementPort {
         this.clock = clock;
     }
 
-    public Map<String, Object> create(RequisitionActorContext.Actor actor, UUID source,
+    /**
+     * Creates the replacement card and records its immutable origin link in one caller-owned
+     * transaction. The original asset must still be locked at the expected version and be under
+     * repair, the new serial must be present, at most 128 characters and different from the
+     * original one, and the request source must be absent or already
+     * {@code FACTORY_REPLACEMENT}. Domain failures are translated so the requisition caller only
+     * ever sees {@code AssetHandoverPort.Failure}.
+     *
+     * @param actor requisition actor revalidated for the warehouse-operator role
+     * @param source idempotency source id, also passed to the asset service as the create key
+     * @param oldAsset original fams_asset id being replaced
+     * @param oldVersion optimistic version of the original asset the caller read
+     * @param repair repair request id recorded in the provenance row
+     * @param round factory-repair round id recorded in the provenance row
+     * @param input create payload copied and forced to the factory-replacement source
+     * @return id and version of the newly created replacement card
+     * @throws AssetHandoverPort.Failure 403 without the warehouse-operator role, 409 when the
+     *     original changed, when the serial is missing or not distinct, or when the origin insert
+     *     hits a duplicate identity, and 400 when the request source is invalid
+     */
+    public Replaced create(RequisitionActorContext.Actor actor, UUID source,
             long oldAsset, long oldVersion, long repair, long round, AssetCreateRequest input) {
         try {
             return createOwned(actor, source, oldAsset, oldVersion, repair, round, input);
@@ -50,24 +116,25 @@ public class AssetFactoryReplacementPort {
         }
     }
 
-    private Map<String, Object> createOwned(RequisitionActorContext.Actor actor, UUID source,
+    private Replaced createOwned(RequisitionActorContext.Actor actor, UUID source,
             long oldAsset, long oldVersion, long repair, long round, AssetCreateRequest input) {
         var current = actors.revalidateLocked(actor);
         if (!current.has(Role.WAREHOUSE_OPERATOR)) {
             throw AssetOperationException.invalid("ASSET_REPLACEMENT_WAREHOUSE_REQUIRED", "Warehouse required.");
         }
         var old = mapper.lock(oldAsset);
-        if (old == null || ((Number) old.get("version")).longValue() != oldVersion
-                || !"ACTIVE".equals(old.get("card_stage"))
-                || !"NORMAL".equals(old.get("exception_status"))
-                || !List.of("UNDER_REPAIR", "FACTORY_REPAIR").contains(old.get("lifecycle_status"))) {
+        if (old == null || old.version() != oldVersion
+                || !"ACTIVE".equals(old.cardStage())
+                || !"NORMAL".equals(old.exceptionStatus())
+                || !List.of("UNDER_REPAIR", "FACTORY_REPAIR").contains(old.lifecycleStatus())) {
             throw AssetOperationException.conflict("ASSET_REPLACEMENT_ORIGINAL_CHANGED", "Original changed.");
         }
         String serial = input.getSerialNumber();
         if (serial == null || serial.isBlank() || serial.length() > 128
-                || old.get("serial_number") != null
-                && serial.strip().equalsIgnoreCase(old.get("serial_number").toString().strip())) {
-            throw AssetOperationException.conflict("ASSET_REPLACEMENT_NEW_SERIAL_REQUIRED", "Distinct new serial required.");
+                || old.serialNumber() != null
+                && serial.strip().equalsIgnoreCase(old.serialNumber().strip())) {
+            throw AssetOperationException.conflict("ASSET_REPLACEMENT_NEW_SERIAL_REQUIRED",
+                    "Distinct new serial required.");
         }
         if (input.getSource() != null && !"FACTORY_REPLACEMENT".equals(input.getSource())) {
             throw AssetOperationException.invalid("ASSET_REPLACEMENT_SOURCE_INVALID", "Replacement source required.");
@@ -83,35 +150,46 @@ public class AssetFactoryReplacementPort {
         db.update("INSERT INTO fams_asset_factory_replacement_origin(source_id,asset_id,"
                         + "original_asset_id,repair_id,round_id,original_code,original_serial,"
                         + "replacement_serial,recorded_by,recorded_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                source.toString(), asset, oldAsset, repair, round, old.get("asset_code"),
-                old.get("serial_number"), serial.strip(), current.id(), now);
+                source.toString(), asset, oldAsset, repair, round, old.assetCode(),
+                old.serialNumber(), serial.strip(), current.id(), now);
         mapper.event(asset, "FACTORY_REPLACEMENT_ORIGIN", now,
                 json.writeValueAsString(Map.of("sourceId", source.toString(), "originalAssetId",
                         Long.toString(oldAsset), "repairId", Long.toString(repair),
                         "roundId", Long.toString(round))), current.id());
-        return Map.of("id", created.getId(), "version", created.getVersion(),
-                "assetCode", created.getAssetCode());
+        return new Replaced(created.getId(), created.getVersion());
     }
 
+    /**
+     * Reads the replacement provenance trace of one asset. This is the only method in the port that
+     * opens a transaction of its own, a read-only REQUIRED one, because a trace must stay readable
+     * outside a factory-replacement write. Reading the asset through the service first applies the
+     * ordinary card visibility rules, and the trace query repeats the same draft and cancelled
+     * exclusion so a replacement the actor may not see is not leaked through the provenance of the
+     * original. Both directions are returned: rows where the asset is the replacement and rows where
+     * it is the original, ordered by recording time then replacement id.
+     *
+     * @param actor read actor whose visibility scope filters draft and cancelled replacements
+     * @param asset fams_asset primary key whose provenance is traced, as either side of the link
+     * @return trace envelope whose single {@code items} key holds the ordered provenance rows
+     * @throws AssetOperationException as raised by the asset service when the actor may not read the
+     *     card at all
+     */
     @Transactional(propagation = Propagation.REQUIRED, readOnly = true)
-    public Map<String, Object> trace(AssetActorContext.Actor actor, long asset) {
+    public Trace trace(AssetActorContext.Actor actor, long asset) {
         service.get(actor, asset);
-        var rows = db.queryForList("SELECT o.*,a.asset_code AS replacement_code FROM fams_asset_factory_replacement_origin o"
-                + " JOIN fams_asset a ON a.id=o.asset_id WHERE (o.asset_id=? OR o.original_asset_id=?)"
-                + " AND (a.card_stage NOT IN ('DRAFT','CANCELLED') OR a.creator_account_id=?)"
-                + " ORDER BY o.recorded_at,o.asset_id", asset, asset, actor.id());
-        return Map.of("items", rows.stream().map(row -> {
-            var item = new java.util.LinkedHashMap<String, Object>();
-            item.put("sourceId", row.get("source_id"));
-            item.put("originalAssetId", row.get("original_asset_id").toString());
-            item.put("replacementAssetId", row.get("asset_id").toString());
-            item.put("repairId", row.get("repair_id").toString());
-            item.put("roundId", row.get("round_id").toString());
-            item.put("originalAssetCode", row.get("original_code"));
-            item.put("replacementAssetCode", row.get("replacement_code"));
-            item.put("originalSerialNumber", row.get("original_serial"));
-            item.put("replacementSerialNumber", row.get("replacement_serial"));
-            return item;
-        }).toList());
+        var rows = db.query("""
+                SELECT o.source_id,o.original_asset_id,o.asset_id,o.repair_id,o.round_id,
+                       o.original_code,a.asset_code AS replacement_code,o.original_serial,o.replacement_serial
+                FROM fams_asset_factory_replacement_origin o JOIN fams_asset a ON a.id=o.asset_id
+                WHERE (o.asset_id=? OR o.original_asset_id=?)
+                  AND (a.card_stage NOT IN ('DRAFT','CANCELLED') OR a.creator_account_id=?)
+                ORDER BY o.recorded_at,o.asset_id
+                """,
+                (rs, rowNum) -> new TraceItem(rs.getString("source_id"), rs.getString("original_asset_id"),
+                        rs.getString("asset_id"), rs.getString("repair_id"), rs.getString("round_id"),
+                        rs.getString("original_code"), rs.getString("replacement_code"),
+                        rs.getString("original_serial"), rs.getString("replacement_serial")),
+                asset, asset, actor.id());
+        return new Trace(rows);
     }
 }

@@ -30,6 +30,37 @@ describe("message centre", () => {
     api.duty.mockResolvedValue({ items: [] });
     api.session = reactive({ user: { id: "1", roles: ["ASSET_ADMIN"] }, csrfToken: "csrf" });
   });
+  it("marks the selected result even when a todo has the same number", async () => {
+    const result = { ...todo, kind: "RESULT", businessType: "REQUISITION", stage: "STOCK_SHORTAGE" };
+    api.request.mockResolvedValue({ items: [todo, result], total: 2, unread: 2, view: "INBOX" });
+    const wrapper = mount(MessageCenterView, { global: { stubs: { RouterLink: true } } });
+    await flushPromises();
+    const article = wrapper.findAll("article")[1]!;
+    expect(article.text()).toContain("申请无法满足 · 库存不足");
+    await article.get("button").trigger("click");
+    await flushPromises();
+    expect(api.request).toHaveBeenCalledWith("/messages/RESULT/42/read", expect.anything());
+  });
+  it("routes a technician by invitation and a reviewer by parent repair only", async () => {
+    api.session.user = { id: "3", roles: ["TECH_ASSISTANT"] };
+    const invitation = { ...todo, businessType: "REPAIR_TECH", businessId: "92", stage: "OPINION" };
+    const opinion = { ...todo, businessType: "REPAIR_OPINION", businessId: "93", stage: "OPINION_RECORDED" };
+    api.request.mockResolvedValueOnce({ items: [invitation], total: 1, unread: 1, view: "INBOX" })
+      .mockResolvedValue({ items: [opinion, { ...opinion, id: "51", parentBusinessId: "801" }],
+        total: 2, unread: 2, view: "INBOX" });
+    const wrapper = mount(MessageCenterView, {
+      global: { stubs: { RouterLink: { props: ["to"], template: '<a :href="to.path"><slot /></a>' } } },
+    });
+    await flushPromises();
+    expect(wrapper.text()).toContain("待补充技术意见");
+    expect(wrapper.text()).not.toContain("异常清单");
+    expect(wrapper.get("a").attributes("href")).toBe("/repair-assistance/92");
+    api.session.user = { id: "1", roles: ["ASSET_ADMIN"] };
+    await flushPromises();
+    expect(wrapper.text()).toContain("已收到技术意见");
+    expect(wrapper.findAll("a").map(link => link.attributes("href"))).toEqual(["/repairs/801"]);
+    wrapper.unmount();
+  });
   it("labels both sources, keeps one authoritative unread count and retries the same read identity", async () => {
     const writes: unknown[] = []; let lose = true;
     api.request.mockImplementation(async (path: string, mutation?: unknown) => {
@@ -141,10 +172,18 @@ describe("message centre", () => {
       { ...reminder, id: "81", businessId: "31", businessType: "REQUISITION_ALLOCATION", parentBusinessId: parent },
       { ...reminder, id: "82", businessId: "32", businessType: "TRANSFER_ITEM", parentBusinessId: "720" },
       { ...reminder, id: "83", businessId: "33", businessType: "REPAIR_FACTORY_ROUND", parentBusinessId: "721" },
-      { ...reminder, id: "84", businessId: "34", businessType: "LOAN", },
+      { ...reminder, id: "84", businessId: "34", businessType: "LOAN" },
       { ...reminder, id: "85", businessId: "35", businessType: "LOAN_EXTENSION", parentBusinessId: "722", parentBusinessType: "REQUISITION" },
       { ...reminder, id: "86", businessId: "36", businessType: "PROXY_CONFIRMATION" },
       { ...reminder, id: "87", businessId: "37", businessType: "TRANSFER_ITEM" },
+      { ...reminder, id: "88", businessId: "38", businessType: "LOAN_EXTENSION",
+        parentBusinessId: parent, parentBusinessType: "LOAN" },
+      ...["INBOUND", "REQUISITION", "TRANSFER", "LOST_REPORT", "SCRAP"].map((businessType, index) =>
+        ({ ...todo, id: String(100 + index), businessType, businessId: "55" })),
+      { ...todo, id: "120", businessType: "ITEM_TARGET_CHANGE", parentBusinessId: parent, parentBusinessType: "TRANSFER" },
+      { ...todo, id: "121", businessType: "ITEM_TARGET_CHANGE", parentBusinessId: "59", parentBusinessType: "REQUISITION" },
+      { ...todo, id: "122", businessType: "ITEM_TARGET_CHANGE" },
+      { ...todo, id: "123", businessType: "PERSONNEL_HANDOVER", stage: "SHARED_CUSTODY_TRANSFER", businessId: parent },
     ];
     api.request.mockResolvedValue({ items: rows, total: rows.length, unread: rows.length, view: "INBOX" });
     const wrapper = mount(MessageCenterView, {
@@ -152,12 +191,18 @@ describe("message centre", () => {
     });
     await flushPromises();
     expect(wrapper.findAll("a").map(link => JSON.parse(link.attributes("data-destination")!))).toEqual([
-      { path: "/requisitions", query: { id: parent } },
-      { path: "/transfers", query: { id: "720" } },
+      { path: `/requisitions/${parent}` },
+      { path: "/transfers/720" },
       { path: "/repairs/721" },
-      { path: "/loans", query: { loan: "34" } },
-      { path: "/requisitions", query: { id: "722" } },
+      { name: "loan-detail", params: { id: "34" } },
+      { path: "/requisitions/722" },
       { path: "/proxy-confirmations", query: { id: "36" } },
+      { name: "loan-detail", params: { id: parent } },
+      { path: "/inbound/55" }, { path: "/requisitions/55" }, { path: "/transfers/55" },
+      { path: "/loss-reports/55" }, { path: "/scrap-requests/55" },
+      { path: "/transfer-target-changes", query: { businessId: parent, approvalId: "8" } },
+      { path: "/requisition-target-changes", query: { businessId: "59", approvalId: "8" } },
+      { path: "/transfers", query: { employeeId: parent } },
     ]);
     wrapper.unmount();
   });

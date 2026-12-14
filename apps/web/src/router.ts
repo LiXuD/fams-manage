@@ -25,6 +25,8 @@ const EmployeePhoneCorrectionView = () => import("@/features/auth/views/Employee
 const IdentityAdminView = () => import("@/features/masterdata/views/IdentityAdminView.vue");
 const IdentityImportView = () => import("@/features/masterdata/views/IdentityImportView.vue");
 const NumberingRuleView = () => import("@/features/masterdata/views/NumberingRuleView.vue");
+const NotificationChannelView = () => import("@/features/masterdata/views/NotificationChannelView.vue");
+const OperationLogView = () => import("@/features/masterdata/views/OperationLogView.vue");
 const LoanView = () => import("@/features/loan/views/LoanView.vue");
 const LoanDetailView = () => import("@/features/loan/views/LoanDetailView.vue");
 const AssetReturnView = () => import("@/features/asset-return/views/AssetReturnView.vue");
@@ -77,6 +79,8 @@ export const router = createRouter({
     { path: "/identity", name: "identity", component: IdentityAdminView, meta: { requiresAuth: true, uiGroup: "系统与主数据", uiTitle: "组织与人员" } },
     { path: "/business-parameters", name: "business-parameters", component: BusinessParameterView, meta: { requiresAuth: true, uiGroup: "系统与主数据", uiTitle: "业务参数" } },
     { path: "/system-accounts", name: "system-accounts", component: AccountAdminView, meta: { requiresAuth: true, uiGroup: "系统与主数据", uiTitle: "账号与角色" } },
+    { path: "/notification-channels", name: "notification-channels", component: NotificationChannelView, meta: { requiresAuth: true, uiGroup: "系统与主数据", uiTitle: "通知通道", uiDesc: "维护短信与微信模板版本；站内消息必达，不受通道配置影响。" } },
+    { path: "/operation-logs", name: "operation-logs", component: OperationLogView, meta: { requiresAuth: true, uiGroup: "系统与主数据", uiTitle: "系统操作日志", uiDesc: "只读合并业务与安全审计；系统管理员按角色读取，审计只读账号需持有有效的系统操作日志授权。" } },
     { path: "/scrap-requests/:id?", name: "scrap-requests", component: ScrapView, meta: { requiresAuth: true, uiGroup: "业务流转", uiTitle: "报废与处置" } },
     { path: "/inventory-tasks", name: "inventory-tasks", component: InventoryTaskView, meta: { requiresAuth: true, uiGroup: "业务流转", uiTitle: "盘点任务", uiDesc: "发布时冻结应盘集合与责任快照。盘点不直接改变资产责任；执行人只查看自己的应盘项。" } },
     { path: "/inventory-tasks/new", name: "inventory-task-new", component: InventoryTaskDraftView, props: true, meta: { requiresAuth: true, uiGroup: "业务流转", uiTitle: "新建盘点草稿", uiDesc: "先划定盘点范围并保存草稿。到任务详情页预览应盘数量后再发布冻结。" } },
@@ -101,7 +105,8 @@ export const router = createRouter({
     { path: "/inbound", name: "inbound", component: InboundView, meta: { requiresAuth: true, uiGroup: "资产", uiTitle: "入库管理", uiDesc: "管理员确认后，由一名库管认领并逐项核对实物。" } },
     { path: "/inbound/new", name: "inbound-new", component: InboundDraftView, props: true, meta: { requiresAuth: true, uiGroup: "资产", uiTitle: "建立入库单", uiDesc: "选择待入库资产与同一目标仓库、位置。保存后到入库单详情提交审批。" } },
     { path: "/inbound/:id/edit", name: "inbound-edit", component: InboundDraftView, props: true, meta: { requiresAuth: true, uiGroup: "资产", uiTitle: "修订入库草稿", uiDesc: "按单号回填资产与目标位置。保存仍是草稿，提交审批在详情页进行。" } },
-    { path: "/inbound/:id", name: "inbound-detail", component: InboundDetailView, props: true, meta: { requiresAuth: true, uiGroup: "资产", uiTitle: "入库单详情", uiDesc: "提交、审批、认领与逐项验收入库只作用于本单。" } },
+    { path: "/inbound/:id", name: "inbound-detail", component: InboundDetailView,
+      props: route => ({ id: route.params.id, approvalView: route.query.approvalView === "true" }), meta: { requiresAuth: true, uiGroup: "资产", uiTitle: "入库单详情", uiDesc: "提交、审批、认领与逐项验收入库只作用于本单。" } },
     { path: "/requisitions", name: "requisitions", component: RequisitionView, meta: { requiresAuth: true, uiGroup: "业务流转", uiTitle: "领用与借用申请", uiDesc: "按数量申请，由一名管理员确认后分配实物。" } },
     { path: "/requisitions/new", name: "requisition-new", component: RequisitionDraftView, props: true, meta: { requiresAuth: true, uiGroup: "业务流转", uiTitle: "新建申请", uiDesc: "按数量填写需求行，保存后到申请单详情提交管理员确认。" } },
     { path: "/requisitions/:id/edit", name: "requisition-edit", component: RequisitionDraftView, props: true, meta: { requiresAuth: true, uiGroup: "业务流转", uiTitle: "修改草稿", uiDesc: "草稿提交前可增删需求行；已提交单据请从详情页提请范围变更。" } },

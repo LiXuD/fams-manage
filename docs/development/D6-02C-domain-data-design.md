@@ -131,9 +131,18 @@ erDiagram
 | `fams_numbering_allocation` | `rule_id`、`target_type`、`allocated_code`、`allocation_status`、`request_id`、`resource_id` | `uk_allocated_code(target_type,allocated_code)`；状态为 `RESERVED/ISSUED/GAP`；失败号保留 `GAP` 永不回收 |
 | `fams_business_parameter_version` | `effective_from`、`timezone_id`、`work_calendar_json`、各时限、`status`、`changed_from_id` | `effective_from` 唯一；创建后不可原位修改；同一时刻最多一个 `ACTIVE` |
 | `fams_configuration_anomaly` | `anomaly_type`、`status`、`first_seen_at`、`last_seen_at`、`resolved_at`、`detail_json` | 一个异常类型只保留一个未解决项；人员角色、短信或微信配置恢复后关闭而不删除 |
+| `fams_notification_channel_state` | `singleton_id`、`current_version`、`current_version_id` | 单例行锁串行化通道配置替换；`current_version` 从 0 起，0 表示从未配置 |
+| `fams_notification_channel_version` | `version`、`status`、`sms_template`、`wechat_template`、`actor_account_id`、`actor_username`、`created_at` | `version` 唯一；`active_slot` 生成列保证同一时刻最多一个 `ACTIVE`；创建后不可原位修改；模板为空串表示通道未配置，非空须匹配 `[A-Za-z0-9_-]{1,80}` |
 
 参数按单据创建时的有效版本生成快照，之后参数变更不重写既有单据时限。企业时区默认
 `Asia/Shanghai`，但存储的业务时刻始终为 UTC。
+
+通知通道配置自 V86 起以数据库为唯一来源：投递 worker、配置异常扫描与小程序订阅入口
+可见性只读当前 `ACTIVE` 版本，`fams.notification.sms-template` 与
+`fams.notification.wechat-template` 环境属性不再被消费。系统操作日志为只读合并投影：
+`fams_audit_event`（BUSINESS）与 `fams_security_event`（SECURITY）按 `occurred_at`
+倒序统一分页，不新建日志表；详情在序列化前脱敏（手机号保留前 3 后 4，
+password/token/secret/credential/hash 类键整体置 `***`），凭证与哈希材料永不返回。
 
 ## 5. 资产卡、台账与标签
 
@@ -451,6 +460,10 @@ OpenAPI 入库读模型到事实来源的完整映射：
 本次验收的资产、明细、单头、锁、待办、审计和幂等结果全部回滚；已经在更早事务成功验收的其他明细
 不被重做或回滚。
 
+### 6.3 部门资产调拨申请
+
+`fams_transfer` 保存创建账号、原因、申请状态和版本。`fams_transfer_item` 保存来源资产、资产版本、冻结的目标与主数据版本。保存草稿后仍由创建者送审，送审时按资产取得 `fams_asset_business_lock`，审批及实际接收沿用调拨状态迁移。部门代办使用同一申请和明细。
+
 ## 7. 控制记录
 
 ### 7.1 幂等
@@ -534,6 +547,16 @@ D6-02B 的 `backend/src/main/resources/db/migration/runtime_compatibility` 只�
 
 恢复不依赖 down migration。数据库回退只允许恢复到与应用版本匹配、经过验证的备份，再通过
 forward-only 迁移前进；任何恢复结果都要核对资产编码、活动锁、唯一决定、处理权、待办和审计数量。
+
+### 期初缺项与核实记录
+
+`fams_initial_import_issue` 按导入批次和原始工作表行号记录连续未解决的缺项。同一行同一时刻最多一条开放记录，
+并保留首次发现时刻、冻结日历、到期时刻和解决时刻。责任库管来自上传批次，问题明细来自当前预检行。
+
+`fams_initial_import_follow_up` 按缺项与版本追加记录，保存资管、核实原因、下次核实日、折算后的截止时刻及登记时刻。
+`fams_initial_import_issue_evidence` 按原缺项和字段追加负责库管的现场核对结果及依据，保存提交人、登记时刻和幂等键。
+库管只可登记本人负责的开放缺项，资管可查阅；记录独立于有效资产及原始工作簿。
+工作台以最近一次核实安排的时刻计算再次到期，在首条安排之前使用五个工作日的默认期限。正式资产和业务统计读取原有事实表。
 
 ## 10. 后续实现验证清单
 

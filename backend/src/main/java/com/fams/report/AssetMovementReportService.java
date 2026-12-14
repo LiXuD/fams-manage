@@ -1,6 +1,7 @@
 package com.fams.report;
 
 import com.fams.auth.AssetActorContext;
+import com.fams.auth.AssetLedgerExportAccess;
 import com.fams.assetimport.AssetImportWorkbook;
 
 import java.sql.Timestamp;
@@ -26,9 +27,11 @@ import org.springframework.transaction.annotation.Transactional;
 class AssetMovementReportService {
     private static final int EXPORT_LIMIT = 10_000;
     private final JdbcTemplate db;
+    private final AssetLedgerExportAccess exports;
     private final Clock clock;
 
-    AssetMovementReportService(JdbcTemplate db, Clock clock) {
+    AssetMovementReportService(AssetLedgerExportAccess exports, JdbcTemplate db, Clock clock) {
+        this.exports = exports;
         this.db = db;
         this.clock = clock;
     }
@@ -45,6 +48,7 @@ class AssetMovementReportService {
 
     @Transactional
     public String export(AssetActorContext.Actor actor, Filter filter) {
+        exports.requireReportExport(actor);
         var rows = query(filter, null, EXPORT_LIMIT + 1);
         if (rows.size() > EXPORT_LIMIT) {
             throw new ExportLimit();
@@ -58,9 +62,9 @@ class AssetMovementReportService {
                 filter.kind().name(), filter.from().toString(), filter.toExclusive().toString(),
                 filter.assetId(), rows.size());
         return "\uFEFFkind,factId,businessId,assetId,assetCode,occurredAt,outcome\r\n"
-                + rows.stream().map(row -> String.join(",", filter.kind().name(), row.factId(),
-                        row.businessId(), row.assetId(), csv(row.assetCode()), row.occurredAt().toString(),
-                        row.outcome())).collect(Collectors.joining("\r\n"));
+                + rows.stream().map(row -> String.join(",", csv(filter.kind().name()), csv(row.factId()),
+                        csv(row.businessId()), csv(row.assetId()), csv(row.assetCode()),
+                        csv(row.occurredAt().toString()), csv(row.outcome()))).collect(Collectors.joining("\r\n"));
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -178,7 +182,8 @@ class AssetMovementReportService {
 
     record Cursor(Instant occurredAt, String factId) {}
     record Page(List<Row> items, Cursor nextBefore) {}
-    record Row(String factId, String businessId, String assetId, String assetCode, Instant occurredAt, String outcome) {}
+    record Row(String factId, String businessId, String assetId, String assetCode, Instant occurredAt,
+               String outcome) {}
 
     static final class ExportLimit extends RuntimeException {}
 }

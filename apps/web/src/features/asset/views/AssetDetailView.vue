@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AppChrome from "@/components/AppChrome.vue";
 import AssetFactoryReplacementTrace from "@/components/AssetFactoryReplacementTrace.vue";
+import AssetAttachmentPanel from "@/features/asset/panels/AssetAttachmentPanel.vue";
+import AssetDetailHistory from "@/features/asset/panels/AssetDetailHistory.vue";
 import AssetTagPlacement from "@/features/asset/panels/AssetTagPlacement.vue";
 import QRCode from "qrcode";
 import { useSessionStore } from "@/auth/sessionStore";
 import { useRequestLiveness, type LivenessToken } from "@/composables/useRequestLiveness";
 import {
-  cancelAsset, cardStageLabels, copyAsset, custodyLabel, destinationLabels, getAsset, getTag,
+  AssetApiError, cancelAsset, cardStageLabels, copyAsset, custodyLabel, destinationLabels, getAsset, getTag,
   reprintTag, updateAsset, type AssetCard, type AssetTag,
 } from "@/features/asset/api";
 
@@ -19,6 +21,38 @@ const router = useRouter();
 const session = useSessionStore();
 const selected = ref<AssetCard | null>(null);
 const tag = ref<AssetTag | null>(null);
+const tagError = shallowRef("");
+const tabs = [
+  { key: "basic", label: "基本信息" },
+  { key: "custody", label: "当前保管" },
+  { key: "tag", label: "标签与附件" },
+  { key: "transactions", label: "领用、借还与调拨", section: "CUSTODY" },
+  { key: "inventory", label: "盘点记录", section: "INVENTORY" },
+  { key: "repair", label: "报修与返厂", section: "REPAIR" },
+  { key: "loss", label: "报失与找回", section: "LOSS" },
+  { key: "scrap", label: "报废信息", section: "SCRAP" },
+  { key: "history", label: "操作日志" },
+] as const;
+type DetailTab = typeof tabs[number]["key"];
+const activeTab = shallowRef<DetailTab>("basic");
+const attachmentTabOpened = shallowRef(false);
+watch(activeTab, (tab) => {
+  if (tab === "tag") attachmentTabOpened.value = true;
+});
+
+async function moveTab(event: KeyboardEvent, index: number): Promise<void> {
+  const targets: Record<string, number> = {
+    ArrowLeft: (index + tabs.length - 1) % tabs.length,
+    ArrowRight: (index + 1) % tabs.length,
+    Home: 0,
+    End: tabs.length - 1,
+  };
+  if (!Object.hasOwn(targets, event.key)) return;
+  event.preventDefault();
+  activeTab.value = tabs[targets[event.key]!]!.key;
+  await nextTick();
+  document.getElementById(`asset-tab-${activeTab.value}`)?.focus();
+}
 const qrImage = shallowRef("");
 const error = shallowRef("");
 const notice = shallowRef("");
@@ -44,20 +78,32 @@ const pendingIsCopy = computed(() => pending.value === "copy");
 const identity = computed(() => JSON.stringify([props.id, session.user?.id, session.user?.roles, session.csrfToken]));
 const liveness = useRequestLiveness(() => [identity.value]);
 
-async function open(turn: LivenessToken = liveness.begin()): Promise<void> {
-  error.value = "";
+async function open(turn: LivenessToken): Promise<AssetCard | undefined> {
   tag.value = null;
   qrImage.value = "";
+  tagError.value = "";
   try {
     const asset = await getAsset(props.id);
     if (!liveness.isCurrent(turn)) return;
     selected.value = asset;
+  } catch (cause) {
+    if (liveness.isCurrent(turn)) error.value = cause instanceof Error ? cause.message : "资产详情加载失败";
+    return;
+  }
+  try {
     const nextTag = await getTag(props.id);
     if (!liveness.isCurrent(turn)) return;
     tag.value = nextTag;
     const image = await QRCode.toDataURL(nextTag.qrCode, { width: 160, margin: 1 });
     if (liveness.isCurrent(turn)) qrImage.value = image;
-  } catch (cause) { if (liveness.isCurrent(turn)) error.value = cause instanceof Error ? cause.message : "资产详情加载失败"; }
+  } catch (cause) {
+    if (liveness.isCurrent(turn)) {
+      tagError.value = cause instanceof AssetApiError && cause.status === 404
+        ? "该资产暂无可用标签。"
+        : "无法读取资产标签。";
+    }
+  }
+  return selected.value ?? undefined;
 }
 
 function openAction(action: Action): void {
@@ -127,23 +173,37 @@ async function confirm(): Promise<void> {
 async function printCurrent(): Promise<void> {
   if (!selected.value) return;
   busy.value = true;
+  const turn = liveness.begin();
   try {
     const result = await reprintTag(selected.value.id, selected.value.version);
+    if (!liveness.isCurrent(turn)) return;
+    const image = await QRCode.toDataURL(result.tag.qrCode, { width: 160, margin: 1 });
+    if (!liveness.isCurrent(turn)) return;
     tag.value = result.tag;
-    qrImage.value = await QRCode.toDataURL(result.tag.qrCode, { width: 160, margin: 1 });
+    qrImage.value = image;
     notice.value = `打印任务 ${result.jobId} 已完成；标签身份保持不变`;
-    window.print();
-  } catch (cause) { error.value = cause instanceof Error ? cause.message : "标签打印失败"; }
-  finally { busy.value = false; }
+    tagError.value = "";
+    activeTab.value = "tag";
+    await nextTick();
+    if (liveness.isCurrent(turn)) window.print();
+  } catch (cause) {
+    if (liveness.isCurrent(turn)) error.value = cause instanceof Error ? cause.message : "标签打印失败";
+  } finally { busy.value = false; }
 }
 
 // 同一路由记录内换 params 不会重挂载，换机追溯的「打开资产卡」因此必须靠 identity 重载。
 watch(identity, async () => {
   const turn = liveness.begin();
+  selected.value = null;
+  pending.value = null;
+  activeTab.value = "basic";
+  attachmentTabOpened.value = false;
+  notice.value = "";
+  error.value = "";
   if (!/^[1-9][0-9]{0,18}$/.test(props.id)) { error.value = "资产详情加载失败"; return; }
-  await open(turn);
-  if (liveness.isCurrent(turn) && selected.value && route.query.saved) {
-    notice.value = `草稿 ${selected.value.assetCode} 已保存`;
+  const asset = await open(turn);
+  if (liveness.isCurrent(turn) && asset && route.query.saved) {
+    notice.value = `草稿 ${asset.assetCode} 已保存`;
     window.history.replaceState({}, "", window.location.pathname);
   }
 }, { immediate: true });
@@ -169,12 +229,7 @@ watch(identity, async () => {
         实物去向：{{ selected.physicalDestination.destination }} · {{ destinationLabels[selected.physicalDestination.status] }}；正式保管仍以上方资产事实为准。
       </p>
       <AssetFactoryReplacementTrace :asset-id="selected.id" @open-card="openCard" />
-      <dl class="fams-facts">
-        <div><dt>分类</dt><dd>{{ selected.category?.id ?? "—" }}</dd></div>
-        <div><dt>型号</dt><dd class="u-break">{{ selected.model ?? "—" }}</dd></div>
-        <div><dt>所属组织</dt><dd>{{ selected.organization?.id ?? "—" }}</dd></div>
-        <div><dt>当前保管</dt><dd>{{ custodyText }}</dd></div>
-      </dl>
+      <p class="fams-panel-subtitle">当前保管：{{ custodyText }}</p>
       <div class="fams-panel-actions">
         <button v-if="canWrite" class="fams-button" data-kind="secondary" :disabled="locked" type="button" @click="openAction('copy')">复制建卡</button>
         <button v-if="canCorrectNotes"
@@ -197,13 +252,55 @@ watch(identity, async () => {
           <button class="fams-button" data-kind="secondary" type="button" :disabled="busy" @click="pending = null">返回修改</button>
         </div>
       </div>
-      <div v-if="tag" class="fams-tag-preview">
-        <span>{{ tag.enterpriseName }}</span>
-        <strong>{{ tag.assetName }}</strong>
-        <code>{{ tag.assetCode }}</code>
-        <img v-if="qrImage" :src="qrImage" alt="资产二维码" width="160" height="160" />
-        <small>扫码标识仅用于定位，权限由当前会话决定</small>
+      <div class="fams-panel-actions" role="tablist" aria-label="资产详情">
+        <button v-for="(tab, index) in tabs" :id="`asset-tab-${tab.key}`" :key="tab.key"
+          class="fams-button" :data-kind="activeTab === tab.key ? 'primary' : 'secondary'" type="button"
+          role="tab" :aria-selected="activeTab === tab.key" :tabindex="activeTab === tab.key ? 0 : -1"
+          :aria-controls="`asset-panel-${tab.key}`" @keydown="moveTab($event, index)" @click="activeTab = tab.key">
+          {{ tab.label }}
+        </button>
       </div>
+      <section v-for="tab in tabs" v-show="activeTab === tab.key" :id="`asset-panel-${tab.key}`"
+        :key="tab.key" class="fams-stack" role="tabpanel" :aria-labelledby="`asset-tab-${tab.key}`" tabindex="0">
+        <dl v-if="tab.key === 'basic'" class="fams-facts">
+          <div><dt>分类</dt><dd>{{ selected.category?.name ?? selected.category?.id ?? "—" }}</dd></div>
+          <div><dt>型号</dt><dd class="u-break">{{ selected.model ?? "—" }}</dd></div>
+          <div><dt>单位</dt><dd>{{ selected.unit ?? "—" }}</dd></div>
+          <div><dt>所属组织</dt><dd>{{ selected.organization?.name ?? selected.organization?.id ?? "—" }}</dd></div>
+          <div><dt>品牌</dt><dd>{{ selected.brand?.name ?? selected.brand?.id ?? "—" }}</dd></div>
+          <div><dt>厂商</dt><dd>{{ selected.manufacturer?.name ?? selected.manufacturer?.id ?? "—" }}</dd></div>
+          <div><dt>序列号</dt><dd class="u-break">{{ selected.serialNumber ?? "—" }}</dd></div>
+          <div><dt>购置日期</dt><dd>{{ selected.acquisitionDate ?? "—" }}</dd></div>
+          <div><dt>保修到期日</dt><dd>{{ selected.warrantyExpiryDate ?? "—" }}</dd></div>
+          <div><dt>备注</dt><dd class="u-break">{{ selected.notes || "—" }}</dd></div>
+        </dl>
+        <div v-else-if="tab.key === 'custody'" class="fams-stack">
+          <dl class="fams-facts">
+            <div><dt>正式保管</dt><dd>{{ custodyText }}</dd></div>
+            <div v-if="selected.physicalDestination"><dt>临时实物去向</dt>
+              <dd>{{ selected.physicalDestination.destination }} · {{ destinationLabels[selected.physicalDestination.status] }}</dd></div>
+            <div v-if="selected.plannedInboundWarehouse && selected.cardStage !== 'ACTIVE'"><dt>计划入库仓库</dt>
+              <dd>{{ selected.plannedInboundWarehouse.name ?? selected.plannedInboundWarehouse.id }}</dd></div>
+            <div v-if="selected.plannedInboundLocation && selected.cardStage !== 'ACTIVE'"><dt>计划入库位置</dt>
+              <dd>{{ selected.plannedInboundLocation.name ?? selected.plannedInboundLocation.id }}</dd></div>
+          </dl>
+        </div>
+        <template v-else-if="tab.key === 'tag'">
+          <p v-if="tagError" role="status">{{ tagError }}</p>
+          <div v-if="tag" class="fams-tag-preview">
+            <span>{{ tag.enterpriseName }}</span>
+            <strong>{{ tag.assetName }}</strong>
+            <code>{{ tag.assetCode }}</code>
+            <img v-if="qrImage" :src="qrImage" alt="资产二维码" width="160" height="160" />
+            <small>扫码标识仅用于定位，权限由当前会话决定</small>
+          </div>
+          <AssetAttachmentPanel v-if="attachmentTabOpened" :key="identity" :asset-id="selected.id"
+            :version="selected.version" :can-upload="canWrite && ['DRAFT', 'ACTIVE'].includes(selected.cardStage)"
+            :disabled="locked" @updated="selected = { ...selected, version: $event }" />
+        </template>
+        <AssetDetailHistory v-else-if="activeTab === tab.key" :key="identity"
+          :asset-id="selected.id" :section="'section' in tab ? tab.section : undefined" />
+      </section>
     </section>
   </AppChrome>
 </template>

@@ -8,21 +8,20 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 
 class AttachmentUploadKeysTest {
     @Test
     void sameContentReplaysOriginalScanResultAndObjectWhileDifferentRequestConflicts() {
         var db = mock(JdbcTemplate.class);
         var id = UUID.randomUUID();
-        var record = Map.<String, Object>of("business_type", "INBOUND", "business_id", 10L,
-                "expected_business_version", 4L, "original_filename", "doc.pdf", "content_type", "application/pdf",
-                "content_sha256", "a".repeat(64), "size_bytes", 8L, "object_id", id.toString(),
-                "file_format", "PDF", "scan_status", "UNAVAILABLE");
-        when(db.queryForList(anyString(), eq(7L), eq("key-012345678901234"))).thenReturn(List.of(record));
+        var record = new AttachmentUploadKeys.UploadReceipt(id.toString(), "INBOUND", 10L, 4L,
+                "doc.pdf", "application/pdf", "a".repeat(64), 8L, "PDF", "UNAVAILABLE", null, null);
+        when(db.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<AttachmentUploadKeys.UploadReceipt>>any(),
+                eq(7L), eq("key-012345678901234"))).thenReturn(List.of(record));
         var keys = new AttachmentUploadKeys(db);
         var incoming = new AttachmentIntake.QuarantinedAttachment(
                 new AttachmentStorage.StoredFile(UUID.randomUUID(), 8, "a".repeat(64)),

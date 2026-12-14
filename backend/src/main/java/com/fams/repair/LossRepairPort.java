@@ -7,7 +7,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.Map;
 import java.util.UUID;
 
 /** Repair owns the linked application, its approval and the adopted lock. */
@@ -16,6 +15,9 @@ import java.util.UUID;
 @Transactional(propagation = Propagation.MANDATORY)
 public class LossRepairPort {
     public record Source(String reportId, long lockVersion, String evidenceJson) {}
+
+    /** Stringified repair id embedded into loss recovery responses, audit and snapshots. */
+    public record Created(String id) {}
 
     public static final class Failure extends RuntimeException {
         private final int status;
@@ -32,10 +34,11 @@ public class LossRepairPort {
 
     private final RepairService repairs;
 
-    public Map<String, Object> createAfterConfirmation(
+    public Created createAfterConfirmation(
             Actor actor, UUID key, RepairInput.Submission input, Source source, long recoveryId) {
         try {
-            return repairs.submitClosedLossRecovery(actor, key, input, source, recoveryId);
+            var repair = repairs.submitClosedLossRecovery(actor, key, input, source, recoveryId);
+            return new Created(repair.id());
         } catch (RepairFailure failure) {
             throw new Failure(failure.status(), failure.getMessage());
         }
@@ -45,10 +48,11 @@ public class LossRepairPort {
         this.repairs = repairs;
     }
 
-    public Map<String, Object> create(
+    public Created create(
             Actor actor, UUID key, RepairInput.Submission input, Source source) {
         try {
-            return repairs.submitLossRecovery(actor, key, input, source);
+            var repair = repairs.submitLossRecovery(actor, key, input, source);
+            return new Created(repair.id());
         } catch (RepairFailure failure) {
             throw new Failure(failure.status(), failure.getMessage());
         }
