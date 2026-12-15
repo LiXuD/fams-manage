@@ -161,21 +161,26 @@ function failure(cause: unknown, mutation = false) {
   }
   error.value = businessMessage(cause);
 }
-async function load(turn: LivenessToken) {
+async function load(turn: LivenessToken, targetPage = page.value, targetView = view.value) {
   const result = await businessRequest<ReminderPage>(
-    `/messages?view=${view.value}&page=${page.value}&pageSize=${PAGE_SIZE}`);
-  if (liveness.isCurrent(turn)) { rows.value = result.items; total.value = result.total; unread.value = result.unread; }
+    `/messages?view=${targetView}&page=${targetPage}&pageSize=${PAGE_SIZE}`);
+  if (liveness.isCurrent(turn)) {
+    rows.value = result.items; total.value = result.total; unread.value = result.unread;
+    page.value = targetPage; view.value = targetView;
+  }
 }
-async function refresh(delta = 0) {
-  if (!canSeeInbox.value || busy.value || page.value + delta < 1 || delta && pendingRead.value) return;
+async function refresh(delta = 0, targetView = view.value) {
+  const targetPage = targetView === view.value ? page.value + delta : 1;
+  if (!canSeeInbox.value || busy.value || targetPage < 1
+    || (delta !== 0 || targetView !== view.value) && pendingRead.value) return;
   const turn = liveness.begin();
-  busy.value = true; error.value = ""; page.value += delta;
-  try { await load(turn); } catch (cause) { if (liveness.isCurrent(turn)) failure(cause); }
+  busy.value = true; error.value = "";
+  try { await load(turn, targetPage, targetView); }
+  catch (cause) { if (liveness.isCurrent(turn)) failure(cause); }
   finally { if (liveness.isCurrent(turn)) busy.value = false; }
 }
 async function switchTo(next: MessageView) {
-  if (busy.value || next === view.value || pendingRead.value) return;
-  view.value = next; await refresh();
+  if (next !== view.value) await refresh(0, next);
 }
 async function reload() { await refresh(); await loadDuty(); }
 async function read(id: string, kind?: ReminderMessage["kind"]) {

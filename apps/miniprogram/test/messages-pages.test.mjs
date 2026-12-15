@@ -144,3 +144,24 @@ test("shared custody transfer stays in the admin inbox without an unsupported na
     assert.equal(row.businessDisplay, "人员交接");
     assert.equal(row.link, "");
 });
+
+test("a failed next page preserves the visible page and the next tap retries it", async () => {
+    const { page, services } = fixture();
+    const reads = [];
+    let fail = true;
+    services.sessions.request = async (_method, path) => {
+        const number = Number(new URL(path, "https://fams.invalid").searchParams.get("page"));
+        reads.push(number);
+        if (number === 2 && fail) { fail = false; throw new Error("offline"); }
+        return { items: [{ ...todo, id: String(number) }], total: 60, unread: 60 };
+    };
+    await page.onShow();
+    await page.onNext();
+    assert.equal(page.data.page, 1);
+    assert.equal(page.data.rows[0].id, "1");
+    assert.ok(page.data.error);
+    await page.onNext();
+    assert.deepEqual(reads, [1, 2, 2]);
+    assert.equal(page.data.page, 2);
+    assert.equal(page.data.rows[0].id, "2");
+});

@@ -92,6 +92,43 @@ describe("message centre", () => {
     expect(writes[0]).toMatchObject({ path: "/messages/TODO/42/read" });
     wrapper.unmount();
   });
+  it("keeps failed pagination in sync and opens a new filter on its first page", async () => {
+    let failPage = true, failSwitch = true;
+    api.request.mockImplementation(async (path: string) => {
+      const { searchParams } = new URL(path, "https://fams.invalid");
+      const filter = searchParams.get("view"), current = searchParams.get("page");
+      if (filter === "INBOX" && current === "2" && failPage) {
+        failPage = false; throw new Error("offline");
+      }
+      if (filter === "EXCEPTION" && failSwitch) {
+        failSwitch = false; throw new Error("offline");
+      }
+      return { items: [{ ...todo, businessId: filter === "EXCEPTION" ? "901" : current }],
+        total: filter === "EXCEPTION" ? 1 : 60, unread: 1, view: filter };
+    });
+    const wrapper = mount(MessageCenterView, { global: { stubs: { RouterLink: true } } });
+    const button = (label: string) => wrapper.findAll("button").find(item => item.text() === label)!;
+    await flushPromises();
+    await button("下一页").trigger("click");
+    await flushPromises();
+    expect(button("上一页").element.disabled).toBe(true);
+    expect(wrapper.get("article").text()).toContain("报废申请 1");
+    await button("下一页").trigger("click");
+    await flushPromises();
+    expect(api.request).toHaveBeenLastCalledWith("/messages?view=INBOX&page=2&pageSize=20");
+    expect(wrapper.get("article").text()).toContain("报废申请 2");
+
+    await button("异常清单").trigger("click");
+    await flushPromises();
+    expect(api.request).toHaveBeenLastCalledWith("/messages?view=EXCEPTION&page=1&pageSize=20");
+    expect(button("我的消息").element.disabled).toBe(true);
+    expect(wrapper.get("article").text()).toContain("报废申请 2");
+    await button("异常清单").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("article").text()).toContain("报废申请 901");
+    expect(button("异常清单").element.disabled).toBe(true);
+    wrapper.unmount();
+  });
   it("hides the exception tab from employees and clears a late inbox after the account switches", async () => {
     api.session.user = { id: "9", roles: ["EMPLOYEE"] };
     let complete!: (value: unknown) => void;

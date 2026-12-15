@@ -10,7 +10,7 @@ interface Row extends Message { rowKey: string; label: string; businessDisplay: 
     deadlineDisplay: string; link: string }
 interface Data { rows: Row[]; page: number; total: number; unread: number; busy: boolean; retryable: boolean;
     error: string; notice: string; exception: boolean }
-interface Context { data: Data; setData(value: Partial<Data>): void; onRefresh(): Promise<void> }
+interface Context { data: Data; setData(value: Partial<Data>): void }
 interface Event { currentTarget: { dataset: { id: string; kind: string } } }
 
 const TIERS: Record<string, string> = { DUE_IN_3_DAYS: "提前3日", DUE_IN_1_DAY: "提前1日",
@@ -74,9 +74,9 @@ export function createMessagesPage(getServices: () => MiniServices, view: "INBOX
             if (!services?.sessions.identity) services?.navigate("/pages/login/index");
         }
     };
-    const load = async (page: Context) => {
+    const load = async (page: Context, targetPage = page.data.page) => {
         const value = await services!.sessions.request("GET",
-            `/api/v1/mini/messages?view=${view}&page=${page.data.page}&pageSize=20`) as { items: Message[]; total: number; unread: number };
+            `/api/v1/mini/messages?view=${view}&page=${targetPage}&pageSize=20`) as { items: Message[]; total: number; unread: number };
         const accountId = services!.sessions.identity?.accountId;
         return { rows: value.items.map(row => ({ ...row, rowKey: `${row.kind}:${row.id}`, label: label(row), link: link(row, accountId),
             businessDisplay: BUSINESSES[row.businessType] ?? row.businessType,
@@ -107,6 +107,15 @@ export function createMessagesPage(getServices: () => MiniServices, view: "INBOX
         } catch (error) { if (valid(current)) failed(page, error, true); }
         finally { finish(page, current); }
     };
+    const refresh = async (page: Context, targetPage: number) => {
+        if (!authorized(page) || !services || page.data.busy) return;
+        const current = generation; page.setData({ busy: true, error: "" });
+        try {
+            const value = await load(page, targetPage);
+            if (valid(current)) page.setData({ ...value, page: targetPage, retryable: pending !== null });
+        } catch (error) { if (valid(current)) failed(page, error); }
+        finally { finish(page, current); }
+    };
     return {
         data: empty(exception),
         async onShow(this: Context) {
@@ -123,13 +132,7 @@ export function createMessagesPage(getServices: () => MiniServices, view: "INBOX
         },
         onHide(this: Context) { live = false; generation++; this.setData(empty(exception)); },
         onUnload(this: Context) { live = false; clear(this); },
-        async onRefresh(this: Context) {
-            if (!authorized(this) || !services || this.data.busy) return;
-            const current = generation; this.setData({ busy: true, error: "" });
-            try { const value = await load(this); if (valid(current)) this.setData({ ...value, retryable: pending !== null }); }
-            catch (error) { if (valid(current)) failed(this, error); }
-            finally { finish(this, current); }
-        },
+        async onRefresh(this: Context) { await refresh(this, this.data.page); },
         async onRead(this: Context, event: Event) {
             const id = event.currentTarget.dataset.id;
             if (!authorized(this) || !services || this.data.busy || pending
@@ -147,12 +150,12 @@ export function createMessagesPage(getServices: () => MiniServices, view: "INBOX
         async onRetry(this: Context) { await perform(this); },
         async onNext(this: Context) {
             if (!this.data.busy && !pending && this.data.page * 20 < this.data.total) {
-                this.setData({ page: this.data.page + 1 }); await this.onRefresh();
+                await refresh(this, this.data.page + 1);
             }
         },
         async onPrevious(this: Context) {
             if (!this.data.busy && !pending && this.data.page > 1) {
-                this.setData({ page: this.data.page - 1 }); await this.onRefresh();
+                await refresh(this, this.data.page - 1);
             }
         },
     };
