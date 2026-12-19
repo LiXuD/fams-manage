@@ -1,8 +1,8 @@
 # FAMS 第六阶段：技术开发与实现计划
 
-> 版本：V1.2 · 进度核对日期：2026-12-14
+> 版本：V1.3 · 进度核对日期：2026-12-19
 > [任务台账](#5-里程碑与任务台账) · [当前检查点](#2-当前检查点) · [执行记录](#3-执行记录)
-> 内部功能开发和自验已完成。D6-27 交接进行中，合并提交的远端 CI 失败，外部联调、真机和业务验证待执行。
+> 内部功能开发和自验已完成。D6-27 交接进行中，历史 OpenAPI 差异已在本地双基线复验通过。新提交的远端 CI、外部联调、真机和业务验证分别核验。
 > 项目阶段唯一入口：[DESIGN-HANDOFF.md](../../../DESIGN-HANDOFF.md)。  
 > 维护责任：开发负责人按用户授权执行开发与自验，不另设开发复核人。业务验证安排在内部功能完成后，范围变更仍由用户确认。
 
@@ -455,7 +455,7 @@ Agent-Limitation: 真机弱网联调尚未完成，本任务不得标记已验�
 | G5 第六阶段收口 | D6-24 通知与异常跟进 | L | D6-08A；全量规则依赖 D6-15、18、20、22 | R-04/R-08 | 完整时限、工作日、去重升级、无人处理及管理员恢复 | IN_PROGRESS | 内部功能已在 2ae87389 开发自验通过。D6-24D 真实通道依赖单列，父项保留。见[通知任务卡](../../development/D6-24-task-card.md)。 |
 | G5 | D6-25 报表与工作台 | L | D6-08A、D6-18、D6-23 | R-02/R-03 | 指标分母/排除项、导出、审计、抽样辅助，不新增抽样管理模块 | DEV_VERIFIED | 2ae87389 开发验证通过，结合 14 专题和 19 条导出、费用授权、指标样本与抽样验证。代表性人员和真实业务样本留到业务验证。见[报表复验](../../development/D6-26-coverage.md#pc-页面与模板)。 |
 | G5 | D6-26 全范围联调 | XL | 已开发功能可按域进入联调；全部内部功能齐备后跑总回归 | R-02/R-04/R-05 | 40 页、F01～F10、AC-01～53 开发回归及问题清单，完成开发后另验真实渠道与真机 | DEV_VERIFIED | 2ae87389 已完成 A/B/C 开发自验。开发模式下无已知未关闭的功能阻断。真实设备、渠道、业务验收与正式 QA 另记。见[覆盖记录](../../development/D6-26-coverage.md#固定候选开发门禁)。 |
-| G5 | D6-27 QA 交接 | M | D6-26；QA 环境和资源 | R-03/R-04/R-05 | 固定候选版本、环境/数据、性能脚本、安全清单、备份恢复脚本及交接 | IN_PROGRESS | [交接材料](../../development/D6-27-handoff.md)及 [53 条业务验证表](../../development/D6-27-business-verification.csv)已备齐。使用 2ae87389 产品，46637dae 工具及证据。正式移交等待独立 QA 环境和资源。 |
+| G5 | D6-27 QA 交接 | M | D6-26；QA 环境和资源 | R-03/R-04/R-05 | 固定候选版本、环境/数据、性能脚本、安全清单、备份恢复脚本及交接 | IN_PROGRESS | [交接材料](../../development/D6-27-handoff.md)及 [53 条业务验证表](../../development/D6-27-business-verification.csv)已备齐。使用 2ae87389 产品，46637dae 工具及证据。正式移交等待独立 QA 环境和资源。2026-12-19 `362d3c53` 对历史及合入前基线均无兼容性错误或警告，按交接单核验双端版本和新提交 CI。 |
 
 #### 5.1 必需子任务与验收编号
 
@@ -726,8 +726,8 @@ Agent-Limitation: 真机弱网联调尚未完成，本任务不得标记已验�
 | 核对对象 | 依据与结论 |
 |---|---|
 | 产品候选 | `2ae87389` 通过[开发门禁](../../development/D6-26-coverage.md#固定候选开发门禁)。`46637dae` 包含复验工具和证据，`fbf82a95` 完成交接材料。 |
-| 主线 | `6636235e` 合入上述成果，文件树与 `fbf82a95` 相同。原整改分支和临时工作树仅用于追溯。 |
-| 远端检查 | [合并提交的 required-ci](https://github.com/LiXuD/fams-manage/actions/runs/49198191349) 失败。详见[失败记录](#2026-12-14-主线交接与远端检查)。D6-03B 的历史通过只证明当次工作流验证。 |
+| 主线 | `5788de74` 合入远端消息翻页修复及本地交接文档，`362d3c53` 为兼容性修复候选，`d96ef085` 补齐 Vite 依赖修复。新一轮联调需使用包含两次修复的后端、Web 和小程序。 |
+| 远端检查 | [6636235e 失败](https://github.com/LiXuD/fams-manage/actions/runs/49198191349)，[fb3ed1ed 通过](https://github.com/LiXuD/fams-manage/actions/runs/49480607704)。两次比较基线不同。交接时按实际受测 SHA 查询 [required-ci](https://github.com/LiXuD/fams-manage/actions/workflows/required-ci.yml)，分支保护仍按开发期约定后置。 |
 | 交接 | 按 [D6-27](../../development/D6-27-handoff.md) 分别准备独立 QA 环境、真实外部资源、设备和业务验证。开放任务以[父子任务台账](#5-里程碑与任务台账)为准。 |
 
 ### 3. 执行记录
@@ -3084,3 +3084,18 @@ D6-27 已启动，提交环境、样本、性能工具、安全清单、故障�
 核对 `git diff --exit-code fbf82a95 6636235e` 和候选到合并提交的产品目录差异。D6-26 开发自验结论保持原候选范围，D6-27 继续交接。
 
 [GitHub Actions 49198191349](https://github.com/LiXuD/fams-manage/actions/runs/49198191349/job/151349162600) 对 `6636235e` 的检查失败。先核对运行环境下载 Maven 3.9.16 的可用性，日志显示 Wrapper 下载失败，契约验证和 Java clean 未完成。另以 `d947f397` 为基线复查 oasdiff 的 111 个错误和 12 个警告，包括 `GET /messages` 响应枚举新增 `RESULT`。需逐项判定客户端兼容性，修复后在对应提交重新验证。保留原比较基线及失败记录。
+
+### 2026-12-19 D6-27 主线同步与历史接口兼容性
+
+本地 b9e492b2 和远端 fb3ed1ed 从 6636235e 分叉，普通合并 5788de74 保留双方提交。远端 49480607704 相对 6636235e 通过，原运行 49198191349 重试时 Maven 已恢复，针对 d947f397 的 111 个错误和 12 个警告仍存在。开始核验旧响应及新版双端，保持字段授权与业务回执不变。
+
+修复候选 `362d3c53` 在 31 个成功响应保留默认 JSON，并为两端提供显式扩展格式。消息按版本在分页、统计及读取前区分结果类型。返厂在授权脱敏后投影旧格式，未改持久化数据或原键回执。旧格式无法表达未获授权的确认轮数时拒绝该报表请求。见 [D6-27 版本与恢复说明](../../development/D6-27-handoff.md#2026-12-19-双端响应兼容性)。
+
+- 本机 macOS arm64、Java 21.0.7、Node 24.18.0、Python 3.12、MySQL 8.4.11。oasdiff 1.37.0 使用工作流的路径归一脚本。d947f397 → fb3ed1ed 重现 79 条可空错误、32 条枚举错误和 12 条警告，退出 1。d947f397、fb3ed1ed 分别对修复版运行 `oasdiff breaking --fail-on WARN`，均为 0 错误、0 警告，退出 0。未增加豁免。CI 保留增量比较并新增历史基线检查。
+- `npm run test:web` 465 项、`npm run test:mini` 380 项，类型检查、lint、双端构建通过。小程序首次运行两处上传请求头断言缺少 Accept，保留原断言并补齐后复跑通过。逐项比对 764 个操作，Web 484 个中 16 个、小程序 280 个中 15 个选择扩展格式。
+- 复用 `scripts/verify-d6-03a.py` 的隔离 Compose 和环境，分别执行 `./mvnw -pl backend -D<开关>=true -Dtest=<用例> test`。d6.12.handover.runtime 对应 HandoverHttpTest#partialFulfillmentNotifiesCreatorAndAdminsWithoutASecondApproval，d6.24.duty.runtime 对应 DutyHttpRuntimeCase，d6.20.repair.factory.runtime 对应 RepairFactoryHttpRuntimeCase。核验旧版过滤与未读数、回执、费用授权及撤权、导出、返厂写入和重放。三组分别通过 1、1、47 项，均无跳过，退出 0。已清理本轮容器、网络及卷。
+- `./mvnw -pl backend -Pquality -Dtest=ReminderWireShapeTest,ReportWireShapeTest,RepairFactoryWireShapeTest,FamsArchitectureTest,FamsArchitectureRulesTest test` 通过 57 项，`spotbugs:check` 退出 0。D6-26 证据脚本与 D6-26/27 工具测试 11 项通过，历史证据仍只归原候选。
+- 独立工作树运行 `python3 -Bu scripts/verify-d6-02c.py`。764 个操作、170 个示例、97 项契约测试及真实契约校验通过。两次生成 Java 709 个文件、TypeScript 目标 684 个文件，差异为零，均编译通过。首次在保留门禁 D6-02A 退出 1，默认环境为 Java 25、Node 16。分段复跑显式指定 Java 21.0.7、Node 24.18.0、npm 11.16.0。`scripts/verify-d6-02a.py` 退出 0，默认 Java 测试报告 687 项，跳过 183 项，失败和错误均为零。按开关实跑的结果单列，不累加。
+- `d96ef085` 单独修复 [Vite 开发服务器安全公告](https://github.com/advisories/GHSA-p4f5-76q4-ffq7) 导致的高危审计阻断，8.3.4 升至 8.3.7。全新锁定安装后确认实际构建版本，复跑双端测试、构建、类型、lint 和 `verify_dependency_integrity` 均退出 0。全量审计剩 16 项中风险，排除开发依赖后为零。未执行强制升级。
+- `scripts/verify-d6-02b.py` 退出 0，覆盖再次执行 D6-02A、无效迁移拒绝、隔离库恢复、应用与 MySQL 重启及三项实际 HTTP 测试，三项均无跳过。容器与卷已按本次标识清理。上述为分段复跑，未重跑完整产品门禁。新提交 required-ci、真实渠道、设备、独立 QA、业务签收及生产验收单列。
+- 两个原分支尖端均为合并后主线祖先。提交前按工作树核对 GitNexus，增量索引遇到 file_fts 不一致，备份后强制重建并核对 HEAD。大文件契约与计划通过源码和脚本直接核验。复现前检查独立工作树的 Java 和 Node 实际版本，使用锁文件重新安装，勿依赖本机缓存或复用业务身份。
