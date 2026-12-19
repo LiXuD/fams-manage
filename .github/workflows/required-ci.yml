@@ -107,6 +107,14 @@ jobs:
             options+=(--err-ignore contracts/compatibility/455ba00-csrf.txt)
           fi
           rtk proxy oasdiff breaking --fail-on ERR "${options[@]}" "$normalized_base" "$spec"
+      - name: Check original v1 client compatibility
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: |
+          spec=contracts/fams-core-v1.yaml
+          original=d947f397f3b6627da36e350cc58aadc0df255bf3
+          rtk proxy git show "$original:$spec" > "$RUNNER_TEMP/fams-original.yaml"
+          rtk proxy python3 scripts/normalize-ci-contract.py "$RUNNER_TEMP/fams-original.yaml" "$RUNNER_TEMP/fams-v1.yaml"
+          rtk proxy oasdiff breaking --fail-on WARN "$RUNNER_TEMP/fams-v1.yaml" "$spec"
       - name: Validate contract, examples and generated types
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: |

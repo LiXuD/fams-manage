@@ -1765,7 +1765,19 @@ class RepairFactoryHttpRuntimeCase {
         db.update("DELETE FROM fams_account_field_permission WHERE authorization_id=951003 AND permission_code='REPAIR_COST'");
         try {
             assertEquals(403, post(fixture.warehouse, url, version, nonce, body).statusCode());
-            assertTrue(privateDetail(fixture.warehouse, id).path("costSummary").isNull());
+            var legacy = ok(get(fixture.warehouse, path(id, "")));
+            assertFalse(legacy.has("costSummary"));
+            var approved = legacy.path("approvedScope");
+            if (approved.isObject()) {
+                assertEquals("已隐藏", approved.path("requestReason").asText());
+                assertTrue(approved.path("requestBasis").isObject());
+                assertEquals(0, approved.path("requestBasis").size());
+                assertFalse(approved.has("costPolicy"));
+            }
+            var extended = ok(http.send(HttpRequest.newBuilder(uri(path(id, "")))
+                    .header("Accept", "application/vnd.fams.v1.1+json")
+                    .header("Cookie", fixture.warehouse.cookie()).GET().build(), HttpResponse.BodyHandlers.ofString()));
+            assertTrue(extended.path("costSummary").isNull());
             var hidden = privateRound(fixture.warehouse, id, round);
             assertTrue(hidden.path("actualCost").isNull());
             assertTrue(hidden.path("costFact").isNull());

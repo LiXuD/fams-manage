@@ -33,7 +33,7 @@ test("factory upload uses an owned immutable copy, complete frozen versions and 
     fs.writeFileSync(f.source, "source changed after selection");
     await f.client.uploadFactoryEvidence(route, file, mutation);
     const upload = f.uploads[0]; assert.equal(upload.bytes.toString(), "selected original bytes");
-    assert.deepEqual(upload.header, { "X-FAMS-Mini-Session": saved.sessionToken, "Idempotency-Key": mutation.key, "If-Match-Version": "3" });
+    assert.deepEqual(upload.header, { Accept: "application/vnd.fams.v1.1+json", "X-FAMS-Mini-Session": saved.sessionToken, "Idempotency-Key": mutation.key, "If-Match-Version": "3" });
     assert.deepEqual(upload.formData, { roundVersion: "2", assetVersion: "8", ownershipVersion: "4", lockVersion: "0",
         purpose: "FACTORY_ACK", originalFilename: "厂家接收.png", declaredContentType: "image/png" });
     assert.equal(upload.identity, undefined); assert.equal(Object.isFrozen(file), true);
@@ -134,7 +134,7 @@ test("financial and replacement originals use the factory route and retain priva
     for (const purpose of ["QUOTE", "COST_RECEIPT", "PARTS_CHANGE", "REPLACEMENT"]) {
         await f.client.uploadFactoryEvidence(route, file, { ...mutation, purpose });
         const upload = f.uploads.at(-1); assert.equal(upload.formData.purpose, purpose);
-        assert.deepEqual(upload.header, { "X-FAMS-Mini-Session": saved.sessionToken, "Idempotency-Key": mutation.key, "If-Match-Version": "3" });
+        assert.deepEqual(upload.header, { Accept: "application/vnd.fams.v1.1+json", "X-FAMS-Mini-Session": saved.sessionToken, "Idempotency-Key": mutation.key, "If-Match-Version": "3" });
         assert.equal(upload.bytes.toString(), "selected original bytes");
     }
 });

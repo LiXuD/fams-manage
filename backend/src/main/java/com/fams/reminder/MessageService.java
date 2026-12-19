@@ -159,21 +159,22 @@ public class MessageService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public ReminderViews.MessagePage list(RequisitionActorContext.Actor actor, String view, int page, int pageSize) {
+    public ReminderViews.MessagePage list(RequisitionActorContext.Actor actor, String view, int page,
+            int pageSize, boolean extended) {
         var current = actors.revalidateRepairParticipantLocked(actor);
         var exception = "EXCEPTION".equals(view);
         if (exception && !current.has(Role.ASSET_ADMIN) && !current.has(Role.WAREHOUSE_OPERATOR)) {
             throw new ReminderFailure(403, "MESSAGE_SCOPE_FORBIDDEN");
         }
-        var sql = exception ? exceptionSql(current) : inboxSql(current);
-        var args = exception ? exceptionArgs(current) : inboxArgs(current);
+        var sql = exception ? exceptionSql(current) : inboxSql(current, extended);
+        var args = exception ? exceptionArgs(current) : inboxArgs(current, extended);
         var paged = new ArrayList<>(args);
         paged.addAll(List.of(pageSize, (long) (page - 1) * pageSize));
         var rows = repository.page(sql, paged);
         var read = readIds(current.id(), rows);
         var unreadArgs = new ArrayList<>(args);
         unreadArgs.add(current.id());
-        var items = rows.stream().map(row -> ReminderViews.messageItem(row, read)).toList();
+        var items = rows.stream().map(row -> ReminderViews.messageItem(row, read, extended)).toList();
         var total = Objects.requireNonNull(db.queryForObject("SELECT COUNT(*) FROM (" + sql + ") m",
                 Long.class, args.toArray()));
         var unread = Objects.requireNonNull(db.queryForObject("SELECT COUNT(*) FROM (" + sql + ") m WHERE"
@@ -243,7 +244,7 @@ public class MessageService {
         return invitationOnly(current) ? active : " (t.business_type<>'REPAIR_TECH' OR " + active + ")";
     }
 
-    private String inboxSql(RequisitionActorContext.Current current) {
+    private String inboxSql(RequisitionActorContext.Current current, boolean extended) {
         if (invitationOnly(current)) {
             return TODO_COLUMNS + " t.assignee_account_id=? AND " + invitationScope(current);
         }
@@ -252,14 +253,14 @@ public class MessageService {
                 + addressed("t", "assignee_account_id", "pool_type", pools)
                 + " UNION ALL" + REMINDER_COLUMNS + NEWEST_OCCURRENCE
                 + addressed("r", "recipient_account_id", "recipient_pool_type", pools)
-                + " UNION ALL" + RESULT_COLUMNS + resultScope(current);
+                + (extended ? " UNION ALL" + RESULT_COLUMNS + resultScope(current) : "");
     }
 
     private static String resultScope(RequisitionActorContext.Current current) {
         return current.has(Role.ASSET_ADMIN) ? " q.submitted_at IS NOT NULL" : " q.creator_account_id=?";
     }
 
-    private List<Object> inboxArgs(RequisitionActorContext.Current current) {
+    private List<Object> inboxArgs(RequisitionActorContext.Current current, boolean extended) {
         if (invitationOnly(current)) {
             return List.of(current.id());
         }
@@ -269,7 +270,7 @@ public class MessageService {
         args.addAll(pools);
         args.add(current.id());
         args.addAll(pools);
-        if (!current.has(Role.ASSET_ADMIN)) {
+        if (extended && !current.has(Role.ASSET_ADMIN)) {
             args.add(current.id());
         }
         return List.copyOf(args);

@@ -2574,7 +2574,11 @@ class HandoverHttpTest {
         assertEquals(1, count("SELECT COUNT(*) FROM fams_requisition_decision WHERE request_id=?", id));
         assertEquals(0, count("SELECT COUNT(*) FROM fams_todo WHERE business_type='REQUISITION'"
                 + " AND business_id=? AND pool_type='ASSET_ADMIN' AND todo_status='OPEN'", id));
-        var inbox = proxyMiniCall(token, "GET", "/messages?view=INBOX", null);
+        var legacy = JSON.readTree(proxyMiniCall(token, "GET", "/messages?view=INBOX", null).body());
+        assertFalse(legacy.path("items").valueStream().anyMatch(m -> "RESULT".equals(m.path("kind").asText())));
+        var inbox = extendedInbox(token);
+        assertEquals(legacy.path("total").asLong() + 1, JSON.readTree(inbox.body()).path("total").asLong());
+        assertEquals(legacy.path("unread").asLong() + 1, JSON.readTree(inbox.body()).path("unread").asLong());
         assertEquals(200, inbox.statusCode(), inbox.body());
         var results = JSON.readTree(inbox.body()).path("items").valueStream()
                 .filter(m -> "RESULT".equals(m.path("kind").asText()) && id.equals(m.path("businessId").asText()))
@@ -2587,18 +2591,27 @@ class HandoverHttpTest {
             for (var viewer : java.util.List.of(other, employee, employee, admin)) {
                 var read = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
                         + "/api/v1/messages/RESULT/" + resultId + "/read"))
+                        .header("Accept", "application/vnd.fams.v1.1+json")
                         .header("Cookie", viewer.cookie()).header("X-CSRF-Token", viewer.csrf())
                         .header("Idempotency-Key", key()).POST(HttpRequest.BodyPublishers.noBody()).build();
                 assertEquals(viewer == other ? 404 : 200, http.send(read, HttpResponse.BodyHandlers.ofString()).statusCode());
             }
             assertEquals(2, count("SELECT COUNT(*) FROM fams_message_receipt WHERE message_kind='RESULT'"
                     + " AND message_id=?", resultId));
-            assertTrue(JSON.readTree(proxyMiniCall(token, "GET", "/messages?view=INBOX", null).body())
+            assertTrue(JSON.readTree(extendedInbox(token).body())
                     .path("items").valueStream().anyMatch(m -> "RESULT".equals(m.path("kind").asText())
                             && resultId.equals(m.path("id").asText()) && m.path("read").asBoolean()));
         } finally {
             jdbc.update("DELETE FROM fams_message_receipt WHERE message_kind='RESULT' AND message_id=?", resultId);
         }
+    }
+
+
+    private HttpResponse<String> extendedInbox(String token) throws Exception {
+        return http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                + "/api/v1/mini/messages?view=INBOX"))
+                .header("X-FAMS-Mini-Session", token).header("Accept", "application/vnd.fams.v1.1+json")
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
     }
 
     @Test

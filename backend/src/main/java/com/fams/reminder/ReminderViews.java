@@ -45,9 +45,14 @@ public final class ReminderViews {
     }
 
     static MessageItem messageItem(MessageReadRepository.MessageRow row, Set<String> read) {
+        return messageItem(row, read, true);
+    }
+
+    static MessageItem messageItem(MessageReadRepository.MessageRow row, Set<String> read, boolean extended) {
+        String parent = Objects.toString(row.parentBusinessType(), "");
         return new MessageItem(row.messageKind(), Long.toString(row.id()), row.businessType(),
                 Long.toString(row.businessId()), Objects.toString(row.parentBusinessId(), ""),
-                Objects.toString(row.parentBusinessType(), ""), row.stage(), row.objectStage(), row.poolType(),
+                !extended && "TRANSFER".equals(parent) ? "" : parent, row.stage(), row.objectStage(), row.poolType(),
                 Objects.toString(row.assigneeAccountId(), ""), row.moment().toInstant(ZoneOffset.UTC).toString(),
                 row.deadlineAt() == null ? "" : row.deadlineAt().toInstant(ZoneOffset.UTC).toString(),
                 read.contains(row.messageKind() + ":" + row.id()));

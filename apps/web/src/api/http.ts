@@ -112,6 +112,18 @@ export async function requestBlob<E>(url: string, failed: (status: number) => E,
   return await response.blob();
 }
 
+const EXTENDED_JSON = "application/vnd.fams.v1.1+json";
+
+function needsExtendedResponse(method: string, route: string): boolean {
+  if (method === "GET") {
+    return route === "/messages" || /^\/repairs\/\d+\/factory$/.test(route) || route === "/operations-reports/repair-operations";
+  }
+  if (method !== "POST") return false;
+  return /^\/messages\/(TODO|REMINDER|RESULT)\/\d+\/read$/.test(route)
+    || /^\/repairs\/\d+\/factory\/(scopes|scope-decision|scope-withdrawal|rounds)$/.test(route)
+    || /^\/repairs\/\d+\/factory\/rounds\/\d+\/(cancel|dispatch|receive-original|quotes|cost|parts|replacements|evidence)$/.test(route);
+}
+
 export async function requestJson<T, E>(path: string, profile: Profile<E>, init: RequestInit = {}): Promise<T> {
   const method = init.method ?? "GET";
   const headers: Record<string, string> = {};
@@ -132,6 +144,8 @@ export async function requestJson<T, E>(path: string, profile: Profile<E>, init:
     }
     else if (init.json !== undefined) body = JSON.stringify(init.json);
   }
+  const route = (init.prefix ?? "") + path.split("?")[0];
+  if (needsExtendedResponse(method, route)) headers.Accept = EXTENDED_JSON;
   const response = await fetch(apiUrl(path, init.prefix), {
     method,
     credentials: "include",

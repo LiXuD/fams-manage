@@ -1,3 +1,15 @@
+const EXTENDED_JSON = "application/vnd.fams.v1.1+json";
+
+function needsExtendedResponse(method: string, route: string): boolean {
+  if (method === "GET") {
+    return route === "/messages" || /^\/repairs\/\d+\/factory$/.test(route);
+  }
+  if (method !== "POST") return false;
+  return /^\/messages\/(TODO|REMINDER|RESULT)\/\d+\/read$/.test(route)
+    || /^\/repairs\/\d+\/factory\/(scopes|scope-decision|scope-withdrawal|rounds)$/.test(route)
+    || /^\/repairs\/\d+\/factory\/rounds\/\d+\/(cancel|dispatch|receive-original|quotes|cost|parts|replacements|evidence)$/.test(route);
+}
+
 /** Runtime ports map to wx.request and synchronous wx storage when pages are connected. */
 export interface MiniRuntime {
     request(input: { url: string; method: string; header: Record<string, string>; data?: unknown }):
@@ -111,7 +123,7 @@ export class MiniSessionClient {
         this.runtime.verifyFactoryEvidence({ identity: { accountId: session.accountId, bindingId: session.bindingId }, file });
         this.assertGeneration(generation);
         const response = await this.runtime.upload({ url: this.origin + path, filePath: file.path,
-            header: { "X-FAMS-Mini-Session": session.sessionToken, "Idempotency-Key": mutation.key, "If-Match-Version": String(mutation.version) },
+            header: { Accept: EXTENDED_JSON, "X-FAMS-Mini-Session": session.sessionToken, "Idempotency-Key": mutation.key, "If-Match-Version": String(mutation.version) },
             formData: Object.freeze({ roundVersion: String(mutation.roundVersion), assetVersion: String(mutation.assetVersion),
                 ownershipVersion: String(mutation.ownershipVersion), lockVersion: String(mutation.lockVersion), purpose: mutation.purpose,
                 originalFilename: file.name, declaredContentType: file.contentType }) });
@@ -221,6 +233,7 @@ export class MiniSessionClient {
         if (!session) throw new MiniRequestError(401, "AUTH_SESSION_INVALID");
         const generation = this.generation;
         const header: Record<string, string> = { "X-FAMS-Mini-Session": session.sessionToken };
+        if (needsExtendedResponse(method, pathname.slice("/api/v1/mini".length))) header.Accept = EXTENDED_JSON;
         if (mutation) {
             if (mutation.key.length < 16 || mutation.key.length > 128
                 || !Number.isSafeInteger(mutation.version) || mutation.version < 0) {

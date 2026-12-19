@@ -1369,7 +1369,10 @@ class DutyHttpRuntimeCase {
         assertEquals(403, code(get(warehouse, endpoint + ".csv" + window + "&kind=FACTORY")));
         assertEquals(400, code(get(administrator, endpoint + "?from=2026-11-04&toExclusive=2026-11-01&kind=FACTORY")));
         var factoryUrl = endpoint + window + "&kind=FACTORY";
-        var masked = ok(get(administrator, factoryUrl));
+        var denied = get(administrator, factoryUrl);
+        assertEquals(403, code(denied));
+        assertTrue(denied.body().contains("AUTH_FORBIDDEN"));
+        var masked = ok(extendedReport(administrator, factoryUrl));
         assertEquals(3, masked.path("totals").path("count").asInt());
         assertTrue(masked.path("totals").path("confirmedCostCount").isNull());
         assertTrue(masked.path("totals").path("actualCost").isNull());
@@ -1403,7 +1406,14 @@ class DutyHttpRuntimeCase {
         var revoked = get(administrator, endpoint + ".csv" + window + "&kind=FACTORY");
         assertEquals(200, code(revoked));
         assertEquals(3, revoked.body().lines().skip(1).filter(line -> line.endsWith(",")).count());
-        assertTrue(ok(get(administrator, factoryUrl)).path("totals").path("actualCost").isNull());
+        assertEquals(403, code(get(administrator, factoryUrl)));
+        assertTrue(ok(extendedReport(administrator, factoryUrl)).path("totals").path("actualCost").isNull());
+    }
+
+    private HttpResponse<String> extendedReport(Session session, String path) throws Exception {
+        return http.send(HttpRequest.newBuilder(URI.create(base() + path))
+                .header("Accept", "application/vnd.fams.v1.1+json").header("Cookie", session.cookie())
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private void verifyScrapDispositionReport(Session administrator, Session warehouse) throws Exception {

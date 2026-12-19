@@ -115,3 +115,16 @@ describe("共享 HTTP 底座的失败契约", () => {
       .rejects.toMatchObject({ status: 404, code: "PHOTO_READ_FAILED" });
   });
 });
+
+it("仅对扩展响应协商新版消息、返厂与报表格式", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => reply({})));
+  await requestJson("/messages?view=INBOX", profile);
+  await requestJson("/messages/RESULT/42/read", profile, { method: "POST" });
+  await requestJson("/2/factory", profile, { prefix: "/repairs" });
+  await requestJson("/2/factory/rounds/5/parts", profile, { prefix: "/repairs", method: "POST" });
+  await requestJson("/operations-reports/repair-operations?kind=FACTORY", profile);
+  await requestJson("/2/factory/rounds/5/parts", profile, { prefix: "/repairs" });
+  await requestJson("/messages/reminders/42/follow-up", profile, { method: "POST" });
+  expect(calls().map(([, init]) => new Headers(init.headers).get("Accept")))
+    .toEqual([...Array(5).fill("application/vnd.fams.v1.1+json"), null, null]);
+});

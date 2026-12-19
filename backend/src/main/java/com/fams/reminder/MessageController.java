@@ -1,6 +1,7 @@
 package com.fams.reminder;
 
 import com.fams.auth.RequisitionActorContext;
+import com.fams.contract.ResponseFormat;
 import com.fams.product.contract.model.ErrorResponse;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -16,6 +17,8 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.context.request.NativeWebRequest;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -39,18 +42,27 @@ class MessageController {
     }
 
     @GetMapping
-    ReminderViews.MessagePage list(
+    ResponseEntity<ReminderViews.MessagePage> list(NativeWebRequest request,
             @RequestParam(defaultValue = "INBOX") @Pattern(regexp = "INBOX|EXCEPTION") String view,
             @RequestParam(defaultValue = "1") @Min(1) @Max(1000000) int page,
-            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
-        return messages.list(actors.capture(), view, page, pageSize);
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize)
+            throws HttpMediaTypeNotAcceptableException {
+        var format = ResponseFormat.select(request);
+        return ResponseEntity.ok().varyBy("Accept").contentType(format)
+                .body(messages.list(actors.capture(), view, page, pageSize, format.equals(ResponseFormat.V11)));
     }
 
     @PostMapping("/{kind}/{id}/read")
-    ReminderViews.MessageReadReceipt read(@PathVariable @Pattern(regexp = "TODO|REMINDER|RESULT") String kind,
+    ResponseEntity<ReminderViews.MessageReadReceipt> read(NativeWebRequest request,
+            @PathVariable @Pattern(regexp = "TODO|REMINDER|RESULT") String kind,
             @PathVariable @Min(1) long id,
-            @RequestHeader("Idempotency-Key") @Size(min = 16, max = 128) String key) {
-        return messages.read(actors.capture(), kind, id);
+            @RequestHeader("Idempotency-Key") @Size(min = 16, max = 128) String key)
+            throws HttpMediaTypeNotAcceptableException {
+        var format = ResponseFormat.select(request);
+        if ("RESULT".equals(kind) && !format.equals(ResponseFormat.V11)) {
+            throw new ReminderFailure(404, "MESSAGE_NOT_AVAILABLE");
+        }
+        return ResponseEntity.ok().varyBy("Accept").contentType(format).body(messages.read(actors.capture(), kind, id));
     }
 
     @ExceptionHandler(ReminderFailure.class)

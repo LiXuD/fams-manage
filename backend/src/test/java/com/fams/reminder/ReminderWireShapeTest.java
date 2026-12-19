@@ -2,7 +2,13 @@ package com.fams.reminder;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.fams.contract.ResponseFormat;
+
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.context.request.ServletWebRequest;
 
 import tools.jackson.databind.ObjectMapper;
 
@@ -25,6 +31,29 @@ import java.util.Set;
  */
 class ReminderWireShapeTest {
     private static final ObjectMapper JSON = new ObjectMapper();
+
+    @Test
+    void onlyAnExplicitAcceptEnablesTheExtendedFormat() throws HttpMediaTypeNotAcceptableException {
+        var request = new MockHttpServletRequest();
+        var web = new ServletWebRequest(request);
+        assertEquals(MediaType.APPLICATION_JSON, ResponseFormat.select(web));
+        request.addHeader("Accept", "*/*");
+        assertEquals(MediaType.APPLICATION_JSON, ResponseFormat.select(web));
+        request.removeHeader("Accept");
+        request.addHeader("Accept", ResponseFormat.EXTENDED + ";q=0, application/json");
+        assertEquals(MediaType.APPLICATION_JSON, ResponseFormat.select(web));
+        request.removeHeader("Accept");
+        request.addHeader("Accept", ResponseFormat.EXTENDED);
+        assertEquals(ResponseFormat.V11, ResponseFormat.select(web));
+    }
+
+    @Test
+    void transferParentTypeIsOnlyExposedInExtendedMessages() {
+        var row = new MessageReadRepository.MessageRow("TODO", 1L, "ITEM_TARGET_CHANGE", 2L, 3L,
+                "TRANSFER", "APPROVAL", "", "ASSET_ADMIN", null, LocalDateTime.of(2026, 12, 19, 0, 0), null);
+        assertEquals("", ReminderViews.messageItem(row, Set.of(), false).parentBusinessType());
+        assertEquals("TRANSFER", ReminderViews.messageItem(row, Set.of(), true).parentBusinessType());
+    }
 
     @Test
     void todoItemMatchesLegacyProjectionWithTimestampMomentAndNullDeadline() {

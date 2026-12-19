@@ -171,3 +171,15 @@ test("finding lookup permits encoded legacy business codes only in its exact GET
     await assert.rejects(client.request("POST", base + query));
     assert.equal(rt.requests.length, 1);
 });
+
+test("only message and factory operations with an extended response opt in", async () => {
+    const rt = runtime(saved);
+    const client = new MiniSessionClient("https://api.example.test", rt);
+    for (const [method, route] of [["GET", "messages?view=INBOX"], ["POST", "messages/RESULT/7/read"],
+        ["GET", "repairs/4/factory"], ["POST", "repairs/4/factory/rounds/8/cost"],
+        ["GET", "repairs/4/factory/rounds"], ["POST", "auth/logout"]]) {
+        await client.request(method, "/api/v1/mini/" + route);
+    }
+    assert.deepEqual(rt.requests.map(r => r.header.Accept),
+        [...Array(4).fill("application/vnd.fams.v1.1+json"), undefined, undefined]);
+});
