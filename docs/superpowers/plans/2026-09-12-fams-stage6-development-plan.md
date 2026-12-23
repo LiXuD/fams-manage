@@ -455,7 +455,7 @@ Agent-Limitation: 真机弱网联调尚未完成，本任务不得标记已验�
 | G5 第六阶段收口 | D6-24 通知与异常跟进 | L | D6-08A；全量规则依赖 D6-15、18、20、22 | R-04/R-08 | 完整时限、工作日、去重升级、无人处理及管理员恢复 | IN_PROGRESS | 内部功能已在 2ae87389 开发自验通过。D6-24D 真实通道依赖单列，父项保留。见[通知任务卡](../../development/D6-24-task-card.md)。 |
 | G5 | D6-25 报表与工作台 | L | D6-08A、D6-18、D6-23 | R-02/R-03 | 指标分母/排除项、导出、审计、抽样辅助，不新增抽样管理模块 | DEV_VERIFIED | 2ae87389 开发验证通过，结合 14 专题和 19 条导出、费用授权、指标样本与抽样验证。代表性人员和真实业务样本留到业务验证。见[报表复验](../../development/D6-26-coverage.md#pc-页面与模板)。 |
 | G5 | D6-26 全范围联调 | XL | 已开发功能可按域进入联调；全部内部功能齐备后跑总回归 | R-02/R-04/R-05 | 40 页、F01～F10、AC-01～53 开发回归及问题清单，完成开发后另验真实渠道与真机 | DEV_VERIFIED | 2ae87389 已完成 A/B/C 开发自验。开发模式下无已知未关闭的功能阻断。真实设备、渠道、业务验收与正式 QA 另记。见[覆盖记录](../../development/D6-26-coverage.md#固定候选开发门禁)。 |
-| G5 | D6-27 QA 交接 | M | D6-26；QA 环境和资源 | R-03/R-04/R-05 | 固定候选版本、环境/数据、性能脚本、安全清单、备份恢复脚本及交接 | IN_PROGRESS | [交接材料](../../development/D6-27-handoff.md)及 [53 条业务验证表](../../development/D6-27-business-verification.csv)已备齐。使用 2ae87389 产品，46637dae 工具及证据。正式移交等待独立 QA 环境和资源。2026-12-19 `362d3c53` 对历史及合入前基线均无兼容性错误或警告，按交接单核验双端版本和新提交 CI。 |
+| G5 | D6-27 QA 交接 | M | D6-26；QA 环境和资源 | R-03/R-04/R-05 | 固定候选版本、环境/数据、性能脚本、安全清单、备份恢复脚本及交接 | IN_PROGRESS | [交接材料](../../development/D6-27-handoff.md)及 [53 条业务验证表](../../development/D6-27-business-verification.csv)已备齐。使用 2ae87389 产品，46637dae 工具及证据。正式移交等待独立 QA 环境和资源。2026-12-19 `362d3c53` 对历史及合入前基线均无兼容性错误或警告，按交接单核验双端版本和新提交 CI。2026-12-22 修正调拨审批消息断言，两个真实 HTTP 用例定向通过；CI #32 受 npm 高危审计阻断。2026-12-23 最小更新 parse5 锁定版本，本地审计和双端回归通过；新候选完整 CI 待核验。 |
 
 #### 5.1 必需子任务与验收编号
 
@@ -3099,3 +3099,18 @@ D6-27 已启动，提交环境、样本、性能工具、安全清单、故障�
 - `d96ef085` 单独修复 [Vite 开发服务器安全公告](https://github.com/advisories/GHSA-p4f5-76q4-ffq7) 导致的高危审计阻断，8.3.4 升至 8.3.7。全新锁定安装后确认实际构建版本，复跑双端测试、构建、类型、lint 和 `verify_dependency_integrity` 均退出 0。全量审计剩 16 项中风险，排除开发依赖后为零。未执行强制升级。
 - `scripts/verify-d6-02b.py` 退出 0，覆盖再次执行 D6-02A、无效迁移拒绝、隔离库恢复、应用与 MySQL 重启及三项实际 HTTP 测试，三项均无跳过。容器与卷已按本次标识清理。上述为分段复跑，未重跑完整产品门禁。新提交 required-ci、真实渠道、设备、独立 QA、业务签收及生产验收单列。
 - 两个原分支尖端均为合并后主线祖先。提交前按工作树核对 GitNexus，增量索引遇到 file_fts 不一致，备份后强制重建并核对 HEAD。大文件契约与计划通过源码和脚本直接核验。复现前检查独立工作树的 Java 和 Node 实际版本，使用锁文件重新安装，勿依赖本机缓存或复用业务身份。
+
+### 2026-12-22 D6-27 调拨审批消息响应定向复验
+
+- [CI #30](https://github.com/LiXuD/fams-manage/actions/runs/50949826542) 和 [CI #31](https://github.com/LiXuD/fams-manage/actions/runs/50949902474) 均报新提交信息缺少必需 Agent 字段，且调拨审批 HTTP 断言期望 TRANSFER 实际为空。契约检查通过。历史提交和既有门禁规则保留。
+- 固定基线 34bbd6c，在独立 macOS arm64 工作树使用 Temurin 21.0.13.1、Maven Wrapper 3.9.16、项目固定 MySQL 8.4.11 镜像及随机任务数据库。原测试 approvedTransferTargetChangeRetainsPhysicalFactsAndRequiresOnlyNewRecipient 运行 1 项、失败 1 项（预期 TRANSFER，实际空串），退出 1。临时只调整测试，验证默认 JSON 父类型为空且父 ID 正确，扩展媒体类型返回 TRANSFER 且父 ID 正确；整项通过，退出 0。
+- 经用户批准正式修正 HandoverHttpTest 的 assertTargetApprovalLink：保留默认与显式 Accept 的两套断言，校验响应媒体类型、父业务类型、父 ID，不修改产品实现、契约或门禁。GitNexus 当前基线索引影响分析 LOW，两个直接调用方，0 个生产执行流程。
+- 复用 scripts/verify-d6-03a.py 中的独立 Compose 生命周期，运行命令：`./mvnw -pl backend -Pquality -Dd6.12.handover.runtime=true -Dd6.15.proxy.runtime=true -Dtest=HandoverHttpTest#approvedTransferTargetChangeRetainsPhysicalFactsAndRequiresOnlyNewRecipient+roleRegrantKeepsDisabledRecipientCorrectionPendingUntilExplicitDecision test`。正式测试修正后两项均通过，0 失败、0 错误、0 跳过，退出 0。各轮任务专属容器、网络和命名卷已清理。
+- 当前仅完成定向复验；新候选完整 required-ci、独立 QA、真实渠道、真机及业务签收结果仍单列，不据此认定完整门禁通过。
+
+### 2026-12-23 D6-27 前端测试依赖高危审计修复
+
+- [CI #32](https://github.com/LiXuD/fams-manage/actions/runs/51003159719) 固定候选 28ccf38，提交规范、双基线 OpenAPI、契约及 Java/MySQL 用例、前端双端测试和构建通过。npm 审计报 1 项高危、16 项中危，退出 1；后续 Maven 运行时依赖树及应用/MySQL 最终重启恢复未执行，required-ci 未通过。
+- 12 月 23 日在与该候选应用树相同的独立 macOS arm64 工作树，Node 24.18.0、npm 11.16.0、公共 npm registry，原锁文件审计退出 1：1 项高危、17 项中危。高危项为 Web 开发测试依赖 jsdom 30.1.0 间接引入的 parse5 8.0.1（[GHSA-wp8c-jm64-5g84](https://github.com/advisories/GHSA-wp8c-jm64-5g84)，CVSS 7.5）。原锁文件与 main 34bbd6c 一致，不由调拨测试改动引入。
+- 经用户确认，使用 npm update parse5 --package-lock-only --ignore-scripts --no-audit --no-fund 验证最小锁文件更新：parse5 8.0.1 → 8.1.1（符合 jsdom 的 ^8.0.1），其嵌套 entities 8.1.0 → 9.0.0，同时同步根 package.json 的 license 元数据。未改直接依赖、业务代码、契约或门禁。独立工作树 npm ci --no-audit --no-fund 退出 0，npm ls parse5 entities jsdom 证实安装版本；npm audit --audit-level=high --json 退出 0，高危及严重 0，仍有 17 项中危。
+- npm run lint、npm run typecheck、npm run test:web（465/465）、npm run build:web、npm run test:mini（380/380）、npm run build --workspace @fams/miniprogram 全部退出 0。依赖修复的本地结果不代表完整 CI、正式 QA、真实渠道或真机验收；需新候选完整 required-ci 完成最终恢复及其他门禁。
