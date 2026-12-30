@@ -5231,15 +5231,22 @@ class HandoverHttpTest {
 
     private void assertTargetApprovalLink(Session reviewer, String changeId, String type, String businessId)
             throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/messages"))
-                .header("Cookie", reviewer.cookie()).GET().build();
-        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
-        assertEquals(200, response.statusCode(), response.body());
-        var item = JSON.readTree(response.body()).path("items").valueStream()
-                .filter(m -> "ITEM_TARGET_CHANGE".equals(m.path("businessType").asText())
-                        && changeId.equals(m.path("businessId").asText())).findFirst().orElseThrow();
-        assertEquals(type, item.path("parentBusinessType").asText());
-        assertEquals(businessId, item.path("parentBusinessId").asText());
+        for (boolean extended : List.of(false, true)) {
+            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/messages"))
+                    .header("Cookie", reviewer.cookie());
+            String mediaType = extended ? "application/vnd.fams.v1.1+json" : "application/json";
+            if (extended) {
+                request.header("Accept", mediaType);
+            }
+            var response = http.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, response.statusCode(), response.body());
+            assertEquals(mediaType, response.headers().firstValue("Content-Type").orElseThrow().split(";")[0]);
+            var item = JSON.readTree(response.body()).path("items").valueStream()
+                    .filter(m -> "ITEM_TARGET_CHANGE".equals(m.path("businessType").asText())
+                            && changeId.equals(m.path("businessId").asText())).findFirst().orElseThrow();
+            assertEquals(!extended && "TRANSFER".equals(type) ? "" : type, item.path("parentBusinessType").asText());
+            assertEquals(businessId, item.path("parentBusinessId").asText());
+        }
     }
 
     private boolean hasHandoverNotice(Session session, long notice) throws Exception {
