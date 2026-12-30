@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.TestWorkers;
+
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -15,7 +17,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -199,7 +200,7 @@ class MiniSessionHttpTest {
     void disableCompetingWithLoginNeverMakesIssuedSessionUsableAfterDisableCommits() throws Exception {
         CountDownLatch disabled = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        try (var pool = Executors.newFixedThreadPool(2)) {
+        try (var pool = TestWorkers.fixed(2)) {
             var disabling = pool.submit(() -> transactions.executeWithoutResult(ignored -> {
                 jdbc.queryForObject("SELECT id FROM fams_system_account WHERE id = ? FOR UPDATE", Long.class, ACCOUNT);
                 jdbc.update("UPDATE fams_system_account SET status = 'DISABLED', auth_epoch = auth_epoch + 1 WHERE id = ?", ACCOUNT);

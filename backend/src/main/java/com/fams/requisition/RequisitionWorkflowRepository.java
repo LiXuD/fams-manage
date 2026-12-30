@@ -1,5 +1,9 @@
 package com.fams.requisition;
 
+import com.fams.asset.AssetBusinessLocks;
+
+import com.fams.masterdata.CurrentParameterQuery;
+
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -117,9 +121,7 @@ class RequisitionWorkflowRepository {
     }
 
     boolean hasActiveAssetLink(long assetId) {
-        return !db.queryForList("""
-                SELECT id FROM fams_asset_business_lock WHERE asset_id=? AND released_at IS NULL FOR UPDATE
-                """, Long.class, assetId).isEmpty();
+        return AssetBusinessLocks.lockOpen(db, assetId);
     }
 
     boolean hasApprovedDecision(long request, long version) {
@@ -156,10 +158,6 @@ class RequisitionWorkflowRepository {
     }
 
     Parameters parameters() {
-        return db.query("""
-                SELECT v.id,v.snapshot_json FROM fams_business_parameter_state s
-                JOIN fams_business_parameter_version v ON v.id=s.current_version_id WHERE s.singleton_id=1
-                """, PARAMETERS).stream().findFirst().orElse(null);
+        return CurrentParameterQuery.read(db, PARAMETERS);
     }
-
 }

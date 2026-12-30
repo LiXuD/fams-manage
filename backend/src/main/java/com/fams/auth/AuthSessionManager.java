@@ -11,6 +11,7 @@ import jakarta.servlet.http.HttpSession;
 
 final class AuthSessionManager {
 
+    private static final System.Logger LOG = System.getLogger(AuthSessionManager.class.getName());
     static final String SESSION_ATTRIBUTE = "fams.auth.session";
     static final int IDLE_TIMEOUT_SECONDS = 30 * 60;
     private static final Duration ABSOLUTE_TIMEOUT = Duration.ofHours(8);
@@ -24,10 +25,7 @@ final class AuthSessionManager {
     }
 
     AuthSession start(HttpServletRequest request, AuthAccount account) {
-        HttpSession previous = request.getSession(false);
-        if (previous != null) {
-            previous.invalidate();
-        }
+        invalidate(request);
         HttpSession session = request.getSession(true);
         session.setMaxInactiveInterval(IDLE_TIMEOUT_SECONDS);
         Instant now = clock.instant();
@@ -108,8 +106,9 @@ final class AuthSessionManager {
     private void invalidate(HttpSession session) {
         try {
             session.invalidate();
-        } catch (IllegalStateException ignored) {
-            // An already invalidated session satisfies the requested outcome.
+        } catch (IllegalStateException alreadyInvalid) {
+            // A concurrent logout can complete between getSession(false) and invalidate().
+            LOG.log(System.Logger.Level.DEBUG, "Session already invalidated by another request");
         }
     }
 }

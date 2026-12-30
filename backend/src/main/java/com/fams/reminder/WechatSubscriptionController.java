@@ -1,6 +1,7 @@
 package com.fams.reminder;
 
 import com.fams.auth.RequisitionActorContext;
+import com.fams.contract.ErrorResponses;
 import com.fams.product.contract.model.ErrorResponse;
 import com.fams.product.contract.model.MiniSubscriptionVisibility;
 import com.fams.product.contract.model.WechatSubscriptionGrant;
@@ -9,7 +10,6 @@ import com.fams.product.contract.model.WechatSubscriptionGrantRequest;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
-import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.context.annotation.Profile;
@@ -48,8 +48,6 @@ class WechatSubscriptionController {
 
     @ExceptionHandler(ReminderFailure.class)
     ResponseEntity<ErrorResponse> rejection(ReminderFailure failure, HttpServletRequest request) {
-        UUID id = request.getAttribute("fams.request.id") instanceof UUID value ? value : UUID.randomUUID();
-        return ResponseEntity.status(failure.status()).body(new ErrorResponse(failure.getMessage(),
-                failure.getMessage(), id, Map.of()));
+        return ErrorResponses.response(failure.status(), failure.getMessage(), request);
     }
 }

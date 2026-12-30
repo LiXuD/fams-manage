@@ -1,5 +1,6 @@
 package com.fams.loss;
 
+import com.fams.attachment.AttachmentHttp;
 import com.fams.auth.RequisitionActorContext;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -57,17 +58,7 @@ public class LossPhotoController {
             @RequestHeader("Idempotency-Key") UUID key,
             @RequestParam("file") MultipartFile file)
             throws IOException {
-        var actor = actors.capture();
-        try (var bytes = file.getInputStream()) {
-            return photos.upload(
-                    actor,
-                    id,
-                    version,
-                    key,
-                    file.getOriginalFilename(),
-                    file.getContentType(),
-                    bytes);
-        }
+        return AttachmentHttp.upload(actors.capture(), id, version, key, file, photos::upload);
     }
 
     @PostMapping("/{id}/photos/{object}/download-grant")
@@ -95,19 +86,6 @@ public class LossPhotoController {
             @PathVariable UUID object,
             @RequestParam("grant") @Size(max = 256) String token)
             throws IOException {
-        var content = photos.read(actors.capture(), id, object, token);
-        return ResponseEntity.ok()
-                .contentType(org.springframework.http.MediaType.parseMediaType(content.mime()))
-                .contentLength(content.bytes().length)
-                .cacheControl(org.springframework.http.CacheControl.noStore())
-                .header("X-Content-Type-Options", "nosniff")
-                .header(
-                        org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
-                        org.springframework.http.ContentDisposition.attachment()
-                                .filename(
-                                        content.filename(), java.nio.charset.StandardCharsets.UTF_8)
-                                .build()
-                                .toString())
-                .body(content.bytes());
+        return AttachmentHttp.download(photos.read(actors.capture(), id, object, token));
     }
 }

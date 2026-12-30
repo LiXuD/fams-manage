@@ -2,11 +2,13 @@ package com.fams.assetimport;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 /** Fixed batch, authorization and asset projections for publication and rollback. */
@@ -40,9 +42,32 @@ class AssetImportExecutionRepository {
             new DataClassRowMapper<>(PublishedAsset.class);
 
     private final JdbcTemplate db;
+    private final NamedParameterJdbcTemplate named;
 
     AssetImportExecutionRepository(JdbcTemplate db) {
         this.db = db;
+        this.named = new NamedParameterJdbcTemplate(db);
+    }
+
+    boolean hasDownstreamEvent(List<Long> assetIds, String originEvent) {
+        // 阿里规约 04：列表和事件类型均由 JDBC 绑定。
+        return !named.queryForList("""
+                SELECT 1 FROM fams_asset_timeline_event
+                WHERE asset_id IN (:ids) AND event_type<>:origin LIMIT 1
+                """, Map.of("ids", assetIds, "origin", originEvent), Integer.class).isEmpty();
+    }
+
+    /** Opening locks belong to this batch. Only other active business locks block rollback. */
+    boolean hasExternalLock(List<Long> assetIds, UUID batchId) {
+        return !named.queryForList("""
+                SELECT 1 FROM fams_asset_business_lock l
+                WHERE l.asset_id IN (:ids) AND l.released_at IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM fams_scrap_request r WHERE r.id=l.business_id
+                        AND l.business_type='SCRAP' AND r.initial_batch_id=:batch)
+                    AND NOT EXISTS (SELECT 1 FROM fams_repair_request r WHERE r.id=l.business_id
+                        AND l.business_type='REPAIR' AND r.initial_batch_id=:batch)
+                LIMIT 1
+                """, Map.of("ids", assetIds, "batch", batchId.toString()), Integer.class).isEmpty();
     }
 
     PublicationBatch lockPublicationBatch(UUID batchId) {

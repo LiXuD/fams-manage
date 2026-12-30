@@ -5,6 +5,7 @@ import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
+import com.fams.persistence.StoredFingerprint;
 import com.fams.proxy.ProxyReceiptPort;
 import com.fams.proxy.ProxyViews;
 import com.fams.proxy.ProxyViews.ConfirmationRow;
@@ -21,12 +22,10 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
-import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -142,35 +141,7 @@ class RequisitionProxyConfirmationService {
         }
         var snapshot = business(businessType).snapshot(actor, input.businessId(), input.itemId(), true);
         same(snapshot, input.snapshot());
-        if (!Boolean.TRUE.equals(input.targetOrAuthorizedProxyReceived())
-                || input.actualReceivedAt().isAfter(clock.instant())
-                || !Set.of("SIGNED_RECEIPT", "LOGISTICS_RECEIPT", "AUTHORIZED_PROXY")
-                        .contains(input.evidenceKind())
-                || !Set.of("SCAN_CONFIRMED", "CODE_CONFIRMED", "MANUAL_RECORD")
-                        .contains(input.collectionMethod())
-                || "MANUAL_RECORD".equals(input.collectionMethod())
-                        && blank(input.manualReason())) {
-            throw invalid("PROXY_RECEIPT_EVIDENCE_REQUIRED");
-        }
-        requireDelegation(input.delegatedReceipt(), input.evidenceKind(),
-                input.delegationRelationship(), input.delegationBasis());
-        if (!input.delegatedReceipt() && (input.actualSignerEmployeeId() == null
-                || !input.actualSignerEmployeeId()
-                        .toString()
-                        .equals(snapshot.targetEmployeeId()))) {
-            throw invalid("PROXY_RECEIPT_SIGNER_MISMATCH");
-        }
-        if (!input.observedAssetCode().equals(snapshot.assetCode())) {
-            throw conflict("PROXY_RECEIPT_ASSET_MISMATCH");
-        }
-        if (input.previousConfirmationId() != null) {
-            var previous = row(input.previousConfirmationId(), false);
-            if (!businessType.equals(previous.businessType())
-                    || previous.businessId() != input.businessId()
-                    || previous.itemId() != input.itemId()) {
-                throw conflict("PROXY_RECEIPT_PREVIOUS_MISMATCH");
-            }
-        }
+        verifyProxyEvidence(input, snapshot, businessType);
         Instant now = now();
         db.update(
                 "INSERT INTO fams_proxy_confirmation"
@@ -213,6 +184,39 @@ class RequisitionProxyConfirmationService {
                 current.id(), id, businessType, input.businessId(), input.itemId());
         return finish(current, "createProxyConfirmation", key, input, id,
                 ProxyViews.confirmation(json, row(id, false)));
+    }
+
+    private void verifyProxyEvidence(RequisitionProxyConfirmationController.Draft input,
+            ProxyViews.ProxySnapshot snapshot, String businessType) {
+        if (!Boolean.TRUE.equals(input.targetOrAuthorizedProxyReceived())
+                || input.actualReceivedAt().isAfter(clock.instant())
+                || !Set.of("SIGNED_RECEIPT", "LOGISTICS_RECEIPT", "AUTHORIZED_PROXY")
+                        .contains(input.evidenceKind())
+                || !Set.of("SCAN_CONFIRMED", "CODE_CONFIRMED", "MANUAL_RECORD")
+                        .contains(input.collectionMethod())
+                || "MANUAL_RECORD".equals(input.collectionMethod())
+                        && blank(input.manualReason())) {
+            throw invalid("PROXY_RECEIPT_EVIDENCE_REQUIRED");
+        }
+        requireDelegation(input.delegatedReceipt(), input.evidenceKind(),
+                input.delegationRelationship(), input.delegationBasis());
+        if (!input.delegatedReceipt() && (input.actualSignerEmployeeId() == null
+                || !input.actualSignerEmployeeId()
+                        .toString()
+                        .equals(snapshot.targetEmployeeId()))) {
+            throw invalid("PROXY_RECEIPT_SIGNER_MISMATCH");
+        }
+        if (!input.observedAssetCode().equals(snapshot.assetCode())) {
+            throw conflict("PROXY_RECEIPT_ASSET_MISMATCH");
+        }
+        if (input.previousConfirmationId() != null) {
+            var previous = row(input.previousConfirmationId(), false);
+            if (!businessType.equals(previous.businessType())
+                    || previous.businessId() != input.businessId()
+                    || previous.itemId() != input.itemId()) {
+                throw conflict("PROXY_RECEIPT_PREVIOUS_MISMATCH");
+            }
+        }
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
@@ -571,11 +575,7 @@ class RequisitionProxyConfirmationService {
     }
 
     private String hash(byte[] bytes) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (java.security.NoSuchAlgorithmException error) {
-            throw new IllegalStateException(error);
-        }
+        return StoredFingerprint.hash(bytes);
     }
 
     private boolean blank(String value) {

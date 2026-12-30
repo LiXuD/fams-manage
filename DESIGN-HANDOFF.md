@@ -2,6 +2,8 @@
 
 **2026-12-19 · 第 6 步交接中。** 内部开发候选 `2ae87389` 通过[原开发门禁](docs/development/D6-26-coverage.md#固定候选开发门禁)。`5788de74` 同步双方 main 历史。`362d3c53` 修复消息、返厂和报表响应兼容性，历史基线和合入前基线本地均无错误或警告。`d96ef085` 另修复 Vite 依赖审计阻断。正式 QA、业务签收和生产验收仍待完成。
 
+**Java 专项交接（2026-12-30）**　[分支审查已完成](docs/development/2026-12-27-java-backend-branches.md#第十一轮至收尾)，累计分支覆盖 99.92%。[11 个未命中分支](docs/development/2026-12-30-java-branch-disposition.csv)保留原判断，按清单所列条件复查。[真实 HTTP、MySQL 与全量回归](docs/development/2026-12-27-java-backend-branches.md#真实-httpmysql-与全量回归)通过，Java 3,027 项、Web 465 项、小程序 380 项全部实跑。npm 高危门禁通过，仍有 17 项中危告警。交付时保留远端主线的许可证、依赖锁和双格式消息断言。新提交的 required-ci 以对应 SHA 的运行结果为准，产品阶段与验收状态不变。
+
 ## 接手顺序
 
 1. 按[开发计划检查点](docs/superpowers/plans/2026-09-12-fams-stage6-development-plan.md#2-当前检查点)核对实际提交与 [required-ci](https://github.com/LiXuD/fams-manage/actions/workflows/required-ci.yml)。[原远端通过记录](https://github.com/LiXuD/fams-manage/actions/runs/49480607704)仅覆盖 `fb3ed1ed`。后端、Web、小程序使用同一修复版本，验证默认与扩展响应。

@@ -3,6 +3,8 @@ package com.fams.auth;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.NativeProcess;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -162,13 +164,7 @@ class RequisitionHttpTest {
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
         builder.environment().put("FAMS_TEST_WECHAT_CODE", code);
         builder.redirectErrorStream(true);
-        var process = builder.start();
-        assertTrue(process.waitFor(45, TimeUnit.SECONDS), "Native request journey timed out");
-        String output =
-                new String(
-                        process.getInputStream().readAllBytes(),
-                        java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 45);
         assertEquals(
                 1,
                 count(

@@ -314,13 +314,46 @@ class AssetReturnService {
         if (replay != null) { return replay; }
         state(row, version, "WAREHOUSE_PROCESSING");
         currentAsset(row);
+        requireInspectionVersion(input, row);
+        long lockVersion = repository.lockVersion(row.assetId(), "ASSET_RETURN", id);
+        if (lockVersion != input.lockVersion()) { throw new LoanFailure("RETURN_LOCK_CHANGED", 409); }
+        boolean missing = "MISSING".equals(input.result());
+        verifyInspectedTarget(missing, input, row);
+        assets.inspect(row.assetId(), input.assetVersion(), input.result(), input.warehouseId(),
+                input.locationId(), current.id(), id, clock.instant());
+        if (!missing && row.loanId() != null) {
+            if (db.update("UPDATE fams_loan SET relation_status='RETURNED',closed_at=?,updated_at=?,version=version+1"
+                    + " WHERE id=? AND relation_status='OPEN'", now(), now(), row.loanId()) != 1) {
+                throw new LoanFailure("RETURN_LOAN_CHANGED", 409);
+            }
+        }
+        boolean damaged = "DAMAGED".equals(input.result());
+        if (!missing) {
+            release(id, damaged ? "TRANSFERRED_TO_FOLLOWUP" : "RETURN_ACCEPTED");
+        }
+        openInspectionFollowup(missing, damaged, id, row, current, input, actor);
+        db.update("UPDATE fams_asset_return SET return_status=?,inspection_result=?,inspection_reason=?,warehouse_id=?,"
+                + "location_id=?,completed_at=?,version=version+1 WHERE id=?", missing ? "TRANSFERRED" : "COMPLETED",
+                input.result(), input.reason(), input.warehouseId(), input.locationId(), now(), id);
+        closeTodos(id);
+        if (!missing && row.loanId() != null && linkedLoss(row)) {
+            reminders.refresh(row.loanId());
+        }
+        audit(actor, current, id, "RETURN_INSPECTED", version, version + 1, input);
+        LOG.info("Completed asset return inspection actor={} returnId={} result={}", current.id(), id, input.result());
+        return finish(current, "inspect", key, hash, id);
+    }
+
+    private static void requireInspectionVersion(AssetReturnController.Inspection input,
+            AssetReturnRepository.ReturnRow row) {
         if (input.assetVersion() != row.assetVersion()
                 || !List.of("NORMAL", "DAMAGED", "MISSING").contains(input.result())) {
             throw new LoanFailure("RETURN_INSPECTION_INVALID", 409);
         }
-        long lockVersion = repository.lockVersion(row.assetId(), "ASSET_RETURN", id);
-        if (lockVersion != input.lockVersion()) { throw new LoanFailure("RETURN_LOCK_CHANGED", 409); }
-        boolean missing = "MISSING".equals(input.result());
+    }
+
+    private void verifyInspectedTarget(boolean missing, AssetReturnController.Inspection input,
+            AssetReturnRepository.ReturnRow row) {
         if (!missing) {
             if (input.observedCode() == null || input.observedCode().isBlank()) {
                 throw new LoanFailure("RETURN_PHYSICAL_REQUIRED", 400); }
@@ -334,18 +367,11 @@ class AssetReturnService {
                 throw new LoanFailure("RETURN_MISSING_LOSS_FACTS_REQUIRED", 400);
             }
         }
-        assets.inspect(row.assetId(), input.assetVersion(), input.result(), input.warehouseId(),
-                input.locationId(), current.id(), id, clock.instant());
-        if (!missing && row.loanId() != null) {
-            if (db.update("UPDATE fams_loan SET relation_status='RETURNED',closed_at=?,updated_at=?,version=version+1"
-                    + " WHERE id=? AND relation_status='OPEN'", now(), now(), row.loanId()) != 1) {
-                throw new LoanFailure("RETURN_LOAN_CHANGED", 409);
-            }
-        }
-        boolean damaged = "DAMAGED".equals(input.result());
-        if (!missing) {
-            release(id, damaged ? "TRANSFERRED_TO_FOLLOWUP" : "RETURN_ACCEPTED");
-        }
+    }
+
+    private void openInspectionFollowup(boolean missing, boolean damaged, long id,
+            AssetReturnRepository.ReturnRow row, Current current, AssetReturnController.Inspection input,
+            Actor actor) {
         if (missing || damaged) {
             String type = missing ? "LOST_REPORT" : "REPAIR";
             db.update("INSERT INTO fams_return_followup"
@@ -364,16 +390,6 @@ class AssetReturnService {
                         + " VALUES ('ASSET_ADMIN','RETURN_REPAIR',?,'FOLLOWUP','OPEN',?)", next, now());
             }
         }
-        db.update("UPDATE fams_asset_return SET return_status=?,inspection_result=?,inspection_reason=?,warehouse_id=?,"
-                + "location_id=?,completed_at=?,version=version+1 WHERE id=?", missing ? "TRANSFERRED" : "COMPLETED",
-                input.result(), input.reason(), input.warehouseId(), input.locationId(), now(), id);
-        closeTodos(id);
-        if (!missing && row.loanId() != null && linkedLoss(row)) {
-            reminders.refresh(row.loanId());
-        }
-        audit(actor, current, id, "RETURN_INSPECTED", version, version + 1, input);
-        LOG.info("Completed asset return inspection actor={} returnId={} result={}", current.id(), id, input.result());
-        return finish(current, "inspect", key, hash, id);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)

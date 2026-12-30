@@ -41,7 +41,7 @@ import java.util.UUID;
 /** Factory-private data never enters the common repair event detail. */
 @Service
 @Profile("fams-product")
-public class RepairFactoryService {
+public class RepairFactoryService implements FactoryRepairLossPort {
     private record ScopeOpinion(
             long id,
             String judgement,
@@ -53,6 +53,7 @@ public class RepairFactoryService {
 
     private final RepairCostAccess costAccess;
     private final JdbcTemplate db;
+    private final RepairWorkflowWrites workflowWrites;
     private final RepairFactoryFactsRepository facts;
     private final RepairReadRepository repairsRead;
     private final RepairCollaborationRepository collaboration;
@@ -100,6 +101,7 @@ public class RepairFactoryService {
         this.factoryReplacements = factoryReplacements;
         this.json = json;
         this.clock = clock;
+        this.workflowWrites = new RepairWorkflowWrites(db, json, clock);
         this.actors = actors;
         this.assets = assets;
         this.factory = factory;
@@ -188,8 +190,7 @@ public class RepairFactoryService {
         var pending = scope(id, "PENDING");
         var approved = scope(id, "APPROVED");
         var active = factory.active(id);
-        boolean owner = owner(current, row);
-        boolean processing = "WAREHOUSE_PROCESSING".equals(row.repairStatus());
+        var access = new FactoryAccess(owner(current, row), "WAREHOUSE_PROCESSING".equals(row.repairStatus()));
         Long lockVersion = lockVersion(row);
         var pendingScope = pending == null ? null : RepairViews.factoryScope(json, pending);
         var approvedScope = approved == null ? null : RepairViews.factoryScope(json, approved);
@@ -211,43 +212,42 @@ public class RepairFactoryService {
                 summary,
                 evidence.getIfAvailable() != null,
                 costSummary,
-                new RepairViews.FactoryActions(
-                        owner
-                                && processing
-                                && pending == null
-                                && approved == null
-                                && active == null
-                                && handled(id)
-                                && !outstanding(id),
-                        current.has(Role.ASSET_ADMIN) && processing && pending != null
-                                && (visible || "NO_COST".equals(pending.costPolicy())),
-                        processing && pending != null,
-                        owner
-                                && processing
-                                && approved != null
-                                && pending == null
-                                && active == null
-                                && handled(id)
-                                && !outstanding(id),
-                        owner
-                                && processing
-                                && active != null
-                                && "PENDING_DISPATCH".equals(active.roundStatus()),
-                        owner
-                                && processing
-                                && active != null
-                                && "PENDING_DISPATCH".equals(active.roundStatus()),
-                        owner
-                                && processing
-                                && active != null
-                                && "DISPATCHED".equals(active.roundStatus())
-                                && !originalDestroyed(id, active.id()),
-                        owner && processing && active != null,
-                        visible && owner
-                                && processing
-                                && pending == null
-                                && handled(id)
-                                && !outstanding(id)));
+                factoryActions(id, current, access, pending, approved != null, active, visible));
+    }
+
+    private record FactoryAccess(boolean owner, boolean processing) { }
+
+    private RepairViews.FactoryActions factoryActions(long id, Current current, FactoryAccess access,
+            RepairFactoryScopeRepository.Scope pending, boolean approved, RepairFactoryRoundRepository.Round active,
+            boolean visible) {
+        boolean processing = access.processing();
+        boolean manages = access.owner() && processing;
+        boolean canDecide = mayDecideScope(current, processing, pending, visible);
+        boolean canWithdraw = processing && pending != null;
+        boolean activeOwner = manages && active != null;
+        boolean pendingDispatch = activeOwner && "PENDING_DISPATCH".equals(active.roundStatus());
+        boolean canReceive = activeOwner && "DISPATCHED".equals(active.roundStatus())
+                && !originalDestroyed(id, active.id());
+        // Reuse one eligibility check for scope, round and cost actions in this repeatable-read transaction.
+        boolean ready = readyForScope(id, manages, pending, active, visible);
+        boolean readyForRound = ready && active == null;
+        return new RepairViews.FactoryActions(readyForRound && !approved, canDecide, canWithdraw,
+                readyForRound && approved, pendingDispatch, pendingDispatch, canReceive, activeOwner,
+                    ready && visible);
+    }
+
+    private static boolean mayDecideScope(Current current, boolean processing,
+            RepairFactoryScopeRepository.Scope pending, boolean visible) {
+        return current.has(Role.ASSET_ADMIN) && processing && pending != null
+                && (visible || "NO_COST".equals(pending.costPolicy()));
+    }
+
+    private boolean readyForScope(long id, boolean manages, RepairFactoryScopeRepository.Scope pending,
+            RepairFactoryRoundRepository.Round active, boolean visible) {
+        if (!manages || pending != null || active != null && !visible) {
+            return false;
+        }
+        return handled(id) && !outstanding(id);
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
@@ -356,7 +356,7 @@ public class RepairFactoryService {
                 policy.mode(),
                 policy.limit());
         long scope = lastId();
-        todo(id, "FACTORY_SCOPE_APPROVAL", "ASSET_ADMIN", null);
+        workflowWrites.todo(id, "FACTORY_SCOPE_APPROVAL", "ASSET_ADMIN", null);
         advance(
                 actor,
                 current,
@@ -434,28 +434,7 @@ public class RepairFactoryService {
             throw new RepairFailure(400, "REPAIR_FACTORY_SCOPE_RESULT_INVALID");
         }
         var original = json.readTree(pending.requestSnapshotJson());
-        if ("APPROVE".equals(input.result())
-                && (row.assetVersion() != original.path("assetVersion").asLong()
-                        || row.ownershipVersion()
-                                != original.path("ownershipVersion").asLong()
-                        || row.processorAccountId()
-                                != original.path("processorAccountId").asLong())) {
-            conflict(actor, current, row, "REPAIR_FACTORY_SCOPE_BASIS_CHANGED");
-        }
-        if ("APPROVE".equals(input.result())) {
-            var policy = costs().policy(pending);
-            if (!policy.covers(costs().total(row.id()))) {
-                throw new RepairFailure(409, "REPAIR_FACTORY_COST_SCOPE_REQUIRED");
-            }
-            if (original.has("costBasis")
-                    && !original.get("costBasis")
-                            .equals(
-                                    json.readTree(
-                                            json.writeValueAsString(
-                                                    costs().basis(row.id()))))) {
-                throw new RepairFailure(409, "REPAIR_FACTORY_SCOPE_BASIS_CHANGED");
-            }
-        }
+        validateScopeApproval(input, row, original, actor, current, pending);
         lock(row, original.path("lockVersion").asLong());
         var frozen = new LinkedHashMap<String, Object>();
         frozen.put("request", original);
@@ -495,6 +474,33 @@ public class RepairFactoryService {
                 role);
         return remember(
                 current, operation, key, fingerprint, row.id(), input.scopeId(), null);
+    }
+
+    private void validateScopeApproval(RepairFactoryInput.ScopeDecision input,
+            RepairFactoryHeaderRepository.Header row, JsonNode original, RequisitionActorContext.Actor actor,
+            RequisitionActorContext.Current current, RepairFactoryScopeRepository.Scope pending) {
+        if ("APPROVE".equals(input.result())
+                && (row.assetVersion() != original.path("assetVersion").asLong()
+                        || row.ownershipVersion()
+                                != original.path("ownershipVersion").asLong()
+                        || row.processorAccountId()
+                                != original.path("processorAccountId").asLong())) {
+            conflict(actor, current, row, "REPAIR_FACTORY_SCOPE_BASIS_CHANGED");
+        }
+        if ("APPROVE".equals(input.result())) {
+            var policy = costs().policy(pending);
+            if (!policy.covers(costs().total(row.id()))) {
+                throw new RepairFailure(409, "REPAIR_FACTORY_COST_SCOPE_REQUIRED");
+            }
+            if (original.has("costBasis")
+                    && !original.get("costBasis")
+                            .equals(
+                                    json.readTree(
+                                            json.writeValueAsString(
+                                                    costs().basis(row.id()))))) {
+                throw new RepairFailure(409, "REPAIR_FACTORY_SCOPE_BASIS_CHANGED");
+            }
+        }
     }
 
     @Transactional(
@@ -544,6 +550,23 @@ public class RepairFactoryService {
         }
         var identity =
                 assets.snapshot(row.assetId(), input.assetVersion(), "UNDER_REPAIR");
+        var round = insertRound(id, row, input, identity, current);
+        workflowWrites.todo(id, "FACTORY_DISPATCH", "WAREHOUSE_OPERATOR", current.id());
+        advance(
+                actor,
+                current,
+                row,
+                "FACTORY_ROUND_CREATED",
+                input.scopeId(),
+                round,
+                input,
+                Role.WAREHOUSE_OPERATOR);
+        return remember(current, operation, key, fingerprint, id, input.scopeId(), round);
+    }
+
+    private long insertRound(long id, RepairFactoryHeaderRepository.Header row,
+            RepairFactoryInput.RoundCreation input, AssetFactoryRepairPort.Identity identity,
+            RequisitionActorContext.Current current) {
         int next =
                 Objects.requireNonNull(
                         db.queryForObject(
@@ -568,17 +591,7 @@ public class RepairFactoryService {
                 current.id(),
                 now());
         long round = lastId();
-        todo(id, "FACTORY_DISPATCH", "WAREHOUSE_OPERATOR", current.id());
-        advance(
-                actor,
-                current,
-                row,
-                "FACTORY_ROUND_CREATED",
-                input.scopeId(),
-                round,
-                input,
-                Role.WAREHOUSE_OPERATOR);
-        return remember(current, operation, key, fingerprint, id, input.scopeId(), round);
+        return round;
     }
 
     @Transactional(
@@ -675,6 +688,35 @@ public class RepairFactoryService {
                 input.lockVersion());
         var round = round(id, roundId);
         roundGuard(actor, current, row, round, input.roundVersion(), "PENDING_DISPATCH");
+        var dispatchScope = verifyDispatch(id, round, input, row, current, roundId);
+        var next = dispatchAsset(row, input, round, current, id, roundId);
+        db.update(
+                "UPDATE fams_repair_factory_round SET"
+                    + " round_status='DISPATCHED',dispatched_at=?,dispatched_by=?,dispatch_evidence=?,dispatch_scope_id=?,version=version+1"
+                    + " WHERE id=?",
+                input.occurredAt(),
+                current.id(),
+                input.evidence().strip(),
+                dispatchScope.id(),
+                roundId);
+        closeTodo(id, "FACTORY_DISPATCH");
+        workflowWrites.todo(id, "FACTORY_RETURN", "WAREHOUSE_OPERATOR", current.id());
+        advance(
+                actor,
+                current,
+                row.withAssetVersion(next),
+                "FACTORY_ROUND_DISPATCHED",
+                round.scopeId(),
+                roundId,
+                input,
+                Role.WAREHOUSE_OPERATOR);
+        return remember(
+                current, operation, key, fingerprint, id, round.scopeId(), roundId);
+    }
+
+    private RepairFactoryScopeRepository.Scope verifyDispatch(long id, RepairFactoryRoundRepository.Round round,
+            RepairFactoryInput.Dispatch input, RepairFactoryHeaderRepository.Header row,
+            RequisitionActorContext.Current current, long roundId) {
         if (scope(id, "PENDING") != null) {
             throw new RepairFailure(409, "REPAIR_FACTORY_SCOPE_PENDING");
         }
@@ -687,6 +729,12 @@ public class RepairFactoryService {
             throw new RepairFailure(400, "REPAIR_FACTORY_EXPECTED_DATE_INVALID");
         }
         selected(current, id, roundId, input.evidenceIds(), "FACTORY_ACK");
+        return dispatchScope;
+    }
+
+    private long dispatchAsset(RepairFactoryHeaderRepository.Header row, RepairFactoryInput.Dispatch input,
+            RepairFactoryRoundRepository.Round round, RequisitionActorContext.Current current, long id,
+            long roundId) {
         long next =
                 assets.move(
                         row.assetId(),
@@ -702,28 +750,7 @@ public class RepairFactoryService {
                         roundId,
                         input.occurredAt(),
                         now());
-        db.update(
-                "UPDATE fams_repair_factory_round SET"
-                    + " round_status='DISPATCHED',dispatched_at=?,dispatched_by=?,dispatch_evidence=?,dispatch_scope_id=?,version=version+1"
-                    + " WHERE id=?",
-                input.occurredAt(),
-                current.id(),
-                input.evidence().strip(),
-                dispatchScope.id(),
-                roundId);
-        closeTodo(id, "FACTORY_DISPATCH");
-        todo(id, "FACTORY_RETURN", "WAREHOUSE_OPERATOR", current.id());
-        advance(
-                actor,
-                current,
-                row.withAssetVersion(next),
-                "FACTORY_ROUND_DISPATCHED",
-                round.scopeId(),
-                roundId,
-                input,
-                Role.WAREHOUSE_OPERATOR);
-        return remember(
-                current, operation, key, fingerprint, id, round.scopeId(), roundId);
+        return next;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -775,6 +802,7 @@ public class RepairFactoryService {
             long processorAccountId, Instant dispatchedAt) {}
 
     /** Locks the dispatched source until the caller finishes creating the report. */
+    @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public LossSource lossSource(Actor actor, long repairId, long roundId, long repairVersion,
             long roundVersion, long assetVersion, long ownershipVersion, long lockVersion) {
@@ -793,6 +821,7 @@ public class RepairFactoryService {
     }
 
     /** Adopts the existing repair lock without changing the round's physical receipt facts. */
+    @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void handoffToLoss(Actor actor, LossSource source, long reportId, long lockVersion) {
         var current = warehouse(actor);
@@ -819,6 +848,7 @@ public class RepairFactoryService {
     }
 
     /** Restores a rejected or withdrawn initial report to the original repair queue. */
+    @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void restoreFromLoss(Actor actor, long repairId, long roundId, long assetId, long reportId) {
         var current = reader(actor);
@@ -827,6 +857,7 @@ public class RepairFactoryService {
                 row.assetVersion(), "FACTORY_LOSS_RETURNED");
     }
 
+    @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void resumeAfterLoss(Actor actor, long repairId, long roundId, long assetId,
             long reportId, long lossItemId, long assetVersion) {
@@ -855,7 +886,7 @@ public class RepairFactoryService {
                 + " AND released_at IS NULL", repairId, repairId, assetId, reportId, lossItemId) != 1) {
             throw new RepairFailure(409, "REPAIR_FACTORY_LOCK_CHANGED");
         }
-        todo(repairId, "FACTORY_RETURN", "WAREHOUSE_OPERATOR", row.processorAccountId());
+        workflowWrites.todo(repairId, "FACTORY_RETURN", "WAREHOUSE_OPERATOR", row.processorAccountId());
         Role role = current.has(Role.ASSET_ADMIN) ? Role.ASSET_ADMIN : Role.WAREHOUSE_OPERATOR;
         advance(actor, current, row.withAssetVersion(assetVersion), action, round.scopeId(), roundId,
                 Map.of("reportId", Long.toString(reportId)), role);
@@ -899,48 +930,10 @@ public class RepairFactoryService {
         var round = round(id, roundId);
         roundGuard(actor, current, row, round, input.roundVersion(), "DISPATCHED");
         requireOriginalNotDestroyed(id, roundId);
-        if (!input.originalPhysicalIdentityChecked()
-                || !List.of("RESTORED", "STILL_FAULTY").contains(input.conditionResult())) {
-            throw new RepairFailure(400, "REPAIR_FACTORY_ORIGINAL_RECEIPT_REQUIRED");
-        }
-        BigDecimal actualCost =
-                input.actualCost() == null
-                        ? null
-                        : RepairFactoryCostPolicy.amount(input.actualCost());
-        BigDecimal recordedCost = round.actualCost();
-        if (!costAccess.mayRead(current)) {
-            if (actualCost != null || !Boolean.TRUE.equals(input.costUnassessed())) {
-                throw new RepairFailure(403, "REPAIR_FACTORY_COST_PERMISSION_REQUIRED");
-            }
-            // Physical custody can change without changing a previously assessed amount.
-            actualCost = recordedCost;
-        } else {
-            if (actualCost == null && !Boolean.TRUE.equals(input.costUnassessed())
-                    || actualCost != null && Boolean.TRUE.equals(input.costUnassessed())) {
-                throw new RepairFailure(400, "REPAIR_FACTORY_COST_ASSESSMENT_REQUIRED");
-            }
-            if (recordedCost != null && (actualCost == null || recordedCost.compareTo(actualCost) != 0)
-                    || actualCost != null && actualCost.signum() > 0 && recordedCost == null) {
-                throw new RepairFailure(409, "REPAIR_FACTORY_COST_SCOPE_REQUIRED");
-            }
-        }
+        var actualCost = verifyReceiptCost(input, round, current);
         physicalTime(input.occurredAt(), round.dispatchedAt());
         selected(current, id, roundId, input.evidenceIds(), "RECEIPT");
-        long next =
-                assets.move(
-                        row.assetId(),
-                        input.assetVersion(),
-                        round.originalIdentityJson(),
-                        true,
-                        input.observedCode(),
-                        input.observedSerial(),
-                        input.actualLocationId(),
-                        input.locationVersion(),
-                        current.id(),
-                        id,
-                        roundId,
-                        input.occurredAt(),
-                        now());
+        var next = receiveAsset(row, input, round, current, id, roundId);
         db.update(
                 "UPDATE fams_repair_factory_round SET"
                     + " round_status='RECEIVED',received_at=?,received_by=?,"
@@ -967,6 +960,62 @@ public class RepairFactoryService {
                 Role.WAREHOUSE_OPERATOR);
         return remember(
                 current, operation, key, fingerprint, id, round.scopeId(), roundId);
+    }
+
+    private BigDecimal verifyReceiptCost(RepairFactoryInput.OriginalReceipt input,
+            RepairFactoryRoundRepository.Round round, RequisitionActorContext.Current current) {
+        if (!input.originalPhysicalIdentityChecked()
+                || !List.of("RESTORED", "STILL_FAULTY").contains(input.conditionResult())) {
+            throw new RepairFailure(400, "REPAIR_FACTORY_ORIGINAL_RECEIPT_REQUIRED");
+        }
+        BigDecimal actualCost =
+                input.actualCost() == null
+                        ? null
+                        : RepairFactoryCostPolicy.amount(input.actualCost());
+        BigDecimal recordedCost = round.actualCost();
+        if (!costAccess.mayRead(current)) {
+            if (actualCost != null || !Boolean.TRUE.equals(input.costUnassessed())) {
+                throw new RepairFailure(403, "REPAIR_FACTORY_COST_PERMISSION_REQUIRED");
+            }
+            // Physical custody can change without changing a previously assessed amount.
+            actualCost = recordedCost;
+        } else {
+            verifyAssessedCost(actualCost, input, recordedCost);
+        }
+        return actualCost;
+    }
+
+    private static void verifyAssessedCost(BigDecimal actualCost, RepairFactoryInput.OriginalReceipt input,
+            BigDecimal recordedCost) {
+        if (actualCost == null && !Boolean.TRUE.equals(input.costUnassessed())
+                || actualCost != null && Boolean.TRUE.equals(input.costUnassessed())) {
+            throw new RepairFailure(400, "REPAIR_FACTORY_COST_ASSESSMENT_REQUIRED");
+        }
+        if (recordedCost != null && (actualCost == null || recordedCost.compareTo(actualCost) != 0)
+                || actualCost != null && actualCost.signum() > 0 && recordedCost == null) {
+            throw new RepairFailure(409, "REPAIR_FACTORY_COST_SCOPE_REQUIRED");
+        }
+    }
+
+    private long receiveAsset(RepairFactoryHeaderRepository.Header row, RepairFactoryInput.OriginalReceipt input,
+            RepairFactoryRoundRepository.Round round, RequisitionActorContext.Current current, long id,
+            long roundId) {
+        long next =
+                assets.move(
+                        row.assetId(),
+                        input.assetVersion(),
+                        round.originalIdentityJson(),
+                        true,
+                        input.observedCode(),
+                        input.observedSerial(),
+                        input.actualLocationId(),
+                        input.locationVersion(),
+                        current.id(),
+                        id,
+                        roundId,
+                        input.occurredAt(),
+                        now());
+        return next;
     }
 
     private boolean originalDestroyed(long repairId, long roundId) {
@@ -1076,7 +1125,7 @@ public class RepairFactoryService {
                         created.id(),
                         inbound.id(),
                         null);
-        save(current, operation, key, fingerprint, id, result);
+        workflowWrites.receipt(current, operation, key, fingerprint, id, result);
         return visibleReply(current, result);
     }
 
@@ -1163,6 +1212,50 @@ public class RepairFactoryService {
         if (!partsPhase(id, round)) {
             throw new RepairFailure(409, "REPAIR_FACTORY_PARTS_PHASE_INVALID");
         }
+        var part = verifiedPartDetails(input);
+        verifyPartObservation(round, id, input, current, roundId);
+        var recorded = insertPartsChange(id, roundId, row, input, current, part);
+        long next =
+                assets.recordPartsObservation(
+                        row.assetId(),
+                        input.assetVersion(),
+                        round.originalIdentityJson(),
+                        input.observedCode(),
+                        input.observedSerial(),
+                        current.id(),
+                        id,
+                        roundId,
+                        recorded.change(),
+                        input.observedAt(),
+                        recorded.recordedAt());
+        db.update("UPDATE fams_repair_factory_round SET version=version+1 WHERE id=?", roundId);
+        advance(
+                actor,
+                current,
+                row.withAssetVersion(next),
+                "FACTORY_PARTS_OBSERVED",
+                round.scopeId(),
+                roundId,
+                Map.of("input", input, "partsChangeId", Long.toString(recorded.change())),
+                Role.WAREHOUSE_OPERATOR);
+        var result =
+                reply(
+                        header(id),
+                        round.scopeId(),
+                        roundId,
+                        Long.toString(recorded.change()),
+                        null,
+                        null,
+                        null,
+                        null,
+                        null);
+        workflowWrites.receipt(current, operation, key, fingerprint, id, result);
+        return visibleReply(current, result);
+    }
+
+    private record PartDetails(String before, String after, String name) { }
+
+    private PartDetails verifiedPartDetails(RepairFactoryInput.PartsFact input) {
         if (!Boolean.TRUE.equals(input.originalPhysicalIdentityChecked())) {
             throw new RepairFailure(400, "REPAIR_FACTORY_ORIGINAL_RECEIPT_REQUIRED");
         }
@@ -1172,6 +1265,11 @@ public class RepairFactoryService {
         if (before.equals(after)) {
             throw new RepairFailure(400, "REPAIR_FACTORY_PARTS_CHANGE_REQUIRED");
         }
+        return new PartDetails(before, after, name);
+    }
+
+    private void verifyPartObservation(RepairFactoryRoundRepository.Round round, long id,
+            RepairFactoryInput.PartsFact input, RequisitionActorContext.Current current, long roundId) {
         Instant earliest = round.receivedAt();
         var recollected =
                 db.queryForList(
@@ -1191,6 +1289,12 @@ public class RepairFactoryService {
             throw new RepairFailure(400, "REPAIR_FACTORY_PARTS_TIME_INVALID");
         }
         selected(current, id, roundId, input.evidenceIds(), "PARTS_CHANGE");
+    }
+
+    private record RecordedParts(long change, Instant recordedAt) { }
+
+    private RecordedParts insertPartsChange(long id, long roundId, RepairFactoryHeaderRepository.Header row,
+            RepairFactoryInput.PartsFact input, RequisitionActorContext.Current current, PartDetails part) {
         Instant recordedAt = now();
         db.update(
                 "INSERT INTO fams_repair_factory_parts_change(repair_id,round_id,asset_id,"
@@ -1199,9 +1303,9 @@ public class RepairFactoryService {
                 id,
                 roundId,
                 row.assetId(),
-                name,
-                before,
-                after,
+                part.name(),
+                part.before(),
+                part.after(),
                 input.observedAt(),
                 json.writeValueAsString(input.evidenceIds()),
                 json.writeValueAsString(input),
@@ -1209,42 +1313,7 @@ public class RepairFactoryService {
                 recordedAt);
         long change =
                 Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
-        long next =
-                assets.recordPartsObservation(
-                        row.assetId(),
-                        input.assetVersion(),
-                        round.originalIdentityJson(),
-                        input.observedCode(),
-                        input.observedSerial(),
-                        current.id(),
-                        id,
-                        roundId,
-                        change,
-                        input.observedAt(),
-                        recordedAt);
-        db.update("UPDATE fams_repair_factory_round SET version=version+1 WHERE id=?", roundId);
-        advance(
-                actor,
-                current,
-                row.withAssetVersion(next),
-                "FACTORY_PARTS_OBSERVED",
-                round.scopeId(),
-                roundId,
-                Map.of("input", input, "partsChangeId", Long.toString(change)),
-                Role.WAREHOUSE_OPERATOR);
-        var result =
-                reply(
-                        header(id),
-                        round.scopeId(),
-                        roundId,
-                        Long.toString(change),
-                        null,
-                        null,
-                        null,
-                        null,
-                        null);
-        save(current, operation, key, fingerprint, id, result);
-        return visibleReply(current, result);
+        return new RecordedParts(change, recordedAt);
     }
 
     @Transactional(
@@ -1327,9 +1396,27 @@ public class RepairFactoryService {
         } else if (!input.evidenceIds().isEmpty()) {
             selected(current, id, roundId, input.evidenceIds(), "COST_RECEIPT");
         }
+        var frozen = storeMoney(input, id, actual, roundId, amount, current);
+        syncCostTodo(row);
+        advance(
+                actor,
+                current,
+                row,
+                actual ? "FACTORY_COST_RECORDED" : "FACTORY_QUOTE_RECORDED",
+                round.scopeId(),
+                roundId,
+                frozen,
+                Role.WAREHOUSE_OPERATOR);
+        return remember(
+                current, operation, key, fingerprint, id, round.scopeId(), roundId);
+    }
+
+    private LinkedHashMap<String, Object> storeMoney(RepairFactoryInput.MoneyFact input, long id, boolean actual,
+            long roundId, BigDecimal amount, RequisitionActorContext.Current current) {
         var frozen = new LinkedHashMap<String, Object>();
         frozen.put("input", input);
-        frozen.put("authorization", RepairViews.factoryAuthorization(json, costs().approved(id)));
+        // Historical cost snapshots distinguish a missing authorization (JSON null) from an empty object.
+        frozen.put("authorization", RepairViews.factoryAuthorization(json, costs().approved(id)).orElse(null));
         frozen.put("previousCostBasis", costs().basis(id));
         if (actual) {
             db.update(
@@ -1360,18 +1447,7 @@ public class RepairFactoryService {
                     now());
             db.update("UPDATE fams_repair_factory_round SET version=version+1 WHERE id=?", roundId);
         }
-        syncCostTodo(row);
-        advance(
-                actor,
-                current,
-                row,
-                actual ? "FACTORY_COST_RECORDED" : "FACTORY_QUOTE_RECORDED",
-                round.scopeId(),
-                roundId,
-                frozen,
-                Role.WAREHOUSE_OPERATOR);
-        return remember(
-                current, operation, key, fingerprint, id, round.scopeId(), roundId);
+        return frozen;
     }
 
     private RepairFactoryCosts costs() {
@@ -1382,7 +1458,7 @@ public class RepairFactoryService {
         long id = row.id();
         closeTodo(id, "FACTORY_COST_FOLLOWUP");
         if (costs().blocked(id)) {
-            todo(
+            workflowWrites.todo(
                     id,
                     "FACTORY_COST_FOLLOWUP",
                     "WAREHOUSE_OPERATOR",
@@ -1438,16 +1514,8 @@ public class RepairFactoryService {
             requireCost(current);
         }
         String operation = "FACTORY_EVIDENCE:" + id + ":" + roundId;
-        var metadata = new LinkedHashMap<String, Object>();
-        metadata.put("roundVersion", roundVersion);
-        metadata.put("assetVersion", assetVersion);
-        metadata.put("ownershipVersion", ownershipVersion);
-        metadata.put("lockVersion", lockVersion);
-        metadata.put("purpose", purpose);
-        metadata.put("filename", filename);
-        metadata.put("sha256", attachment.file().sha256());
-        metadata.put("mime", attachment.format().mime());
-        metadata.put("size", attachment.file().size());
+        var metadata = evidenceMetadata(roundVersion, assetVersion, ownershipVersion, lockVersion, purpose,
+                filename, attachment);
         String fingerprint = hash(operation, version, metadata);
         var prior =
                 replay(
@@ -1465,6 +1533,50 @@ public class RepairFactoryService {
         if (round.version() != roundVersion) {
             conflict(actor, current, row, "REPAIR_FACTORY_ROUND_CHANGED");
         }
+        requireEvidencePhase(purpose, id, round, attachment);
+        storeFactoryEvidence(roundId, roundVersion, current, filename, attachment, id, purpose);
+        advance(
+                actor,
+                current,
+                row,
+                "FACTORY_EVIDENCE_ADDED",
+                round.scopeId(),
+                roundId,
+                metadata,
+                Role.WAREHOUSE_OPERATOR);
+        var result =
+                reply(
+                        header(id),
+                        round.scopeId(),
+                        roundId,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        attachment.file().id().toString());
+        workflowWrites.receipt(current, operation, key, fingerprint, id, result);
+        return visibleReply(current, result);
+    }
+
+    private LinkedHashMap<String, Object> evidenceMetadata(long roundVersion, long assetVersion,
+            long ownershipVersion, long lockVersion, String purpose, String filename,
+            AttachmentIntake.QuarantinedAttachment attachment) {
+        var metadata = new LinkedHashMap<String, Object>();
+        metadata.put("roundVersion", roundVersion);
+        metadata.put("assetVersion", assetVersion);
+        metadata.put("ownershipVersion", ownershipVersion);
+        metadata.put("lockVersion", lockVersion);
+        metadata.put("purpose", purpose);
+        metadata.put("filename", filename);
+        metadata.put("sha256", attachment.file().sha256());
+        metadata.put("mime", attachment.format().mime());
+        metadata.put("size", attachment.file().size());
+        return metadata;
+    }
+
+    private void requireEvidencePhase(String purpose, long id, RepairFactoryRoundRepository.Round round,
+            AttachmentIntake.QuarantinedAttachment attachment) {
         boolean financial = RepairFactoryRedaction.financial(purpose);
         boolean parts = "PARTS_CHANGE".equals(purpose);
         boolean replacement = "REPLACEMENT".equals(purpose);
@@ -1489,6 +1601,10 @@ public class RepairFactoryService {
         if (attachment.scanResult() != MalwareScanner.Result.CLEAN) {
             throw new RepairFailure(422, "REPAIR_FACTORY_EVIDENCE_REJECTED");
         }
+    }
+
+    private void storeFactoryEvidence(long roundId, long roundVersion, RequisitionActorContext.Current current,
+            String filename, AttachmentIntake.QuarantinedAttachment attachment, long id, String purpose) {
         var registry = attachments.getIfAvailable();
         if (registry == null) {
             throw new RepairFailure(503, "REPAIR_FACTORY_EVIDENCE_UNAVAILABLE");
@@ -1506,28 +1622,6 @@ public class RepairFactoryService {
                 current.id(),
                 now());
         db.update("UPDATE fams_repair_factory_round SET version=version+1 WHERE id=?", roundId);
-        advance(
-                actor,
-                current,
-                row,
-                "FACTORY_EVIDENCE_ADDED",
-                round.scopeId(),
-                roundId,
-                metadata,
-                Role.WAREHOUSE_OPERATOR);
-        var result =
-                reply(
-                        header(id),
-                        round.scopeId(),
-                        roundId,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        attachment.file().id().toString());
-        save(current, operation, key, fingerprint, id, result);
-        return visibleReply(current, result);
     }
 
     private Current reader(Actor actor) {
@@ -1735,27 +1829,8 @@ public class RepairFactoryService {
             Long scope,
             Long round) {
         var result = reply(header(id), scope, round);
-        save(current, operation, key, fingerprint, id, result);
+        workflowWrites.receipt(current, operation, key, fingerprint, id, result);
         return visibleReply(current, result);
-    }
-
-    private void save(
-            Current current,
-            String operation,
-            UUID key,
-            String fingerprint,
-            long id,
-            Object result) {
-        db.update(
-                "INSERT INTO fams_repair_receipt(actor_account_id,operation,request_id,repair_id,"
-                        + "payload_sha256,response_json,created_at) VALUES (?,?,?,?,?,?,?)",
-                current.id(),
-                operation,
-                key.toString(),
-                id,
-                fingerprint,
-                json.writeValueAsString(result),
-                now());
     }
 
     private void advance(
@@ -1954,18 +2029,6 @@ public class RepairFactoryService {
             return time.toString();
         }
         return value;
-    }
-
-    private void todo(long id, String type, String pool, Long owner) {
-        db.update(
-                "INSERT INTO"
-                    + " fams_todo(pool_type,assignee_account_id,business_type,business_id,todo_type,todo_status,opened_at)"
-                    + " VALUES (?,?,'REPAIR',?,?,'OPEN',?)",
-                pool,
-                owner,
-                id,
-                type,
-                now());
     }
 
     private void closeTodo(long id, String type) {

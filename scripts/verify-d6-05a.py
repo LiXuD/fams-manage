@@ -39,7 +39,7 @@ def run(args: list[str], *, env: dict[str, str] | None = None, check: bool = Tru
 
 
 def java_environment() -> dict[str, str]:
-    home = run(["/usr/libexec/java_home", "-v", "21"]).stdout.strip()
+    home = run(["/usr/libexec/java_home", "-F", "-v", "21.0.7"]).stdout.strip()
     environment = os.environ.copy()
     environment["JAVA_HOME"] = home
     environment["PATH"] = f"{home}/bin:{environment.get('PATH', '')}"
@@ -106,7 +106,7 @@ def main() -> int:
         report = ROOT / "backend/target/surefire-reports/TEST-com.fams.masterdata.IdentityMasterDataHttpTest.xml"
         suite = ET.parse(report).getroot()
         counts = tuple(int(suite.attrib.get(name, "-1")) for name in ("tests", "failures", "errors", "skipped"))
-        if counts != (24, 0, 0, 0):
+        if counts[0] < 27 or any(counts[1:]):
             raise VerificationFailure(f"runtime suite is incomplete: {counts}")
         cleanup()
         upgrade_database, upgrade_password, upgrade_port = start_mysql()
@@ -127,7 +127,8 @@ def main() -> int:
                                for name in ("tests", "failures", "errors", "skipped"))
         if upgrade_counts != (1, 0, 0, 0):
             raise VerificationFailure(f"Flyway upgrade suite is incomplete: {upgrade_counts}")
-        print("D6-05 PASSED: 24 real MySQL integration cases; Flyway V3-to-V6 upgrade preserved data.")
+        print(f"D6-05 PASSED: {counts[0]} real MySQL integration cases; "
+              "Flyway V3-to-V6 and latest upgrades preserved data.")
         return 0
     except (OSError, subprocess.TimeoutExpired, VerificationFailure) as exception:
         print(f"D6-05A FAILED: {exception}", file=sys.stderr)

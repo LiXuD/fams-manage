@@ -1,6 +1,7 @@
 package com.fams.reminder;
 
 import com.fams.auth.RequisitionActorContext;
+import com.fams.contract.ErrorResponses;
 import com.fams.contract.ResponseFormat;
 import com.fams.product.contract.model.ErrorResponse;
 
@@ -9,9 +10,6 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
-
-import java.util.Map;
-import java.util.UUID;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
@@ -67,8 +65,6 @@ class MessageController {
 
     @ExceptionHandler(ReminderFailure.class)
     ResponseEntity<ErrorResponse> rejection(ReminderFailure failure, HttpServletRequest request) {
-        UUID id = request.getAttribute("fams.request.id") instanceof UUID value ? value : UUID.randomUUID();
-        return ResponseEntity.status(failure.status()).body(new ErrorResponse(failure.getMessage(),
-                failure.getMessage(), id, Map.of()));
+        return ErrorResponses.response(failure.status(), failure.getMessage(), request);
     }
 }

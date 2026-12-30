@@ -1,5 +1,7 @@
 package com.fams.report;
 
+import static com.fams.report.ReportWindow.validWindow;
+
 import com.fams.auth.AssetActorContext;
 
 import jakarta.validation.constraints.Max;
@@ -7,7 +9,6 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
 
 import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -110,10 +111,5 @@ class SealedInventoryReportController {
         return ReportCsvExport.csv("inventory-traceability.csv",
                 () -> reports.exportTraceability(actor, from, toExclusive),
                 SealedInventoryReportService.ExportLimit.class::isInstance);
-    }
-
-    private static boolean validWindow(LocalDate from, LocalDate until) {
-        return from.getYear() >= 1000 && until.getYear() <= 9999
-                && from.isBefore(until) && ChronoUnit.DAYS.between(from, until) <= 366;
     }
 }

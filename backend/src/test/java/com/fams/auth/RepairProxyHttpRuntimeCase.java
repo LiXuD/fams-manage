@@ -3,6 +3,9 @@ package com.fams.auth;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.NativeProcess;
+import com.fams.testsupport.TestWorkers;
+
 import com.fams.auth.RepairHttpRuntimeCase.Session;
 
 import org.junit.jupiter.api.AfterEach;
@@ -445,13 +448,7 @@ class RepairProxyHttpRuntimeCase {
                             prefix + "-" + role);
         }
         builder.redirectErrorStream(true);
-        var process = builder.start();
-        assertTrue(process.waitFor(120, java.util.concurrent.TimeUnit.SECONDS));
-        String output =
-                new String(
-                        process.getInputStream().readAllBytes(),
-                        java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 120);
         assertEquals("COMPLETED", detail(repair).path("status").asText());
         assertEquals(1, count("fams_repair_proxy_return_evidence", "repair_id=" + repair));
         assertEquals(
@@ -474,7 +471,7 @@ class RepairProxyHttpRuntimeCase {
     void actualRecipientRacingApprovedProxyCommitsOnlyOneReceipt() throws Exception {
         var row = delivered(accepted());
         String id = approved(row), repair = row.path("id").asText();
-        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var pool = TestWorkers.fixed(2);
         try {
             var start = new java.util.concurrent.CountDownLatch(1);
             var actual =

@@ -1,5 +1,7 @@
 package com.fams.asset;
 
+import static com.fams.asset.AssetIds.parseId;
+
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -9,6 +11,7 @@ import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -18,7 +21,9 @@ import java.util.Set;
 
 import com.fams.asset.AssetSearchQuery.BorrowOverdue;
 import com.fams.asset.AssetSearchQuery.BusinessReference;
+import com.fams.asset.AssetSearchRequest.Field;
 import com.fams.auth.AssetActorContext.Actor;
+import com.fams.auth.AssetActorContext;
 import com.fams.masterdata.AssetMasterDataPort;
 import com.fams.product.contract.model.Asset;
 import com.fams.product.contract.model.AssetCardStage;
@@ -93,82 +98,76 @@ class AssetService {
     }
 
     AssetSearchQuery filters(AssetSearchRequest query) {
-        String assetCode = null;
-        String name = null;
-        String serialNumber = null;
-        Long assetCategoryId = null;
-        String lifecycle = null;
-        String exception = null;
-        String usageMode = null;
-        Long warehouseId = null;
-        Long locationId = null;
-        Long organizationId = null;
-        Long usingOrganizationId = null;
-        Long responsibleEmployeeId = null;
-        Long departmentResponsibleEmployeeId = null;
-        LocalDate inboundDateFrom = null;
-        LocalDate inboundDateTo = null;
-        LocalDate lastInventoryDateFrom = null;
-        LocalDate lastInventoryDateTo = null;
-        LocalDate inventoryBefore = null;
-        Boolean longUninventoried = null;
-        Long currentProcessorId = null;
-        BusinessReference businessReference = null;
-        BorrowOverdue borrowOverdue = null;
+        var ids = new EnumMap<Field, Long>(Field.class);
+        var dates = new EnumMap<Field, LocalDate>(Field.class);
+        var terms = new EnumMap<Field, String>(Field.class);
         Set<String> filterFields = new HashSet<>();
+        Boolean longUninventoried = null;
+        BusinessReference businessReference = null;
+        BorrowOverdue overdue = null;
         for (var criterion : query.criteria()) {
+            Field field = criterion.field();
             String value = criterion.value();
-            switch (criterion.field()) {
-                case ASSET_CODE -> assetCode = value.strip();
-                case NAME -> name = value.strip();
-                case SERIAL_NUMBER -> serialNumber = value.strip().toUpperCase(Locale.ROOT);
-                case ASSET_CATEGORY -> assetCategoryId = parseId(value);
-                case WAREHOUSE -> warehouseId = parseId(value);
-                case LOCATION -> locationId = parseId(value);
-                case ORGANIZATION -> organizationId = parseId(value);
-                case USING_ORGANIZATION -> usingOrganizationId = parseId(value);
-                case RESPONSIBLE_EMPLOYEE -> responsibleEmployeeId = parseId(value);
-                case DEPARTMENT_RESPONSIBLE_EMPLOYEE -> departmentResponsibleEmployeeId = parseId(value);
-                case LIFECYCLE -> lifecycle = enumName(AssetLifecycle.class, value);
-                case EXCEPTION -> exception = enumName(AssetException.class, value);
-                case USAGE_MODE -> usageMode = enumName(UsageMode.class, value);
-                case INBOUND_FROM -> inboundDateFrom = filterDate(value);
-                case INBOUND_TO -> inboundDateTo = filterDate(value);
-                case LAST_INVENTORY_FROM -> lastInventoryDateFrom = filterDate(value);
-                case LAST_INVENTORY_TO -> lastInventoryDateTo = filterDate(value);
-                case INVENTORY_BEFORE -> inventoryBefore = filterDate(value);
-                case BORROW_OVERDUE -> borrowOverdue = borrowOverdue(value);
-                case CURRENT_PROCESSOR -> {
-                    long id = businessReferenceId(value.strip());
-                    if (id == 0) {
-                        throw AssetOperationException.invalid("ASSET_FILTER_INVALID", "An account ID is invalid.");
-                    }
-                    currentProcessorId = id;
-                }
+            switch (field) {
+                case ASSET_CATEGORY, WAREHOUSE, LOCATION, ORGANIZATION, USING_ORGANIZATION,
+                        RESPONSIBLE_EMPLOYEE, DEPARTMENT_RESPONSIBLE_EMPLOYEE -> ids.put(field, parseId(value));
+                case INBOUND_FROM, INBOUND_TO, LAST_INVENTORY_FROM, LAST_INVENTORY_TO, INVENTORY_BEFORE ->
+                        dates.put(field, filterDate(value));
+                case ASSET_CODE, NAME, SERIAL_NUMBER, LIFECYCLE, EXCEPTION, USAGE_MODE ->
+                        terms.put(field, filterTerm(field, value));
+                case BORROW_OVERDUE -> overdue = borrowOverdue(value);
+                case CURRENT_PROCESSOR -> ids.put(field, processorId(value));
                 case BUSINESS_REFERENCE -> {
                     String reference = required(value, 128, "ASSET_FILTER_INVALID");
                     businessReference = new BusinessReference(businessReferenceId(reference), reference);
                 }
-                case LONG_UNINVENTORIED -> {
-                    if (!"true".equals(value) && !"false".equals(value)) {
-                        throw AssetOperationException.invalid("ASSET_FILTER_INVALID", "A boolean filter is invalid.");
-                    }
-                    longUninventoried = Boolean.parseBoolean(value);
-                }
-                case UNKNOWN -> throw AssetOperationException.invalid("ASSET_FILTER_INVALID",
+                case LONG_UNINVENTORIED -> longUninventoried = booleanFilter(value);
+                default -> throw AssetOperationException.invalid("ASSET_FILTER_INVALID",
                         "An unknown asset filter was supplied.");
             }
-            filterFields.add(criterion.field().parameter());
+            filterFields.add(field.parameter());
         }
-        if (longUninventoried != null && inventoryBefore == null) {
+        if (longUninventoried != null && !dates.containsKey(Field.INVENTORY_BEFORE)) {
             throw AssetOperationException.invalid("ASSET_FILTER_INVALID",
                     "Select a cutoff date for the inventory filter.");
         }
-        return new AssetSearchQuery(assetCode, name, serialNumber, assetCategoryId, lifecycle, exception, usageMode,
-                warehouseId, locationId, organizationId, usingOrganizationId, responsibleEmployeeId,
-                departmentResponsibleEmployeeId, inboundDateFrom, inboundDateTo, lastInventoryDateFrom,
-                lastInventoryDateTo, inventoryBefore, longUninventoried, currentProcessorId, businessReference,
-                borrowOverdue, Collections.unmodifiableSet(filterFields));
+        return new AssetSearchQuery(terms.get(Field.ASSET_CODE), terms.get(Field.NAME), terms.get(Field.SERIAL_NUMBER),
+                ids.get(Field.ASSET_CATEGORY), terms.get(Field.LIFECYCLE), terms.get(Field.EXCEPTION),
+                terms.get(Field.USAGE_MODE), ids.get(Field.WAREHOUSE), ids.get(Field.LOCATION),
+                    ids.get(Field.ORGANIZATION),
+                ids.get(Field.USING_ORGANIZATION), ids.get(Field.RESPONSIBLE_EMPLOYEE),
+                ids.get(Field.DEPARTMENT_RESPONSIBLE_EMPLOYEE), dates.get(Field.INBOUND_FROM),
+                    dates.get(Field.INBOUND_TO),
+                dates.get(Field.LAST_INVENTORY_FROM), dates.get(Field.LAST_INVENTORY_TO),
+                    dates.get(Field.INVENTORY_BEFORE),
+                longUninventoried, ids.get(Field.CURRENT_PROCESSOR), businessReference, overdue,
+                Collections.unmodifiableSet(filterFields));
+    }
+
+    private String filterTerm(Field field, String value) {
+        return switch (field) {
+            case ASSET_CODE, NAME -> value.strip();
+            case SERIAL_NUMBER -> value.strip().toUpperCase(Locale.ROOT);
+            case LIFECYCLE -> enumName(AssetLifecycle.class, value);
+            case EXCEPTION -> enumName(AssetException.class, value);
+            case USAGE_MODE -> enumName(UsageMode.class, value);
+            default -> throw AssetOperationException.invalid("ASSET_FILTER_INVALID", "Invalid text filter.");
+        };
+    }
+
+    private static long processorId(String value) {
+        long id = businessReferenceId(value.strip());
+        if (id == 0) {
+            throw AssetOperationException.invalid("ASSET_FILTER_INVALID", "An account ID is invalid.");
+        }
+        return id;
+    }
+
+    private static boolean booleanFilter(String value) {
+        if (!"true".equals(value) && !"false".equals(value)) {
+            throw AssetOperationException.invalid("ASSET_FILTER_INVALID", "A boolean filter is invalid.");
+        }
+        return Boolean.parseBoolean(value);
     }
 
     private static LocalDate filterDate(String value) {
@@ -189,9 +188,7 @@ class AssetService {
     }
 
     private BorrowOverdue borrowOverdue(String value) {
-        if (!"true".equals(value) && !"false".equals(value)) {
-            throw AssetOperationException.invalid("ASSET_FILTER_INVALID", "A boolean filter is invalid.");
-        }
+        boolean expected = booleanFilter(value);
         Instant now = clock.instant();
         LocalDate utcDate = now.atZone(ZoneOffset.UTC).toLocalDate();
         // Only due dates within one day of UTC need the loan's exact local date.
@@ -201,7 +198,7 @@ class AssetService {
         for (String name : assetRepository.candidateLoanTimezones(earliest, latest)) {
             datesByZone.put(name, now.atZone(ZoneId.of(name)).toLocalDate().toString());
         }
-        return new BorrowOverdue(Boolean.parseBoolean(value), earliest, latest, json.writeValueAsString(datesByZone));
+        return new BorrowOverdue(expected, earliest, latest, json.writeValueAsString(datesByZone));
     }
 
     private <T extends Enum<T>> String enumName(Class<T> type, String value) {
@@ -226,6 +223,19 @@ class AssetService {
         if (replay != null) { return replay; }
         AssetLedgerRow current = visible(actor, id, true);
         checkVersion(current, expectedVersion);
+        requireEditableCard(id, request, current, actor);
+        var values = applyCardUpdates(current, request);
+        validatePlannedLocation(values.warehouseId, values.locationId);
+        var correction = new AssetWrite.Correction(id, expectedVersion, values, actor.id(), now());
+        if (assetRepository.update(correction) != 1) { throw versionConflict(); }
+        event(actor, id, "ASSET_UPDATED", "Asset card corrected", expectedVersion, expectedVersion + 1);
+        Asset result = get(actor, id);
+        record(actor.id(), operation, key, digest, 200, result, id, result.getVersion());
+        return result;
+    }
+
+    private void requireEditableCard(long id, AssetUpdateRequest request, AssetLedgerRow current,
+            AssetActorContext.Actor actor) {
         if (assetRepository.factoryReplacement(id) != 0
                 && (request.getSource() != null && !"FACTORY_REPLACEMENT".equals(request.getSource())
                     || request.getSerialNumber() != null && !java.util.Objects.equals(
@@ -251,40 +261,32 @@ class AssetService {
             throw AssetOperationException.conflict("ASSET_FIELD_NOT_EDITABLE",
                     "Identity and custody changes require a formal business process.");
         }
+    }
+
+    private AssetWrite.Card applyCardUpdates(AssetLedgerRow current, AssetUpdateRequest request) {
         AssetWrite.Card values = updateValues(current);
         if (request.getName() != null) {
-            values.name = required(request.getName(), 256, "ASSET_NAME_REQUIRED"); }
-        if (request.getCategory() != null) {
-            values.categoryId = validatedReference(request.getCategory(), "category"); }
-        if (request.getOrganization() != null) {
-            values.organizationId = validatedReference(request.getOrganization(), "organization"); }
-        if (request.getPlannedInboundWarehouse() != null) {
-            values.warehouseId = validatedReference(request.getPlannedInboundWarehouse(), "warehouse"); }
-        if (request.getPlannedInboundLocation() != null) {
-            values.locationId = validatedReference(request.getPlannedInboundLocation(), "location"); }
-        if (request.getBrand() != null) {
-            values.brandId = validatedReference(request.getBrand(), "brand"); }
-        if (request.getManufacturer() != null) {
-            values.manufacturerId = validatedReference(request.getManufacturer(), "manufacturer"); }
-        if (request.getModel() != null) { values.model = optional(request.getModel(), 128); }
-        if (request.getUnit() != null) { values.unit = optional(request.getUnit(), 32); }
+            values.name = required(request.getName(), 256, "ASSET_NAME_REQUIRED");
+        }
+        applyCardReferences(values, request);
+        if (request.getModel() != null) {
+            values.model = optional(request.getModel(), 128);
+        }
+        if (request.getUnit() != null) {
+            values.unit = optional(request.getUnit(), 32);
+        }
         if (request.getSerialNumber() != null) {
             String serial = optional(request.getSerialNumber(), 128);
             values.serial = serial;
             values.serialNormalized = serial == null ? null : serial.toUpperCase(Locale.ROOT);
         }
-        if (request.getAcquisitionDate() != null) {
-            values.acquisitionDate = request.getAcquisitionDate(); }
-        if (request.getWarrantyExpiryDate() != null) {
-            values.warrantyDate = request.getWarrantyExpiryDate(); }
-        if (request.getServiceProvider() != null) {
-            values.provider = optional(request.getServiceProvider(), 256); }
-        if (request.getServiceContact() != null) {
-            values.contact = optional(request.getServiceContact(), 128); }
-        if (request.getServicePhone() != null) {
-            values.phoneCiphertext = codec.encrypt(optional(request.getServicePhone(), 32)); }
-        if (request.getSource() != null) { values.source = optional(request.getSource(), 128); }
-        if (request.getNotes() != null) { values.notes = optional(request.getNotes(), 2000); }
+        applyServiceDetails(values, request);
+        if (request.getSource() != null) {
+            values.source = optional(request.getSource(), 128);
+        }
+        if (request.getNotes() != null) {
+            values.notes = optional(request.getNotes(), 2000);
+        }
         if (request.getExtensionValues() != null && !request.getExtensionValues().isEmpty()) {
             validateExtensions(values.categoryId, request.getExtensionValues());
             values.extensionJson = json.writeValueAsString(request.getExtensionValues());
@@ -293,13 +295,46 @@ class AssetService {
             throw AssetOperationException.invalid("ASSET_ATTACHMENT_UNAVAILABLE",
                     "Attachments require the D6-09 storage adapter.");
         }
-        validatePlannedLocation(values.warehouseId, values.locationId);
-        var correction = new AssetWrite.Correction(id, expectedVersion, values, actor.id(), now());
-        if (assetRepository.update(correction) != 1) { throw versionConflict(); }
-        event(actor, id, "ASSET_UPDATED", "Asset card corrected", expectedVersion, expectedVersion + 1);
-        Asset result = get(actor, id);
-        record(actor.id(), operation, key, digest, 200, result, id, result.getVersion());
-        return result;
+        return values;
+    }
+
+    private void applyCardReferences(AssetWrite.Card values, AssetUpdateRequest request) {
+        if (request.getCategory() != null) {
+            values.categoryId = validatedReference(request.getCategory(), "category");
+        }
+        if (request.getOrganization() != null) {
+            values.organizationId = validatedReference(request.getOrganization(), "organization");
+        }
+        if (request.getPlannedInboundWarehouse() != null) {
+            values.warehouseId = validatedReference(request.getPlannedInboundWarehouse(), "warehouse");
+        }
+        if (request.getPlannedInboundLocation() != null) {
+            values.locationId = validatedReference(request.getPlannedInboundLocation(), "location");
+        }
+        if (request.getBrand() != null) {
+            values.brandId = validatedReference(request.getBrand(), "brand");
+        }
+        if (request.getManufacturer() != null) {
+            values.manufacturerId = validatedReference(request.getManufacturer(), "manufacturer");
+        }
+    }
+
+    private void applyServiceDetails(AssetWrite.Card values, AssetUpdateRequest request) {
+        if (request.getAcquisitionDate() != null) {
+            values.acquisitionDate = request.getAcquisitionDate();
+        }
+        if (request.getWarrantyExpiryDate() != null) {
+            values.warrantyDate = request.getWarrantyExpiryDate();
+        }
+        if (request.getServiceProvider() != null) {
+            values.provider = optional(request.getServiceProvider(), 256);
+        }
+        if (request.getServiceContact() != null) {
+            values.contact = optional(request.getServiceContact(), 128);
+        }
+        if (request.getServicePhone() != null) {
+            values.phoneCiphertext = codec.encrypt(optional(request.getServicePhone(), 32));
+        }
     }
 
     private AssetWrite.Card updateValues(AssetLedgerRow current) {
@@ -680,30 +715,33 @@ class AssetService {
             throw AssetOperationException.invalid("ASSET_EXTENSION_INVALID",
                     "Extension fields do not match the category.");
         }
+        // Keep first-match behavior for historical templates with duplicate field keys.
+        Map<String, JsonNode> definitions = new HashMap<>();
+        for (JsonNode candidate : template) {
+            definitions.putIfAbsent(candidate.path("key").asText(), candidate);
+        }
         for (var field : extensions.entrySet()) {
-            JsonNode definition = null;
-            for (JsonNode candidate : template) {
-                if (field.getKey().equals(candidate.path("key").asText())) {
-                    definition = candidate;
-                    break;
-                }
-            }
+            JsonNode definition = definitions.get(field.getKey());
             if (definition == null || field.getValue() == null) {
                 throw AssetOperationException.invalid("ASSET_EXTENSION_INVALID", "An extension field is unknown.");
             }
-            String type = definition.path("type").asText();
-            Object value = field.getValue();
-            boolean valid = switch (type) {
-                case "TEXT" -> value instanceof String;
-                case "NUMBER" -> value instanceof Number;
-                case "BOOLEAN" -> value instanceof Boolean;
-                case "DATE" -> value instanceof String text && text.matches("\\d{4}-\\d{2}-\\d{2}");
-                default -> false;
-            };
-            if (!valid) {
-                throw AssetOperationException.invalid("ASSET_EXTENSION_INVALID",
-                        "An extension field has the wrong type.");
-            }
+            requireExtensionType(definition, field);
+        }
+    }
+
+    private static void requireExtensionType(JsonNode definition, Map.Entry<String, Object> field) {
+        String type = definition.path("type").asText();
+        Object value = field.getValue();
+        boolean valid = switch (type) {
+            case "TEXT" -> value instanceof String;
+            case "NUMBER" -> value instanceof Number;
+            case "BOOLEAN" -> value instanceof Boolean;
+            case "DATE" -> value instanceof String text && text.matches("\\d{4}-\\d{2}-\\d{2}");
+            default -> false;
+        };
+        if (!valid) {
+            throw AssetOperationException.invalid("ASSET_EXTENSION_INVALID",
+                    "An extension field has the wrong type.");
         }
     }
 
@@ -939,13 +977,6 @@ class AssetService {
 
     private String digest(String operation, String payload) { return codec.hash(operation + ":" + payload); }
     private Instant now() { return clock.instant().truncatedTo(ChronoUnit.MILLIS); }
-    private long parseId(String id) {
-        try {
-            long value = Long.parseLong(id);
-            if (value > 0) { return value; }
-        } catch (NumberFormatException ignored) { }
-        throw AssetOperationException.notFound();
-    }
     private String required(String value, int max, String code) {
         if (value == null || value.isBlank() || value.strip().length() > max) {
             throw AssetOperationException.invalid(code, "A required value is invalid."); }

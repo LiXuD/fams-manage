@@ -4,6 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.contract.ResponseFormat;
+import com.fams.testsupport.NativeProcess;
+import com.fams.testsupport.TestWorkers;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,6 +45,8 @@ import java.util.concurrent.atomic.AtomicLong;
         },
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
+            // Match the address used by the HTTP and native clients when allocating the random port.
+            "server.address=127.0.0.1",
             "spring.profiles.active=fams-product",
             "spring.flyway.locations=classpath:db/migration/d6_04",
             "fams.security.idempotency-hmac-key=test-idempotency-hmac-key-0123456789abcdef",
@@ -499,10 +505,7 @@ class HandoverHttpTest {
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
         builder.environment().put("FAMS_TEST_WECHAT_CODE", code);
         builder.environment().put("FAMS_TEST_REQUISITION_ID", id);
-        var process = builder.start();
-        assertTrue(process.waitFor(45, TimeUnit.SECONDS));
-        String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 45);
         assertTrue(output.contains("Native borrow processor declaration"), output);
         assertEquals(1, count("SELECT COUNT(*) FROM fams_audit_event WHERE resource_type='REQUISITION'"
                 + " AND resource_id=? AND action='REQUISITION_PROCESSOR_UNAVAILABLE'", id));
@@ -1282,10 +1285,7 @@ class HandoverHttpTest {
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
         builder.environment().put("FAMS_TEST_WECHAT_CODE", code);
         builder.redirectErrorStream(true);
-        var process = builder.start();
-        assertTrue(process.waitFor(45, TimeUnit.SECONDS));
-        String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 45);
         assertEquals("BORROWED", jdbc.queryForObject("SELECT lifecycle_status FROM fams_asset WHERE id=?", String.class, base + 50));
         long loan = jdbc.queryForObject("SELECT id FROM fams_loan WHERE asset_id=? AND relation_status='OPEN'", Long.class, base + 50);
         assertEquals(1, count("SELECT COUNT(*) FROM fams_loan_extension WHERE loan_id=? AND extension_status='PENDING'", loan));
@@ -1515,10 +1515,7 @@ class HandoverHttpTest {
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
         builder.environment().put("FAMS_TEST_WECHAT_CODE", code);
         builder.environment().put("FAMS_TEST_ASSET_RETURN_ID", id);
-        var process = builder.start();
-        assertTrue(process.waitFor(45, TimeUnit.SECONDS));
-        String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 45);
         assertTrue(output.contains("Native asset return declaration"), output);
         assertEquals(1, count("SELECT COUNT(*) FROM fams_audit_event WHERE resource_type='ASSET_RETURN'"
                 + " AND resource_id=? AND action='RETURN_PROCESSOR_UNAVAILABLE'", id));
@@ -2322,13 +2319,7 @@ class HandoverHttpTest {
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
         builder.environment().put("FAMS_TEST_WECHAT_CODE", code);
         builder.redirectErrorStream(true);
-        var process = builder.start();
-        assertTrue(process.waitFor(45, TimeUnit.SECONDS));
-        String output =
-                new String(
-                        process.getInputStream().readAllBytes(),
-                        java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 45);
         assertEquals(
                 "IN_USE",
                 jdbc.queryForObject(
@@ -4055,10 +4046,7 @@ class HandoverHttpTest {
         builder.environment().put("FAMS_TEST_TARGET_ORGANIZATION", Long.toString(base + 1));
         builder.environment().put("FAMS_TEST_TARGET_EMPLOYEE", Long.toString(base + 15));
         builder.environment().put("FAMS_TEST_TARGET_LOCATION", Long.toString(base));
-        var process = builder.redirectErrorStream(true).start();
-        assertTrue(process.waitFor(45, TimeUnit.SECONDS));
-        assertEquals(0, process.exitValue(),
-                new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+        NativeProcess.run(builder, 45);
 
         assertEquals(1, count("SELECT COUNT(*) FROM fams_transfer WHERE creator_account_id=? AND request_status='PENDING_APPROVAL'",
                 base + 14));
@@ -4098,13 +4086,7 @@ class HandoverHttpTest {
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
         builder.environment().put("FAMS_TEST_WECHAT_CODE", code);
         builder.redirectErrorStream(true);
-        var process = builder.start();
-        assertTrue(process.waitFor(45, TimeUnit.SECONDS));
-        String output =
-                new String(
-                        process.getInputStream().readAllBytes(),
-                        java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 45);
         assertEquals(
                 base + 15,
                 jdbc.queryForObject(
@@ -4140,11 +4122,7 @@ class HandoverHttpTest {
         builder.environment().put("FAMS_TEST_TRANSFER_ID", row.path("id").asText());
         builder.environment().put("FAMS_TEST_SUCCESSOR_ID", Long.toString(base + 12));
         builder.redirectErrorStream(true);
-        var process = builder.start();
-        assertTrue(process.waitFor(45, TimeUnit.SECONDS));
-        String output = new String(process.getInputStream().readAllBytes(),
-                java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 45);
         assertEquals(base + 12, jdbc.queryForObject(
                 "SELECT processor_account_id FROM fams_transfer WHERE id=?", Long.class, row.path("id").asLong()));
         assertEquals(base + 10, jdbc.queryForObject(
@@ -4371,10 +4349,7 @@ class HandoverHttpTest {
             builder.environment().put("FAMS_TEST_PROXY_" + role.toUpperCase(java.util.Locale.ROOT) + "_CODE", prefix + "-" + role);
         }
         builder.redirectErrorStream(true);
-        var process = builder.start();
-        assertTrue(process.waitFor(60, TimeUnit.SECONDS));
-        String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 60);
         assertEquals(recipient, jdbc.queryForObject("SELECT responsible_employee_id FROM fams_asset WHERE id=?", Long.class, base + 50));
         assertEquals(0, count("SELECT COUNT(*) FROM fams_asset_business_lock WHERE asset_id=? AND released_at IS NULL", base + 50));
         Long proposal = jdbc.queryForObject("SELECT id FROM fams_proxy_confirmation WHERE business_type=? AND business_id=? AND item_id=?",
@@ -5231,22 +5206,30 @@ class HandoverHttpTest {
 
     private void assertTargetApprovalLink(Session reviewer, String changeId, String type, String businessId)
             throws Exception {
-        for (boolean extended : List.of(false, true)) {
-            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/messages"))
-                    .header("Cookie", reviewer.cookie());
-            String mediaType = extended ? "application/vnd.fams.v1.1+json" : "application/json";
-            if (extended) {
-                request.header("Accept", mediaType);
-            }
-            var response = http.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
-            assertEquals(200, response.statusCode(), response.body());
-            assertEquals(mediaType, response.headers().firstValue("Content-Type").orElseThrow().split(";")[0]);
-            var item = JSON.readTree(response.body()).path("items").valueStream()
-                    .filter(m -> "ITEM_TARGET_CHANGE".equals(m.path("businessType").asText())
-                            && changeId.equals(m.path("businessId").asText())).findFirst().orElseThrow();
-            assertEquals(!extended && "TRANSFER".equals(type) ? "" : type, item.path("parentBusinessType").asText());
-            assertEquals(businessId, item.path("parentBusinessId").asText());
-        }
+        var endpoint = URI.create("http://127.0.0.1:" + port + "/api/v1/messages");
+        var request = HttpRequest.newBuilder(endpoint).header("Cookie", reviewer.cookie()).GET();
+        // The original JSON contract hides the transfer parent type. Both clients opt into v1.1.
+        var original = targetApprovalMessage(request.build(), changeId);
+        assertEquals("TRANSFER".equals(type) ? "" : type, original.path("parentBusinessType").asText());
+        assertEquals(businessId, original.path("parentBusinessId").asText());
+
+        var extended = targetApprovalMessage(request.header("Accept", ResponseFormat.EXTENDED).build(), changeId);
+        assertEquals(type, extended.path("parentBusinessType").asText());
+        assertEquals(businessId, extended.path("parentBusinessId").asText());
+        assertEquals(original.path("id"), extended.path("id"));
+    }
+
+    private JsonNode targetApprovalMessage(HttpRequest request, String changeId) throws Exception {
+        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), response.body());
+        String expectedType = request.headers().firstValue("Accept").orElse("application/json");
+        assertEquals(expectedType, response.headers().firstValue("Content-Type").orElseThrow().split(";")[0]);
+        var item = JSON.readTree(response.body()).path("items").valueStream()
+                .filter(m -> "TODO".equals(m.path("kind").asText())
+                        && "ITEM_TARGET_CHANGE".equals(m.path("businessType").asText())
+                        && changeId.equals(m.path("businessId").asText())).findFirst().orElseThrow();
+        assertTrue(item.path("parentBusinessType").isTextual());
+        return item;
     }
 
     private boolean hasHandoverNotice(Session session, long notice) throws Exception {
@@ -5546,16 +5529,10 @@ class HandoverHttpTest {
         builder.environment().put("FAMS_TEST_TARGET_CODE_PREFIX", prefix);
         builder.redirectErrorStream(true);
         var reminders = application.getBean(com.fams.reminder.BusinessReminderService.class);
-        var scanner = java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+        var scanner = TestWorkers.reminderScanner();
         scanner.scheduleWithFixedDelay(reminders::scan, 0, 250, TimeUnit.MILLISECONDS);
         try {
-            var process = builder.start();
-            if (!process.waitFor(60, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                throw new IllegalStateException("Native target change and messages did not complete");
-            }
-            String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            assertEquals(0, process.exitValue(), output);
+            String output = NativeProcess.run(builder, 60);
         } finally {
             scanner.shutdown();
             assertTrue(scanner.awaitTermination(10, TimeUnit.SECONDS));

@@ -1,5 +1,7 @@
 package com.fams.loss;
 
+import static com.fams.persistence.LockRetry.retry;
+
 import com.fams.auth.RequisitionActorContext;
 
 import jakarta.validation.Valid;
@@ -19,7 +21,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
-import java.util.function.Supplier;
 
 /**
  * REST surface for loss reports shared by the web console and the mini program
@@ -366,17 +367,5 @@ public class LossController {
             @Valid @RequestBody LossInput.ExplicitRecoveryExecution input) {
         var actor = actors.capture();
         return retry(() -> reports.executeRecoveryToInternalRepair(actor, id, version, key, input));
-    }
-
-    private <T> T retry(Supplier<T> operation) {
-        for (int attempt = 0; ; attempt++) {
-            try {
-                return operation.get();
-            } catch (org.springframework.dao.CannotAcquireLockException conflict) {
-                if (attempt >= 1) {
-                    throw conflict;
-                }
-            }
-        }
     }
 }

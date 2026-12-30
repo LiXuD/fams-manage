@@ -1,5 +1,7 @@
 package com.fams.masterdata;
 
+import static com.fams.masterdata.CatalogRules.required;
+
 import java.text.Normalizer;
 import java.time.Clock;
 import java.time.Duration;
@@ -7,7 +9,6 @@ import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -194,9 +195,7 @@ class NumberingRuleService {
     }
 
     private void lockConfiguration() {
-        if (numberingRuleRepository.lockConfiguration() == null) {
-            throw MasterDataOperationException.writeConflict("The numbering configuration is unavailable.");
-        }
+        numberingRuleRepository.requireConfigurationLock();
     }
 
     private void validateCategoryPrefixes() {
@@ -283,8 +282,8 @@ class NumberingRuleService {
     }
 
     private void audit(long actorId, UUID requestId, String action, long targetId, Instant now) {
-        requireOne(identityMasterDataRepository.insertAudit(actorId, requestId.toString(), now,
-                objectMapper.writeValueAsString(Map.of("action", action, "targetId", targetId))));
+        requireOne(MasterDataAudit.append(identityMasterDataRepository, objectMapper,
+                actorId, requestId, action, targetId, now));
     }
 
     private NumberingRule toRule(NumberingRuleRow row) {
@@ -298,13 +297,6 @@ class NumberingRuleService {
 
     private String normalize(String value) {
         return Normalizer.normalize(value.strip(), Normalizer.Form.NFKC).toUpperCase(Locale.ROOT);
-    }
-
-    private String required(String value, int maximumLength, String field) {
-        if (value == null || value.isBlank() || value.strip().length() > maximumLength) {
-            throw MasterDataOperationException.invalid(field + " must be non-empty and within its limit.");
-        }
-        return value.strip();
     }
 
     private void requireOne(int count) {

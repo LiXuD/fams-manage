@@ -1,6 +1,7 @@
 package com.fams.masterdata;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -34,26 +35,8 @@ class NumberAllocationService {
         if (target == null || count < 1 || count > 1000) {
             throw MasterDataOperationException.invalid("The numbering request is invalid.");
         }
-        NumberingRuleRow active = numberingRuleRepository.findActiveTarget(target.name());
-        if (active == null) {
-            throw new MasterDataOperationException("NUMBERING_RULE_UNAVAILABLE",
-                    "No active numbering rule owns this target.", 409);
-        }
-        NumberingRuleRow rule = numberingRuleRepository.findForUpdate(active.id());
-        if (rule == null || !"ACTIVE".equals(rule.status()) || !target.name().equals(rule.target())) {
-            throw new MasterDataOperationException("NUMBERING_RULE_UNAVAILABLE",
-                    "The numbering rule changed.", 409);
-        }
-        String prefix = rule.fixedPrefix();
-        if ("CATEGORY_PREFIX".equals(rule.mode())) {
-            if (categoryId == null) {
-                throw prefixMissing();
-            }
-            prefix = numberAllocationRepository.activeCategoryPrefix(categoryId);
-            if (prefix == null || !prefix.matches("[A-Za-z0-9_-]{1,32}")) {
-                throw prefixMissing();
-            }
-        }
+        var rule = lockActiveRule(target);
+        var prefix = numberPrefix(rule, categoryId);
         LocalDate today = LocalDate.now(clock.withZone(parameters.currentZoneOrDefault()));
         String date = datePart(rule.datePart(), today);
         String namespace = target.name() + ":" + rule.mode() + ":"
@@ -64,6 +47,50 @@ class NumberAllocationService {
                 ? "N" : "P" + prefix.toUpperCase(java.util.Locale.ROOT)) + "-"
                 + (date.isEmpty() ? "N" : "D" + rule.datePart() + date);
         var now = clock.instant();
+        var previous = advanceSequence(namespace, now, rule, count);
+        List<NumberReservation> result = new ArrayList<>();
+        for (int index = 1; index <= count; index++) {
+            long sequence = previous + index;
+            String rendered = displayPrefix + "-"
+                    + String.format(java.util.Locale.ROOT, "%0" + rule.sequenceLength() + "d", sequence);
+            NewNumberAllocationRow row = new NewNumberAllocationRow(namespace, sequence, rendered, now);
+            if (numberAllocationRepository.insert(row) != 1) {
+                throw MasterDataOperationException.writeConflict("The number reservation failed.");
+            }
+            result.add(new NumberReservation(row.getId(), rendered));
+        }
+        return List.copyOf(result);
+    }
+
+    private NumberingRuleRow lockActiveRule(NumberingTarget target) {
+        NumberingRuleRow active = numberingRuleRepository.findActiveTarget(target.name());
+        if (active == null) {
+            throw new MasterDataOperationException("NUMBERING_RULE_UNAVAILABLE",
+                    "No active numbering rule owns this target.", 409);
+        }
+        NumberingRuleRow rule = numberingRuleRepository.findForUpdate(active.id());
+        if (rule == null || !"ACTIVE".equals(rule.status()) || !target.name().equals(rule.target())) {
+            throw new MasterDataOperationException("NUMBERING_RULE_UNAVAILABLE",
+                    "The numbering rule changed.", 409);
+        }
+        return rule;
+    }
+
+    private String numberPrefix(NumberingRuleRow rule, Long categoryId) {
+        String prefix = rule.fixedPrefix();
+        if ("CATEGORY_PREFIX".equals(rule.mode())) {
+            if (categoryId == null) {
+                throw prefixMissing();
+            }
+            prefix = numberAllocationRepository.activeCategoryPrefix(categoryId);
+            if (prefix == null || !prefix.matches("[A-Za-z0-9_-]{1,32}")) {
+                throw prefixMissing();
+            }
+        }
+        return prefix;
+    }
+
+    private Long advanceSequence(String namespace, Instant now, NumberingRuleRow rule, int count) {
         numberAllocationRepository.ensureSequence(namespace, now);
         Long previous = numberAllocationRepository.lockSequence(namespace);
         if (previous == null) {
@@ -77,18 +104,7 @@ class NumberAllocationService {
         if (numberAllocationRepository.advanceSequence(namespace, previous, previous + count, now) != 1) {
             throw MasterDataOperationException.writeConflict("The number sequence changed.");
         }
-        List<NumberReservation> result = new ArrayList<>();
-        for (int index = 1; index <= count; index++) {
-            long sequence = previous + index;
-            String rendered = displayPrefix + "-"
-                    + String.format(java.util.Locale.ROOT, "%0" + rule.sequenceLength() + "d", sequence);
-            NewNumberAllocationRow row = new NewNumberAllocationRow(namespace, sequence, rendered, now);
-            if (numberAllocationRepository.insert(row) != 1) {
-                throw MasterDataOperationException.writeConflict("The number reservation failed.");
-            }
-            result.add(new NumberReservation(row.getId(), rendered));
-        }
-        return List.copyOf(result);
+        return previous;
     }
 
     @Transactional

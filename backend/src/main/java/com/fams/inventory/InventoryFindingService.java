@@ -5,7 +5,6 @@ import com.fams.asset.AssetInventoryReviewPort;
 import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
-import com.fams.auth.Role;
 import com.fams.inventory.InventoryNormalReviewRepository.Observation;
 import com.fams.inventory.InventorySelectionRepository.Subject;
 import com.fams.inventory.InventoryTaskRepository.Task;
@@ -25,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
@@ -111,8 +111,8 @@ public class InventoryFindingService {
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public FindingViews.FindingTargets targets(
             Actor actor, long taskId, String assetCode, String receiptNumber) {
-        admin(actor);
-        task(taskId);
+        InventoryReviewAccess.requireAdmin(actors, actor);
+        InventoryReviewAccess.lockTask(tasks, taskId);
         if (receiptNumber != null && !receiptNumber.isBlank()) {
             var row = inbounds.find(actor, receiptNumber.strip(), assetCode.strip());
             return new FindingViews.FindingTargets(
@@ -166,8 +166,8 @@ public class InventoryFindingService {
      */
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public FindingViews.FindingDetail detail(Actor actor, long taskId, long observationId) {
-        admin(actor);
-        var task = task(taskId);
+        InventoryReviewAccess.requireAdmin(actors, actor);
+        var task = InventoryReviewAccess.lockTask(tasks, taskId);
         var observation = observation(taskId, observationId);
         var subject = selections.findingSubject(observationId, "FINDING", false);
         var history = findings.history(observationId);
@@ -235,8 +235,8 @@ public class InventoryFindingService {
             long version,
             UUID key,
             InventoryFindingInput.Decision input) {
-        var current = admin(actor);
-        var task = task(taskId);
+        var current = InventoryReviewAccess.requireAdmin(actors, actor);
+        var task = InventoryReviewAccess.lockTask(tasks, taskId);
         observation(taskId, observationId);
         String operation = "FINDING:" + observationId;
         String hash = hash(version, input);
@@ -265,72 +265,107 @@ public class InventoryFindingService {
                 && !"REFRESH_INBOUND".equals(input.method())) {
             throw new InventoryFailure(409, "INVENTORY_FINDING_PROGRESS_REQUIRED");
         }
-        String status, kind = null;
-        Long asset = input.assetId(),
-                receipt = input.inboundReceiptId(),
-                ownerVersion = input.ownerVersion();
-        long assetVersion = 0;
-        switch (input.method()) {
-            case "NON_ENTERPRISE" -> {
-                if (asset != null || receipt != null || ownerVersion != null) {
-                    throw new InventoryFailure(400, "INVENTORY_FINDING_TARGET_INVALID");
-                }
-                status = "CLOSED";
-            }
-            case "DUPLICATE_ASSET" -> {
-                if (asset == null || receipt != null || ownerVersion == null) {
-                    throw new InventoryFailure(400, "INVENTORY_FINDING_TARGET_INVALID");
-                }
-                if (!assets.matchesVersion(asset, ownerVersion)
-                        || cards.currentSnapshot(asset) == null) {
-                    throw new InventoryFailure(409, "INVENTORY_REVIEW_ASSET_CHANGED");
-                }
-                assetVersion = ownerVersion;
-                kind = "DUPLICATE_ASSET";
-                status = "CLOSED";
-            }
-            case "LINK_INBOUND", "REFRESH_INBOUND" -> {
-                if (asset == null || receipt == null || ownerVersion == null) {
-                    throw new InventoryFailure(400, "INVENTORY_FINDING_TARGET_INVALID");
-                }
-                if ("REFRESH_INBOUND".equals(input.method())
-                        && (previous == null
-                                || !"FORMAL_INBOUND".equals(previous.linkKind())
-                                || previous.assetId() != asset
-                                || !receipt.equals(previous.inboundReceiptId()))) {
-                    throw new InventoryFailure(409, "INVENTORY_FINDING_LINK_REQUIRED");
-                }
-                var context = inbounds.context(actor, receipt, asset);
-                if (context == null || context.version() != ownerVersion) {
-                    throw new InventoryFailure(409, "INVENTORY_FINDING_OWNER_CHANGED");
-                }
-                if (findings.hasLockedLinkForAnotherObservation(asset, observationId)) {
-                    throw new InventoryFailure(409, "INVENTORY_FINDING_ALREADY_LINKED");
-                }
-                if (List.of("CANCELLED", "REJECTED").contains(context.status())) {
-                    if (!"REFRESH_INBOUND".equals(input.method())) {
-                        throw new InventoryFailure(409, "INVENTORY_FINDING_OWNER_CHANGED");
-                    }
-                    status = "OPEN";
-                } else if (context.accepted()
-                        && "ACCEPTED".equals(context.itemStatus())
-                        && "ACTIVE".equals(context.cardStage())) {
-                    status = "CLOSED";
-                } else {
-                    status = "PROCESSING";
-                }
-                assetVersion = context.assetVersion();
-                kind = "FORMAL_INBOUND";
-            }
-            default -> throw new InventoryFailure(400, "INVENTORY_REVIEW_METHOD_INVALID");
-        }
+        var resolution = resolveFinding(input, previous, actor, observationId);
         long after = input.subjectVersion() + 1;
         var now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
+        writeFindingDecision(input, current, now, after, observationId, taskId, resolution);
+        linkFinding(observationId, after, taskId, now, resolution, input);
+        db.update(
+                "UPDATE fams_inventory_task SET version=version+1,updated_at=? WHERE id=?",
+                now,
+                taskId);
+        var result =
+                new FindingViews.DecisionReceipt(
+                        Long.toString(taskId),
+                        Long.toString(observationId),
+                        version + 1,
+                        after,
+                        resolution.status());
+        audit(actor, current, task, "INVENTORY_FINDING_DECIDED", result);
+        db.update(
+                "INSERT INTO fams_inventory_review_receipt(task_id,actor_account_id,operation,"
+                    + " request_id,payload_sha256,response_json,created_at) VALUES (?,?,?,?,?,?,?)",
+                taskId,
+                current.id(),
+                operation,
+                key.toString(),
+                hash,
+                json.writeValueAsString(result),
+                now);
+        LOG.info("Finding decision committed for observation {} by actor {}.", observationId, actor.id());
+        return result;
+    }
+
+    private record FindingResolution(String status, String kind, long assetVersion) { }
+
+    private FindingResolution resolveFinding(InventoryFindingInput.Decision input,
+            InventoryFindingRepository.Link previous, RequisitionActorContext.Actor actor, long observationId) {
+        return switch (input.method()) {
+            case "NON_ENTERPRISE" -> {
+                if (input.assetId() != null || input.inboundReceiptId() != null || input.ownerVersion() != null) {
+                    throw new InventoryFailure(400, "INVENTORY_FINDING_TARGET_INVALID");
+                }
+                yield new FindingResolution("CLOSED", null, 0);
+            }
+            case "DUPLICATE_ASSET" -> {
+                if (input.assetId() == null || input.inboundReceiptId() != null || input.ownerVersion() == null) {
+                    throw new InventoryFailure(400, "INVENTORY_FINDING_TARGET_INVALID");
+                }
+                if (!assets.matchesVersion(input.assetId(), input.ownerVersion())
+                        || cards.currentSnapshot(input.assetId()) == null) {
+                    throw new InventoryFailure(409, "INVENTORY_REVIEW_ASSET_CHANGED");
+                }
+                yield new FindingResolution("CLOSED", "DUPLICATE_ASSET", input.ownerVersion());
+            }
+            case "LINK_INBOUND", "REFRESH_INBOUND" -> resolveInbound(input, previous, actor, observationId);
+            default -> throw new InventoryFailure(400, "INVENTORY_REVIEW_METHOD_INVALID");
+        };
+    }
+
+    private FindingResolution resolveInbound(InventoryFindingInput.Decision input,
+            InventoryFindingRepository.Link previous, Actor actor, long observationId) {
+        if (input.assetId() == null || input.inboundReceiptId() == null || input.ownerVersion() == null) {
+            throw new InventoryFailure(400, "INVENTORY_FINDING_TARGET_INVALID");
+        }
+        long asset = input.assetId();
+        var refresh = requirePreviousInboundLink(input, previous, asset);
+        var context = inbounds.context(actor, input.inboundReceiptId(), asset);
+        if (context == null || context.version() != input.ownerVersion()) {
+            throw new InventoryFailure(409, "INVENTORY_FINDING_OWNER_CHANGED");
+        }
+        if (findings.hasLockedLinkForAnotherObservation(asset, observationId)) {
+            throw new InventoryFailure(409, "INVENTORY_FINDING_ALREADY_LINKED");
+        }
+        String status = "PROCESSING";
+        if (List.of("CANCELLED", "REJECTED").contains(context.status())) {
+            if (!refresh) {
+                throw new InventoryFailure(409, "INVENTORY_FINDING_OWNER_CHANGED");
+            }
+            status = "OPEN";
+        } else if (context.accepted() && "ACCEPTED".equals(context.itemStatus()) && "ACTIVE".equals(context.cardStage())) {
+            status = "CLOSED";
+        }
+        return new FindingResolution(status, "FORMAL_INBOUND", context.assetVersion());
+    }
+
+    private boolean requirePreviousInboundLink(InventoryFindingInput.Decision input,
+            InventoryFindingRepository.Link previous, long asset) {
+        boolean refresh = "REFRESH_INBOUND".equals(input.method());
+        if (refresh && (previous == null || !"FORMAL_INBOUND".equals(previous.linkKind())
+                || previous.assetId() != asset || !input.inboundReceiptId().equals(previous.inboundReceiptId()))) {
+            throw new InventoryFailure(409, "INVENTORY_FINDING_LINK_REQUIRED");
+        }
+        return refresh;
+    }
+
+    private void writeFindingDecision(InventoryFindingInput.Decision input,
+            RequisitionActorContext.Current current, Instant now, long after, long observationId, long taskId,
+            FindingResolution resolution) {
         db.update(
                 "UPDATE fams_inventory_review_subject SET subject_status=?,method=?,reason=?,"
                     + " evidence=?,reviewer_account_id=?,reviewer_username=?,reviewed_at=?,version=?"
                     + " WHERE observation_id=? AND dimension='FINDING'",
-                status,
+                resolution.status(),
                 input.method(),
                 input.reason().strip(),
                 input.evidence().strip(),
@@ -349,14 +384,18 @@ public class InventoryFindingService {
                 input.subjectVersion(),
                 after,
                 input.method(),
-                status,
+                resolution.status(),
                 input.reason().strip(),
                 input.evidence().strip(),
-                assetVersion,
+                resolution.assetVersion(),
                 current.id(),
                 current.username(),
                 now);
-        if (kind != null) {
+    }
+
+    private void linkFinding(long observationId, long after, long taskId, Instant now,
+            FindingResolution resolution, InventoryFindingInput.Decision input) {
+        if (resolution.kind() != null) {
             db.update(
                     "INSERT INTO fams_inventory_finding_link(observation_id,dimension,"
                         + " decision_version,task_id,link_kind,asset_id,inbound_receipt_id,owner_version,"
@@ -364,36 +403,12 @@ public class InventoryFindingService {
                     observationId,
                     after,
                     taskId,
-                    kind,
-                    asset,
-                    receipt,
-                    ownerVersion,
+                    resolution.kind(),
+                    input.assetId(),
+                    input.inboundReceiptId(),
+                    input.ownerVersion(),
                     now);
         }
-        db.update(
-                "UPDATE fams_inventory_task SET version=version+1,updated_at=? WHERE id=?",
-                now,
-                taskId);
-        var result =
-                new FindingViews.DecisionReceipt(
-                        Long.toString(taskId),
-                        Long.toString(observationId),
-                        version + 1,
-                        after,
-                        status);
-        audit(actor, current, task, "INVENTORY_FINDING_DECIDED", result);
-        db.update(
-                "INSERT INTO fams_inventory_review_receipt(task_id,actor_account_id,operation,"
-                    + " request_id,payload_sha256,response_json,created_at) VALUES (?,?,?,?,?,?,?)",
-                taskId,
-                current.id(),
-                operation,
-                key.toString(),
-                hash,
-                json.writeValueAsString(result),
-                now);
-        LOG.info("Finding decision committed for observation {} by actor {}.", observationId, actor.id());
-        return result;
     }
 
     /**
@@ -417,8 +432,8 @@ public class InventoryFindingService {
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public FindingViews.ObservationPage recollectionTargets(
             Actor actor, long taskId, long observationId, int page, int size) {
-        admin(actor);
-        task(taskId);
+        InventoryReviewAccess.requireAdmin(actors, actor);
+        InventoryReviewAccess.lockTask(tasks, taskId);
         var original = observation(taskId, observationId);
         if (!"TIME_REVIEW".equals(original.outcome())) {
             throw new InventoryFailure(409, "INVENTORY_FINDING_TIME_REQUIRED");
@@ -442,8 +457,8 @@ public class InventoryFindingService {
             long version,
             UUID key,
             InventoryFindingInput.Recollection input) {
-        var current = admin(actor);
-        var task = task(taskId);
+        var current = InventoryReviewAccess.requireAdmin(actors, actor);
+        var task = InventoryReviewAccess.lockTask(tasks, taskId);
         var observation = observation(taskId, observationId);
         String operation = "FINDING_TIME:" + observationId;
         String fingerprint = hash(version, input);
@@ -469,73 +484,11 @@ public class InventoryFindingService {
                 || !List.of("OPEN", "PROCESSING").contains(subject.subjectStatus())) {
             reject(actor, current, task, "INVENTORY_REVIEW_VERSION_CONFLICT", subject);
         }
-        if (input.counterObservationId() == observationId) {
-            throw new InventoryFailure(400, "INVENTORY_FINDING_RECOLLECTION_INVALID");
-        }
-        var counter = reads.findingObservation(taskId, input.counterObservationId(), true);
-        if (counter == null) {
-            throw new InventoryFailure(409, "INVENTORY_FINDING_RECOLLECTION_INVALID");
-        }
-        if (counter.calibratedObservedAt() == null
-                || counter.calibratedPersistedAt() == null) {
-            throw new InventoryFailure(409, "INVENTORY_REVIEW_RECOLLECTION_REQUIRED");
-        }
-        var observed = counter.calibratedObservedAt().toInstant(ZoneOffset.UTC);
-        var persisted = counter.calibratedPersistedAt().toInstant(ZoneOffset.UTC);
-        var received = counter.receivedAt().toInstant(ZoneOffset.UTC);
-        if (observed.isBefore(observation.receivedAt().toInstant(ZoneOffset.UTC))) {
-            throw new InventoryFailure(409, "INVENTORY_FINDING_RECOLLECTION_INVALID");
-        }
-        if (observed.isBefore(task.publishedAt().toInstant(ZoneOffset.UTC))
-                || observed.isAfter(persisted.plusSeconds(2))
-                || persisted.isAfter(received.plusSeconds(2))
-                || !received.isBefore(persisted.plus(java.time.Duration.ofHours(72)))) {
-            throw new InventoryFailure(409, "INVENTORY_REVIEW_RECOLLECTION_REQUIRED");
-        }
+        var observed = requireCounterObservation(input, observationId, taskId, observation, task);
         long after = input.subjectVersion() + 1;
         var now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
-        db.update(
-                "UPDATE fams_inventory_review_subject SET"
-                    + " subject_status='CLOSED',method='RECOLLECTED',"
-                    + " reason=?,evidence=?,reviewer_account_id=?,reviewer_username=?,reviewed_at=?,version=?"
-                    + " WHERE observation_id=? AND dimension='TIME'",
-                input.reason().strip(),
-                input.evidence().strip(),
-                current.id(),
-                current.username(),
-                now,
-                after,
-                observationId);
-        db.update(
-                "INSERT INTO"
-                    + " fams_inventory_review_decision(task_id,observation_id,dimension,before_version,"
-                    + "after_version,method,subject_status,reason,evidence,reviewed_asset_version,actor_account_id,"
-                    + "actor_username,occurred_at)"
-                    + " VALUES (?,?,'TIME',?,?,'RECOLLECTED','CLOSED',?,?,0,?,?,?)",
-                taskId,
-                observationId,
-                input.subjectVersion(),
-                after,
-                input.reason().strip(),
-                input.evidence().strip(),
-                current.id(),
-                current.username(),
-                now);
-        db.update(
-                "INSERT INTO"
-                    + " fams_inventory_finding_recollection(observation_id,dimension,decision_version,task_id,"
-                    + "counter_observation_id,counter_observed_at,created_at)"
-                    + " VALUES (?,'TIME',?,?,?,?,?)",
-                observationId,
-                after,
-                taskId,
-                input.counterObservationId(),
-                observed,
-                now);
-        db.update(
-                "UPDATE fams_inventory_task SET version=version+1,updated_at=? WHERE id=?",
-                now,
-                taskId);
+        closeRecollectedSubject(input, current, now, after, observationId, taskId);
+        linkRecollection(observationId, after, taskId, input, observed, now);
         var result =
                 new FindingViews.RecollectionReceipt(
                         Long.toString(taskId),
@@ -563,20 +516,83 @@ public class InventoryFindingService {
         return result;
     }
 
-    private Current admin(Actor actor) {
-        var current = actors.revalidateLocked(actor);
-        if (!current.has(Role.ASSET_ADMIN)) {
-            throw new InventoryFailure(403, "INVENTORY_REVIEW_ADMIN_REQUIRED");
+    private Instant requireCounterObservation(InventoryFindingInput.Recollection input, long observationId,
+            long taskId, InventoryNormalReviewRepository.Observation observation,
+            InventoryTaskRepository.Task task) {
+        if (input.counterObservationId() == observationId) {
+            throw new InventoryFailure(400, "INVENTORY_FINDING_RECOLLECTION_INVALID");
         }
-        return current;
+        var counter = reads.findingObservation(taskId, input.counterObservationId(), true);
+        if (counter == null) {
+            throw new InventoryFailure(409, "INVENTORY_FINDING_RECOLLECTION_INVALID");
+        }
+        if (counter.calibratedObservedAt() == null
+                || counter.calibratedPersistedAt() == null) {
+            throw new InventoryFailure(409, "INVENTORY_REVIEW_RECOLLECTION_REQUIRED");
+        }
+        var observed = counter.calibratedObservedAt().toInstant(ZoneOffset.UTC);
+        var persisted = counter.calibratedPersistedAt().toInstant(ZoneOffset.UTC);
+        var received = counter.receivedAt().toInstant(ZoneOffset.UTC);
+        if (observed.isBefore(observation.receivedAt().toInstant(ZoneOffset.UTC))) {
+            throw new InventoryFailure(409, "INVENTORY_FINDING_RECOLLECTION_INVALID");
+        }
+        if (observed.isBefore(task.publishedAt().toInstant(ZoneOffset.UTC))
+                || observed.isAfter(persisted.plusSeconds(2))
+                || persisted.isAfter(received.plusSeconds(2))
+                || !received.isBefore(persisted.plus(java.time.Duration.ofHours(72)))) {
+            throw new InventoryFailure(409, "INVENTORY_REVIEW_RECOLLECTION_REQUIRED");
+        }
+        return observed;
     }
 
-    private Task task(long id) {
-        var task = tasks.findTask(id, true);
-        if (task == null || List.of("DRAFT", "DELETED").contains(task.taskStatus())) {
-            throw new InventoryFailure(404, "INVENTORY_REVIEW_TASK_NOT_FOUND");
-        }
-        return task;
+    private void closeRecollectedSubject(InventoryFindingInput.Recollection input,
+            RequisitionActorContext.Current current, Instant now, long after, long observationId, long taskId) {
+        db.update(
+                "UPDATE fams_inventory_review_subject SET"
+                    + " subject_status='CLOSED',method='RECOLLECTED',"
+                    + " reason=?,evidence=?,reviewer_account_id=?,reviewer_username=?,reviewed_at=?,version=?"
+                    + " WHERE observation_id=? AND dimension='TIME'",
+                input.reason().strip(),
+                input.evidence().strip(),
+                current.id(),
+                current.username(),
+                now,
+                after,
+                observationId);
+        db.update(
+                "INSERT INTO"
+                    + " fams_inventory_review_decision(task_id,observation_id,dimension,before_version,"
+                    + "after_version,method,subject_status,reason,evidence,reviewed_asset_version,actor_account_id,"
+                    + "actor_username,occurred_at)"
+                    + " VALUES (?,?,'TIME',?,?,'RECOLLECTED','CLOSED',?,?,0,?,?,?)",
+                taskId,
+                observationId,
+                input.subjectVersion(),
+                after,
+                input.reason().strip(),
+                input.evidence().strip(),
+                current.id(),
+                current.username(),
+                now);
+    }
+
+    private void linkRecollection(long observationId, long after, long taskId,
+            InventoryFindingInput.Recollection input, Instant observed, Instant now) {
+        db.update(
+                "INSERT INTO"
+                    + " fams_inventory_finding_recollection(observation_id,dimension,decision_version,task_id,"
+                    + "counter_observation_id,counter_observed_at,created_at)"
+                    + " VALUES (?,'TIME',?,?,?,?,?)",
+                observationId,
+                after,
+                taskId,
+                input.counterObservationId(),
+                observed,
+                now);
+        db.update(
+                "UPDATE fams_inventory_task SET version=version+1,updated_at=? WHERE id=?",
+                now,
+                taskId);
     }
 
     private Observation observation(long task, long id) {

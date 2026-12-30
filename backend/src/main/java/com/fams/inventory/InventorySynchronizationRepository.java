@@ -5,6 +5,8 @@ import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
@@ -36,6 +38,18 @@ class InventorySynchronizationRepository {
             long unresolvedCount, LocalDateTime declaredAt) {}
 
     record Receipt(long actorAccountId, long bindingId, String payloadSha256, String responseJson) {}
+
+    long saveDeclaration(long taskId, long accountId, long binding, Long bindingVersion,
+            InventorySynchronizationInput.Declaration input, String digest, Instant declaredAt) {
+        db.update("""
+                INSERT INTO fams_inventory_sync_declaration
+                    (task_id,actor_account_id,binding_id,binding_version,device_id,assignment_version,
+                     observation_watermark,queue_digest,unresolved_count,declared_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
+                """, taskId, accountId, binding, bindingVersion, input.deviceId().toString(), input.assignmentVersion(),
+                Long.parseLong(input.observationWatermark()), digest, input.unresolvedCount(), Timestamp.from(declaredAt));
+        return Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
+    }
 
     Task lockedTask(long id) {
         return db.query("""

@@ -1,5 +1,7 @@
 package com.fams.reminder;
 
+import com.fams.auth.AccountQueries;
+
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -246,8 +248,6 @@ class ReminderScanRepository {
     }
 
     Long enabledAccountForEmployee(long employeeId) {
-        return db.queryForList("""
-                SELECT id FROM fams_system_account WHERE employee_id=? AND status='ENABLED'
-                """, Long.class, employeeId).stream().findFirst().orElse(null);
+        return AccountQueries.enabledAccountForEmployee(db, employeeId);
     }
 }

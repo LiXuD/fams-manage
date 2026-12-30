@@ -1,6 +1,7 @@
 package com.fams.inventory;
 
 import com.fams.auth.RequisitionActorContext;
+import com.fams.persistence.LockRetry;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -67,14 +68,6 @@ class InventoryLateController {
             @RequestHeader("If-Match-Version") @PositiveOrZero long version,
             @Valid @RequestBody InventoryLateInput input) {
         var actor = actors.capture();
-        for (int attempt = 0; ; attempt++) {
-            try {
-                return late.decide(actor, task, observation, version, key, input);
-            } catch (org.springframework.dao.CannotAcquireLockException conflict) {
-                if (attempt >= 1) {
-                    throw conflict;
-                }
-            }
-        }
+        return LockRetry.retry(() -> late.decide(actor, task, observation, version, key, input));
     }
 }

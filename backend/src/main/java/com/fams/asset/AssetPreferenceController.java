@@ -1,5 +1,7 @@
 package com.fams.asset;
 
+import static com.fams.asset.AssetIds.parseId;
+
 import java.util.UUID;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -76,13 +78,5 @@ class AssetPreferenceController {
     private UUID requestId() {
         Object value = request.getAttribute("fams.request.id");
         return value instanceof UUID uuid ? uuid : UUID.randomUUID();
-    }
-
-    private long parseId(String value) {
-        try {
-            long id = Long.parseLong(value);
-            if (id > 0) { return id; }
-        } catch (NumberFormatException ignored) { }
-        throw AssetOperationException.notFound();
     }
 }

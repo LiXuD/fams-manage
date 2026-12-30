@@ -3,10 +3,12 @@ package com.fams.inventory;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /** Loads sealed source rows in legacy snapshot column order and preserves the seal's locks. */
@@ -41,12 +43,14 @@ class InventorySealSourceRepository {
             SELECT item_id, recheck_generation, review_version, task_id, observation_id, review_status,
                    verified_observed_at, time_source, reviewed_asset_version, physical_snapshot_json, movement_digest,
                    movement_count, reason, evidence, actor_account_id, actor_username, recorded_at
-            FROM fams_inventory_selection_event WHERE item_id=? ORDER BY recheck_generation,review_version
+            FROM fams_inventory_selection_event WHERE item_id IN (:ids)
+            ORDER BY item_id,recheck_generation,review_version
             """;
     private static final String REASONS = """
             SELECT id, task_id, item_id, recheck_generation, reason_kind, reason, evidence, reviewed_asset_version,
                    actor_account_id, actor_username, recorded_at
-            FROM fams_inventory_unobserved_reason WHERE item_id=? ORDER BY recheck_generation
+            FROM fams_inventory_unobserved_reason WHERE item_id IN (:ids)
+            ORDER BY item_id,recheck_generation
             """;
 
     private static final DataClassRowMapper<InventoryTaskRepository.Task> TASK_SOURCE =
@@ -81,9 +85,11 @@ class InventorySealSourceRepository {
             new DataClassRowMapper<>(Recollection.class);
 
     private final JdbcTemplate db;
+    private final NamedParameterJdbcTemplate named;
 
     InventorySealSourceRepository(JdbcTemplate db) {
         this.db = db;
+        this.named = new NamedParameterJdbcTemplate(db);
     }
 
     InventoryTaskRepository.Task task(long id) {
@@ -116,12 +122,17 @@ class InventorySealSourceRepository {
                 """, Long.class, taskId);
     }
 
-    List<InventorySelectionRepository.Event> selectionHistory(long itemId) {
-        return db.query(HISTORY, SELECTION_EVENT, itemId);
+    private <T> List<T> batch(String sql, DataClassRowMapper<T> mapper, List<Long> ids) {
+        // 阿里规约 04-3：只绑定已锁定的明细 ID，空批不执行 SQL。
+        return ids.isEmpty() ? List.of() : named.query(sql, Map.of("ids", ids), mapper);
     }
 
-    List<InventoryReadinessRepository.Reason> reasonHistory(long itemId) {
-        return db.query(REASONS, REASON_SOURCE, itemId);
+    List<InventorySelectionRepository.Event> selectionHistory(List<Long> ids) {
+        return batch(HISTORY, SELECTION_EVENT, ids);
+    }
+
+    List<InventoryReadinessRepository.Reason> reasonHistory(List<Long> ids) {
+        return batch(REASONS, REASON_SOURCE, ids);
     }
 
     boolean hasUnobservedReason(long taskId, long itemId, long generation) {
@@ -155,59 +166,66 @@ class InventorySealSourceRepository {
                 """, Long.class, observationId).isEmpty();
     }
 
-    List<InventorySelectionRepository.Subject> subjects(long observationId) {
-        return db.query("""
+    List<InventorySelectionRepository.Subject> subjects(List<Long> ids) {
+        return batch("""
                 SELECT observation_id, dimension, task_id, item_id, recheck_generation, subject_status,
                        method, reason, evidence, reviewer_account_id, reviewer_username, reviewed_at, version
-                FROM fams_inventory_review_subject WHERE observation_id=?
-                """, SUBJECTS, observationId);
+                FROM fams_inventory_review_subject WHERE observation_id IN (:ids)
+                ORDER BY observation_id,dimension
+                """, SUBJECTS, ids);
     }
 
-    List<InventorySelectionRepository.Decision> decisions(long observationId) {
-        return db.query("""
+    List<InventorySelectionRepository.Decision> decisions(List<Long> ids) {
+        return batch("""
                 SELECT id, task_id, observation_id, dimension, before_version, after_version, method, subject_status,
                        reason, evidence, reviewed_asset_version, actor_account_id, actor_username, occurred_at
-                FROM fams_inventory_review_decision WHERE observation_id=?
-                """, DECISIONS, observationId);
+                FROM fams_inventory_review_decision WHERE observation_id IN (:ids)
+                ORDER BY observation_id,dimension,after_version
+                """, DECISIONS, ids);
     }
 
-    List<InventorySelectionRepository.TransferLink> transfers(long observationId) {
-        return db.query("""
+    List<InventorySelectionRepository.TransferLink> transfers(List<Long> ids) {
+        return batch("""
                 SELECT observation_id, dimension, decision_version, transfer_id, transfer_item_id, created_at
-                FROM fams_inventory_review_transfer WHERE observation_id=?
-                """, TRANSFERS, observationId);
+                FROM fams_inventory_review_transfer WHERE observation_id IN (:ids)
+                ORDER BY observation_id,dimension,decision_version
+                """, TRANSFERS, ids);
     }
 
-    List<InventorySelectionRepository.RepairLink> repairs(long observationId) {
-        return db.query("""
+    List<InventorySelectionRepository.RepairLink> repairs(List<Long> ids) {
+        return batch("""
                 SELECT observation_id, dimension, decision_version, repair_id, created_at
-                FROM fams_inventory_review_repair WHERE observation_id=?
-                """, REPAIRS, observationId);
+                FROM fams_inventory_review_repair WHERE observation_id IN (:ids)
+                ORDER BY observation_id,dimension,decision_version
+                """, REPAIRS, ids);
     }
 
-    List<InventorySelectionRepository.Disposition> dispositions(long observationId) {
-        return db.query("""
+    List<InventorySelectionRepository.Disposition> dispositions(List<Long> ids) {
+        return batch("""
                 SELECT observation_id, task_id, item_id, recheck_generation, counter_observation_id,
                        counter_review_version, disposition, reviewed_asset_version, context_digest, reason, evidence,
                        actor_account_id, actor_username, recorded_at, version
-                FROM fams_inventory_evidence_disposition WHERE observation_id=?
-                """, DISPOSITION, observationId);
+                FROM fams_inventory_evidence_disposition WHERE observation_id IN (:ids)
+                ORDER BY observation_id
+                """, DISPOSITION, ids);
     }
 
-    List<FindingLink> findingLinks(long observationId) {
-        return db.query("""
+    List<FindingLink> findingLinks(List<Long> ids) {
+        return batch("""
                 SELECT observation_id, dimension, decision_version, task_id, link_kind, asset_id,
                        inbound_receipt_id, owner_version, created_at
-                FROM fams_inventory_finding_link WHERE observation_id=?
-                """, FINDING_LINKS, observationId);
+                FROM fams_inventory_finding_link WHERE observation_id IN (:ids)
+                ORDER BY observation_id,dimension,decision_version
+                """, FINDING_LINKS, ids);
     }
 
-    List<Recollection> recollections(long observationId) {
-        return db.query("""
+    List<Recollection> recollections(List<Long> ids) {
+        return batch("""
                 SELECT observation_id, dimension, decision_version, task_id, counter_observation_id,
                        counter_observed_at, created_at
-                FROM fams_inventory_finding_recollection WHERE observation_id=?
-                """, RECOLLECTIONS, observationId);
+                FROM fams_inventory_finding_recollection WHERE observation_id IN (:ids)
+                ORDER BY observation_id,dimension,decision_version
+                """, RECOLLECTIONS, ids);
     }
 
     InventorySelectionRepository.Receipt receipt(long taskId, long actorId, UUID key) {

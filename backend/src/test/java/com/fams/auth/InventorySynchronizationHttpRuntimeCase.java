@@ -3,6 +3,8 @@ package com.fams.auth;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.NativeProcess;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -281,26 +283,12 @@ class InventorySynchronizationHttpRuntimeCase {
                                                     + " WHERE account_id=945002 AND revoked_at IS"
                                                     + " NULL",
                                                 String.class))));
-        var process = builder.redirectErrorStream(true).start();
-        try {
-            assertTrue(process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS));
-            String output =
-                    new String(
-                            process.getInputStream().readAllBytes(),
-                            java.nio.charset.StandardCharsets.UTF_8);
-            assertEquals(0, process.exitValue(), output);
-            var proof = JSON.readTree(output.strip());
-            assertTrue(proof.path("nativeSynchronizationOriginalReplyRecovered").asBoolean());
-            assertTrue(proof.path("originalKeyPayloadVersionRetained").asBoolean());
-            assertTrue(proof.path("durableQueueRead").asBoolean());
-            System.out.println("D6-18B1 native synchronization runtime proof: " + proof);
-        } finally {
-            if (process.isAlive()) {
-                process.descendants().forEach(ProcessHandle::destroyForcibly);
-                process.destroyForcibly();
-                process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS);
-            }
-        }
+        String output = NativeProcess.run(builder, 60);
+        var proof = JSON.readTree(output.strip());
+        assertTrue(proof.path("nativeSynchronizationOriginalReplyRecovered").asBoolean());
+        assertTrue(proof.path("originalKeyPayloadVersionRetained").asBoolean());
+        assertTrue(proof.path("durableQueueRead").asBoolean());
+        System.out.println("D6-18B1 native synchronization runtime proof: " + proof);
         assertEquals(
                 1,
                 db.queryForObject(

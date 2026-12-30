@@ -61,6 +61,30 @@ class RepairCollaborationRepository {
 
     record ApprovalPhoto(String objectId, String contentSha256, String purpose) {}
 
+    boolean hasActiveInvitation(long repairId, long technicianId) {
+        return !db.queryForList("""
+                SELECT 1 FROM fams_repair_invitation
+                WHERE repair_id=? AND technician_account_id=? AND invitation_status='ACTIVE' LIMIT 1
+                """, Integer.class, repairId, technicianId).isEmpty();
+    }
+
+    boolean hasOpinionAttachment(long invitationId, String objectId) {
+        return !db.queryForList("""
+                SELECT 1 FROM fams_repair_opinion
+                WHERE invitation_id=? AND JSON_CONTAINS(attachment_ids_json,JSON_QUOTE(?)) LIMIT 1
+                """, Integer.class, invitationId, objectId).isEmpty();
+    }
+
+    long invitationCount(long repairId) {
+        return Objects.requireNonNull(db.queryForObject(
+                "SELECT COUNT(*) FROM fams_repair_invitation WHERE repair_id=?", Long.class, repairId));
+    }
+
+    long opinionCount(long repairId) {
+        return Objects.requireNonNull(db.queryForObject(
+                "SELECT COUNT(*) FROM fams_repair_opinion WHERE repair_id=?", Long.class, repairId));
+    }
+
     Long invitationRepair(long invitationId) {
         return db.queryForList("SELECT repair_id FROM fams_repair_invitation WHERE id=?", Long.class, invitationId)
                 .stream().findFirst().orElse(null);

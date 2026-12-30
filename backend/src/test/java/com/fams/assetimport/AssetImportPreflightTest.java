@@ -17,6 +17,30 @@ class AssetImportPreflightTest {
             "型号", "单位", "序列号", "资产状态", "仓库编码", "位置编码", "使用组织编码", "使用人编号");
 
     @Test
+    void dailyAndInitialImportsKeepDistinctStateAndScopedNameRules() {
+        var source = parsed(row(2, "D-1", "办公", "库位", "待入库"));
+        var daily = AssetImportPreflight.check(source, Map.of(), catalog(), NOW, AssetImportMode.DAILY);
+        assertTrue(daily.errors().isEmpty());
+        assertEquals(4L, daily.ready().getFirst().locationId());
+        assertEquals("待入库", daily.ready().getFirst().state());
+        var initial = AssetImportPreflight.check(source, Map.of(), catalog(), NOW);
+        assertEquals("UNSUPPORTED_INITIAL_STATE", initial.errors().getFirst().reason());
+        assertTrue(initial.ready().isEmpty());
+    }
+
+    @Test
+    void invalidRowsReserveCodesAndKeepErrorOrderEvenAcrossCaseVariants() {
+        var source = new AssetImportWorkbook.Parsed(COLUMNS, List.of(
+                row(2, "D-1", "CAT-OFF", "LOC-1", "在库"),
+                row(3, "d-1", "CAT-1", "LOC-2", "在库")), List.of());
+        var result = AssetImportPreflight.check(source, Map.of(), catalog(), NOW);
+        assertTrue(result.ready().isEmpty());
+        assertEquals(List.of("REFERENCE_INACTIVE_OR_OUT_OF_SCOPE", "DUPLICATE_ASSET_CODE",
+                        "REFERENCE_INACTIVE_OR_OUT_OF_SCOPE"),
+                result.errors().stream().map(AssetImportWorkbook.CellError::reason).toList());
+    }
+
+    @Test
     void historicalBorrowingRequiresDatesAndPreservesOverdueOpeningFact() {
         var columns = new java.util.ArrayList<>(COLUMNS);
         columns.add("借出日期");

@@ -268,44 +268,9 @@ public class AssetTransferPort {
                 "SELECT status,version,location_type,warehouse_id FROM fams_location WHERE id=? FOR UPDATE",
                 LOCATION_ROW, target.locationId(), versions.location);
         if (stock) {
-            if (target.warehouseId() == null
-                    || target.usingOrganizationId() != null
-                    || target.employeeId() != null) {
-                throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 400);
-            }
-            lockReference("SELECT status,version FROM fams_warehouse WHERE id=? FOR UPDATE",
-                    REFERENCE_ROW, target.warehouseId(), versions.warehouse);
-            if (!"BIN".equals(location.locationType())
-                    || !Objects.equals(location.warehouseId(), target.warehouseId())) {
-                throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 409);
-            }
+            validateStockDestination(target, versions, location);
         } else {
-            if ("BIN".equals(location.locationType())) {
-                throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 409);
-            }
-            if (target.usingOrganizationId() == null
-                    || target.employeeId() == null
-                    || target.warehouseId() != null) {
-                throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 400);
-            }
-            lockReference("SELECT status,version FROM fams_organization WHERE id=? FOR UPDATE",
-                    REFERENCE_ROW, target.usingOrganizationId(), versions.usingOrganization);
-            var employee = lockReference(
-                    "SELECT status,version,organization_id FROM fams_employee WHERE id=? FOR UPDATE",
-                    EMPLOYEE_ROW, target.employeeId(), versions.employee);
-            if (!Objects.equals(employee.organizationId(), target.usingOrganizationId())) {
-                throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 409);
-            }
-            if ("SHARED".equals(target.custodyType())
-                    && db.queryForList(
-                                    "SELECT a.id FROM fams_system_account a JOIN fams_account_role"
-                                        + " r ON r.account_id=a.id WHERE a.employee_id=? AND"
-                                        + " a.status='ENABLED' AND"
-                                        + " r.role_code='DEPARTMENT_ASSET_MANAGER' FOR UPDATE",
-                                    Long.class, target.employeeId())
-                            .isEmpty()) {
-                throw new AssetHandoverPort.Failure("TRANSFER_SHARED_RECEIVER_INVALID", 409);
-            }
+            validateUserDestination(location, target, versions);
         }
         var result = new Custody(
                 target.owningOrganizationId(),
@@ -315,6 +280,54 @@ public class AssetTransferPort {
                 "SHARED".equals(target.custodyType()) ? target.employeeId() : null,
                 target.warehouseId(),
                 target.locationId());
+        requireCustodyChange(source, result);
+        return result;
+    }
+
+    private void validateStockDestination(Target target, ReferenceVersions versions, LocationRow location) {
+        if (target.warehouseId() == null
+                || target.usingOrganizationId() != null
+                || target.employeeId() != null) {
+            throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 400);
+        }
+        lockReference("SELECT status,version FROM fams_warehouse WHERE id=? FOR UPDATE",
+                REFERENCE_ROW, target.warehouseId(), versions.warehouse);
+        if (!"BIN".equals(location.locationType())
+                || !Objects.equals(location.warehouseId(), target.warehouseId())) {
+            throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 409);
+        }
+    }
+
+    private void validateUserDestination(LocationRow location, Target target, ReferenceVersions versions) {
+        if ("BIN".equals(location.locationType())) {
+            throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 409);
+        }
+        if (target.usingOrganizationId() == null
+                || target.employeeId() == null
+                || target.warehouseId() != null) {
+            throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 400);
+        }
+        lockReference("SELECT status,version FROM fams_organization WHERE id=? FOR UPDATE",
+                REFERENCE_ROW, target.usingOrganizationId(), versions.usingOrganization);
+        var employee = lockReference(
+                "SELECT status,version,organization_id FROM fams_employee WHERE id=? FOR UPDATE",
+                EMPLOYEE_ROW, target.employeeId(), versions.employee);
+        if (!Objects.equals(employee.organizationId(), target.usingOrganizationId())) {
+            throw new AssetHandoverPort.Failure("TRANSFER_TARGET_INVALID", 409);
+        }
+        if ("SHARED".equals(target.custodyType())
+                && db.queryForList(
+                                "SELECT a.id FROM fams_system_account a JOIN fams_account_role"
+                                    + " r ON r.account_id=a.id WHERE a.employee_id=? AND"
+                                    + " a.status='ENABLED' AND"
+                                    + " r.role_code='DEPARTMENT_ASSET_MANAGER' FOR UPDATE",
+                                Long.class, target.employeeId())
+                        .isEmpty()) {
+            throw new AssetHandoverPort.Failure("TRANSFER_SHARED_RECEIVER_INVALID", 409);
+        }
+    }
+
+    private static void requireCustodyChange(Snapshot source, Custody result) {
         boolean changed =
                 !Objects.equals(source.owningOrganizationId(), result.owningOrganizationId())
                         || !Objects.equals(source.custodyType(), result.custodyType())
@@ -327,7 +340,6 @@ public class AssetTransferPort {
         if (!changed) {
             throw new AssetHandoverPort.Failure("TRANSFER_NO_CHANGE", 400);
         }
-        return result;
     }
 
     private <T extends VersionedReference> T lockReference(

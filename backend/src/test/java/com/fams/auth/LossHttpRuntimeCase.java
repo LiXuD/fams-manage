@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.NativeProcess;
+import com.fams.testsupport.TestWorkers;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -298,20 +301,7 @@ class LossHttpRuntimeCase {
                         .redirectErrorStream(true);
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
         builder.environment().put("FAMS_TEST_LOSS_GRANTS", JSON.writeValueAsString(grants));
-        var process = builder.start();
-        try {
-            org.junit.jupiter.api.Assertions.assertTrue(
-                    process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS));
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-            }
-        }
-        var output =
-                new String(
-                        process.getInputStream().readAllBytes(),
-                        java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 30);
         org.junit.jupiter.api.Assertions.assertTrue(
                 output.contains("\"nativeActualLossSearching\":true"), output);
         assertEquals(
@@ -390,20 +380,7 @@ class LossHttpRuntimeCase {
                         .redirectErrorStream(true);
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
         builder.environment().put("FAMS_TEST_LOSS_GRANTS", JSON.writeValueAsString(grants));
-        var process = builder.start();
-        try {
-            org.junit.jupiter.api.Assertions.assertTrue(
-                    process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS));
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-            }
-        }
-        var output =
-                new String(
-                        process.getInputStream().readAllBytes(),
-                        java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 30);
         org.junit.jupiter.api.Assertions.assertTrue(
                 output.contains("\"nativeActualLossConfirmed\":true"), output);
         assertEquals(
@@ -483,20 +460,7 @@ class LossHttpRuntimeCase {
                         .redirectErrorStream(true);
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
         builder.environment().put("FAMS_TEST_LOSS_GRANTS", JSON.writeValueAsString(grants));
-        var process = builder.start();
-        try {
-            org.junit.jupiter.api.Assertions.assertTrue(
-                    process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS));
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-            }
-        }
-        var output =
-                new String(
-                        process.getInputStream().readAllBytes(),
-                        java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 30);
         org.junit.jupiter.api.Assertions.assertTrue(
                 output.contains("\"nativeActualLossRecovered\":true"), output);
         assertEquals(
@@ -586,20 +550,7 @@ class LossHttpRuntimeCase {
                             .redirectErrorStream(true);
             builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
             builder.environment().put("FAMS_TEST_LOSS_GRANTS", JSON.writeValueAsString(grants));
-            var process = builder.start();
-            try {
-                org.junit.jupiter.api.Assertions.assertTrue(
-                        process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS));
-            } finally {
-                if (process.isAlive()) {
-                    process.destroyForcibly();
-                }
-            }
-            var output =
-                    new String(
-                            process.getInputStream().readAllBytes(),
-                            java.nio.charset.StandardCharsets.UTF_8);
-            assertEquals(0, process.exitValue(), output);
+            String output = NativeProcess.run(builder, 30);
             org.junit.jupiter.api.Assertions.assertTrue(
                     output.contains("\"nativeActualLossDamagedRepair\":true"), output);
             assertEquals(
@@ -683,20 +634,7 @@ class LossHttpRuntimeCase {
                             .redirectErrorStream(true);
             builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
             builder.environment().put("FAMS_TEST_LOSS_GRANTS", JSON.writeValueAsString(grants));
-            var process = builder.start();
-            try {
-                org.junit.jupiter.api.Assertions.assertTrue(
-                        process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS));
-            } finally {
-                if (process.isAlive()) {
-                    process.destroyForcibly();
-                }
-            }
-            var output =
-                    new String(
-                            process.getInputStream().readAllBytes(),
-                            java.nio.charset.StandardCharsets.UTF_8);
-            assertEquals(0, process.exitValue(), output);
+            String output = NativeProcess.run(builder, 30);
             org.junit.jupiter.api.Assertions.assertTrue(
                     output.contains("\"nativeActualLossClosedDamagedRepair\":true"), output);
             assertEquals(
@@ -780,20 +718,7 @@ class LossHttpRuntimeCase {
                             .redirectErrorStream(true);
             builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
             builder.environment().put("FAMS_TEST_LOSS_GRANTS", JSON.writeValueAsString(grants));
-            var process = builder.start();
-            try {
-                org.junit.jupiter.api.Assertions.assertTrue(
-                        process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS));
-            } finally {
-                if (process.isAlive()) {
-                    process.destroyForcibly();
-                }
-            }
-            var output =
-                    new String(
-                            process.getInputStream().readAllBytes(),
-                            java.nio.charset.StandardCharsets.UTF_8);
-            assertEquals(0, process.exitValue(), output);
+            String output = NativeProcess.run(builder, 30);
             org.junit.jupiter.api.Assertions.assertTrue(
                     output.contains("\"nativeActualLossClosedReturn\":true"), output);
             assertEquals(
@@ -956,7 +881,7 @@ class LossHttpRuntimeCase {
                                 key()));
         long version = row.path("version").asLong();
         var start = new java.util.concurrent.CountDownLatch(1);
-        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+        try (var pool = TestWorkers.fixed(2)) {
             var one =
                     pool.submit(
                             () -> {
@@ -1511,16 +1436,7 @@ class LossHttpRuntimeCase {
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
         builder.environment().put("FAMS_TEST_LOSS_REPORT", report);
         builder.environment().put("FAMS_TEST_LOSS_GRANTS", JSON.writeValueAsString(grants));
-        var process = builder.start();
-        try {
-            org.junit.jupiter.api.Assertions.assertTrue(process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS));
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-            }
-        }
-        String result = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), result);
+        String result = NativeProcess.run(builder, 30);
         org.junit.jupiter.api.Assertions.assertTrue(result.contains("\"nativeLossScrap\":true"), result);
         long scrap = db.queryForObject("SELECT id FROM fams_scrap_request WHERE asset_id=951020", Long.class);
         assertEquals(2L, db.queryForObject("SELECT COUNT(*) FROM fams_scrap_receipt WHERE scrap_request_id=?"
@@ -1824,7 +1740,7 @@ class LossHttpRuntimeCase {
         String id = row.path("id").asText(), body = confirmation(row);
         long version = row.path("version").asLong();
         var start = new java.util.concurrent.CountDownLatch(1);
-        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+        try (var pool = TestWorkers.fixed(2)) {
             var one =
                     pool.submit(
                             () -> {
@@ -2040,7 +1956,7 @@ class LossHttpRuntimeCase {
         assertEquals(403, post(employee, path + "/decision", decision(), 0, key()).statusCode());
         ok(post(admin, path + "/decision", decision(), 0, key()));
         var start = new java.util.concurrent.CountDownLatch(1);
-        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+        try (var pool = TestWorkers.fixed(2)) {
             var one =
                     pool.submit(
                             () -> {
@@ -2284,7 +2200,7 @@ class LossHttpRuntimeCase {
                 second = key();
         long version = row.path("version").asLong();
         var start = new java.util.concurrent.CountDownLatch(1);
-        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+        try (var pool = TestWorkers.fixed(2)) {
             var one =
                     pool.submit(
                             () -> {
@@ -2618,7 +2534,7 @@ class LossHttpRuntimeCase {
         String damaged = damagedRecoveryBody(row), original = recoveryBody(row, null);
         long version = row.path("version").asLong();
         var start = new java.util.concurrent.CountDownLatch(1);
-        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+        try (var pool = TestWorkers.fixed(2)) {
             var a =
                     pool.submit(
                             () -> {
@@ -2772,7 +2688,7 @@ class LossHttpRuntimeCase {
             assertEquals(500, post(warehouse, base + "/execute-to-repair", body, 2, request).statusCode());
             assertEquals(before, linkedRecoveryDatabaseFacts());
             db.execute("DROP TRIGGER owned_loss_link_failure");
-            try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            try (var pool = TestWorkers.fixed(2)) {
                 var one = pool.submit(() -> post(warehouse, base + "/execute-to-repair", body, 2, request).statusCode());
                 var two = pool.submit(() -> post(warehouse, base + "/execute-to-repair", body, 2, key()).statusCode());
                 assertEquals(List.of(200, 409), java.util.stream.Stream.of(one.get(), two.get()).sorted().toList());
@@ -2965,7 +2881,7 @@ class LossHttpRuntimeCase {
     void concurrentReturnHandoffHasOneWinnerAndRejectedReturnCannotExposeAvailableStock() throws Exception {
         var row = searchingReport();
         String path = "/" + row.path("id").asText() + "/recover-to-return", body = returnBody(row, null);
-        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+        try (var executor = TestWorkers.fixed(2)) {
             var start = new java.util.concurrent.CountDownLatch(1);
             var first = executor.submit(() -> {
                 start.await();
@@ -3020,7 +2936,7 @@ class LossHttpRuntimeCase {
             db.execute("DROP TRIGGER IF EXISTS owned_loss_transfer_failure");
         }
         JsonNode recovered;
-        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+        try (var executor = TestWorkers.fixed(2)) {
             var first = executor.submit(() -> post(warehouse, path, body, version, key));
             String secondKey = key();
             var second = executor.submit(() -> post(warehouse, path, body, version, secondKey));

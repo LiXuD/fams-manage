@@ -313,6 +313,8 @@ class AssetHttpTest {
         assertEquals(200, request("GET", "/api/v1/assets/" + richId + "/timeline",
                 null, warehouse, Map.of()).statusCode());
 
+        verifyEmptyCriteriaRejected(warehouse);
+
         HttpResponse<String> saved = request("POST", "/api/v1/asset-saved-filters",
                 "{\"name\":\"Recent\",\"criteria\":{\"serialNumber\":\"S-001\"}}",
                 warehouse, writeHeaders(warehouse,
@@ -423,6 +425,32 @@ class AssetHttpTest {
         assertEquals(409, request("POST", "/api/v1/assets/" + lockedId + "/cancel",
                 "{\"reason\":\"Duplicate\"}", warehouse,
                 writeHeaders(warehouse, "80333333-3333-4333-8333-333333333333", 0L)).statusCode());
+    }
+
+    private void verifyEmptyCriteriaRejected(Session warehouse) throws Exception {
+        String path = "/api/v1/asset-saved-filters";
+        var empty = request("POST", path, """
+                {"name":"EmptyCriteria","criteria":{}}
+                """, warehouse, writeHeaders(warehouse, "71555555-5555-4555-8555-555555555551", null));
+        assertEquals(400, empty.statusCode(), empty.body());
+        assertEquals("ASSET_SAVED_FILTER_INVALID", JSON.readTree(empty.body()).path("code").asText());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM fams_asset_saved_filter WHERE name=?",
+                Integer.class, "EmptyCriteria"));
+
+        var valid = request("POST", path, """
+                {"name":"FalseFlag","criteria":{"borrowOverdue":false}}
+                """, warehouse, writeHeaders(warehouse, "71555555-5555-4555-8555-555555555552", null));
+        assertEquals(201, valid.statusCode(), valid.body());
+        String id = JSON.readTree(valid.body()).path("id").asText();
+        var invalid = request("PATCH", path + "/" + id, """
+                {"criteria":{}}
+                """, warehouse, writeHeaders(warehouse, "71555555-5555-4555-8555-555555555553", 0L));
+        assertEquals(400, invalid.statusCode(), invalid.body());
+        assertEquals("ASSET_SAVED_FILTER_INVALID", JSON.readTree(invalid.body()).path("code").asText());
+        assertEquals("false", jdbc.queryForObject("SELECT JSON_UNQUOTE(JSON_EXTRACT(criteria_json, '$.borrowOverdue'))"
+                + " FROM fams_asset_saved_filter WHERE id=? AND version=0", String.class, id));
+        assertEquals(204, request("DELETE", path + "/" + id, null, warehouse,
+                writeHeaders(warehouse, "71555555-5555-4555-8555-555555555554", 0L)).statusCode());
     }
 
     private void verifyScopedLedgerExport(Session warehouse, Session other, Session admin) throws Exception {

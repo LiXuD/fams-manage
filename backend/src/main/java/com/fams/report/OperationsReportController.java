@@ -1,9 +1,10 @@
 package com.fams.report;
 
+import static com.fams.report.ReportWindow.validWindow;
+
 import com.fams.auth.AssetActorContext;
 
 import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -50,10 +51,5 @@ class OperationsReportController {
                 () -> reports.exportInventory(actor, from, toExclusive),
                 failure -> failure instanceof IllegalArgumentException
                         && "REPORT_EXPORT_LIMIT".equals(failure.getMessage()));
-    }
-
-    private static boolean validWindow(LocalDate from, LocalDate toExclusive) {
-        return from.getYear() >= 1000 && toExclusive.getYear() <= 9999
-                && from.isBefore(toExclusive) && ChronoUnit.DAYS.between(from, toExclusive) <= 366;
     }
 }

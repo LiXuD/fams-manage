@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.NativeProcess;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,7 +25,10 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.UUID;
 
 @SpringBootTest(
@@ -254,6 +259,7 @@ class InventorySealHttpRuntimeCase {
         var first = ok(call("POST", "/seal", input, key, old, false));
         assertEquals("COMPLETED", first.path("status").asText());
         assertEquals(2, first.path("notObservedCount").asInt());
+        assertStoredChecksums(first);
         assertEquals(first, ok(call("POST", "/seal", input, key, old, false)));
         assertEquals(
                 1,
@@ -790,6 +796,7 @@ class InventorySealHttpRuntimeCase {
                                 UUID.randomUUID().toString(),
                                 version(),
                                 false));
+        assertStoredChecksums(result);
         assertEquals(1, result.path("acceptedCount").asInt());
         assertEquals(
                 2, ok(call("GET", "/report/evidence", null, null, 0, false)).path("total").asInt());
@@ -828,6 +835,42 @@ class InventorySealHttpRuntimeCase {
                 "SELECT * FROM fams_inventory_review_decision WHERE observation_id=?", counter));
         assertSnapshotRows(frozenEvidence.path("disposition"), db.queryForList(
                 "SELECT * FROM fams_inventory_evidence_disposition WHERE observation_id=?", counter));
+    }
+
+    private void assertStoredChecksums(JsonNode receipt) throws Exception {
+        long task = receipt.path("taskId").asLong();
+        var header = db.queryForObject(
+                "SELECT snapshot_json FROM fams_inventory_sealed_report WHERE task_id=?", String.class, task);
+        var items = checkedSection("""
+                SELECT snapshot_json,snapshot_sha256 FROM fams_inventory_sealed_item
+                WHERE task_id=? ORDER BY asset_id
+                """, task);
+        var evidence = checkedSection("""
+                SELECT snapshot_json,snapshot_sha256 FROM fams_inventory_sealed_evidence
+                WHERE task_id=? ORDER BY observation_id
+                """, task);
+        var synchronization = checkedSection("""
+                SELECT snapshot_json,snapshot_sha256 FROM fams_inventory_sealed_sync
+                WHERE task_id=? ORDER BY account_id
+                """, task);
+        String calculated = checksum(String.join("\n", header, items, evidence, synchronization));
+        assertEquals(calculated, receipt.path("reportSha256").asText());
+        assertEquals(calculated, db.queryForObject(
+                "SELECT report_sha256 FROM fams_inventory_sealed_report WHERE task_id=?", String.class, task));
+    }
+
+    private String checkedSection(String sql, long task) throws Exception {
+        var texts = new java.util.StringJoiner("\n");
+        for (var row : db.queryForList(sql, task)) {
+            String text = (String) row.get("snapshot_json");
+            assertEquals(checksum(text), row.get("snapshot_sha256"));
+            texts.add(text);
+        }
+        return texts.toString();
+    }
+
+    private static String checksum(String text) throws java.security.NoSuchAlgorithmException {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
     }
 
     private void assertSnapshotRows(JsonNode actual, java.util.List<java.util.Map<String, Object>> source) {
@@ -888,25 +931,11 @@ class InventorySealHttpRuntimeCase {
                                         grant.accountId(),
                                         "bindingId",
                                         grant.bindingId())));
-        var process = builder.redirectErrorStream(true).start();
-        try {
-            assertTrue(process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS));
-            String output =
-                    new String(
-                            process.getInputStream().readAllBytes(),
-                            java.nio.charset.StandardCharsets.UTF_8);
-            assertEquals(0, process.exitValue(), output);
-            var proof = JSON.readTree(output.strip());
-            assertTrue(proof.path("nativeSealedOriginalReplyRecovered").asBoolean());
-            assertTrue(proof.path("exactOriginalKeyPayloadVersionAndRoster").asBoolean());
-            System.out.println("D6-18B2b native sealing runtime proof: " + proof);
-        } finally {
-            if (process.isAlive()) {
-                process.descendants().forEach(ProcessHandle::destroyForcibly);
-                process.destroyForcibly();
-                process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS);
-            }
-        }
+        String output = NativeProcess.run(builder, 60);
+        var proof = JSON.readTree(output.strip());
+        assertTrue(proof.path("nativeSealedOriginalReplyRecovered").asBoolean());
+        assertTrue(proof.path("exactOriginalKeyPayloadVersionAndRoster").asBoolean());
+        System.out.println("D6-18B2b native sealing runtime proof: " + proof);
         assertEquals(
                 1,
                 db.queryForObject(

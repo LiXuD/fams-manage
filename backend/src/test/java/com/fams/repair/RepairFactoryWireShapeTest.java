@@ -784,8 +784,8 @@ class RepairFactoryWireShapeTest {
         }
 
         assertEquals(JSON.writeValueAsString(legacyWire(ordered)),
-                JSON.writeValueAsString(RepairViews.factoryAuthorization(JSON, typedScope(values))));
-        assertEquals("null", JSON.writeValueAsString(RepairViews.factoryAuthorization(JSON, null)));
+                JSON.writeValueAsString(RepairViews.factoryAuthorization(JSON, typedScope(values)).orElseThrow()));
+        assertEquals("null", JSON.writeValueAsString(RepairViews.factoryAuthorization(JSON, null).orElse(null)));
     }
 
     private static RepairViews.FactoryScopeView typedScopeView(Map<String, Object> row) {

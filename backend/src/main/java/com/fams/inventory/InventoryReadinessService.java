@@ -1,10 +1,11 @@
 package com.fams.inventory;
 
+import static com.fams.inventory.InventoryFingerprint.hash;
+
 import com.fams.asset.AssetInventoryReviewPort;
 import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
-import com.fams.auth.Role;
 
 import com.fams.loss.InventoryLossPort;
 
@@ -18,9 +19,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import tools.jackson.databind.ObjectMapper;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
@@ -127,7 +125,7 @@ public class InventoryReadinessService {
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public SelectionViews.ReadinessView detail(
             Actor actor, long taskId, int page, int size) {
-        admin(actor);
+        InventoryReviewAccess.requireAdmin(actors, actor);
         var task = tasks.lockedReviewTask(taskId);
         var items = readiness.items(taskId, size, (page - 1) * size);
         var contexts = assets.contexts(
@@ -197,7 +195,7 @@ public class InventoryReadinessService {
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public SelectionViews.UnobservedHistoryPage history(
             Actor actor, long taskId, long itemId, int page, int size) {
-        admin(actor);
+        InventoryReviewAccess.requireAdmin(actors, actor);
         tasks.lockedReviewTask(taskId);
         tasks.lockedItem(taskId, itemId);
         var rows = readiness.reasonHistory(taskId, itemId, size, (page - 1) * size);
@@ -246,7 +244,7 @@ public class InventoryReadinessService {
             long version,
             UUID key,
             InventoryReadinessInput.Unobserved input) {
-        var current = admin(actor);
+        var current = InventoryReviewAccess.requireAdmin(actors, actor);
         var task = tasks.lockedReviewTask(taskId);
         String operation = "UNOBSERVED:" + itemId;
         String digest = hash(version + ":" + itemId + ":" + json.writeValueAsString(input));
@@ -287,6 +285,29 @@ public class InventoryReadinessService {
             conflict(actor, current, task, "INVENTORY_REVIEW_ASSET_CHANGED", null);
         }
         var now = now();
+        insertUnobservedReview(itemId, input, taskId, current, now);
+        long id = Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
+        db.update(
+                "UPDATE fams_inventory_task SET version=version+1,updated_at=? WHERE id=?",
+                now,
+                taskId);
+        var response =
+                new SelectionViews.UnobservedReply(
+                        Long.toString(taskId),
+                        Long.toString(itemId),
+                        Long.toString(id),
+                        version + 1,
+                        1,
+                        "NOT_OBSERVED",
+                        "ASSET_NOT_FOUND".equals(input.kind()));
+        audit(actor, current, task, "INVENTORY_NOT_OBSERVED", version + 1, response);
+        save(current, taskId, operation, key, digest, response);
+        LOG.info("Unobserved readiness recorded for task {} item {} by actor {}.", taskId, itemId, actor.id());
+        return response;
+    }
+
+    private void insertUnobservedReview(long itemId, InventoryReadinessInput.Unobserved input, long taskId,
+            RequisitionActorContext.Current current, Timestamp now) {
         db.update(
                 "INSERT INTO"
                     + " fams_inventory_item_review(item_id,recheck_generation,task_id,observation_id,review_status,"
@@ -317,24 +338,6 @@ public class InventoryReadinessService {
                 current.id(),
                 current.username(),
                 now);
-        long id = Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
-        db.update(
-                "UPDATE fams_inventory_task SET version=version+1,updated_at=? WHERE id=?",
-                now,
-                taskId);
-        var response =
-                new SelectionViews.UnobservedReply(
-                        Long.toString(taskId),
-                        Long.toString(itemId),
-                        Long.toString(id),
-                        version + 1,
-                        1,
-                        "NOT_OBSERVED",
-                        "ASSET_NOT_FOUND".equals(input.kind()));
-        audit(actor, current, task, "INVENTORY_NOT_OBSERVED", version + 1, response);
-        save(current, taskId, operation, key, digest, response);
-        LOG.info("Unobserved readiness recorded for task {} item {} by actor {}.", taskId, itemId, actor.id());
-        return response;
     }
 
     /**
@@ -376,7 +379,7 @@ public class InventoryReadinessService {
             long version,
             UUID key,
             MissingLossInput input) {
-        var current = admin(actor);
+        var current = InventoryReviewAccess.requireAdmin(actors, actor);
         var task = tasks.lockedReviewTask(taskId);
         String operation = "MISSING_LOSS:" + reasonId;
         String digest = hash(version + ":" + itemId + ":" + json.writeValueAsString(input));
@@ -466,7 +469,7 @@ public class InventoryReadinessService {
             long version,
             UUID key,
             InventoryReadinessInput.Waiting input) {
-        var current = admin(actor);
+        var current = InventoryReviewAccess.requireAdmin(actors, actor);
         var task = tasks.lockedReviewTask(taskId);
         String operation = "WAITING_REVIEW";
         String digest = hash(version + ":" + json.writeValueAsString(input));
@@ -510,14 +513,6 @@ public class InventoryReadinessService {
         save(current, taskId, operation, key, digest, response);
         LOG.info("Waiting readiness recorded for task {} by actor {}.", taskId, actor.id());
         return response;
-    }
-
-    private Current admin(Actor actor) {
-        var current = actors.revalidateLocked(actor);
-        if (!current.has(Role.ASSET_ADMIN)) {
-            throw new InventoryFailure(403, "INVENTORY_REVIEW_ADMIN_REQUIRED");
-        }
-        return current;
     }
 
     /** Replays a stored receipt into the typed exit of its own operation (JAVA-16a blueprint). */
@@ -633,16 +628,5 @@ public class InventoryReadinessService {
 
     private static Instant instant(java.time.LocalDateTime value) {
         return value.toInstant(java.time.ZoneOffset.UTC);
-    }
-
-    private static String hash(String value) {
-        try {
-            return java.util.HexFormat.of()
-                    .formatHex(
-                            MessageDigest.getInstance("SHA-256")
-                                    .digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException failure) {
-            throw new IllegalStateException(failure);
-        }
     }
 }

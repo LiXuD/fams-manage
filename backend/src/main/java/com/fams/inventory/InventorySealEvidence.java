@@ -96,6 +96,23 @@ public class InventorySealEvidence {
                 .contains(selected.outcome())) {
             fail("INVENTORY_SEAL_OBSERVATION_INELIGIBLE");
         }
+        var selectedVersion = acceptedSelectionVersion(item, review, selected, context);
+        // Receipt-time acceptance validated retention. Seal wall time must not expire that history.
+        for (var observation : raw) {
+            if (List.of("DUPLICATE", "EXPIRED").contains(observation.outcome())) {
+                continue;
+            }
+            if (!Objects.equals(observation.id(), review.observationId())
+                    && (selectedVersion == null
+                        || !selection.hasCounterDisposition(observation.id(), review.observationId(), selectedVersion))) {
+                fail("INVENTORY_SEAL_UNDECIDED_EVIDENCE");
+            }
+            subjects(task, observation);
+        }
+    }
+
+    private Long acceptedSelectionVersion(Item item, Review review, Observation selected,
+            AssetInventoryReviewPort.Context context) {
         var event = sources.event(item.id(), item.recheckGeneration(), review.version(), "ACCEPTED");
         Long selectedVersion = null;
         if (event == null) {
@@ -112,18 +129,7 @@ public class InventorySealEvidence {
                 fail("INVENTORY_SEAL_ACCEPTED_CONTEXT_CHANGED");
             }
         }
-        // Receipt-time acceptance validated retention. Seal wall time must not expire that history.
-        for (var observation : raw) {
-            if (List.of("DUPLICATE", "EXPIRED").contains(observation.outcome())) {
-                continue;
-            }
-            if (!Objects.equals(observation.id(), review.observationId())
-                    && (selectedVersion == null
-                        || !selection.hasCounterDisposition(observation.id(), review.observationId(), selectedVersion))) {
-                fail("INVENTORY_SEAL_UNDECIDED_EVIDENCE");
-            }
-            subjects(task, observation);
-        }
+        return selectedVersion;
     }
 
     /** Historical and itemless obligations remain independently visible and nonwaivable. */

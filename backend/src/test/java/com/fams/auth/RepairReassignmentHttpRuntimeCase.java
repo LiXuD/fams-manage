@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.NativeProcess;
+import com.fams.testsupport.TestWorkers;
+
 import com.fams.auth.RepairHttpRuntimeCase.Session;
 
 import org.junit.jupiter.api.AfterEach;
@@ -492,7 +495,7 @@ class RepairReassignmentHttpRuntimeCase {
         String id = row.path("id").asText(), body = transfer(context(id));
         long version = row.path("version").asLong();
         var second = login(10);
-        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+        try (var executor = TestWorkers.fixed(2)) {
             var ready = new java.util.concurrent.CountDownLatch(2);
             var start = new java.util.concurrent.CountDownLatch(1);
             var a =
@@ -532,7 +535,7 @@ class RepairReassignmentHttpRuntimeCase {
         String id = row.path("id").asText();
         String body = transfer(context(id)), actualReceipt = receipt(row);
         long version = row.path("version").asLong();
-        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+        try (var executor = TestWorkers.fixed(2)) {
             var start = new java.util.concurrent.CountDownLatch(1);
             var a =
                     executor.submit(
@@ -673,13 +676,7 @@ class RepairReassignmentHttpRuntimeCase {
                         .redirectErrorStream(true);
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
         builder.environment().put("FAMS_TEST_REPAIR_GRANTS", JSON.writeValueAsString(grants));
-        var process = builder.start();
-        assertTrue(process.waitFor(45, java.util.concurrent.TimeUnit.SECONDS));
-        var output =
-                new String(
-                        process.getInputStream().readAllBytes(),
-                        java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 45);
         assertTrue(output.contains("\"nativeActualReassignmentClosed\":true"), output);
         assertEquals(1, db.queryForObject("""
                 SELECT COUNT(*) FROM fams_message_receipt r

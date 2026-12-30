@@ -7,6 +7,7 @@ import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.loan.LoanLossPort;
 import com.fams.loss.LossScrapSourcePort;
+import com.fams.repair.RepairScrapPort;
 import com.fams.repair.RepairService;
 import com.fams.scrap.ScrapReviewRepository.ReceiptWrite;
 
@@ -49,7 +50,7 @@ public class ScrapService {
     private final AssetScrapPort assets;
     private final LossScrapSourcePort losses;
     private final LoanLossPort loans;
-    private final RepairService repairs;
+    private final RepairScrapPort repairs;
 
     /**
      * Wires the scrap document store to the four cross-domain ports a submission can originate from. The
@@ -70,7 +71,7 @@ public class ScrapService {
      */
     public ScrapService(JdbcTemplate db, ScrapReviewRepository reviews, ObjectMapper json, Clock clock,
             RequisitionActorContext actors, AssetScrapPort assets, LossScrapSourcePort losses, LoanLossPort loans,
-            RepairService repairs) {
+            RepairScrapPort repairs) {
         this.db = db;
         this.reviews = reviews;
         this.json = json;

@@ -8,7 +8,6 @@ import com.fams.scrap.ScrapReadRows.RecoveryRow;
 import com.fams.scrap.ScrapReadRows.RequestRow;
 import com.fams.scrap.ScrapReadRows.ReversalRow;
 import com.fams.auth.RequisitionActorContext.Current;
-import com.fams.auth.Role;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -18,7 +17,6 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Objects;
 
 /**
  * Typed wire shapes of the scrap domain, mirroring contracts/fams-core-v1.yaml
@@ -418,10 +416,7 @@ public final class ScrapViews {
     static Request request(Current actor, ObjectMapper json, RequestRow row, Details details,
             List<HistoryEntry> history) {
         var source = json.readTree(row.sourceSnapshotJson());
-        var decision = row.decisionSnapshotJson() == null ? null : json.readTree(row.decisionSnapshotJson());
-        if (decision instanceof tools.jackson.databind.node.ObjectNode object) {
-            object.remove("attachmentEvidence");
-        }
+        var decision = publicDecision(row, json);
         boolean lossSource = "LOSS".equals(row.sourceType());
         boolean factory = "FACTORY_REPLACEMENT".equals(row.sourceType());
         String factoryDisposition = null;
@@ -433,76 +428,19 @@ public final class ScrapViews {
                 initialFactoryDispositionAt = context.path("occurredAt").asText();
             }
         }
-        var execution = row.executionSnapshotJson() == null
-                ? null : json.readTree(row.executionSnapshotJson());
-        var executionWire = lossSource && execution != null
-                ? json.createObjectNode().put("writtenOffAt", execution.path("writtenOffAt").asText()) : execution;
+        var executionWire = executionSnapshot(row, json, lossSource);
         Long lockVersion = details.lockVersion();
-        boolean owner = actor.has(Role.WAREHOUSE_OPERATOR)
-                && Objects.equals(actor.id(), row.processorAccountId());
         var dispositionRow = details.disposition();
-        boolean canDispose = dispositionRow != null && actor.has(Role.WAREHOUSE_OPERATOR)
-                && Objects.equals(dispositionRow.processorAccountId(), actor.id())
-                && "EXECUTED".equals(row.requestStatus())
-                && ScrapReviewService.physicalSource(row.sourceType())
-                && "PENDING_DISPOSITION".equals(dispositionRow.dispositionStatus());
         var disposition = dispositionRow == null ? null
                 : disposition(json, dispositionRow, lossSource || factory, factory);
         var correction = details.correction() == null ? null : correction(details.correction());
         var reversal = details.reversal() == null ? null : reversal(details.reversal());
         var recovery = details.recovery() == null ? null : recovery(details.recovery());
-        boolean writtenOff = dispositionRow != null
-                && "LOSS_WRITTEN_OFF".equals(dispositionRow.dispositionStatus());
-        boolean pendingDisposal = dispositionRow != null
-                && "PENDING_DISPOSITION".equals(dispositionRow.dispositionStatus());
-        boolean correctionPending = correction != null && "PENDING_ADMIN_DECISION".equals(correction.status());
-        boolean correctionClaimable = correction != null && "WAITING_WAREHOUSE_CLAIM".equals(correction.status());
-        boolean correctionProcessor = correction != null && actor.has(Role.WAREHOUSE_OPERATOR)
-                && Objects.equals(actor.id(), details.correction().processorAccountId());
-        boolean decide = actor.has(Role.ASSET_ADMIN) && "PENDING_ADMIN_DECISION".equals(row.requestStatus());
-        boolean executeFactory = owner && "PROCESSING".equals(row.requestStatus()) && factory;
-        // The evidence key is decided before audit-only denial flattens the actions, exactly as before.
+        var actions = new ScrapActionPolicy(actor, row, details).actions();
         String initialFactoryDispositionEvidence = null;
-        if (factory && row.initialBatchId() != null && (decide || executeFactory)) {
+        if (factory && row.initialBatchId() != null && (actions.decide() || actions.executeFactory())) {
             initialFactoryDispositionEvidence =
                     source.path("repairEvidence").path("context").path("evidence").asText();
-        }
-        var actions = new Actions(
-                decide,
-                lockVersion != null && ScrapReviewService.mayCancel(actor, row.sourceType(),
-                        row.requestStatus(), row.creatorAccountId()),
-                actor.has(Role.WAREHOUSE_OPERATOR)
-                        && "WAITING_WAREHOUSE_CLAIM".equals(row.requestStatus()),
-                owner && "PROCESSING".equals(row.requestStatus())
-                        && ScrapReviewService.physicalSource(row.sourceType()),
-                owner && "PROCESSING".equals(row.requestStatus()) && lossSource,
-                executeFactory,
-                canDispose,
-                actor.has(Role.ASSET_ADMIN)
-                        && "RESTORE_REQUIRED".equals(row.requestStatus())
-                        && "STANDALONE".equals(row.sourceType()) && correction == null,
-                correctionPending && actor.has(Role.ASSET_ADMIN),
-                correctionClaimable && actor.has(Role.WAREHOUSE_OPERATOR),
-                correctionProcessor && "PROCESSING".equals(correction.status()),
-                reversal == null && pendingDisposal
-                        && ScrapReadService.mayRequestReversal(actor, row),
-                reversal != null
-                        && "PENDING_ADMIN_DECISION".equals(reversal.status()) && actor.has(Role.ASSET_ADMIN),
-                reversal != null
-                        && "WAITING_WAREHOUSE_CLAIM".equals(reversal.status()) && actor.has(Role.WAREHOUSE_OPERATOR),
-                reversal != null && actor.has(Role.WAREHOUSE_OPERATOR)
-                        && Objects.equals(actor.id(), details.reversal().processorAccountId())
-                        && "PROCESSING".equals(reversal.status()),
-                recovery == null && writtenOff && ScrapReadService.mayRequestRecovery(actor, row),
-                recovery != null
-                        && "PENDING_ADMIN_DECISION".equals(recovery.status()) && actor.has(Role.ASSET_ADMIN),
-                recovery != null
-                        && "WAITING_WAREHOUSE_CLAIM".equals(recovery.status()) && actor.has(Role.WAREHOUSE_OPERATOR),
-                recovery != null && actor.has(Role.WAREHOUSE_OPERATOR)
-                        && Objects.equals(actor.id(), details.recovery().processorAccountId())
-                        && "PROCESSING".equals(recovery.status()));
-        if (ScrapReadService.auditOnly(actor)) {
-            actions = denied();
         }
         return new Request(
                 Long.toString(row.id()),
@@ -531,6 +469,22 @@ public final class ScrapViews {
                 reversal,
                 recovery,
                 history);
+    }
+
+    private static JsonNode publicDecision(RequestRow row, ObjectMapper json) {
+        var decision = row.decisionSnapshotJson() == null ? null : json.readTree(row.decisionSnapshotJson());
+        if (decision instanceof tools.jackson.databind.node.ObjectNode object) {
+            object.remove("attachmentEvidence");
+        }
+        return decision;
+    }
+
+    private static JsonNode executionSnapshot(RequestRow row, ObjectMapper json, boolean lossSource) {
+        var execution = row.executionSnapshotJson() == null
+                ? null : json.readTree(row.executionSnapshotJson());
+        var executionWire = lossSource && execution != null
+                ? json.createObjectNode().put("writtenOffAt", execution.path("writtenOffAt").asText()) : execution;
+        return executionWire;
     }
 
     static Actions denied() {

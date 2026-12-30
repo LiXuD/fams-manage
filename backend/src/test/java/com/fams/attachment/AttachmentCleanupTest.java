@@ -9,6 +9,8 @@ import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.spy;
 
+import com.fams.testsupport.TestWorkers;
+
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -162,7 +164,7 @@ class AttachmentCleanupTest {
             var registering = storage.quarantine(new ByteArrayInputStream("%PDF-1.7 registering".getBytes()));
             Files.setLastModifiedTime(ROOT.resolve(registering.id().toString()),
                     java.nio.file.attribute.FileTime.from(CLOCK.instant().minus(Duration.ofDays(2))));
-            try (var workers = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            try (var workers = TestWorkers.fixed(1)) {
                 var entered = new java.util.concurrent.CountDownLatch(1);
                 java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<Integer>> pending =
                         new java.util.concurrent.atomic.AtomicReference<>();

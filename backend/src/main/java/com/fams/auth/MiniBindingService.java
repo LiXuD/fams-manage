@@ -11,6 +11,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.context.annotation.Profile;
@@ -113,36 +114,28 @@ class MiniBindingService {
         }
         long accountId = candidates.getFirst();
         long employeeId = lockAccount(accountId);
-        Challenge challenge = jdbc.queryForObject("""
+        List<Challenge> challenges = jdbc.query("""
                 SELECT employee_version, identity_hash, device_hash, otp_hash, action, state,
                        expires_at, completed_binding_id, idempotency_key
                 FROM fams_mini_binding_challenge WHERE challenge_hash = ? FOR UPDATE
                 """, (row, ignored) -> new Challenge(row.getLong(1), row.getString(2), row.getString(3),
                 row.getString(4), row.getString(5), row.getString(6), row.getTimestamp(7).toInstant(),
                 row.getObject(8, Long.class), row.getString(9)), hash);
-        if (challenge == null) {
+        if (challenges.isEmpty()) {
             throw rejected();
         }
+        Challenge challenge = challenges.getFirst();
         Limit limit = limit(employeeLimit(accountId));
         if (limit.lockedUntil() != null && now().isBefore(limit.lockedUntil())) {
             audit(accountId, "MINI_BINDING_REJECTED", "LOCKED", requestId);
             throw limited();
         }
-        boolean proof = challenge.identityHash().equals(sessions.identityHash(identity))
-                && challenge.deviceHash().equals(fingerprint.fingerprint("mini-device/v1", deviceId))
-                && MessageDigest.isEqual(challenge.otpHash().getBytes(StandardCharsets.US_ASCII),
-                        otpHash(hash, otp).getBytes(StandardCharsets.US_ASCII));
-        boolean current = employees.isCurrent(employeeId, challenge.employeeVersion())
-                && auth.requireCurrentAccount(accountId).status() == AccountStatus.ENABLED;
-        if (!proof || !current || !now().isBefore(challenge.expiresAt())
-                || !("SENT".equals(challenge.state()) || "COMPLETED".equals(challenge.state()))) {
-            fail(accountId, limit, requestId);
-            throw rejected();
-        }
+        var proof = matchesBindingProof(challenge, identity, deviceId, hash, otp);
+        requireCurrentChallenge(employeeId, challenge, accountId, proof, limit, requestId);
         if ("COMPLETED".equals(challenge.state())) {
             Binding binding = activeBinding(accountId);
             if (!idempotencyKey.equals(challenge.idempotencyKey()) || binding == null
-                    || binding.id() != challenge.completedId()) {
+                    || !Objects.equals(binding.id(), challenge.completedId())) {
                 throw conflict();
             }
             return new Result(Long.toString(accountId), Long.toString(binding.id()), binding.version());
@@ -173,6 +166,26 @@ class MiniBindingService {
         return new Result(Long.toString(accountId), Long.toString(binding.id()), binding.version());
     }
 
+    private boolean matchesBindingProof(Challenge challenge, MiniWechatIdentityPort.Identity identity,
+            String deviceId, String hash, String otp) {
+        boolean proof = challenge.identityHash().equals(sessions.identityHash(identity))
+                && challenge.deviceHash().equals(fingerprint.fingerprint("mini-device/v1", deviceId))
+                && MessageDigest.isEqual(challenge.otpHash().getBytes(StandardCharsets.US_ASCII),
+                        otpHash(hash, otp).getBytes(StandardCharsets.US_ASCII));
+        return proof;
+    }
+
+    private void requireCurrentChallenge(long employeeId, Challenge challenge, long accountId, boolean proof,
+            Limit limit, UUID requestId) {
+        boolean current = employees.isCurrent(employeeId, challenge.employeeVersion())
+                && auth.requireCurrentAccount(accountId).status() == AccountStatus.ENABLED;
+        if (!proof || !current || !now().isBefore(challenge.expiresAt())
+                || !("SENT".equals(challenge.state()) || "COMPLETED".equals(challenge.state()))) {
+            fail(accountId, limit, requestId);
+            throw rejected();
+        }
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void unbind(long actorId, long accountId, Long expectedBindingId, long version,
             String key, String reason, String verificationMethod, String miniToken, AuthSession pcSession,
@@ -182,22 +195,7 @@ class MiniBindingService {
         if (actorId != accountId) {
             lockAccount(Math.max(actorId, accountId));
         }
-        AuthAccount actor = auth.requireCurrentAccount(actorId);
-        if (miniToken != null) {
-            var current = sessions.requireCurrent(miniToken);
-            if (current.account().id() != actorId || expectedBindingId == null
-                    || Long.parseLong(current.bindingId()) != expectedBindingId) {
-                throw AuthOperationException.sessionInvalid();
-            }
-        } else if (pcSession == null || pcSession.accountId() != actorId
-                || !AuthSessionValidator.isCurrent(actor, pcSession.authEpoch(), pcSession.authorizationVersion(),
-                        pcSession.absoluteExpiresAt(), clock.instant())) {
-            throw AuthOperationException.sessionInvalid();
-        }
-        if (actor.status() != AccountStatus.ENABLED || (actorId != accountId
-                && !actor.roles().contains(Role.SYSTEM_ADMIN))) {
-            throw AuthOperationException.forbidden();
-        }
+        requireUnbindAuthority(actorId, miniToken, expectedBindingId, pcSession, accountId);
         String digest = fingerprint.fingerprint("mini-unbind/v1", Long.toString(accountId),
                 String.valueOf(expectedBindingId), Long.toString(version), reason, verificationMethod);
         List<String> replay = jdbc.queryForList("SELECT payload_hash FROM fams_mini_unbind_receipt "
@@ -220,6 +218,26 @@ class MiniBindingService {
                 + "VALUES (?, ?, ?, ?)", actorId, key, digest, Timestamp.from(now()));
         audit(accountId, "MINI_BINDING_REVOKED", "actor=" + actorId + ";method=" + verificationMethod
                 + ";reason=" + reason, requestId);
+    }
+
+    private void requireUnbindAuthority(long actorId, String miniToken, Long expectedBindingId,
+            AuthSession pcSession, long accountId) {
+        AuthAccount actor = auth.requireCurrentAccount(actorId);
+        if (miniToken != null) {
+            var current = sessions.requireCurrent(miniToken);
+            if (current.account().id() != actorId || expectedBindingId == null
+                    || Long.parseLong(current.bindingId()) != expectedBindingId) {
+                throw AuthOperationException.sessionInvalid();
+            }
+        } else if (pcSession == null || pcSession.accountId() != actorId
+                || !AuthSessionValidator.isCurrent(actor, pcSession.authEpoch(), pcSession.authorizationVersion(),
+                        pcSession.absoluteExpiresAt(), clock.instant())) {
+            throw AuthOperationException.sessionInvalid();
+        }
+        if (actor.status() != AccountStatus.ENABLED || (actorId != accountId
+                && !actor.roles().contains(Role.SYSTEM_ADMIN))) {
+            throw AuthOperationException.forbidden();
+        }
     }
 
     private void revoke(long bindingId) {

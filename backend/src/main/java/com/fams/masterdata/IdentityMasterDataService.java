@@ -11,7 +11,6 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -418,9 +417,10 @@ class IdentityMasterDataService {
         long version = requireImportVersion(row);
         if (row.recordType() == RecordType.ORGANIZATION) {
             OrganizationRow current = requireVersion(requireOrganizationByCode(row.code()), version);
-            Long parentId = row.parentCode() == null
-                    ? current.parentId()
-                    : requireActiveOrganizationByCode(row.parentCode()).id();
+            Long parentId = current.parentId();
+            if (row.parentCode() != null) {
+                parentId = requireActiveOrganizationByCode(row.parentCode()).id();
+            }
             if (parentId != null && (parentId == current.id()
                     || identityMasterDataRepository.countOrganizationCycle(current.id(), parentId) != 0)) {
                 throw MasterDataOperationException.dependencyConflict(
@@ -582,11 +582,8 @@ class IdentityMasterDataService {
     }
 
     private void audit(long actorId, UUID requestId, String action, long targetId, Instant now) {
-        requireOne(identityMasterDataRepository.insertAudit(
-                actorId,
-                requestId.toString(),
-                now,
-                objectMapper.writeValueAsString(Map.of("action", action, "targetId", targetId))));
+        requireOne(MasterDataAudit.append(identityMasterDataRepository, objectMapper,
+                actorId, requestId, action, targetId, now));
     }
 
     private Organization toOrganization(OrganizationRow row) {

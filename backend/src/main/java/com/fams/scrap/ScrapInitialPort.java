@@ -4,6 +4,7 @@ import com.fams.business.InitialScrapPort;
 import com.fams.asset.AssetScrapPort;
 import com.fams.loan.LoanRepairPort;
 import com.fams.loss.LossInitialPort;
+import com.fams.repair.RepairScrapPort;
 import com.fams.repair.RepairService;
 import com.fams.scrap.ScrapInitialRepository.OpeningWrite;
 import com.fams.scrap.ScrapInitialRepository.RollbackRequest;
@@ -37,11 +38,11 @@ public class ScrapInitialPort implements InitialScrapPort {
     private final AssetScrapPort assets;
     private final LoanRepairPort loans;
     private final LossInitialPort losses;
-    private final RepairService repairs;
+    private final RepairScrapPort repairs;
 
     ScrapInitialPort(JdbcTemplate db, ScrapInitialRepository initialRequests, ObjectMapper json,
             AssetScrapPort assets, LoanRepairPort loans,
-            LossInitialPort losses, RepairService repairs) {
+            LossInitialPort losses, RepairScrapPort repairs) {
         this.db = db;
         this.initialRequests = initialRequests;
         this.json = json;

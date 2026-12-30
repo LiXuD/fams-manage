@@ -234,14 +234,9 @@ public class ScrapReadService {
                 && Objects.equals(row.processorAccountId(), current.id());
         boolean disposing = "employee".equals(kind) && "EXECUTED".equals(row.requestStatus())
                 && repository.pendingDisposition(id, current.id());
-        boolean correctionTarget = "bin".equals(kind) && current.has(Role.ASSET_ADMIN)
-                && "RESTORE_REQUIRED".equals(row.requestStatus()) && "STANDALONE".equals(row.sourceType())
-                && !repository.activeCorrection(id);
-        boolean reversalTarget = "bin".equals(kind) && mayRequestReversal(current, row)
-                && !repository.activeReversal(id) && repository.pendingDisposition(id);
-        boolean recoveryTarget = ("bin".equals(kind) || "location".equals(kind) || "employee".equals(kind))
-                && mayRequestRecovery(current, row)
-                && !repository.activeOrCompletedRecovery(id) && repository.writtenOffDisposition(id);
+        boolean correctionTarget = mayChooseCorrectionBin(kind, current, row);
+        boolean reversalTarget = mayChooseReversalBin(kind, current, row);
+        boolean recoveryTarget = mayChooseRecoveryTarget(kind, current, row);
         if (!correctionTarget && !reversalTarget && !recoveryTarget
                 && (!current.has(Role.WAREHOUSE_OPERATOR) || !(processing || disposing))) {
             throw new AssetHandoverPort.Failure("SCRAP_PROCESSOR_REQUIRED", 403);
@@ -249,6 +244,23 @@ public class ScrapReadService {
         var rows = repository.choices(kind, size, ((long) page - 1) * size).stream()
                 .map(ScrapViews::choice).toList();
         return new ScrapViews.ChoicePage(rows, repository.countChoices(kind), page, size);
+    }
+
+    private boolean mayChooseCorrectionBin(String kind, Current current, RequestRow row) {
+        return "bin".equals(kind) && current.has(Role.ASSET_ADMIN)
+                && "RESTORE_REQUIRED".equals(row.requestStatus()) && "STANDALONE".equals(row.sourceType())
+                && !repository.activeCorrection(row.id());
+    }
+
+    private boolean mayChooseReversalBin(String kind, Current current, RequestRow row) {
+        return "bin".equals(kind) && mayRequestReversal(current, row)
+                && !repository.activeReversal(row.id()) && repository.pendingDisposition(row.id());
+    }
+
+    private boolean mayChooseRecoveryTarget(String kind, Current current, RequestRow row) {
+        return ("bin".equals(kind) || "location".equals(kind) || "employee".equals(kind))
+                && mayRequestRecovery(current, row)
+                && !repository.activeOrCompletedRecovery(row.id()) && repository.writtenOffDisposition(row.id());
     }
 
     static boolean mayRequestReversal(Current actor, RequestRow row) {

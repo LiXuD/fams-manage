@@ -1,5 +1,7 @@
 package com.fams.inbound;
 
+import com.fams.masterdata.CurrentParameterQuery;
+
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -123,10 +125,7 @@ class InboundTransitionRepository {
     }
 
     Parameters currentParameters() {
-        return db.query("""
-                SELECT v.id,v.snapshot_json FROM fams_business_parameter_state s
-                JOIN fams_business_parameter_version v ON v.id=s.current_version_id WHERE s.singleton_id=1
-                """, PARAMETERS).stream().findFirst().orElse(null);
+        return CurrentParameterQuery.read(db, PARAMETERS);
     }
 
     String parameterSnapshot(long parameterVersionId) {

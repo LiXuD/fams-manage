@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.NativeProcess;
+import com.fams.testsupport.TestWorkers;
+
 import com.fams.auth.RepairHttpRuntimeCase.Session;
 
 import org.junit.jupiter.api.AfterEach;
@@ -402,7 +405,7 @@ class RepairReturnHttpRuntimeCase {
                 receipt = receipt(row),
                 recollection = recollection(row);
         long version = row.path("version").asLong();
-        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+        try (var executor = TestWorkers.fixed(2)) {
             var ready = new java.util.concurrent.CountDownLatch(2);
             var start = new java.util.concurrent.CountDownLatch(1);
             var jobs = new ArrayList<java.util.concurrent.Future<Integer>>();
@@ -525,13 +528,7 @@ class RepairReturnHttpRuntimeCase {
                         .redirectErrorStream(true);
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
         builder.environment().put("FAMS_TEST_REPAIR_GRANTS", JSON.writeValueAsString(grants));
-        var process = builder.start();
-        assertTrue(process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS));
-        var output =
-                new String(
-                        process.getInputStream().readAllBytes(),
-                        java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 30);
         assertTrue(output.contains("\"nativeActualRepairReturnReceived\":true"), output);
         assertEquals("BORROWED", asset().get("lifecycle_status"));
         assertEquals(1, count("fams_loan", "asset_id=951020 AND relation_status='OPEN'"));
@@ -591,13 +588,7 @@ class RepairReturnHttpRuntimeCase {
                         .redirectErrorStream(true);
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
         builder.environment().put("FAMS_TEST_REPAIR_GRANTS", JSON.writeValueAsString(grants));
-        var process = builder.start();
-        assertTrue(process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS));
-        var output =
-                new String(
-                        process.getInputStream().readAllBytes(),
-                        java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 30);
         assertTrue(output.contains("\"nativeActualRepairTargetChange\":true"), output);
         assertEquals("IN_USE", asset().get("lifecycle_status"));
         assertEquals(0, count("fams_loan", "asset_id=951020 AND relation_status='OPEN'"));
@@ -828,7 +819,7 @@ class RepairReturnHttpRuntimeCase {
         var row = accepted();
         var proposal = proposal(row);
         String id = proposal.path("id").asText();
-        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+        try (var executor = TestWorkers.fixed(2)) {
             var start = new java.util.concurrent.CountDownLatch(1);
             var jobs = new ArrayList<java.util.concurrent.Future<Integer>>();
             for (var decisionActor : List.of(fixture.admin, login(10))) {

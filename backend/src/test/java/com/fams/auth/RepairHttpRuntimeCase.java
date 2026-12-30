@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.NativeProcess;
+import com.fams.testsupport.TestWorkers;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -415,7 +418,7 @@ class RepairHttpRuntimeCase {
     void actualWarehouseClaimRaceHasOneOwnerAndAuditedLoser() throws Exception {
         String id = submit(employee, 951020).path("id").asText();
         ok(post(admin, "/" + id + "/decision", decision(), 0, key()));
-        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+        try (var executor = TestWorkers.fixed(2)) {
             var ready = new java.util.concurrent.CountDownLatch(2);
             var start = new java.util.concurrent.CountDownLatch(1);
             var a =
@@ -722,7 +725,7 @@ class RepairHttpRuntimeCase {
     void twoActualAdministratorsRaceToOneImmutableApproval() throws Exception {
         String id = submit(employee, 951020).path("id").asText();
         var second = login(10);
-        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+        try (var executor = TestWorkers.fixed(2)) {
             var ready = new java.util.concurrent.CountDownLatch(2);
             var start = new java.util.concurrent.CountDownLatch(1);
             var a =
@@ -813,13 +816,7 @@ class RepairHttpRuntimeCase {
                         .redirectErrorStream(true);
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
         builder.environment().put("FAMS_TEST_REPAIR_GRANTS", JSON.writeValueAsString(grants));
-        var process = builder.start();
-        assertTrue(process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS));
-        var output =
-                new String(
-                        process.getInputStream().readAllBytes(),
-                        java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 30);
         assertTrue(output.contains("\"nativeActualRepairClosed\":true"), output);
         assertEquals("IN_USE", lifecycle(951020));
         assertEquals(
@@ -1121,16 +1118,7 @@ class RepairHttpRuntimeCase {
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
         builder.environment().put("FAMS_TEST_REPAIR_ID", repair);
         builder.environment().put("FAMS_TEST_REPAIR_GRANTS", JSON.writeValueAsString(grants));
-        var process = builder.start();
-        try {
-            assertTrue(process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS));
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-            }
-        }
-        String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 30);
         assertTrue(output.contains("\"nativeRepairScrap\":true"), output);
         assertEquals(1, count("fams_scrap_request", "asset_id=951020 AND request_status='EXECUTED'"));
         assertEquals(2, count("fams_scrap_receipt", "operation LIKE 'SUBMIT_REPAIR:%' OR operation LIKE 'EXECUTE:%'"));

@@ -1,5 +1,6 @@
 package com.fams.scrap;
 
+import com.fams.asset.AssetBusinessLocks;
 import com.fams.asset.AssetScrapPort.SourceRow;
 import com.fams.business.InitialScrapPort.Opening;
 
@@ -49,8 +50,7 @@ class ScrapInitialRepository {
     }
 
     boolean lockHasOpenAssetBusiness(long assetId) {
-        return !db.queryForList("SELECT id FROM fams_asset_business_lock WHERE asset_id=?"
-                + " AND released_at IS NULL FOR UPDATE", Long.class, assetId).isEmpty();
+        return AssetBusinessLocks.lockOpen(db, assetId);
     }
 
     Repair lockRepair(Opening opening) {

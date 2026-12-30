@@ -4,7 +4,6 @@ import com.fams.asset.AssetInventoryReviewPort;
 import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
-import com.fams.auth.Role;
 import com.fams.inventory.InventoryDifferenceService.DimensionEvidence;
 import com.fams.inventory.InventorySelectionRepository.Disposition;
 import com.fams.inventory.InventorySelectionRepository.Event;
@@ -41,6 +40,7 @@ import java.util.UUID;
 public class InventorySelectionService {
     private static final Logger LOG = LoggerFactory.getLogger(InventorySelectionService.class);
     private final JdbcTemplate db;
+    private final InventoryReviewAudit reviewAudit;
     private final InventoryTaskRepository tasks;
     private final InventorySelectionRepository selections;
     private final ObjectMapper json;
@@ -65,14 +65,15 @@ public class InventorySelectionService {
         this.actors = actors;
         this.assets = assets;
         this.clock = clock;
+        this.reviewAudit = new InventoryReviewAudit(db, json, clock);
         this.differences = differences;
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public SelectionViews.SelectionDetailView detail(
             Actor actor, long taskId, long itemId, int page, int size) {
-        admin(actor);
-        var task = task(taskId);
+        InventoryReviewAccess.requireAdmin(actors, actor);
+        var task = InventoryReviewAccess.lockTask(tasks, taskId);
         var item = item(taskId, itemId);
         var context = context(task, item);
         var rows = selections.events(taskId, itemId, size, ((long) page - 1) * size);
@@ -105,8 +106,8 @@ public class InventorySelectionService {
             long version,
             UUID key,
             InventorySelectionInput input) {
-        var current = admin(actor);
-        var task = task(taskId);
+        var current = InventoryReviewAccess.requireAdmin(actors, actor);
+        var task = InventoryReviewAccess.lockTask(tasks, taskId);
         String hash = hash(version + "\n" + itemId + "\n" + json.writeValueAsString(input));
         var previous = original(
                 actor, current, task, key, "SELECT_EVIDENCE", hash, SelectionViews.SelectionReply.class);
@@ -133,6 +134,44 @@ public class InventorySelectionService {
             reject(actor, current, task, "INVENTORY_REVIEW_CONTEXT_CHANGED", prior);
         }
         var observation = observation(taskId, itemId, input.observationId(), input.recheckGeneration());
+        var timeChoice = verifiedSelectionTime(observation, input, task);
+        if (selections.roundHasDecisions(taskId, itemId, input.recheckGeneration())) {
+            reject(actor, current, task, "INVENTORY_REVIEW_RECHECK_REQUIRED", prior);
+        }
+        long after = reviewVersion + 1;
+        saveSelection(prior, input, timeChoice.selectedTime(), current, after, item);
+        insertSelectionEvent(itemId, input, after, taskId, context, current, timeChoice);
+        db.update(
+                "UPDATE fams_inventory_task SET version=version+1,updated_at=? WHERE id=?",
+                now(),
+                taskId);
+        var response =
+                new SelectionViews.SelectionReply(
+                        Long.toString(taskId),
+                        Long.toString(itemId),
+                        version + 1,
+                        SelectionViews.reviewState(review(item)),
+                        digest(context));
+        reviewAudit.review(actor, current, task, "INVENTORY_EVIDENCE_SELECTED", response);
+        db.update(
+                "INSERT INTO"
+                    + " fams_inventory_review_receipt(task_id,actor_account_id,operation,request_id,payload_sha256,"
+                    + "response_json,created_at)"
+                    + " VALUES (?,?,'SELECT_EVIDENCE',?,?,?,?)",
+                taskId,
+                current.id(),
+                key.toString(),
+                hash,
+                json.writeValueAsString(response),
+                now());
+        LOG.info("Inventory selection committed for task {} item {} by actor {}.", taskId, itemId, actor.id());
+        return response;
+    }
+
+    private record SelectionTime(Instant selectedTime, boolean verified) { }
+
+    private SelectionTime verifiedSelectionTime(InventorySelectionRepository.Observation observation,
+            InventorySelectionInput input, InventoryTaskRepository.Task task) {
         String outcome = observation.outcome();
         boolean verified = "TIME_REVIEW".equals(outcome);
         Instant selectedTime;
@@ -154,10 +193,11 @@ public class InventorySelectionService {
                 || selectedTime.isAfter(clock.instant())) {
             throw new InventoryFailure(400, "INVENTORY_SELECTION_TIME_INVALID");
         }
-        if (selections.roundHasDecisions(taskId, itemId, input.recheckGeneration())) {
-            reject(actor, current, task, "INVENTORY_REVIEW_RECHECK_REQUIRED", prior);
-        }
-        long after = reviewVersion + 1;
+        return new SelectionTime(selectedTime, verified);
+    }
+
+    private void saveSelection(InventorySelectionRepository.Review prior, InventorySelectionInput input,
+            Instant selectedTime, RequisitionActorContext.Current current, long after, Item item) {
         if (prior == null) {
             db.update(
                     "INSERT INTO"
@@ -165,9 +205,9 @@ public class InventorySelectionService {
                         + "review_status,verified_observed_at,reviewed_asset_version,reason,evidence,"
                         + "reviewer_account_id,reviewer_username,reviewed_at,version)"
                         + " VALUES (?,?,?,?,'SELECTED',?,?,?,?,?,?,?,?)",
-                    itemId,
+                    item.id(),
                     input.recheckGeneration(),
-                    taskId,
+                    item.taskId(),
                     input.observationId(),
                     Timestamp.from(selectedTime),
                     input.assetVersion(),
@@ -192,10 +232,15 @@ public class InventorySelectionService {
                     current.username(),
                     now(),
                     after,
-                    itemId,
+                    item.id(),
                     input.recheckGeneration(),
-                    reviewVersion);
+                    input.reviewVersion());
         }
+    }
+
+    private void insertSelectionEvent(long itemId, InventorySelectionInput input, long after, long taskId,
+            AssetInventoryReviewPort.Context context, RequisitionActorContext.Current current,
+            SelectionTime timeChoice) {
         db.update(
                 "INSERT INTO"
                     + " fams_inventory_selection_event(item_id,recheck_generation,review_version,task_id,"
@@ -208,8 +253,8 @@ public class InventorySelectionService {
                 after,
                 taskId,
                 input.observationId(),
-                Timestamp.from(selectedTime),
-                verified ? "ADMIN_VERIFIED" : "CALIBRATED",
+                Timestamp.from(timeChoice.selectedTime()),
+                timeChoice.verified() ? "ADMIN_VERIFIED" : "CALIBRATED",
                 input.assetVersion(),
                 json.writeValueAsString(physical(context)),
                 digest(context),
@@ -219,38 +264,13 @@ public class InventorySelectionService {
                 current.id(),
                 current.username(),
                 now());
-        db.update(
-                "UPDATE fams_inventory_task SET version=version+1,updated_at=? WHERE id=?",
-                now(),
-                taskId);
-        var response =
-                new SelectionViews.SelectionReply(
-                        Long.toString(taskId),
-                        Long.toString(itemId),
-                        version + 1,
-                        SelectionViews.reviewState(review(item)),
-                        digest(context));
-        audit(actor, current, task, "INVENTORY_EVIDENCE_SELECTED", response);
-        db.update(
-                "INSERT INTO"
-                    + " fams_inventory_review_receipt(task_id,actor_account_id,operation,request_id,payload_sha256,"
-                    + "response_json,created_at)"
-                    + " VALUES (?,?,'SELECT_EVIDENCE',?,?,?,?)",
-                taskId,
-                current.id(),
-                key.toString(),
-                hash,
-                json.writeValueAsString(response),
-                now());
-        LOG.info("Inventory selection committed for task {} item {} by actor {}.", taskId, itemId, actor.id());
-        return response;
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public SelectionViews.EvidenceSubjectView evidenceSubjects(
             Actor actor, long taskId, long itemId, long observationId) {
-        admin(actor);
-        var task = task(taskId);
+        InventoryReviewAccess.requireAdmin(actors, actor);
+        var task = InventoryReviewAccess.lockTask(tasks, taskId);
         var item = item(taskId, itemId);
         var raw = observation(taskId, itemId, observationId, item.recheckGeneration());
         var rows = selections.subjects(observationId, false);
@@ -270,8 +290,8 @@ public class InventorySelectionService {
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public SelectionViews.DispositionPage dispositions(
             Actor actor, long taskId, long itemId, int page, int size) {
-        admin(actor);
-        task(taskId);
+        InventoryReviewAccess.requireAdmin(actors, actor);
+        InventoryReviewAccess.lockTask(tasks, taskId);
         item(taskId, itemId);
         var rows = selections.dispositions(taskId, itemId, size, ((long) page - 1) * size);
         long total = selections.dispositionCount(taskId, itemId);
@@ -291,8 +311,8 @@ public class InventorySelectionService {
             long version,
             UUID key,
             InventoryEvidenceInput.Decision input) {
-        var current = admin(actor);
-        var task = task(taskId);
+        var current = InventoryReviewAccess.requireAdmin(actors, actor);
+        var task = InventoryReviewAccess.lockTask(tasks, taskId);
         String fingerprint = hash(version + "\n" + itemId + "\n" + json.writeValueAsString(input));
         var original =
                 original(
@@ -333,6 +353,33 @@ public class InventorySelectionService {
                 rejectSubject(actor, current, task, prior, "INVENTORY_REVIEW_EVIDENCE_ALREADY_DECIDED");
             }
         }
+        var involved = checkedSubjects(actor, current, task, observation, input, chosen);
+        guard(actor, current, task, item, review, version, input.recheckGeneration(),
+                input.reviewVersion(), input.assetVersion(), input.contextDigest());
+        verifyEvidenceLinks(item, review, observation, input, chosen);
+        int closed = closeSubjects(current, taskId, involved, input, chosen);
+        if (!chosen) {
+            recordDisposition(current, item, review, input);
+        }
+        LOG.info("Evidence decision committed for task {} item {} by actor {}.", taskId, itemId, actor.id());
+        return finishEvidence(
+                actor,
+                current,
+                task,
+                key,
+                "DECIDE_EVIDENCE",
+                fingerprint,
+                new SelectionViews.EvidenceDecisionReply(
+                        Long.toString(input.observationId()),
+                        input.method(),
+                        closed,
+                        Long.toString(task.id()),
+                        Long.toString(itemId),
+                        version + 1));
+    }
+
+    private List<Subject> checkedSubjects(Actor actor, Current current, Task task, Observation observation,
+            InventoryEvidenceInput.Decision input, boolean chosen) {
         var subjects = selections.subjects(input.observationId(), true);
         var provided = new java.util.TreeMap<String, Long>();
         for (var reference : input.subjects()) {
@@ -382,17 +429,11 @@ public class InventorySelectionService {
             rejectSubject(
                     actor, current, task, winner, "INVENTORY_REVIEW_EVIDENCE_ALREADY_DECIDED");
         }
-        guard(
-                actor,
-                current,
-                task,
-                item,
-                review,
-                version,
-                input.recheckGeneration(),
-                input.reviewVersion(),
-                input.assetVersion(),
-                input.contextDigest());
+        return involved;
+    }
+
+    private void verifyEvidenceLinks(Item item, Review review, Observation observation,
+            InventoryEvidenceInput.Decision input, boolean chosen) {
         if (chosen) {
             var event = selectionEvent(item, review);
             if (!input.contextDigest().equals(event.movementDigest())) {
@@ -400,11 +441,13 @@ public class InventorySelectionService {
             }
             retention(observation, instant(review.verifiedObservedAt()));
         }
-        if ("REJECT_EVIDENCE".equals(input.method())) {
-            if (selections.hasLinks(input.observationId())) {
-                throw new InventoryFailure(409, "INVENTORY_REVIEW_LINKED_EVIDENCE_REQUIRED");
-            }
+        if ("REJECT_EVIDENCE".equals(input.method()) && selections.hasLinks(input.observationId())) {
+            throw new InventoryFailure(409, "INVENTORY_REVIEW_LINKED_EVIDENCE_REQUIRED");
         }
+    }
+
+    private int closeSubjects(Current current, long taskId, List<Subject> involved,
+            InventoryEvidenceInput.Decision input, boolean chosen) {
         int closed = 0;
         for (var subject : involved) {
             String dimension = subject.dimension();
@@ -453,43 +496,30 @@ public class InventorySelectionService {
                     now());
             closed++;
         }
-        if (!chosen) {
-            db.update(
-                    "INSERT INTO"
-                        + " fams_inventory_evidence_disposition(observation_id,task_id,item_id,recheck_generation,"
-                        + "counter_observation_id,counter_review_version,disposition,reviewed_asset_version,"
-                        + "context_digest,reason,evidence,actor_account_id,actor_username,recorded_at)"
-                        + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    input.observationId(),
-                    taskId,
-                    itemId,
-                    input.recheckGeneration(),
-                    review.observationId(),
-                    input.reviewVersion(),
-                    "REJECT_EVIDENCE".equals(input.method()) ? "REJECTED" : "SUPPLEMENTAL",
-                    input.assetVersion(),
-                    input.contextDigest(),
-                    input.reason(),
-                    input.evidence(),
-                    current.id(),
-                    current.username(),
-                    now());
-        }
-        LOG.info("Evidence decision committed for task {} item {} by actor {}.", taskId, itemId, actor.id());
-        return finishEvidence(
-                actor,
-                current,
-                task,
-                key,
-                "DECIDE_EVIDENCE",
-                fingerprint,
-                new SelectionViews.EvidenceDecisionReply(
-                        Long.toString(input.observationId()),
-                        input.method(),
-                        closed,
-                        Long.toString(task.id()),
-                        Long.toString(itemId),
-                        version + 1));
+        return closed;
+    }
+
+    private void recordDisposition(Current current, Item item, Review review, InventoryEvidenceInput.Decision input) {
+        db.update(
+                "INSERT INTO"
+                    + " fams_inventory_evidence_disposition(observation_id,task_id,item_id,recheck_generation,"
+                    + "counter_observation_id,counter_review_version,disposition,reviewed_asset_version,"
+                    + "context_digest,reason,evidence,actor_account_id,actor_username,recorded_at)"
+                    + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                input.observationId(),
+                item.taskId(),
+                item.id(),
+                input.recheckGeneration(),
+                review.observationId(),
+                input.reviewVersion(),
+                "REJECT_EVIDENCE".equals(input.method()) ? "REJECTED" : "SUPPLEMENTAL",
+                input.assetVersion(),
+                input.contextDigest(),
+                input.reason(),
+                input.evidence(),
+                current.id(),
+                current.username(),
+                now());
     }
 
     @Transactional(
@@ -503,8 +533,8 @@ public class InventorySelectionService {
             long version,
             UUID key,
             InventoryEvidenceInput.Acceptance input) {
-        var current = admin(actor);
-        var task = task(taskId);
+        var current = InventoryReviewAccess.requireAdmin(actors, actor);
+        var task = InventoryReviewAccess.lockTask(tasks, taskId);
         String fingerprint = hash(version + "\n" + itemId + "\n" + json.writeValueAsString(input));
         var original =
                 original(
@@ -538,6 +568,26 @@ public class InventorySelectionService {
         if (!input.contextDigest().equals(event.movementDigest())) {
             throw new InventoryFailure(409, "INVENTORY_REVIEW_CONTEXT_CHANGED");
         }
+        verifyCounterEvidence(taskId, itemId, input, review, task);
+        long after = input.reviewVersion() + 1;
+        recordAcceptance(input, current, after, itemId, taskId, review, event);
+        // The legacy payload argument re-read the review row here, before finishEvidence bumped
+        // the task version; the read keeps that exact position.
+        var accepted = SelectionViews.reviewState(review(item));
+        LOG.info("Selected evidence accepted for task {} item {} by actor {}.", taskId, itemId, actor.id());
+        return finishEvidence(
+                actor,
+                current,
+                task,
+                key,
+                "ACCEPT_SELECTED",
+                fingerprint,
+                new SelectionViews.EvidenceAcceptanceReply(
+                        accepted, Long.toString(task.id()), Long.toString(itemId), version + 1));
+    }
+
+    private void verifyCounterEvidence(long taskId, long itemId, InventoryEvidenceInput.Acceptance input,
+            InventorySelectionRepository.Review review, InventoryTaskRepository.Task task) {
         var rows = selections.observations(taskId, itemId, input.recheckGeneration());
         for (var raw : rows) {
             if (List.of("DUPLICATE", "EXPIRED").contains(raw.outcome())) {
@@ -565,7 +615,11 @@ public class InventorySelectionService {
                 throw new InventoryFailure(409, "INVENTORY_REVIEW_UNRESOLVED_DIMENSIONS");
             }
         }
-        long after = input.reviewVersion() + 1;
+    }
+
+    private void recordAcceptance(InventoryEvidenceInput.Acceptance input,
+            RequisitionActorContext.Current current, long after, long itemId, long taskId,
+            InventorySelectionRepository.Review review, InventorySelectionRepository.Event event) {
         db.update(
                 "UPDATE fams_inventory_item_review SET"
                     + " review_status='ACCEPTED',reviewed_asset_version=?,reason=?,evidence=?,reviewer_account_id=?,"
@@ -604,19 +658,6 @@ public class InventorySelectionService {
                 current.id(),
                 current.username(),
                 now());
-        // The legacy payload argument re-read the review row here, before finishEvidence bumped
-        // the task version; the read keeps that exact position.
-        var accepted = SelectionViews.reviewState(review(item));
-        LOG.info("Selected evidence accepted for task {} item {} by actor {}.", taskId, itemId, actor.id());
-        return finishEvidence(
-                actor,
-                current,
-                task,
-                key,
-                "ACCEPT_SELECTED",
-                fingerprint,
-                new SelectionViews.EvidenceAcceptanceReply(
-                        accepted, Long.toString(task.id()), Long.toString(itemId), version + 1));
     }
 
     private java.util.Set<String> requiredDimensions(Task task, Observation observation) {
@@ -723,7 +764,7 @@ public class InventorySelectionService {
         fields.put("subjectVersion", Long.toString(conflict.version()));
         fields.put("taskVersion", Long.toString(task.version()));
         fields.put("readOnlyUrl", InventoryReviewLinks.task(actor, task.id()) + conflict.path());
-        audit(actor, current, task, "INVENTORY_SELECTION_CONFLICT_REJECTED", Map.of("code", code, "fields", fields));
+        reviewAudit.review(actor, current, task, "INVENTORY_SELECTION_CONFLICT_REJECTED", Map.of("code", code, "fields", fields));
         throw new InventoryReviewConflict(code, fields);
     }
 
@@ -790,7 +831,7 @@ public class InventorySelectionService {
                 "UPDATE fams_inventory_task SET version=version+1,updated_at=? WHERE id=?",
                 now(),
                 task.id());
-        audit(actor, current, task, operation, response);
+        reviewAudit.review(actor, current, task, operation, response);
         db.update(
                 "INSERT INTO"
                     + " fams_inventory_review_receipt(task_id,actor_account_id,operation,request_id,payload_sha256,"
@@ -847,22 +888,6 @@ public class InventorySelectionService {
                         + json.writeValueAsString(context.movements()));
     }
 
-    private Current admin(Actor actor) {
-        var current = actors.revalidateLocked(actor);
-        if (!current.has(Role.ASSET_ADMIN)) {
-            throw new InventoryFailure(403, "INVENTORY_REVIEW_ADMIN_REQUIRED");
-        }
-        return current;
-    }
-
-    private Task task(long id) {
-        var task = tasks.findTask(id, true);
-        if (task == null || List.of("DRAFT", "DELETED").contains(task.taskStatus())) {
-            throw new InventoryFailure(404, "INVENTORY_REVIEW_TASK_NOT_FOUND");
-        }
-        return task;
-    }
-
     private Item item(long task, long item) {
         return tasks.lockedItem(task, item);
     }
@@ -887,7 +912,7 @@ public class InventorySelectionService {
             fields.put("processedAt", instant(review.reviewedAt()).toString());
             fields.put("reviewVersion", Long.toString(review.version()));
         }
-        audit(
+        reviewAudit.review(
                 actor,
                 current,
                 task,
@@ -896,35 +921,6 @@ public class InventorySelectionService {
         throw new InventoryReviewConflict(code, fields);
     }
 
-    private void audit(
-            Actor actor, Current current, Task task, String action, Object detail) {
-        String body = json.writeValueAsString(detail);
-        db.update(
-                "INSERT INTO"
-                    + " fams_inventory_task_event(task_id,actor_account_id,action,detail_json,occurred_at)"
-                    + " VALUES (?,?,?,?,?)",
-                task.id(),
-                current.id(),
-                action,
-                body,
-                now());
-        db.update(
-                "INSERT INTO"
-                    + " fams_audit_event(request_id,actor_account_id,actor_role,action,resource_type,resource_id,"
-                    + "before_version,after_version,occurred_at,detail_json)"
-                    + " VALUES (?,?,'ASSET_ADMIN',?,'INVENTORY_TASK',?,?,?,?,?)",
-                actor.requestId().toString(),
-                current.id(),
-                action,
-                task.id(),
-                task.version(),
-                db.queryForObject(
-                        "SELECT version FROM fams_inventory_task WHERE id=?",
-                        Long.class,
-                        task.id()),
-                now(),
-                body);
-    }
 
     private String hash(String value) {
         try {

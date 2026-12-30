@@ -1,5 +1,7 @@
 package com.fams.repair;
 
+import static com.fams.contract.ErrorResponses.response;
+
 import com.fams.asset.AssetHandoverPort;
 import com.fams.attachment.AttachmentAccessFailure;
 import com.fams.loan.LoanRepairPort;
@@ -16,7 +18,6 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import java.util.Map;
-import java.util.UUID;
 
 @Profile("fams-product")
 @Order(-3)
@@ -119,14 +120,5 @@ public class RepairErrorHandler {
     ResponseEntity<ErrorResponse> unreadable(HttpServletRequest request) {
         LOG.warn("Repair request body unreadable: path={}", request.getRequestURI());
         return response(400, "REPAIR_INPUT_UNREADABLE", Map.of(), request);
-    }
-
-    private ResponseEntity<ErrorResponse> response(
-            int status, String code, Map<String, String> fields, HttpServletRequest request) {
-        UUID id =
-                request.getAttribute("fams.request.id") instanceof UUID value
-                        ? value
-                        : UUID.randomUUID();
-        return ResponseEntity.status(status).body(new ErrorResponse(code, code, id, fields));
     }
 }

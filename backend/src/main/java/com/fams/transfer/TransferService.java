@@ -423,47 +423,10 @@ class TransferService {
         handover.observedCode(item.assetId(), input.observedCode());
         switch (action) {
             case "deliver" -> {
-                itemState(item, "READY");
-                active(item);
-                if (!item.receiptRequired()) {
-                    throw new TransferFailure("TRANSFER_SITE_VERIFICATION_REQUIRED", 409);
-                }
-                var parameters = json.readTree(item.parameterSnapshotJson());
-                long days = parameters.path("handoverAcceptanceDeadlineNaturalDays").asLong(3);
-                var deliveredAt = clock.instant();
-                var deadline =
-                        receiptDeadline(
-                                deliveredAt,
-                                parameters.path("timezone").asText("Asia/Shanghai"),
-                                days);
-                db.update(
-                        "UPDATE fams_transfer_item SET"
-                            + " item_status='DELIVERED',destination=?,delivery_evidence=?,delivered_at=?,"
-                            + "receipt_deadline_at=?,version=version+1"
-                            + " WHERE id=?",
-                        input.destination(),
-                        input.evidence(),
-                        Timestamp.from(deliveredAt),
-                        Timestamp.from(deadline),
-                        itemId);
+                deliverForReceipt(item, input, itemId);
             }
             case "verify" -> {
-                itemState(item, "READY");
-                active(item);
-                if (item.receiptRequired()) {
-                    throw new TransferFailure("TRANSFER_ACTUAL_RECEIVER_REQUIRED", 409);
-                }
-                var target = target(item);
-                if (!Objects.equals(original.storageWarehouseId(), target.warehouseId())
-                        && (input.actualReceiver() == null
-                                || input.actualReceiver().isBlank()
-                                || input.receivedAt() == null
-                                || input.receivedAt().isAfter(clock.instant())
-                                || input.receivedAt()
-                                        .isBefore(instant(request.createdAt())))) {
-                    throw new TransferFailure("TRANSFER_DESTINATION_RECEIPT_REQUIRED", 400);
-                }
-                complete(current, item);
+                verifyDestination(item, original, input, request, current);
             }
             case "cancel" -> {
                 itemState(item, "READY");
@@ -502,6 +465,54 @@ class TransferService {
         aggregate(id);
         LOG.info("Transfer item {} physical action {} executed.", itemId, action);
         return finish(current, action, key, hash, detail(request(id)));
+    }
+
+    private void deliverForReceipt(TransferReadRepository.Item item, TransferController.Physical input,
+            long itemId) {
+        itemState(item, "READY");
+        active(item);
+        if (!item.receiptRequired()) {
+            throw new TransferFailure("TRANSFER_SITE_VERIFICATION_REQUIRED", 409);
+        }
+        var parameters = json.readTree(item.parameterSnapshotJson());
+        long days = parameters.path("handoverAcceptanceDeadlineNaturalDays").asLong(3);
+        var deliveredAt = clock.instant();
+        var deadline =
+                receiptDeadline(
+                        deliveredAt,
+                        parameters.path("timezone").asText("Asia/Shanghai"),
+                        days);
+        db.update(
+                "UPDATE fams_transfer_item SET"
+                    + " item_status='DELIVERED',destination=?,delivery_evidence=?,delivered_at=?,"
+                    + "receipt_deadline_at=?,version=version+1"
+                    + " WHERE id=?",
+                input.destination(),
+                input.evidence(),
+                Timestamp.from(deliveredAt),
+                Timestamp.from(deadline),
+                itemId);
+    }
+
+    private void verifyDestination(TransferReadRepository.Item item, AssetTransferPort.Snapshot original,
+            TransferController.Physical input, TransferReadRepository.Summary request,
+            RequisitionActorContext.Current current) {
+        itemState(item, "READY");
+        active(item);
+        if (item.receiptRequired()) {
+            throw new TransferFailure("TRANSFER_ACTUAL_RECEIVER_REQUIRED", 409);
+        }
+        var target = target(item);
+        if (!Objects.equals(original.storageWarehouseId(), target.warehouseId())
+                && (input.actualReceiver() == null
+                        || input.actualReceiver().isBlank()
+                        || input.receivedAt() == null
+                        || input.receivedAt().isAfter(clock.instant())
+                        || input.receivedAt()
+                                .isBefore(instant(request.createdAt())))) {
+            throw new TransferFailure("TRANSFER_DESTINATION_RECEIPT_REQUIRED", 400);
+        }
+        complete(current, item);
     }
 
     @Transactional(propagation = Propagation.REQUIRED, isolation = Isolation.READ_COMMITTED)

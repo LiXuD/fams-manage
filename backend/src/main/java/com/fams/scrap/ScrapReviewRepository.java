@@ -1,17 +1,15 @@
 package com.fams.scrap;
 
+import com.fams.persistence.JdbcTimes;
+
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.support.JdbcUtils;
 import org.springframework.stereotype.Repository;
 
 /** Transactional reads for scrap transitions and their stored receipts. */
@@ -172,13 +170,6 @@ class ScrapReviewRepository {
     }
 
     private static Instant instant(ResultSet row, String column) throws SQLException {
-        Object value = JdbcUtils.getResultSetValue(row, row.findColumn(column));
-        if (value instanceof Timestamp timestamp) {
-            return timestamp.toInstant();
-        }
-        if (value instanceof LocalDateTime dateTime) {
-            return dateTime.toInstant(ZoneOffset.UTC);
-        }
-        throw new SQLException("Expected a non-null timestamp in column " + column);
+        return JdbcTimes.requiredInstant(row, column);
     }
 }

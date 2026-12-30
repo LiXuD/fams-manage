@@ -79,9 +79,9 @@ public class RepairCollaborationService {
                         Long.toString(rowView.inviterAccountId()), rowView.invitationStatus(), rowView.reason(),
                         rowView.version(), RepairViews.timeValue(rowView.invitedAt()), RepairViews.timeValue(rowView.endedAt()),
                         rowView.endReason())).toList(),
-                count("SELECT COUNT(*) FROM fams_repair_invitation WHERE repair_id=?", repair),
+                collaboration.invitationCount(repair),
                 opinions(repair),
-                count("SELECT COUNT(*) FROM fams_repair_opinion WHERE repair_id=?", repair));
+                collaboration.opinionCount(repair));
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
@@ -127,12 +127,7 @@ public class RepairCollaborationService {
         if (!collaboration.lockEligibleTechnician(input.technicianAccountId())) {
             throw new RepairFailure(409, "REPAIR_TECHNICIAN_NOT_ELIGIBLE");
         }
-        if (count(
-                        "SELECT COUNT(*) FROM fams_repair_invitation WHERE repair_id=? AND"
-                                + " technician_account_id=? AND invitation_status='ACTIVE'",
-                        repair,
-                        input.technicianAccountId())
-                != 0) {
+        if (collaboration.hasActiveInvitation(repair, input.technicianAccountId())) {
             reject(actor, current, row, "REPAIR_TECH_ALREADY_INVITED");
         }
         db.update(
@@ -264,7 +259,7 @@ public class RepairCollaborationService {
                 brief.faultOccurredAt(),
                 brief.status(),
                 opinions(repair),
-                count("SELECT COUNT(*) FROM fams_repair_opinion WHERE repair_id=?", repair),
+                collaboration.opinionCount(repair),
                 port != null,
                 port == null ? List.of() : photoProjection(port.list("REPAIR", repair)),
                 port == null ? List.of() : photoProjection(port.list("REPAIR_TECH", invitation)));
@@ -300,20 +295,7 @@ public class RepairCollaborationService {
         if (invite.version() != version) {
             reject(actor, current, row, "REPAIR_INVITATION_CHANGED");
         }
-        if (!List.of("RESTORED", "FACTORY_SUGGESTED", "SCRAP_SUGGESTED", "NEEDS_WORK")
-                        .contains(input.result())
-                || !input.occurredAt().equals(input.occurredAt().truncatedTo(ChronoUnit.MILLIS))
-                || input.occurredAt().isAfter(clock.instant().plusSeconds(2))
-                || input.attachmentIds().stream().distinct().count()
-                        != input.attachmentIds().size()) {
-            throw new RepairFailure(400, "REPAIR_OPINION_INVALID");
-        }
-        var port = evidence.getIfAvailable();
-        for (var object : input.attachmentIds()) {
-            if (port == null || !port.clean("REPAIR_TECH", invitation, current.id(), object)) {
-                throw new RepairFailure(409, "REPAIR_OPINION_ATTACHMENT_INVALID");
-            }
-        }
+        checkOpinion(input, invitation, current);
         db.update(
                 "INSERT INTO"
                     + " fams_repair_opinion(invitation_id,repair_id,before_version,judgement,method,opinion_result,occurred_at,attachment_ids_json,actor_account_id,actor_username,recorded_at)"
@@ -333,23 +315,7 @@ public class RepairCollaborationService {
         db.update("UPDATE fams_repair_invitation SET version=version+1 WHERE id=?", invitation);
         advance(row);
         closeTodo(invitation);
-        for (long recipient :
-                java.util.stream.LongStream.of(
-                                invite.inviterAccountId(),
-                                row.processorAccountId() == null
-                                        ? invite.inviterAccountId()
-                                        : row.processorAccountId())
-                        .distinct()
-                        .toArray()) {
-            db.update(
-                    "INSERT INTO"
-                        + " fams_todo(pool_type,assignee_account_id,business_type,business_id,todo_type,todo_status,opened_at)"
-                        + " VALUES"
-                        + " ('REPAIR_REVIEW',?,'REPAIR_OPINION',?,'OPINION_RECORDED','OPEN',?)",
-                    recipient,
-                    id,
-                    now());
-        }
+        notifyOpinionRecipients(invite, row, id);
         audit(
                 actor,
                 current,
@@ -376,6 +342,45 @@ public class RepairCollaborationService {
                         Long.toString(invitation),
                         Long.toString(id),
                         version + 1));
+    }
+
+    private void checkOpinion(RepairCollaborationInput.Opinion input, long invitation,
+            RequisitionActorContext.Current current) {
+        if (!List.of("RESTORED", "FACTORY_SUGGESTED", "SCRAP_SUGGESTED", "NEEDS_WORK")
+                        .contains(input.result())
+                || !input.occurredAt().equals(input.occurredAt().truncatedTo(ChronoUnit.MILLIS))
+                || input.occurredAt().isAfter(clock.instant().plusSeconds(2))
+                || input.attachmentIds().stream().distinct().count()
+                        != input.attachmentIds().size()) {
+            throw new RepairFailure(400, "REPAIR_OPINION_INVALID");
+        }
+        var port = evidence.getIfAvailable();
+        for (var object : input.attachmentIds()) {
+            if (port == null || !port.clean("REPAIR_TECH", invitation, current.id(), object)) {
+                throw new RepairFailure(409, "REPAIR_OPINION_ATTACHMENT_INVALID");
+            }
+        }
+    }
+
+    private void notifyOpinionRecipients(RepairCollaborationRepository.Invitation invite,
+            RepairReadRows.Header row, long id) {
+        for (long recipient :
+                java.util.stream.LongStream.of(
+                                invite.inviterAccountId(),
+                                row.processorAccountId() == null
+                                        ? invite.inviterAccountId()
+                                        : row.processorAccountId())
+                        .distinct()
+                        .toArray()) {
+            db.update(
+                    "INSERT INTO"
+                        + " fams_todo(pool_type,assignee_account_id,business_type,business_id,todo_type,todo_status,opened_at)"
+                        + " VALUES"
+                        + " ('REPAIR_REVIEW',?,'REPAIR_OPINION',?,'OPINION_RECORDED','OPEN',?)",
+                    recipient,
+                    id,
+                    now());
+        }
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ, noRollbackFor = RepairConflict.class)
@@ -423,25 +428,7 @@ public class RepairCollaborationService {
         if (pair.invitation().version() != version) {
             reject(actor, current, row, "REPAIR_INVITATION_CHANGED");
         }
-        if (attachment.scanResult() != MalwareScanner.Result.CLEAN) {
-            throw new RepairFailure(
-                    attachment.scanResult() == MalwareScanner.Result.UNAVAILABLE ? 503 : 422,
-                    "REPAIR_TECH_ATTACHMENT_NOT_CLEAN");
-        }
-        var registry = attachments.getIfAvailable();
-        if (registry == null) {
-            throw new RepairFailure(503, "REPAIR_PHOTOS_UNAVAILABLE");
-        }
-        registry.register("REPAIR_TECH", invitation, version, current.id(), filename, attachment);
-        db.update(
-                "INSERT INTO"
-                    + " fams_repair_collaboration_attachment(object_id,invitation_id,actor_account_id,content_sha256,recorded_at)"
-                    + " VALUES (?,?,?,?,?)",
-                attachment.file().id().toString(),
-                invitation,
-                current.id(),
-                attachment.file().sha256(),
-                now());
+        registerOpinionAttachment(attachment, invitation, version, current, filename);
         db.update("UPDATE fams_repair_invitation SET version=version+1 WHERE id=?", invitation);
         advance(row);
         audit(
@@ -470,6 +457,29 @@ public class RepairCollaborationService {
                         version + 1));
     }
 
+    private void registerOpinionAttachment(AttachmentIntake.QuarantinedAttachment attachment, long invitation,
+            long version, RequisitionActorContext.Current current, String filename) {
+        if (attachment.scanResult() != MalwareScanner.Result.CLEAN) {
+            throw new RepairFailure(
+                    attachment.scanResult() == MalwareScanner.Result.UNAVAILABLE ? 503 : 422,
+                    "REPAIR_TECH_ATTACHMENT_NOT_CLEAN");
+        }
+        var registry = attachments.getIfAvailable();
+        if (registry == null) {
+            throw new RepairFailure(503, "REPAIR_PHOTOS_UNAVAILABLE");
+        }
+        registry.register("REPAIR_TECH", invitation, version, current.id(), filename, attachment);
+        db.update(
+                "INSERT INTO"
+                    + " fams_repair_collaboration_attachment(object_id,invitation_id,actor_account_id,content_sha256,recorded_at)"
+                    + " VALUES (?,?,?,?,?)",
+                attachment.file().id().toString(),
+                invitation,
+                current.id(),
+                attachment.file().sha256(),
+                now());
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     public long photoScope(Actor actor, long invitation, boolean fault) {
         var current = participant(actor);
@@ -483,12 +493,7 @@ public class RepairCollaborationService {
         actors.revalidateLocked(actor);
         var pair = aggregate(invitation);
         repairs.getDetail(actor, pair.repair().id());
-        if (count(
-                        "SELECT COUNT(*) FROM fams_repair_opinion WHERE invitation_id=? AND"
-                            + " JSON_CONTAINS(attachment_ids_json,JSON_QUOTE(?))",
-                        invitation,
-                        object.toString())
-                == 0) {
+        if (!collaboration.hasOpinionAttachment(invitation, object.toString())) {
             throw new RepairFailure(404, "REPAIR_EVIDENCE_NOT_FOUND");
         }
         return invitation;
@@ -754,9 +759,5 @@ public class RepairCollaborationService {
 
     private Instant now() {
         return clock.instant().truncatedTo(ChronoUnit.MILLIS);
-    }
-
-    private long count(String sql, Object... args) {
-        return Objects.requireNonNull(db.queryForObject(sql, Long.class, args));
     }
 }

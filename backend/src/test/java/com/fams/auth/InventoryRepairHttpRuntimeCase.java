@@ -3,6 +3,8 @@ package com.fams.auth;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.TestWorkers;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -343,7 +345,7 @@ class InventoryRepairHttpRuntimeCase {
         String task = damaged();
         var body = decision(task, "FORMAL_REPAIR");
         long before = version(task);
-        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+        try (var pool = TestWorkers.fixed(2)) {
             var first = pool.submit(() -> decide(admin, task, body, key(), before));
             var second = pool.submit(() -> decide(other, task, body, key(), before));
             var replies =

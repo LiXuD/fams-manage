@@ -1,5 +1,7 @@
 package com.fams.repair;
 
+import static com.fams.persistence.LockRetry.retry;
+
 import com.fams.auth.RequisitionActorContext;
 
 import jakarta.validation.Valid;
@@ -19,7 +21,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
-import java.util.function.Supplier;
 
 @Profile("fams-product")
 @Validated
@@ -88,17 +89,5 @@ public class RepairCollaborationController {
             @Valid @RequestBody RepairCollaborationInput.Opinion input) {
         var actor = actors.capture();
         return retry(() -> collaboration.opinion(actor, invitation, version, key, input));
-    }
-
-    private <T> T retry(Supplier<T> operation) {
-        for (int attempt = 0; ; attempt++) {
-            try {
-                return operation.get();
-            } catch (org.springframework.dao.CannotAcquireLockException conflict) {
-                if (attempt >= 1) {
-                    throw conflict;
-                }
-            }
-        }
     }
 }

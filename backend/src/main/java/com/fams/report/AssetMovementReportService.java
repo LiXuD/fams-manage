@@ -10,7 +10,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -172,8 +171,7 @@ class AssetMovementReportService {
 
     record Filter(Kind kind, LocalDate from, LocalDate toExclusive, Long assetId) {
         boolean valid() {
-            return from.getYear() >= 1000 && toExclusive.getYear() <= 9999
-                    && from.isBefore(toExclusive) && ChronoUnit.DAYS.between(from, toExclusive) <= 366;
+            return ReportWindow.validWindow(from, toExclusive);
         }
     }
 

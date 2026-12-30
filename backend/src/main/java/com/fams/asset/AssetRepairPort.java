@@ -795,29 +795,52 @@ public class AssetRepairPort {
         // Identity and frozen source fields must still match even when the old employee is
         // inactive.
         var row = locked(assetId, version);
-        if (!"UNDER_REPAIR".equals(row.lifecycleStatus())
-                || !"ACTIVE".equals(row.cardStage())
-                || !"NORMAL".equals(row.exceptionStatus())
-                || !Objects.equals(row.custodyType(), source.path("custodyType").asText())) {
-            throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
-        }
+        requireReturnState(row, source);
         requireOriginalCustody(row, source);
         var input = json.readTree(targetJson);
         String custody = input.path("custodyType").asText();
-        if (!List.of("PERSONAL", "SHARED").contains(custody)
-                || !List.of("IN_USE", "BORROWED").contains(source.path("lifecycle").asText())) {
+        if (!personalOrShared(custody) || !returnableLifecycle(source)) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
         }
         Long person = input.path("employeeId").asLong(),
                 org = input.path("organizationId").asLong(),
                 location = input.path("locationId").asLong();
-        if ("BORROWED".equals(source.path("lifecycle").asText())
-                && (!"PERSONAL".equals(custody)
-                        || !Objects.equals(person, source.path("responsibleEmployeeId").asLong())
-                        || !Objects.equals(org, source.path("usingOrganizationId").asLong()))) {
+        if (changesBorrower(source, custody, person, org)) {
             throw new AssetHandoverPort.Failure("REPAIR_LOAN_BORROWER_CHANGE_FORBIDDEN", 409);
         }
         var target = resolveReturnTarget(custody, org, person, location);
+        requireTargetVersions(input, target);
+        var place = activeLocation(location, target.locationVersion());
+        if ("BIN".equals(place.type())) {
+            throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
+        }
+        return target;
+    }
+
+    private static void requireReturnState(AssetState row, JsonNode source) {
+        if (!"UNDER_REPAIR".equals(row.lifecycleStatus()) || !"ACTIVE".equals(row.cardStage())
+                || !"NORMAL".equals(row.exceptionStatus())
+                || !Objects.equals(row.custodyType(), source.path("custodyType").asText())) {
+            throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
+        }
+    }
+
+    private static boolean returnableLifecycle(JsonNode source) {
+        return List.of("IN_USE", "BORROWED").contains(source.path("lifecycle").asText());
+    }
+
+    private static boolean personalOrShared(String custody) {
+        return "PERSONAL".equals(custody) || "SHARED".equals(custody);
+    }
+
+    private static boolean changesBorrower(JsonNode source, String custody, long employeeId, long organizationId) {
+        return "BORROWED".equals(source.path("lifecycle").asText())
+                && (!"PERSONAL".equals(custody)
+                || employeeId != source.path("responsibleEmployeeId").asLong()
+                || organizationId != source.path("usingOrganizationId").asLong());
+    }
+
+    private static void requireTargetVersions(JsonNode input, ReturnTarget target) {
         if (input.has("receiverAccountId")
                 && !input.path("receiverAccountId")
                         .asText()
@@ -832,11 +855,6 @@ public class AssetRepairPort {
                 || input.path("locationVersion").asLong() != target.locationVersion()) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
         }
-        var place = activeLocation(location, target.locationVersion());
-        if ("BIN".equals(place.type())) {
-            throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
-        }
-        return target;
     }
 
     /**
@@ -911,11 +929,8 @@ public class AssetRepairPort {
             long assetId, long version, String sourceJson, String deliveredTargetJson) {
         var row = locked(assetId, version);
         var source = json.readTree(sourceJson);
-        if (!"UNDER_REPAIR".equals(row.lifecycleStatus())
-                || !"ACTIVE".equals(row.cardStage())
-                || !"NORMAL".equals(row.exceptionStatus())
-                || !Objects.equals(row.custodyType(), source.path("custodyType").asText())
-                || !List.of("IN_USE", "BORROWED").contains(source.path("lifecycle").asText())) {
+        requireReturnState(row, source);
+        if (!returnableLifecycle(source)) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
         }
         requireOriginalCustody(row, source);
@@ -925,24 +940,10 @@ public class AssetRepairPort {
                 org = frozen.path("organizationId").asLong(),
                 location = frozen.path("locationId").asLong(),
                 account = frozen.path("receiverAccountId").asLong();
-        if (!List.of("PERSONAL", "SHARED").contains(custody)
-                || "BORROWED".equals(source.path("lifecycle").asText())
-                        && (!"PERSONAL".equals(custody)
-                                || person != source.path("responsibleEmployeeId").asLong()
-                                || org != source.path("usingOrganizationId").asLong())) {
+        if (!personalOrShared(custody) || changesBorrower(source, custody, person, org)) {
             throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_CHANGED", 409);
         }
-        var people = lockReturnRecipient(person);
-        if (people.size() != 1
-                || !"ACTIVE".equals(people.getFirst().status())
-                || !"ACTIVE".equals(people.getFirst().organizationStatus())
-                || !Objects.equals(org, people.getFirst().organizationId())
-                || people.getFirst().version()
-                        != frozen.path("employeeVersion").asLong()
-                || people.getFirst().organizationVersion()
-                        != frozen.path("organizationVersion").asLong()) {
-            throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_INACTIVE", 409);
-        }
+        var recipient = lockActiveRecipient(person, org, frozen);
         // Login availability is deliberately independent of employee and shared-role eligibility.
         var accounts =
                 db.queryForList(
@@ -961,15 +962,30 @@ public class AssetRepairPort {
         return new ReturnTarget(
                 custody,
                 Long.toString(person),
-                people.getFirst().name(),
-                people.getFirst().version(),
+                recipient.name(),
+                recipient.version(),
                 Long.toString(org),
-                people.getFirst().organizationName(),
-                people.getFirst().organizationVersion(),
+                recipient.organizationName(),
+                recipient.organizationVersion(),
                 Long.toString(location),
                 place.name(),
                 frozen.path("locationVersion").asLong(),
                 Long.toString(account));
+    }
+
+    private ReturnRecipientRow lockActiveRecipient(long person, long org, JsonNode frozen) {
+        var people = lockReturnRecipient(person);
+        if (people.size() != 1) {
+            throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_INACTIVE", 409);
+        }
+        var recipient = people.getFirst();
+        if (!"ACTIVE".equals(recipient.status()) || !"ACTIVE".equals(recipient.organizationStatus())
+                || !Objects.equals(org, recipient.organizationId())
+                || recipient.version() != frozen.path("employeeVersion").asLong()
+                || recipient.organizationVersion() != frozen.path("organizationVersion").asLong()) {
+            throw new AssetHandoverPort.Failure("REPAIR_RETURN_TARGET_INACTIVE", 409);
+        }
+        return recipient;
     }
 
     /**

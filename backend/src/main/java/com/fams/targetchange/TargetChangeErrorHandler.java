@@ -1,5 +1,7 @@
 package com.fams.targetchange;
 
+import static com.fams.contract.ErrorResponses.response;
+
 import com.fams.product.contract.model.ErrorResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -11,8 +13,6 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-import java.util.Map;
-import java.util.UUID;
 
 @Profile("fams-product")
 @Order(-2)
@@ -30,9 +30,5 @@ class TargetChangeErrorHandler {
     ResponseEntity<ErrorResponse> conflict(RuntimeException error, HttpServletRequest request) {
         LOG.warn("Target change write conflict: path={}", request.getRequestURI());
         return response(409, "TARGET_CHANGE_WRITE_CONFLICT", request);
-    }
-    private ResponseEntity<ErrorResponse> response(int status, String code, HttpServletRequest request) {
-        return ResponseEntity.status(status).body(new ErrorResponse(code, code,
-                request.getAttribute("fams.request.id") instanceof UUID id ? id : UUID.randomUUID(), Map.of()));
     }
 }

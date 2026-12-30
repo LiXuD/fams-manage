@@ -1,5 +1,7 @@
 package com.fams.inventory;
 
+import com.fams.persistence.IdempotencyRecords;
+
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -173,10 +175,7 @@ class InventoryTaskRepository {
     }
 
     Receipt lockedReceipt(long accountId, String operation, String key) {
-        return db.query("""
-                SELECT id,expires_at,payload_sha256,response_body_json FROM fams_idempotency_record
-                WHERE actor_account_id=? AND operation_id=? AND idempotency_key=? FOR UPDATE
-                """, RECEIPT, accountId, operation, key).stream().findFirst().orElse(null);
+        return IdempotencyRecords.lock(db, RECEIPT, accountId, operation, key);
     }
 
     InventoryViews.InventoryPreviewDigest preview(InventoryInput.Range range, MessageDigest digest) {

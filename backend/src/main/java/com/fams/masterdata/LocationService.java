@@ -1,12 +1,12 @@
 package com.fams.masterdata;
 
-import java.text.Normalizer;
+import static com.fams.masterdata.CatalogRules.normalizeCode;
+import static com.fams.masterdata.CatalogRules.requireOne;
+import static com.fams.masterdata.CatalogRules.required;
+
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -27,22 +27,21 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 class LocationService {
 
-    private static final Duration IDEMPOTENCY_RETENTION = Duration.ofHours(24);
     private final LocationRepository locationRepository;
     private final WarehouseRepository warehouseRepository;
-    private final IdentityMasterDataRepository identityMasterDataRepository;
+    private final CatalogWrites writes;
     private final MasterDataFingerprint fingerprint;
     private final ObjectMapper objectMapper;
     private final Clock clock;
 
     LocationService(LocationRepository locationRepository,
             WarehouseRepository warehouseRepository,
-            IdentityMasterDataRepository identityMasterDataRepository,
+            CatalogWrites writes,
             MasterDataFingerprint fingerprint,
             ObjectMapper objectMapper, Clock authClock) {
         this.locationRepository = locationRepository;
         this.warehouseRepository = warehouseRepository;
-        this.identityMasterDataRepository = identityMasterDataRepository;
+        this.writes = writes;
         this.fingerprint = fingerprint;
         this.objectMapper = objectMapper;
         this.clock = authClock;
@@ -71,7 +70,7 @@ class LocationService {
     public Location create(long actorId, LocationCreateRequest request, String key, UUID requestId) {
         String operation = "createLocation";
         String digest = fingerprint.of(operation, objectMapper.writeValueAsString(request));
-        Optional<Location> replay = replay(actorId, operation, key, digest);
+        Optional<Location> replay = writes.replay(actorId, operation, key, digest, Location.class);
         if (replay.isPresent()) {
             return replay.orElseThrow();
         }
@@ -86,7 +85,7 @@ class LocationService {
                 type.name(), parentId, warehouseId, optional(request.getDescription()), actorId, now);
         requireOne(locationRepository.insert(row));
         Location result = get(row.getId());
-        audit(actorId, requestId, "LOCATION_CREATED", row.getId(), now);
+        writes.audit(actorId, requestId, "LOCATION_CREATED", row.getId(), now);
         record(actorId, operation, key, digest, 201, result);
         return result;
     }
@@ -97,7 +96,7 @@ class LocationService {
         String operation = "updateLocation";
         String digest = fingerprint.of(operation, Long.toString(id), Long.toString(expectedVersion),
                 objectMapper.writeValueAsString(request));
-        Optional<Location> replay = replay(actorId, operation, key, digest);
+        Optional<Location> replay = writes.replay(actorId, operation, key, digest, Location.class);
         if (replay.isPresent()) {
             return replay.orElseThrow();
         }
@@ -127,7 +126,7 @@ class LocationService {
         requireOne(locationRepository.update(id, expectedVersion, code, normalizeCode(code), name,
                 type.name(), parentId, warehouseId, description, actorId, now));
         Location result = get(id);
-        audit(actorId, requestId, "LOCATION_UPDATED", id, now);
+        writes.audit(actorId, requestId, "LOCATION_UPDATED", id, now);
         record(actorId, operation, key, digest, 200, result);
         return result;
     }
@@ -137,7 +136,7 @@ class LocationService {
             String reason, String key, UUID requestId) {
         String operation = enabled ? "enableLocation" : "disableLocation";
         String digest = fingerprint.of(operation, Long.toString(id), Long.toString(expectedVersion), reason);
-        Optional<Location> replay = replay(actorId, operation, key, digest);
+        Optional<Location> replay = writes.replay(actorId, operation, key, digest, Location.class);
         if (replay.isPresent()) {
             return replay.orElseThrow();
         }
@@ -168,7 +167,7 @@ class LocationService {
         Instant now = clock.instant();
         requireOne(locationRepository.changeStatus(id, expectedVersion, status, actorId, now));
         Location result = get(id);
-        audit(actorId, requestId, enabled ? "LOCATION_ENABLED" : "LOCATION_DISABLED", id, now);
+        writes.audit(actorId, requestId, enabled ? "LOCATION_ENABLED" : "LOCATION_DISABLED", id, now);
         record(actorId, operation, key, digest, 200, result);
         return result;
     }
@@ -227,29 +226,18 @@ class LocationService {
     }
 
     private void assertNoCycle(long parentId, Long childId) {
-        Long currentId = parentId;
-        while (currentId != null) {
-            if (childId != null && currentId.equals(childId)) {
-                throw new MasterDataOperationException("LOCATION_CYCLE",
-                        "The location hierarchy would contain a cycle.", 409);
-            }
-            currentId = requireForUpdate(currentId).parentId();
-        }
+        CatalogRules.walkAncestors(parentId, childId, id -> requireForUpdate(id).parentId(),
+                "LOCATION_CYCLE", "The location hierarchy would contain a cycle.");
     }
 
     private void assertActiveParentChain(Long parentId, long childId) {
-        Long currentId = parentId;
-        while (currentId != null) {
-            if (currentId == childId) {
-                throw new MasterDataOperationException("LOCATION_CYCLE",
-                        "The location hierarchy contains a cycle.", 409);
-            }
-            LocationRow parent = locationRepository.findForUpdate(currentId);
+        CatalogRules.walkAncestors(parentId, childId, id -> {
+            LocationRow parent = locationRepository.findForUpdate(id);
             if (parent == null || !"ACTIVE".equals(parent.status())) {
                 throw parentDisabled();
             }
-            currentId = parent.parentId();
-        }
+            return parent.parentId();
+        }, "LOCATION_CYCLE", "The location hierarchy contains a cycle.");
     }
 
     private void assertParentWarehouse(long parentId, Long warehouseId) {
@@ -321,30 +309,10 @@ class LocationService {
         }
     }
 
-    private Optional<Location> replay(long actorId, String operation, String key, String digest) {
-        IdempotencyRow existing = identityMasterDataRepository.findIdempotency(
-                actorId, operation, key, clock.instant());
-        if (existing == null) {
-            return Optional.empty();
-        }
-        if (!existing.payloadSha256().equals(digest)) {
-            throw MasterDataOperationException.idempotencyConflict();
-        }
-        return Optional.of(objectMapper.readValue(existing.responseBodyJson(), Location.class));
-    }
-
     private void record(long actorId, String operation, String key, String digest,
             int status, Location result) {
-        Instant now = clock.instant();
-        requireOne(identityMasterDataRepository.insertIdempotency(actorId, operation, key, digest, status,
-                objectMapper.writeValueAsString(result), "LOCATION",
-                Long.parseLong(result.getId()), result.getVersion(), now,
-                now.plus(IDEMPOTENCY_RETENTION)));
-    }
-
-    private void audit(long actorId, UUID requestId, String action, long targetId, Instant now) {
-        requireOne(identityMasterDataRepository.insertAudit(actorId, requestId.toString(), now,
-                objectMapper.writeValueAsString(Map.of("action", action, "targetId", targetId))));
+        writes.record(actorId, operation, key, digest, status, result,
+                new CatalogWrites.Target("LOCATION", result.getId(), result.getVersion()));
     }
 
     private Location toLocation(LocationRow row) {
@@ -362,27 +330,10 @@ class LocationService {
         return result;
     }
 
-    private String normalizeCode(String value) {
-        return Normalizer.normalize(value.strip(), Normalizer.Form.NFKC).toUpperCase(Locale.ROOT);
-    }
-
-    private String required(String value, int maximumLength, String field) {
-        if (value == null || value.isBlank() || value.strip().length() > maximumLength) {
-            throw MasterDataOperationException.invalid(field + " must be non-empty and within its limit.");
-        }
-        return value.strip();
-    }
-
     private String optional(String value) {
         if (value != null && value.length() > 500) {
             throw MasterDataOperationException.invalid("Description exceeds its limit.");
         }
         return value;
-    }
-
-    private void requireOne(int count) {
-        if (count != 1) {
-            throw MasterDataOperationException.writeConflict("The catalog write was not applied.");
-        }
     }
 }

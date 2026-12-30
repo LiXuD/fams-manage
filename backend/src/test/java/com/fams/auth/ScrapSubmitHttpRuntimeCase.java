@@ -3,6 +3,8 @@ package com.fams.auth;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.NativeProcess;
+
 import com.fams.auth.RepairHttpRuntimeCase.Session;
 
 import org.junit.jupiter.api.AfterEach;
@@ -956,21 +958,12 @@ class ScrapSubmitHttpRuntimeCase {
         builder.environment().put("FAMS_TEST_SCRAP_GRANTS", json.writeValueAsString(grants));
         builder.environment().put("FAMS_TEST_SCRAP_CORRECTION_REQUEST", correctionRequest);
         builder.environment().put("FAMS_TEST_SCRAP_REVERSAL_REQUEST", reversalRequest);
-        var process = builder.start();
-        try {
-            org.junit.jupiter.api.Assertions.assertTrue(process.waitFor(45, java.util.concurrent.TimeUnit.SECONDS));
-            String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            assertEquals(0, process.exitValue(), output);
-            org.junit.jupiter.api.Assertions.assertTrue(output.contains("\"nativeScrapExecuted\":true"), output);
-            org.junit.jupiter.api.Assertions.assertTrue(output.contains("\"nativeScrapAttachments\":true"), output);
-            org.junit.jupiter.api.Assertions.assertTrue(output.contains("\"nativeDispositionClosed\":true"), output);
-            org.junit.jupiter.api.Assertions.assertTrue(output.contains("\"nativeScrapCorrectionClosed\":true"), output);
-            org.junit.jupiter.api.Assertions.assertTrue(output.contains("\"nativeScrapReversalClosed\":true"), output);
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-            }
-        }
+        String output = NativeProcess.run(builder, 45);
+        org.junit.jupiter.api.Assertions.assertTrue(output.contains("\"nativeScrapExecuted\":true"), output);
+        org.junit.jupiter.api.Assertions.assertTrue(output.contains("\"nativeScrapAttachments\":true"), output);
+        org.junit.jupiter.api.Assertions.assertTrue(output.contains("\"nativeDispositionClosed\":true"), output);
+        org.junit.jupiter.api.Assertions.assertTrue(output.contains("\"nativeScrapCorrectionClosed\":true"), output);
+        org.junit.jupiter.api.Assertions.assertTrue(output.contains("\"nativeScrapReversalClosed\":true"), output);
         assertEquals("SCRAPPED", db.queryForObject("SELECT lifecycle_status FROM fams_asset WHERE id=951020", String.class));
         assertEquals("IN_STOCK", db.queryForObject("SELECT lifecycle_status FROM fams_asset WHERE id=951021", String.class));
         assertEquals("STORAGE", db.queryForObject("SELECT custody_type FROM fams_asset WHERE id=951021", String.class));

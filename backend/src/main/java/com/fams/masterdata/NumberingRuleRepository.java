@@ -17,6 +17,12 @@ class NumberingRuleRepository {
         this.mapper = mapper;
     }
 
+    void requireConfigurationLock() {
+        if (lockConfiguration() == null) {
+            throw MasterDataOperationException.writeConflict("The numbering configuration is unavailable.");
+        }
+    }
+
     Long lockConfiguration() {
         return mapper.lockConfiguration();
     }

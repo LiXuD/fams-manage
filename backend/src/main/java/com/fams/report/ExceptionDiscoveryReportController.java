@@ -1,8 +1,9 @@
 package com.fams.report;
 
+import static com.fams.report.ReportWindow.validWindow;
+
 import com.fams.auth.AssetActorContext;
 import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
 import org.springframework.context.annotation.Profile;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpHeaders;
@@ -47,10 +48,5 @@ class ExceptionDiscoveryReportController {
         return ReportCsvExport.csv("exception-discovery.csv",
                 () -> report.export(actor, from, toExclusive),
                 ExceptionDiscoveryReportService.ExportLimit.class::isInstance);
-    }
-
-    private static boolean validWindow(LocalDate from, LocalDate until) {
-        return from.getYear() >= 1000 && until.getYear() <= 9999
-                && from.isBefore(until) && ChronoUnit.DAYS.between(from, until) <= 366;
     }
 }

@@ -3,6 +3,9 @@ package com.fams.auth;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.NativeProcess;
+import com.fams.testsupport.TestWorkers;
+
 import com.fams.inventory.InventoryService;
 
 import org.junit.jupiter.api.AfterEach;
@@ -968,7 +971,7 @@ class InventoryObservationHttpRuntimeCase {
         var first = observation(task);
         var second = first.deepCopy();
         second.put("eventId", key());
-        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var pool = TestWorkers.fixed(2);
         try {
             var a = pool.submit(() -> ok(observe(employee, task, first)).path("outcome").asText());
             var b = pool.submit(() -> ok(observe(employee, task, second)).path("outcome").asText());
@@ -1016,7 +1019,7 @@ class InventoryObservationHttpRuntimeCase {
     void assignmentRacingUploadNeverCountsOldExecutorUnderNewOwnership() throws Exception {
         String task = prepared();
         var event = observation(task);
-        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var pool = TestWorkers.fixed(2);
         try {
             var upload = pool.submit(() -> observe(employee, task, event));
             var assignment =
@@ -1068,7 +1071,7 @@ class InventoryObservationHttpRuntimeCase {
             throws Exception {
         String task = prepared();
         var event = observation(task);
-        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var pool = TestWorkers.fixed(2);
         try {
             var upload = pool.submit(() -> observe(employee, task, event));
             var cancellation =
@@ -1564,24 +1567,13 @@ class InventoryObservationHttpRuntimeCase {
         builder.environment().put("FAMS_TEST_FINDING_EVIDENCE", JSON.readTree(link).path("evidence").asText());
         builder.environment().put("FAMS_TEST_MINI_GRANT", JSON.writeValueAsString(java.util.Map.of(
                 "sessionToken", nativeGrant.sessionToken(), "accountId", nativeGrant.accountId(), "bindingId", nativeGrant.bindingId())));
-        var nativeProcess = builder.redirectErrorStream(true).start();
-        try {
-            assertTrue(nativeProcess.waitFor(60, java.util.concurrent.TimeUnit.SECONDS));
-            String output = new String(nativeProcess.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            assertEquals(0, nativeProcess.exitValue(), output);
-            var proof = JSON.readTree(output.strip());
-            assertTrue(proof.path("nativeFindingOriginalReplyRecovered").asBoolean());
-            assertTrue(proof.path("originalKeyPayloadVersionRetained").asBoolean());
-            assertTrue(proof.path("formalOwnerLookup").asBoolean());
-            assertTrue(proof.path("noPrematureClosure").asBoolean());
-            System.out.println("D6-18A7 native finding runtime proof: " + proof);
-        } finally {
-            if (nativeProcess.isAlive()) {
-                nativeProcess.descendants().forEach(ProcessHandle::destroyForcibly);
-                nativeProcess.destroyForcibly();
-                nativeProcess.waitFor(10, java.util.concurrent.TimeUnit.SECONDS);
-            }
-        }
+        String output = NativeProcess.run(builder, 60);
+        var proof = JSON.readTree(output.strip());
+        assertTrue(proof.path("nativeFindingOriginalReplyRecovered").asBoolean());
+        assertTrue(proof.path("originalKeyPayloadVersionRetained").asBoolean());
+        assertTrue(proof.path("formalOwnerLookup").asBoolean());
+        assertTrue(proof.path("noPrematureClosure").asBoolean());
+        System.out.println("D6-18A7 native finding runtime proof: " + proof);
         var first = ok(reviewCall(admin, "POST", path + "/decisions", link, originalKey, expected));
         assertEquals("PROCESSING", first.path("status").asText());
         receipt = ok(reviewCall(admin, "POST", "/api/v1/inbound-receipts/" + receiptId + "/decision", "{\"decision\":\"APPROVED\"}", key(), 1L));
@@ -2233,24 +2225,11 @@ class InventoryObservationHttpRuntimeCase {
                                         grant.accountId(),
                                         "bindingId",
                                         grant.bindingId())));
-        var process = builder.redirectErrorStream(true).start();
-        try {
-            assertTrue(process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS));
-            String output =
-                    new String(
-                            process.getInputStream().readAllBytes(),
-                            java.nio.charset.StandardCharsets.UTF_8);
-            assertEquals(0, process.exitValue(), output);
-            var proof = JSON.readTree(output.strip());
-            assertTrue(proof.path("nativeTimeOriginalReplyRecovered").asBoolean());
-            assertTrue(proof.path("findingRemainsOpen").asBoolean());
-            System.out.println("D6-18A8 native time proof: " + proof);
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-                process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS);
-            }
-        }
+        String output = NativeProcess.run(builder, 60);
+        var proof = JSON.readTree(output.strip());
+        assertTrue(proof.path("nativeTimeOriginalReplyRecovered").asBoolean());
+        assertTrue(proof.path("findingRemainsOpen").asBoolean());
+        System.out.println("D6-18A8 native time proof: " + proof);
         assertEquals(
                 originalRaw,
                 db.queryForList(

@@ -1,5 +1,7 @@
 package com.fams.asset;
 
+import static com.fams.asset.AssetIds.parseId;
+
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -160,13 +162,5 @@ class AssetController {
     @GetMapping("/asset-access/{token}")
     ResponseEntity<AssetQrAccessResult> resolve(@PathVariable String token) {
         return ResponseEntity.ok(service.resolve(actors.requireRead(), token));
-    }
-
-    private long parseId(String value) {
-        try {
-            long result = Long.parseLong(value);
-            if (result > 0) { return result; }
-        } catch (NumberFormatException ignored) { }
-        throw AssetOperationException.notFound();
     }
 }

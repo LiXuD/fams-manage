@@ -4,9 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.TestWorkers;
+
 import java.sql.SQLException;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
@@ -247,7 +248,7 @@ class RequisitionUpgradeRuntimeCase {
     @Test
     void twoConcurrentClaimTransactionsPersistExactlyOneOwner() throws Exception {
         var start = new CountDownLatch(1);
-        try (var executor = Executors.newFixedThreadPool(2)) {
+        try (var executor = TestWorkers.fixed(2)) {
             var first = executor.submit(() -> competingClaim(start, 911121));
             var second = executor.submit(() -> competingClaim(start, 911122));
             start.countDown();

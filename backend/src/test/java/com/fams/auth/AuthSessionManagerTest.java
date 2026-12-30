@@ -15,6 +15,7 @@ import java.util.EnumSet;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpSession;
 
 class AuthSessionManagerTest {
 
@@ -44,6 +45,25 @@ class AuthSessionManagerTest {
         assertEquals(NOW.plusSeconds(8 * 60 * 60), session.absoluteExpiresAt());
         assertEquals("csrf-token-value-1234567890", session.csrfToken());
         assertTrue(session.requiresInitialPasswordChange());
+    }
+
+    @Test
+    void loginReplacesASessionConcurrentlyInvalidatedByLogout() {
+        var request = new MockHttpServletRequest();
+        var previous = new MockHttpSession() {
+            @Override
+            public void invalidate() {
+                super.invalidate();
+                throw new IllegalStateException("Concurrent logout completed");
+            }
+        };
+        request.setSession(previous);
+
+        var started = sessionManager.start(request, account(3L, 7L, false));
+
+        assertTrue(previous.isInvalid());
+        assertNotEquals(previous.getId(), request.getSession().getId());
+        assertEquals(started, request.getSession().getAttribute(AuthSessionManager.SESSION_ATTRIBUTE));
     }
 
     @Test

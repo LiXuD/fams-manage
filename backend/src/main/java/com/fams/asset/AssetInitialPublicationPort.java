@@ -137,9 +137,7 @@ public class AssetInitialPublicationPort {
      */
     @Transactional
     public Created create(InitialAsset asset, Context context) {
-        if (asset == null || context == null || context.actorId() < 1 || context.sheetRow() < 2) {
-            throw new IllegalArgumentException("ASSET_IMPORT_ROW_INVALID");
-        }
+        requireOpeningContext(asset, context);
         String code = asset.code() == null ? "" : asset.code().strip();
         Long reservationId = null;
         if (code.isEmpty()) {
@@ -147,42 +145,17 @@ public class AssetInitialPublicationPort {
             code = allocation.code();
             reservationId = allocation.reservationId();
         }
-        if (code.length() > 128 || asset.name() == null || asset.name().isBlank()
-                || asset.name().strip().length() > 256) {
-            throw new IllegalArgumentException("ASSET_IMPORT_ROW_INVALID");
-        }
+        validateAssetIdentity(code, asset);
         boolean pendingScrap = "待报废".equals(asset.state());
         boolean repairOpening = asset.repairFacts() != null;
         boolean lossOpening = asset.lossFacts() != null;
         String opening = repairOpening ? asset.preRepairState()
                 : pendingScrap ? asset.preScrapState() : asset.state();
-        if (asset.repairFacts() != null && "借出".equals(opening)
-                && asset.borrowedDate().isAfter(LocalDate.ofInstant(asset.repairFacts().acceptedAt(),
-                        java.time.ZoneId.of(context.timezone())))) {
-            throw new IllegalStateException("ASSET_IMPORT_INITIAL_REPAIR_BORROW_TIME_INVALID");
-        }
-        if (lossOpening && "借出".equals(opening)
-                && asset.borrowedDate().isAfter(LocalDate.ofInstant(asset.lossFacts().lastSeenAt(),
-                        java.time.ZoneId.of(context.timezone())))) {
-            throw new IllegalStateException("ASSET_IMPORT_INITIAL_LOSS_BORROW_TIME_INVALID");
-        }
-        String custody = switch (opening) {
-            case "在库" -> "STORAGE";
-            case "在用个人", "借出" -> "PERSONAL";
-            case "在用公用" -> "SHARED";
-            default -> throw new IllegalArgumentException("ASSET_IMPORT_ROW_INVALID");
-        };
-        String serial = asset.serial() == null || asset.serial().isBlank() ? null : asset.serial().strip();
+        var custody = openingCustody(asset, opening, context, lossOpening);
+        var serial = normalizedSerial(asset);
         String custodyLifecycle = "STORAGE".equals(custody) ? "IN_STOCK" : "借出".equals(opening) ? "BORROWED" : "IN_USE";
         String lifecycle = pendingScrap && !repairOpening && !lossOpening ? "PENDING_SCRAP" : custodyLifecycle;
-        boolean storage = "STORAGE".equals(custody);
-        var initial = new AssetWrite.Initial(code, asset.name().strip(), asset.categoryId(), asset.model(),
-                asset.unit(), asset.organizationId(), serial, serial == null ? null : serial.toUpperCase(Locale.ROOT),
-                lifecycle, custody, storage ? asset.warehouseId() : null, asset.locationId(),
-                storage ? null : asset.usingOrganizationId(),
-                "PERSONAL".equals(custody) ? asset.employeeId() : null,
-                "SHARED".equals(custody) ? asset.employeeId() : null,
-                context.businessDate(), context.parameterId(), context.actorId(), context.username(), context.now());
+        var initial = initialCard(custody, code, asset, serial, lifecycle, context);
         long id = assetRepository.insertInitial(initial);
         if (reservationId != null) { masterData.markUsed(reservationId); }
         String token = codec.token();
@@ -201,23 +174,78 @@ public class AssetInitialPublicationPort {
                     context.administratorId(), context.timezone(), context.now()));
         }
         if (pendingScrap) {
-            var scrap = new com.fams.business.InitialScrapPort.Opening(id,
-                    repairOpening ? asset.repairFacts().factory() != null
-                            ? "FACTORY_REPAIR" : "UNDER_REPAIR" : custodyLifecycle,
-                    asset.scrapReason().strip(), asset.scrapCondition().strip(),
-                    asset.proposedDisposition().strip(), context.actorId(),
-                    context.batchId(), context.sheetRow(), context.now());
-            if (lossOpening) {
-                scraps.openLoss(scrap, asset.lossFacts(), context.businessDate(), context.timezone());
-            } else if (asset.factoryDisposition() != null) {
-                scraps.openFactoryDisposition(scrap, asset.factoryDisposition());
-            } else if (repairOpening) {
-                scraps.openRepair(scrap);
-            } else {
-                scraps.open(scrap);
-            }
+            openPendingScrap(id, repairOpening, asset, custodyLifecycle, context, lossOpening);
         }
         return new Created(id, code);
+    }
+
+    private static void requireOpeningContext(InitialAsset asset, Context context) {
+        if (asset == null || context == null || context.actorId() < 1 || context.sheetRow() < 2) {
+            throw new IllegalArgumentException("ASSET_IMPORT_ROW_INVALID");
+        }
+    }
+
+    private static void validateAssetIdentity(String code, InitialAsset asset) {
+        if (code.length() > 128 || asset.name() == null || asset.name().isBlank()
+                || asset.name().strip().length() > 256) {
+            throw new IllegalArgumentException("ASSET_IMPORT_ROW_INVALID");
+        }
+    }
+
+    private static String normalizedSerial(InitialAsset asset) {
+        return asset.serial() == null || asset.serial().isBlank() ? null : asset.serial().strip();
+    }
+
+    private static AssetWrite.Initial initialCard(String custody, String code, InitialAsset asset,
+            String serial, String lifecycle, Context context) {
+        boolean storage = "STORAGE".equals(custody);
+        return new AssetWrite.Initial(code, asset.name().strip(), asset.categoryId(), asset.model(),
+                asset.unit(), asset.organizationId(), serial, serial == null ? null : serial.toUpperCase(Locale.ROOT),
+                lifecycle, custody, storage ? asset.warehouseId() : null, asset.locationId(),
+                storage ? null : asset.usingOrganizationId(),
+                "PERSONAL".equals(custody) ? asset.employeeId() : null,
+                "SHARED".equals(custody) ? asset.employeeId() : null,
+                context.businessDate(), context.parameterId(), context.actorId(), context.username(), context.now());
+    }
+
+    private String openingCustody(AssetInitialPublicationPort.InitialAsset asset, String opening,
+            AssetInitialPublicationPort.Context context, boolean lossOpening) {
+        if (asset.repairFacts() != null && "借出".equals(opening)
+                && asset.borrowedDate().isAfter(LocalDate.ofInstant(asset.repairFacts().acceptedAt(),
+                        java.time.ZoneId.of(context.timezone())))) {
+            throw new IllegalStateException("ASSET_IMPORT_INITIAL_REPAIR_BORROW_TIME_INVALID");
+        }
+        if (lossOpening && "借出".equals(opening)
+                && asset.borrowedDate().isAfter(LocalDate.ofInstant(asset.lossFacts().lastSeenAt(),
+                        java.time.ZoneId.of(context.timezone())))) {
+            throw new IllegalStateException("ASSET_IMPORT_INITIAL_LOSS_BORROW_TIME_INVALID");
+        }
+        String custody = switch (opening) {
+            case "在库" -> "STORAGE";
+            case "在用个人", "借出" -> "PERSONAL";
+            case "在用公用" -> "SHARED";
+            default -> throw new IllegalArgumentException("ASSET_IMPORT_ROW_INVALID");
+        };
+        return custody;
+    }
+
+    private void openPendingScrap(long id, boolean repairOpening, AssetInitialPublicationPort.InitialAsset asset,
+            String custodyLifecycle, AssetInitialPublicationPort.Context context, boolean lossOpening) {
+        var scrap = new com.fams.business.InitialScrapPort.Opening(id,
+                repairOpening ? asset.repairFacts().factory() != null
+                        ? "FACTORY_REPAIR" : "UNDER_REPAIR" : custodyLifecycle,
+                asset.scrapReason().strip(), asset.scrapCondition().strip(),
+                asset.proposedDisposition().strip(), context.actorId(),
+                context.batchId(), context.sheetRow(), context.now());
+        if (lossOpening) {
+            scraps.openLoss(scrap, asset.lossFacts(), context.businessDate(), context.timezone());
+        } else if (asset.factoryDisposition() != null) {
+            scraps.openFactoryDisposition(scrap, asset.factoryDisposition());
+        } else if (repairOpening) {
+            scraps.openRepair(scrap);
+        } else {
+            scraps.open(scrap);
+        }
     }
 
     /**

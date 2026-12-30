@@ -3,6 +3,8 @@ package com.fams.auth;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.TestWorkers;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -360,7 +362,7 @@ class InventoryLateDamageHttpRuntimeCase {
     void twoActualAdministratorsCreateOneRepairAndReportTheCommittedReviewer() throws Exception {
         long observation = lateDamage();
         var input = body("FORMAL_REPAIR");
-        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+        try (var pool = TestWorkers.fixed(2)) {
             var one = pool.submit(() -> decide(admin, observation, 0, key(), input));
             var two = pool.submit(() -> decide(other, observation, 0, key(), input));
             var replies =

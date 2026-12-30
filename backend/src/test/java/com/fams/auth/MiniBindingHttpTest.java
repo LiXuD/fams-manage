@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.TestWorkers;
+
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -19,7 +21,6 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -167,6 +168,26 @@ class MiniBindingHttpTest {
     }
 
     @Test
+    void incompleteReplayReceiptReturnsConflictAndPreservesActiveBinding() throws Exception {
+        String proof = challenge("first", "BIND");
+        String otp = OTP.get();
+        String key = "binding-key-000001";
+        assertEquals(200, verify(proof, otp, "first", key).statusCode());
+        Long binding = jdbc.queryForObject("SELECT completed_binding_id FROM fams_mini_binding_challenge"
+                + " WHERE account_id=? AND state='COMPLETED'", Long.class, EMPLOYEE);
+        assertEquals(1, jdbc.update("UPDATE fams_mini_binding_challenge SET completed_binding_id=NULL"
+                + " WHERE account_id=? AND completed_binding_id=?", EMPLOYEE, binding));
+
+        var replay = verify(proof, otp, "first", key);
+
+        assertEquals(409, replay.statusCode());
+        assertEquals("MINI_BINDING_CONFLICT", JSON.readTree(replay.body()).path("code").asText());
+        assertEquals(1, activeBindings());
+        assertEquals(binding, jdbc.queryForObject("SELECT id FROM fams_mini_binding"
+                + " WHERE account_id=? AND revoked_at IS NULL", Long.class, EMPLOYEE));
+    }
+
+    @Test
     void disabledEmployeeCannotReceiveOrConsumeBindingProof() throws Exception {
         String proof = challenge("first", "BIND");
         String otp = OTP.getAndSet(null);
@@ -280,7 +301,7 @@ class MiniBindingHttpTest {
     void concurrentSameProofCreatesOneBindingAndOneAuditedResult() throws Exception {
         String challenge = challenge("first", "BIND");
         String otp = OTP.get();
-        try (var pool = Executors.newFixedThreadPool(2)) {
+        try (var pool = TestWorkers.fixed(2)) {
             var left = pool.submit(() -> verify(challenge, otp, "first", "binding-key-000001"));
             var right = pool.submit(() -> verify(challenge, otp, "first", "binding-key-000001"));
             assertEquals(200, left.get().statusCode());

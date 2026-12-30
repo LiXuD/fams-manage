@@ -1,5 +1,6 @@
 package com.fams.inventory;
 
+import com.fams.persistence.JdbcTimes;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
@@ -9,9 +10,6 @@ import com.fams.loss.InventoryLossPort;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.sql.Timestamp;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -984,13 +982,7 @@ public final class SelectionViews {
 
     /** The legacy wire DATETIME branch: ISO instants for both driver shapes, null stays. */
     static String timeValue(Object value) {
-        if (value == null) {
-            return null;
-        }
-        return (value instanceof Timestamp timestamp
-                        ? timestamp.toInstant()
-                        : ((LocalDateTime) value).toInstant(ZoneOffset.UTC))
-                .toString();
+        return JdbcTimes.timeValue(value);
     }
 
     /** The legacy wire {@code *_json} branch: the stored text becomes a raw tree, null stays. */

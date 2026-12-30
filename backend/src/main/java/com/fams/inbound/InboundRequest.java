@@ -70,8 +70,8 @@ record InboundRequest(String fingerprintJson, JsonNode fields) {
                 if (result >= 0) {
                     return result;
                 }
-            } catch (NumberFormatException ignored) {
-                // Values outside the signed 64-bit range are invalid references.
+            } catch (NumberFormatException invalid) {
+                throw InboundFailure.invalid("INBOUND_REFERENCE_INVALID");
             }
         }
         throw InboundFailure.invalid("INBOUND_REFERENCE_INVALID");

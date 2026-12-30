@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.NativeProcess;
+
 import com.fams.auth.InitialScrapMiniSessions;
 import com.fams.job.DurableJobService;
 import java.io.ByteArrayInputStream;
@@ -76,6 +78,13 @@ class AssetImportHttpRuntimeCase {
         seedIssueAccounts();
         var warehouse = login("ac36-warehouse");
         var viewer = login("ac36-viewer");
+        var unreadable = request("POST", "/asset-import-batches",
+                multipart("not a workbook".getBytes(StandardCharsets.UTF_8)), warehouse,
+                "multipart/form-data; boundary=fams-test-boundary", "ac36-invalid-xlsx-001");
+        assertEquals(400, unreadable.statusCode(), body(unreadable));
+        assertEquals("ASSET_IMPORT_INVALID_XLSX", JSON.readTree(body(unreadable)).path("code").asText());
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM fams_asset_import_batch WHERE upload_key=?",
+                Integer.class, "ac36-invalid-xlsx-001"));
         var template = request("GET", "/asset-import-batches/template", null, warehouse, null, null);
         assertEquals(200, template.statusCode(), body(template));
         byte[] invalidWorkbook;
@@ -1220,18 +1229,9 @@ class AssetImportHttpRuntimeCase {
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
         builder.environment().put("FAMS_TEST_SCRAP_GRANTS", JSON.writeValueAsString(grants));
         builder.environment().put("FAMS_TEST_INITIAL_SCRAP", JSON.writeValueAsString(Map.of("batchId", batch, "rows", requests)));
-        var process = builder.start();
-        try {
-            assertTrue(process.waitFor(45, TimeUnit.SECONDS), "Native Page did not finish");
-            var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            assertEquals(0, process.exitValue(), output);
-            assertTrue(output.contains("D6_23_NATIVE_INITIAL_SCRAP executed=5 replayed=5"), output);
-            System.out.println(output.strip());
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-            }
-        }
+        String output = NativeProcess.run(builder, 45);
+        assertTrue(output.contains("D6_23_NATIVE_INITIAL_SCRAP executed=5 replayed=5"), output);
+        System.out.println(output.strip());
         var after = linkedPublicationSnapshot(batch);
         assertEquals(before.get("rounds"), after.get("rounds"));
         assertEquals(before.get("factoryDisposition"), after.get("factoryDisposition"));

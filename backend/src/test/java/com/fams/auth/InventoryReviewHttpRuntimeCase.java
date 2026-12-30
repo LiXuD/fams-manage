@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.TestWorkers;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -331,7 +333,7 @@ class InventoryReviewHttpRuntimeCase {
         var view = view(task);
         long version = view.path("task").path("version").asLong();
         String body = batch(view, 0);
-        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var pool = TestWorkers.fixed(2);
         var ready = new java.util.concurrent.CountDownLatch(2);
         var start = new java.util.concurrent.CountDownLatch(1);
         try {
@@ -846,7 +848,7 @@ class InventoryReviewHttpRuntimeCase {
         String bookCorrectKey = key();
         var ready = new java.util.concurrent.CountDownLatch(2);
         var start = new java.util.concurrent.CountDownLatch(1);
-        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+        try (var pool = TestWorkers.fixed(2)) {
             var transferResult = pool.submit(() -> {
                 ready.countDown();
                 start.await();
@@ -1762,7 +1764,7 @@ class InventoryReviewHttpRuntimeCase {
         acceptance = evidenceAcceptance(task, item);
         final String body = acceptance.toString();
         final long expected = taskVersion(task);
-        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+        try (var executor = TestWorkers.fixed(2)) {
             var first =
                     executor.submit(
                             () ->

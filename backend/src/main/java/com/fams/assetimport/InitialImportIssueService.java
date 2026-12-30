@@ -114,18 +114,24 @@ class InitialImportIssueService {
     }
 
     private static void validate(Filters filters) {
-        if (filters.page() < 1
-                || filters.sheetRow() != null && (filters.sheetRow() < 2 || filters.sheetRow() > MAX_SHEET_ROW)
-                || filters.operatorId() != null && filters.operatorId() < 1
-                || filters.minimumAgeDays() != null && (filters.minimumAgeDays() < 0
-                        || filters.minimumAgeDays() > MAX_AGE_DAYS)
-                || outsideDatabaseRange(filters.firstSeenFrom()) || outsideDatabaseRange(filters.firstSeenBefore())
-                || filters.missingColumn() != null && (filters.missingColumn().isBlank()
-                        || filters.missingColumn().length() > MAX_COLUMN_LENGTH)
-                || filters.firstSeenFrom() != null && filters.firstSeenBefore() != null
-                        && !filters.firstSeenFrom().isBefore(filters.firstSeenBefore())) {
+        if (filters.page() < 1 || invalidSource(filters) || invalidTimeRange(filters)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ASSET_IMPORT_ISSUE_FILTER_INVALID");
         }
+    }
+
+    private static boolean invalidSource(Filters filters) {
+        return filters.sheetRow() != null && (filters.sheetRow() < 2 || filters.sheetRow() > MAX_SHEET_ROW)
+                || filters.operatorId() != null && filters.operatorId() < 1
+                || filters.missingColumn() != null && (filters.missingColumn().isBlank()
+                || filters.missingColumn().length() > MAX_COLUMN_LENGTH);
+    }
+
+    private static boolean invalidTimeRange(Filters filters) {
+        return filters.minimumAgeDays() != null && (filters.minimumAgeDays() < 0
+                || filters.minimumAgeDays() > MAX_AGE_DAYS)
+                || outsideDatabaseRange(filters.firstSeenFrom()) || outsideDatabaseRange(filters.firstSeenBefore())
+                || filters.firstSeenFrom() != null && filters.firstSeenBefore() != null
+                && !filters.firstSeenFrom().isBefore(filters.firstSeenBefore());
     }
 
     private Item item(InitialImportIssueRepository.Row row, Instant now) {

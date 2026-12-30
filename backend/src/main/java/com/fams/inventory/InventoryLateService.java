@@ -1,9 +1,10 @@
 package com.fams.inventory;
 
+import static com.fams.inventory.InventoryFingerprint.hash;
+
 import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
-import com.fams.auth.Role;
 import com.fams.inventory.InventoryLateRepository.Decision;
 import com.fams.inventory.InventoryLateRepository.LateCase;
 import com.fams.inventory.InventoryTaskRepository.Task;
@@ -19,8 +20,6 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.util.LinkedHashMap;
@@ -34,6 +33,7 @@ import java.util.UUID;
 public class InventoryLateService {
     private static final Logger LOG = LoggerFactory.getLogger(InventoryLateService.class);
     private final JdbcTemplate db;
+    private final InventoryReviewAudit reviewAudit;
     private final InventoryLateRepository late;
     private final InventoryTaskRepository tasks;
     private final ObjectMapper json;
@@ -71,6 +71,7 @@ public class InventoryLateService {
         this.evidence = evidence;
         this.inventory = inventory;
         this.clock = clock;
+        this.reviewAudit = new InventoryReviewAudit(db, json, clock);
     }
 
     /**
@@ -90,7 +91,7 @@ public class InventoryLateService {
      */
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public InventoryViews.InventoryLateCasePage list(Actor actor, long taskId, int page, int size) {
-        admin(actor);
+        InventoryReviewAccess.requireAdmin(actors, actor);
         var task = task(taskId);
         var rows = late.cases(taskId, size, (page - 1) * size);
         var items = rows.stream().map(this::view).toList();
@@ -125,7 +126,7 @@ public class InventoryLateService {
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public InventoryViews.InventoryLateCaseDetail detail(
             Actor actor, long taskId, long observationId, int page, int size) {
-        admin(actor);
+        InventoryReviewAccess.requireAdmin(actors, actor);
         var task = task(taskId);
         var row = lateCase(taskId, observationId);
         // Read order of the legacy assembly: decision page (rows, then COUNT), then the case view
@@ -174,7 +175,7 @@ public class InventoryLateService {
         noRollbackFor = InventoryReviewConflict.class)
     public InventoryViews.InventoryLatePrepareReceipt prepare(
             Actor actor, long taskId, long version, UUID key) {
-        var current = admin(actor);
+        var current = InventoryReviewAccess.requireAdmin(actors, actor);
         var task = task(taskId);
         String payload = hash("prepare\n" + version);
         var prior =
@@ -200,7 +201,7 @@ public class InventoryLateService {
         var response =
                 new InventoryViews.InventoryLatePrepareReceipt(
                         Long.toString(taskId), rows.size(), rows.size() == 100, version, true);
-        audit(actor, current, task, "INVENTORY_LATE_PREPARED", response);
+        reviewAudit.late(actor, current, task, "INVENTORY_LATE_PREPARED", response);
         receipt(current, taskId, "PREPARE_LATE", key, payload, response);
         LOG.info("Late case preparation committed for task {} by actor {}.", taskId, actor.id());
         return response;
@@ -254,7 +255,7 @@ public class InventoryLateService {
             long version,
             UUID key,
             InventoryLateInput input) {
-        var current = admin(actor);
+        var current = InventoryReviewAccess.requireAdmin(actors, actor);
         var task = task(taskId);
         String payload =
                 hash(observationId + "\n" + version + "\n" + json.writeValueAsString(input));
@@ -282,6 +283,49 @@ public class InventoryLateService {
                 || input.evidence().strip().length() < 3) {
             throw new InventoryFailure(400, "INVENTORY_LATE_DECISION_INVALID");
         }
+        var resolution = resolveLateCase(previous, input, row, actor, task, observationId, key);
+        var now = now();
+        db.update(
+                "INSERT INTO"
+                    + " fams_inventory_late_decision(observation_id,decision_version,method,result,reason,evidence,"
+                    + "linked_task_id,actor_account_id,actor_username,decided_at)"
+                    + " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                observationId,
+                version + 1,
+                input.method(),
+                resolution.result(),
+                input.reason().strip(),
+                input.evidence().strip(),
+                resolution.linked(),
+                current.id(),
+                current.username(),
+                now);
+        syncFollowupTodo(resolution.result(), observationId, now);
+        // Declaration order is the legacy LinkedHashMap put order, so the receipt text written
+        // into fams_inventory_review_receipt.response_json stays byte-identical.
+        var response =
+                new InventoryViews.InventoryLateDecisionReceipt(
+                        Long.toString(taskId),
+                        Long.toString(observationId),
+                        version + 1,
+                        resolution.result(),
+                        input.method(),
+                        resolution.linked() == null ? null : resolution.linked().toString(),
+                        current.username(),
+                        now.toInstant().toString(),
+                        true,
+                        false);
+        reviewAudit.late(actor, current, task, "INVENTORY_LATE_DECIDED", response);
+        receipt(current, taskId, "LATE_DECISION", key, payload, response);
+        LOG.info("Late case decision committed for observation {} by actor {}.", observationId, actor.id());
+        return response;
+    }
+
+    private record LateResolution(String result, Long linked) { }
+
+    private LateResolution resolveLateCase(InventoryLateRepository.Decision previous, InventoryLateInput input,
+            InventoryLateRepository.LateCase row, RequisitionActorContext.Actor actor,
+            InventoryTaskRepository.Task task, long observationId, UUID key) {
         boolean followupOpen = previous != null && "FOLLOWUP_OPEN".equals(previous.result());
         Long linked =
                 previous == null ? null : previous.linkedTaskId();
@@ -301,24 +345,11 @@ public class InventoryLateService {
                 result = "REVIEWED";
             }
             case "LINK_RECHECK", "REPLACE_RECHECK" -> {
-                if (input.recheck() == null) {
-                    throw new InventoryFailure(400, "INVENTORY_LATE_RECHECK_INPUT_REQUIRED");
-                }
-                if ("REPLACE_RECHECK".equals(input.method())) {
-                    if (!followupOpen
-                            || linked == null
-                            || !List.of("COMPLETED", "CANCELLED", "TERMINATED", "DELETED")
-                                    .contains(linkedTask(linked).taskStatus())) {
-                        throw new InventoryFailure(
-                                409, "INVENTORY_LATE_RECHECK_REPLACEMENT_REFUSED");
-                    }
-                } else if (followupOpen) {
-                    throw new InventoryFailure(409, "INVENTORY_LATE_FOLLOWUP_ALREADY_OPEN");
-                }
+                requireRecheckTransition(input, followupOpen, linked);
                 var draft =
                         inventory.copy(
                                 actor,
-                                taskId,
+                                task.id(),
                                 task.version(),
                                 UUID.nameUUIDFromBytes(
                                                 ("inventory-late:" + observationId + ":" + key)
@@ -340,22 +371,27 @@ public class InventoryLateService {
             }
             default -> throw new InventoryFailure(400, "INVENTORY_LATE_DECISION_INVALID");
         }
-        var now = now();
-        db.update(
-                "INSERT INTO"
-                    + " fams_inventory_late_decision(observation_id,decision_version,method,result,reason,evidence,"
-                    + "linked_task_id,actor_account_id,actor_username,decided_at)"
-                    + " VALUES (?,?,?,?,?,?,?,?,?,?)",
-                observationId,
-                version + 1,
-                input.method(),
-                result,
-                input.reason().strip(),
-                input.evidence().strip(),
-                linked,
-                current.id(),
-                current.username(),
-                now);
+        return new LateResolution(result, linked);
+    }
+
+    private void requireRecheckTransition(InventoryLateInput input, boolean followupOpen, Long linked) {
+        if (input.recheck() == null) {
+            throw new InventoryFailure(400, "INVENTORY_LATE_RECHECK_INPUT_REQUIRED");
+        }
+        if ("REPLACE_RECHECK".equals(input.method())) {
+            if (!followupOpen
+                    || linked == null
+                    || !List.of("COMPLETED", "CANCELLED", "TERMINATED", "DELETED")
+                            .contains(linkedTask(linked).taskStatus())) {
+                throw new InventoryFailure(
+                        409, "INVENTORY_LATE_RECHECK_REPLACEMENT_REFUSED");
+            }
+        } else if (followupOpen) {
+            throw new InventoryFailure(409, "INVENTORY_LATE_FOLLOWUP_ALREADY_OPEN");
+        }
+    }
+
+    private void syncFollowupTodo(String result, long observationId, Timestamp now) {
         if ("FOLLOWUP_OPEN".equals(result)) {
             db.update(
                     "INSERT INTO"
@@ -374,24 +410,6 @@ public class InventoryLateService {
                     now,
                     observationId);
         }
-        // Declaration order is the legacy LinkedHashMap put order, so the receipt text written
-        // into fams_inventory_review_receipt.response_json stays byte-identical.
-        var response =
-                new InventoryViews.InventoryLateDecisionReceipt(
-                        Long.toString(taskId),
-                        Long.toString(observationId),
-                        version + 1,
-                        result,
-                        input.method(),
-                        linked == null ? null : linked.toString(),
-                        current.username(),
-                        now.toInstant().toString(),
-                        true,
-                        false);
-        audit(actor, current, task, "INVENTORY_LATE_DECIDED", response);
-        receipt(current, taskId, "LATE_DECISION", key, payload, response);
-        LOG.info("Late case decision committed for observation {} by actor {}.", observationId, actor.id());
-        return response;
     }
 
     private void requireCompletedRecheck(LateCase row, long linked) {
@@ -434,14 +452,6 @@ public class InventoryLateService {
             throw new InventoryFailure(409, "INVENTORY_LATE_RECHECK_NOT_FOUND");
         }
         return row;
-    }
-
-    private Current admin(Actor actor) {
-        var current = actors.revalidateLocked(actor);
-        if (!current.has(Role.ASSET_ADMIN)) {
-            throw new InventoryFailure(403, "INVENTORY_REVIEW_ADMIN_REQUIRED");
-        }
-        return current;
     }
 
     private Task task(long id) {
@@ -517,7 +527,7 @@ public class InventoryLateService {
             fields.put("method", previous.method());
             fields.put("decisionVersion", Long.toString(previous.decisionVersion()));
         }
-        audit(
+        reviewAudit.late(
                 actor,
                 current,
                 task,
@@ -526,46 +536,7 @@ public class InventoryLateService {
         throw new InventoryReviewConflict(code, fields);
     }
 
-    private void audit(
-            Actor actor, Current current, Task task, String action, Object details) {
-        String value = json.writeValueAsString(details);
-        var now = now();
-        db.update(
-                "INSERT INTO"
-                    + " fams_inventory_task_event(task_id,actor_account_id,action,detail_json,occurred_at)"
-                    + " VALUES (?,?,?,?,?)",
-                task.id(),
-                current.id(),
-                action,
-                value,
-                now);
-        db.update(
-                "INSERT INTO"
-                    + " fams_audit_event(request_id,actor_account_id,actor_role,action,resource_type,resource_id,"
-                    + "before_version,after_version,occurred_at,detail_json)"
-                    + " VALUES (?,?,'ASSET_ADMIN',?,'INVENTORY_TASK',?,?,?,?,?)",
-                actor.requestId().toString(),
-                current.id(),
-                action,
-                task.id(),
-                task.version(),
-                task.version(),
-                now,
-                value);
-    }
-
     private Timestamp now() {
         return Timestamp.from(clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
-    }
-
-    private String hash(String value) {
-        try {
-            return java.util.HexFormat.of()
-                    .formatHex(
-                            MessageDigest.getInstance("SHA-256")
-                                    .digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException failure) {
-            throw new IllegalStateException(failure);
-        }
     }
 }

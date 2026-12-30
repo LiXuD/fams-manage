@@ -1,12 +1,12 @@
 package com.fams.masterdata;
 
-import java.text.Normalizer;
+import static com.fams.masterdata.CatalogRules.normalizeCode;
+import static com.fams.masterdata.CatalogRules.requireOne;
+import static com.fams.masterdata.CatalogRules.required;
+
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -27,21 +27,20 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 class AssetCategoryService {
 
-    private static final Duration IDEMPOTENCY_RETENTION = Duration.ofHours(24);
     private final AssetCategoryRepository assetCategoryRepository;
     private final NumberingRuleRepository numberingRuleRepository;
-    private final IdentityMasterDataRepository identityMasterDataRepository;
+    private final CatalogWrites writes;
     private final MasterDataFingerprint fingerprint;
     private final ObjectMapper objectMapper;
     private final Clock clock;
 
     AssetCategoryService(AssetCategoryRepository assetCategoryRepository,
             NumberingRuleRepository numberingRuleRepository,
-            IdentityMasterDataRepository identityMasterDataRepository,
+            CatalogWrites writes,
             MasterDataFingerprint fingerprint, ObjectMapper objectMapper, Clock authClock) {
         this.assetCategoryRepository = assetCategoryRepository;
         this.numberingRuleRepository = numberingRuleRepository;
-        this.identityMasterDataRepository = identityMasterDataRepository;
+        this.writes = writes;
         this.fingerprint = fingerprint;
         this.objectMapper = objectMapper;
         this.clock = authClock;
@@ -71,7 +70,7 @@ class AssetCategoryService {
     public AssetCategory create(long actorId, AssetCategoryCreateRequest request, String key, UUID requestId) {
         String operation = "createAssetCategory";
         String digest = fingerprint.of(operation, objectMapper.writeValueAsString(request));
-        Optional<AssetCategory> replay = replay(actorId, operation, key, digest);
+        Optional<AssetCategory> replay = writes.replay(actorId, operation, key, digest, AssetCategory.class);
         if (replay.isPresent()) {
             return replay.orElseThrow();
         }
@@ -90,7 +89,7 @@ class AssetCategoryService {
                 objectMapper.writeValueAsString(request.getExtensionFieldTemplate()), actorId, now);
         requireOne(assetCategoryRepository.insert(row));
         AssetCategory result = get(row.getId());
-        audit(actorId, requestId, "ASSET_CATEGORY_CREATED", row.getId(), now);
+        writes.audit(actorId, requestId, "ASSET_CATEGORY_CREATED", row.getId(), now);
         record(actorId, operation, key, digest, 201, result);
         return result;
     }
@@ -101,7 +100,7 @@ class AssetCategoryService {
         String operation = "updateAssetCategory";
         String digest = fingerprint.of(operation, Long.toString(id), Long.toString(expectedVersion),
                 Boolean.toString(templatePresent), objectMapper.writeValueAsString(request));
-        Optional<AssetCategory> replay = replay(actorId, operation, key, digest);
+        Optional<AssetCategory> replay = writes.replay(actorId, operation, key, digest, AssetCategory.class);
         if (replay.isPresent()) {
             return replay.orElseThrow();
         }
@@ -130,7 +129,7 @@ class AssetCategoryService {
         requireOne(assetCategoryRepository.update(id, expectedVersion, code, normalizeCode(code), name,
                 parentId, description, suggestedUnit, numberingPrefix, template, actorId, now));
         AssetCategory result = get(id);
-        audit(actorId, requestId, "ASSET_CATEGORY_UPDATED", id, now);
+        writes.audit(actorId, requestId, "ASSET_CATEGORY_UPDATED", id, now);
         record(actorId, operation, key, digest, 200, result);
         return result;
     }
@@ -140,7 +139,7 @@ class AssetCategoryService {
             String reason, String key, UUID requestId) {
         String operation = enabled ? "enableAssetCategory" : "disableAssetCategory";
         String digest = fingerprint.of(operation, Long.toString(id), Long.toString(expectedVersion), reason);
-        Optional<AssetCategory> replay = replay(actorId, operation, key, digest);
+        Optional<AssetCategory> replay = writes.replay(actorId, operation, key, digest, AssetCategory.class);
         if (replay.isPresent()) {
             return replay.orElseThrow();
         }
@@ -160,7 +159,7 @@ class AssetCategoryService {
         Instant now = clock.instant();
         requireOne(assetCategoryRepository.changeStatus(id, expectedVersion, status, actorId, now));
         AssetCategory result = get(id);
-        audit(actorId, requestId, enabled ? "ASSET_CATEGORY_ENABLED" : "ASSET_CATEGORY_DISABLED",
+        writes.audit(actorId, requestId, enabled ? "ASSET_CATEGORY_ENABLED" : "ASSET_CATEGORY_DISABLED",
                 id, now);
         record(actorId, operation, key, digest, 200, result);
         return result;
@@ -196,9 +195,7 @@ class AssetCategoryService {
     }
 
     private void lockNumberingConfiguration() {
-        if (numberingRuleRepository.lockConfiguration() == null) {
-            throw MasterDataOperationException.writeConflict("The numbering configuration is unavailable.");
-        }
+        numberingRuleRepository.requireConfigurationLock();
     }
 
     private void validateActivePrefix(String prefix, Long categoryId) {
@@ -218,34 +215,25 @@ class AssetCategoryService {
     }
 
     private void assertNoCycle(long parentId, Long childId) {
-        Long currentId = parentId;
-        while (currentId != null) {
-            if (childId != null && currentId.equals(childId)) {
-                throw new MasterDataOperationException("ASSET_CATEGORY_CYCLE",
-                        "The category hierarchy would contain a cycle.", 409);
-            }
-            AssetCategoryRow row = assetCategoryRepository.findForUpdate(currentId);
+        CatalogRules.walkAncestors(parentId, childId, id -> {
+            AssetCategoryRow row = assetCategoryRepository.findForUpdate(id);
             if (row == null) {
                 throw new MasterDataOperationException("ASSET_CATEGORY_PARENT_NOT_FOUND",
                         "The parent category does not exist.", 409);
             }
-            currentId = row.parentId();
-        }
+            return row.parentId();
+        },
+                "ASSET_CATEGORY_CYCLE", "The category hierarchy would contain a cycle.");
     }
 
     private void assertActiveAncestors(Long parentId, long childId) {
-        Long currentId = parentId;
-        while (currentId != null) {
-            if (currentId == childId) {
-                throw new MasterDataOperationException("ASSET_CATEGORY_CYCLE",
-                        "The category hierarchy contains a cycle.", 409);
-            }
-            AssetCategoryRow row = assetCategoryRepository.findForUpdate(currentId);
-            if (row == null || !"ACTIVE".equals(row.status())) {
+        CatalogRules.walkAncestors(parentId, childId, id -> {
+            AssetCategoryRow parent = assetCategoryRepository.findForUpdate(id);
+            if (parent == null || !"ACTIVE".equals(parent.status())) {
                 throw parentDisabled();
             }
-            currentId = row.parentId();
-        }
+            return parent.parentId();
+        }, "ASSET_CATEGORY_CYCLE", "The category hierarchy contains a cycle.");
     }
 
     private MasterDataOperationException parentDisabled() {
@@ -284,30 +272,10 @@ class AssetCategoryService {
         }
     }
 
-    private Optional<AssetCategory> replay(long actorId, String operation, String key, String digest) {
-        IdempotencyRow existing = identityMasterDataRepository.findIdempotency(
-                actorId, operation, key, clock.instant());
-        if (existing == null) {
-            return Optional.empty();
-        }
-        if (!existing.payloadSha256().equals(digest)) {
-            throw MasterDataOperationException.idempotencyConflict();
-        }
-        return Optional.of(objectMapper.readValue(existing.responseBodyJson(), AssetCategory.class));
-    }
-
     private void record(long actorId, String operation, String key, String digest,
             int status, AssetCategory result) {
-        Instant now = clock.instant();
-        requireOne(identityMasterDataRepository.insertIdempotency(actorId, operation, key, digest, status,
-                objectMapper.writeValueAsString(result), "ASSET_CATEGORY",
-                Long.parseLong(result.getId()), result.getVersion(), now,
-                now.plus(IDEMPOTENCY_RETENTION)));
-    }
-
-    private void audit(long actorId, UUID requestId, String action, long targetId, Instant now) {
-        requireOne(identityMasterDataRepository.insertAudit(actorId, requestId.toString(), now,
-                objectMapper.writeValueAsString(Map.of("action", action, "targetId", targetId))));
+        writes.record(actorId, operation, key, digest, status, result,
+                new CatalogWrites.Target("ASSET_CATEGORY", result.getId(), result.getVersion()));
     }
 
     private AssetCategory toCategory(AssetCategoryRow row) {
@@ -327,27 +295,10 @@ class AssetCategoryService {
         return result;
     }
 
-    private String normalizeCode(String value) {
-        return Normalizer.normalize(value.strip(), Normalizer.Form.NFKC).toUpperCase(Locale.ROOT);
-    }
-
-    private String required(String value, int maximumLength, String field) {
-        if (value == null || value.isBlank() || value.strip().length() > maximumLength) {
-            throw MasterDataOperationException.invalid(field + " must be non-empty and within its limit.");
-        }
-        return value.strip();
-    }
-
     private String optional(String value, int maximumLength, String field) {
         if (value != null && value.length() > maximumLength) {
             throw MasterDataOperationException.invalid(field + " exceeds its limit.");
         }
         return value;
-    }
-
-    private void requireOne(int count) {
-        if (count != 1) {
-            throw MasterDataOperationException.writeConflict("The catalog write was not applied.");
-        }
     }
 }

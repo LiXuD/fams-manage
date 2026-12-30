@@ -134,9 +134,11 @@ class AttachmentHttpTest {
             assertEquals(clean, assertStatus(200, access(session, "GET", url)).body());
             // EICAR is an inert, standard antivirus test string, not a real malware sample.
             String eicar = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$" + "EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
-            var realScanner = new ClamdScanner("127.0.0.1", Integer.parseInt(System.getenv("D6_09_CLAMD_PORT")), 10000);
-            assertEquals(Result.INFECTED, realScanner.scan(new java.io.ByteArrayInputStream(
-                    eicar.getBytes(java.nio.charset.StandardCharsets.US_ASCII))));
+            try (var realScanner = new ClamdScanner("127.0.0.1",
+                    Integer.parseInt(System.getenv("D6_09_CLAMD_PORT")), 10000)) {
+                assertEquals(Result.INFECTED, realScanner.scan(new java.io.ByteArrayInputStream(
+                        eicar.getBytes(java.nio.charset.StandardCharsets.US_ASCII))));
+            }
             var infected = JSON.readTree(assertStatus(201, upload(session, "real-clamd-eicar-key", 1,
                     pdfWithEmbeddedFile(eicar), true)).body());
             assertEquals("INFECTED", infected.path("scanStatus").asText());

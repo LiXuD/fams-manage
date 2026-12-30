@@ -56,7 +56,7 @@ final class IdentityImportParser {
         for (int index = 0; index < csv.length(); index++) {
             char current = csv.charAt(index);
             if (current == '"') {
-                if (quoted && index + 1 < csv.length() && csv.charAt(index + 1) == '"') {
+                if (quoted && followedBy(csv, index, '"')) {
                     field.append('"');
                     index++;
                 } else {
@@ -66,15 +66,10 @@ final class IdentityImportParser {
                 row.add(field.toString());
                 field.setLength(0);
             } else if ((current == '\n' || current == '\r') && !quoted) {
-                if (current == '\r' && index + 1 < csv.length() && csv.charAt(index + 1) == '\n') {
+                if (current == '\r' && followedBy(csv, index, '\n')) {
                     index++;
                 }
-                row.add(field.toString());
-                field.setLength(0);
-                if (!row.stream().allMatch(String::isBlank)) {
-                    result.add(List.copyOf(row));
-                }
-                row.clear();
+                finishRecord(result, row, field);
             } else {
                 field.append(current);
             }
@@ -82,11 +77,21 @@ final class IdentityImportParser {
         if (quoted) {
             throw MasterDataOperationException.invalid("The identity import contains an unterminated quoted field.");
         }
+        finishRecord(result, row, field);
+        return result;
+    }
+
+    private static boolean followedBy(String text, int index, char expected) {
+        return index + 1 < text.length() && text.charAt(index + 1) == expected;
+    }
+
+    private static void finishRecord(List<List<String>> result, List<String> row, StringBuilder field) {
         row.add(field.toString());
+        field.setLength(0);
         if (!row.stream().allMatch(String::isBlank)) {
             result.add(List.copyOf(row));
         }
-        return result;
+        row.clear();
     }
 
     private String required(String value, String field, int index) {

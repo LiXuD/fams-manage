@@ -11,6 +11,15 @@
     <module name="TreeWalker">
         <module name="AvoidStarImport"/>
         <module name="EmptyStatement"/>
+        <module name="EmptyCatchBlock"/>
+        <module name="IllegalImport">
+            <property name="illegalClasses" value="java.util.concurrent.Executors,java.text.SimpleDateFormat,java.util.Date,java.util.Calendar"/>
+        </module>
+        <module name="RegexpSinglelineJava">
+            <property name="format" value="\bExecutors\s*\.\s*new[A-Z]|\bnew\s+(?:java\.lang\.)?Thread\s*\("/>
+            <property name="ignoreComments" value="true"/>
+            <property name="message" value="Use an explicit named executor with a documented queue and rejection policy."/>
+        </module>
         <module name="EqualsHashCode"/>
         <module name="NeedBraces"/>
         <module name="OneStatementPerLine"/>

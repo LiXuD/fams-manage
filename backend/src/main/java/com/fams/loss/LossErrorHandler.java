@@ -1,5 +1,7 @@
 package com.fams.loss;
 
+import static com.fams.contract.ErrorResponses.response;
+
 import com.fams.asset.AssetHandoverPort;
 import com.fams.attachment.AttachmentAccessFailure;
 import com.fams.loan.LoanRepairPort;
@@ -16,7 +18,6 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import java.util.Map;
-import java.util.UUID;
 
 /**
  * Translates exceptions raised by {@link LossController} and {@link LossPhotoController} into
@@ -34,15 +35,18 @@ public class LossErrorHandler {
 
     @ExceptionHandler(LossFailure.class)
     ResponseEntity<ErrorResponse> failure(LossFailure failure, HttpServletRequest request) {
-        log(failure.status(), failure.getMessage(), request, failure);
-        return response(failure.status(), failure.getMessage(), Map.of(), request);
+        return reject(failure.status(), failure, request);
+    }
+
+    private ResponseEntity<ErrorResponse> reject(int status, RuntimeException failure, HttpServletRequest request) {
+        log(status, failure.getMessage(), request, failure);
+        return response(status, failure.getMessage(), request);
     }
 
     @ExceptionHandler(AssetHandoverPort.Failure.class)
     ResponseEntity<ErrorResponse> asset(
             AssetHandoverPort.Failure failure, HttpServletRequest request) {
-        log(failure.status(), failure.getMessage(), request, failure);
-        return response(failure.status(), failure.getMessage(), Map.of(), request);
+        return reject(failure.status(), failure, request);
     }
 
     @ExceptionHandler(com.fams.loan.LoanLossPort.Failure.class)
@@ -55,29 +59,25 @@ public class LossErrorHandler {
     @ExceptionHandler(com.fams.repair.LossRepairPort.Failure.class)
     ResponseEntity<ErrorResponse> repair(
             com.fams.repair.LossRepairPort.Failure failure, HttpServletRequest request) {
-        log(failure.status(), failure.getMessage(), request, failure);
-        return response(failure.status(), failure.getMessage(), Map.of(), request);
+        return reject(failure.status(), failure, request);
     }
 
     @ExceptionHandler(com.fams.repair.RepairFailure.class)
     ResponseEntity<ErrorResponse> factorySource(com.fams.repair.RepairFailure failure,
             HttpServletRequest request) {
-        log(failure.status(), failure.getMessage(), request, failure);
-        return response(failure.status(), failure.getMessage(), Map.of(), request);
+        return reject(failure.status(), failure, request);
     }
 
     @ExceptionHandler(com.fams.loan.LossReturnPort.Failure.class)
     ResponseEntity<ErrorResponse> returned(com.fams.loan.LossReturnPort.Failure failure,
             HttpServletRequest request) {
-        log(failure.status(), failure.getMessage(), request, failure);
-        return response(failure.status(), failure.getMessage(), Map.of(), request);
+        return reject(failure.status(), failure, request);
     }
 
     @ExceptionHandler(com.fams.transfer.LossTransferPort.Failure.class)
     ResponseEntity<ErrorResponse> transfer(com.fams.transfer.LossTransferPort.Failure failure,
             HttpServletRequest request) {
-        log(failure.status(), failure.getMessage(), request, failure);
-        return response(failure.status(), failure.getMessage(), Map.of(), request);
+        return reject(failure.status(), failure, request);
     }
 
     @ExceptionHandler(LoanRepairPort.Failure.class)
@@ -131,14 +131,5 @@ public class LossErrorHandler {
         } else {
             LOG.warn("Loss request rejected: path={}, code={}", request.getRequestURI(), code);
         }
-    }
-
-    private ResponseEntity<ErrorResponse> response(
-            int status, String code, Map<String, String> fields, HttpServletRequest request) {
-        UUID id =
-                request.getAttribute("fams.request.id") instanceof UUID value
-                        ? value
-                        : UUID.randomUUID();
-        return ResponseEntity.status(status).body(new ErrorResponse(code, code, id, fields));
     }
 }

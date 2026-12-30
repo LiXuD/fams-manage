@@ -32,8 +32,11 @@ class FlywayUpgradeRuntimeCase {
                     + "WHERE success = 1"));
         }
 
-        Flyway.configure().dataSource(url, username, password)
-                .locations("classpath:db/migration/d6_04").load().migrate();
+        var checkpoint = Flyway.configure().dataSource(url, username, password)
+                .locations("classpath:db/migration/d6_04").target("6").load();
+        assertEquals(3, checkpoint.migrate().migrationsExecuted);
+        assertEquals(0, checkpoint.migrate().migrationsExecuted);
+        checkpoint.validate();
 
         try (Connection connection = DriverManager.getConnection(url, username, password);
                 Statement statement = connection.createStatement()) {
@@ -49,6 +52,17 @@ class FlywayUpgradeRuntimeCase {
                     + "('fams_asset_business_lock', 'fams_asset_tag', 'fams_asset_tag_history', "
                     + "'fams_asset_timeline_event', 'fams_asset_saved_filter', "
                     + "'fams_asset_tag_print_job', 'fams_asset_tag_print_item')"));
+        }
+
+        var latest = Flyway.configure().dataSource(url, username, password)
+                .locations("classpath:db/migration/d6_04").load();
+        latest.migrate();
+        latest.validate();
+        assertEquals(0, latest.info().pending().length);
+        try (Connection connection = DriverManager.getConnection(url, username, password);
+                Statement statement = connection.createStatement()) {
+            assertEquals(1, count(statement, "SELECT COUNT(*) FROM fams_warehouse "
+                    + "WHERE code = 'EXISTING' AND name = 'Existing warehouse' AND version = 0"));
         }
     }
 

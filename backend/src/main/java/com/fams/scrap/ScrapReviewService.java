@@ -9,6 +9,7 @@ import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
 import com.fams.loss.LossScrapSourcePort;
 import com.fams.loan.LoanRepairPort;
+import com.fams.repair.RepairScrapPort;
 import com.fams.repair.RepairService;
 import com.fams.repair.RepairFactoryService.ScrapEvidence;
 import com.fams.scrap.ScrapReviewRepository.ReceiptWrite;
@@ -28,6 +29,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
@@ -93,7 +95,7 @@ public class ScrapReviewService {
     private final AssetScrapPort assets;
     private final com.fams.loan.LoanLossPort loans;
     private final LossScrapSourcePort losses;
-    private final RepairService repairs;
+    private final RepairScrapPort repairs;
     private final com.fams.auth.ScrapSensitiveAccess sensitive;
     private final ObjectProvider<AttachmentEvidencePort> evidence;
 
@@ -120,7 +122,7 @@ public class ScrapReviewService {
     public ScrapReviewService(JdbcTemplate db, ScrapReviewRepository reviews,
             ScrapFollowUpRepository followUps, ObjectMapper json, Clock clock,
             RequisitionActorContext actors, AssetScrapPort assets, com.fams.loan.LoanLossPort loans,
-            LossScrapSourcePort losses, RepairService repairs, com.fams.auth.ScrapSensitiveAccess sensitive,
+            LossScrapSourcePort losses, RepairScrapPort repairs, com.fams.auth.ScrapSensitiveAccess sensitive,
             ObjectProvider<AttachmentEvidencePort> evidence) {
         this.db = db;
         this.reviews = reviews;
@@ -613,12 +615,8 @@ public class ScrapReviewService {
         }
         long request = correction.requestId(), asset = correction.assetId();
         var time = now();
-        Instant created = correction.createdAt();
-        if (!Boolean.TRUE.equals(input.physicalIdentityVerified()) || input.evidence().strip().length() < 10
-                || input.occurredAt().isBefore(created) || input.occurredAt().isAfter(time.plusSeconds(2))
-                || !input.occurredAt().equals(input.occurredAt().truncatedTo(ChronoUnit.MILLIS))) {
-            throw new AssetHandoverPort.Failure("SCRAP_PHYSICAL_EVIDENCE_INVALID", 400);
-        }
+        validatePhysicalEvidence(input.physicalIdentityVerified(), input.evidence(), input.occurredAt(),
+                correction.createdAt(), time);
         if (correction.targetLocationVersion() != input.locationVersion()) {
             throw new AssetHandoverPort.Failure("SCRAP_CORRECTION_TARGET_CHANGED", 409);
         }
@@ -965,12 +963,8 @@ public class ScrapReviewService {
         }
         long request = reversal.requestId(), asset = reversal.assetId();
         var time = now();
-        Instant created = reversal.createdAt();
-        if (!Boolean.TRUE.equals(input.physicalIdentityVerified()) || input.evidence().strip().length() < 10
-                || input.occurredAt().isBefore(created) || input.occurredAt().isAfter(time.plusSeconds(2))
-                || !input.occurredAt().equals(input.occurredAt().truncatedTo(ChronoUnit.MILLIS))) {
-            throw new AssetHandoverPort.Failure("SCRAP_PHYSICAL_EVIDENCE_INVALID", 400);
-        }
+        validatePhysicalEvidence(input.physicalIdentityVerified(), input.evidence(), input.occurredAt(),
+                reversal.createdAt(), time);
         if (reversal.targetLocationVersion() != input.locationVersion()) {
             throw new AssetHandoverPort.Failure("SCRAP_REVERSAL_TARGET_CHANGED", 409);
         }
@@ -1119,6 +1113,26 @@ public class ScrapReviewService {
         long asset = request.assetId();
         var time = now();
         assets.requireRecoverableAsset(asset, input.assetVersion());
+        validateRecoveryFacts(disposition, input, time);
+        db.update("INSERT INTO fams_scrap_recovery(request_id,asset_id,creator_account_id,reason,found_at,"
+                + "temporary_location_id,temporary_location_version,temporary_custodian_employee_id,asset_version,"
+                + "target_location_id,target_location_version,recovery_status,request_snapshot_json,"
+                + "created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'PENDING_ADMIN_DECISION',?,?,?)",
+                id, asset, current.id(), input.reason().strip(), input.foundAt(), input.temporaryLocationId(),
+                input.temporaryLocationVersion(), input.temporaryCustodianEmployeeId(), input.assetVersion(),
+                input.locationId(), input.locationVersion(), json.writeValueAsString(input), time, time);
+        long recovery = Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
+        todo(id, "RECOVERY_DECIDE", "ASSET_ADMIN", null, time);
+        audit(actor, current, initiator, id, request.version(), "SCRAP_RECOVERY_REQUESTED",
+                Map.of("recoveryId", Long.toString(recovery), "input", input), time);
+        LOG.info("Requested scrap recovery actor={} requestId={} recoveryId={}", current.id(), id, recovery);
+        return remember(current, operation, key, hash, new Receipt(Long.toString(id), Long.toString(asset),
+                request.version(), input.assetVersion(), request.ownershipVersion(),
+                "PENDING_ADMIN_DECISION", null), time);
+    }
+
+    private void validateRecoveryFacts(ScrapReviewRepository.DispositionCompletion disposition,
+            RecoveryRequest input, Instant time) {
         Instant writtenOff = Instant.parse(json.readTree(disposition.snapshotJson()).path("writtenOffAt").asText(null));
         // Both clients submit recovered instants with second precision, so floor the write-off bound.
         if (input.foundAt().isBefore(writtenOff.truncatedTo(ChronoUnit.SECONDS))
@@ -1135,21 +1149,6 @@ public class ScrapReviewService {
         if (!assets.matchesActiveBin(input.locationId(), input.locationVersion())) {
             throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_TARGET_CHANGED", 409);
         }
-        db.update("INSERT INTO fams_scrap_recovery(request_id,asset_id,creator_account_id,reason,found_at,"
-                + "temporary_location_id,temporary_location_version,temporary_custodian_employee_id,asset_version,"
-                + "target_location_id,target_location_version,recovery_status,request_snapshot_json,"
-                + "created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'PENDING_ADMIN_DECISION',?,?,?)",
-                id, asset, current.id(), input.reason().strip(), input.foundAt(), input.temporaryLocationId(),
-                input.temporaryLocationVersion(), input.temporaryCustodianEmployeeId(), input.assetVersion(),
-                input.locationId(), input.locationVersion(), json.writeValueAsString(input), time, time);
-        long recovery = Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
-        todo(id, "RECOVERY_DECIDE", "ASSET_ADMIN", null, time);
-        audit(actor, current, initiator, id, request.version(), "SCRAP_RECOVERY_REQUESTED",
-                Map.of("recoveryId", Long.toString(recovery), "input", input), time);
-        LOG.info("Requested scrap recovery actor={} requestId={} recoveryId={}", current.id(), id, recovery);
-        return remember(current, operation, key, hash, new Receipt(Long.toString(id), Long.toString(asset),
-                request.version(), input.assetVersion(), request.ownershipVersion(),
-                "PENDING_ADMIN_DECISION", null), time);
     }
 
     private ScrapFollowUpRepository.Recovery recoveryGuarded(long id, long version, long assetVersion) {
@@ -1330,12 +1329,8 @@ public class ScrapReviewService {
         }
         long request = recovery.requestId(), asset = recovery.assetId();
         var time = now();
-        Instant found = recovery.foundAt();
-        if (!Boolean.TRUE.equals(input.physicalIdentityVerified()) || input.evidence().strip().length() < 10
-                || input.occurredAt().isBefore(found) || input.occurredAt().isAfter(time.plusSeconds(2))
-                || !input.occurredAt().equals(input.occurredAt().truncatedTo(ChronoUnit.MILLIS))) {
-            throw new AssetHandoverPort.Failure("SCRAP_PHYSICAL_EVIDENCE_INVALID", 400);
-        }
+        validatePhysicalEvidence(input.physicalIdentityVerified(), input.evidence(), input.occurredAt(),
+                recovery.foundAt(), time);
         if (recovery.targetLocationVersion() != input.locationVersion()) {
             throw new AssetHandoverPort.Failure("SCRAP_RECOVERY_TARGET_CHANGED", 409);
         }
@@ -1410,21 +1405,12 @@ public class ScrapReviewService {
             return prior;
         }
         boolean approve = "APPROVE".equals(input.result());
-        if (!approve && !"REJECT".equals(input.result())
-                || approve && (input.approvedDisposition() == null || input.approvedDisposition().isBlank())) {
-            throw new AssetHandoverPort.Failure("SCRAP_DECISION_INVALID", 400);
-        }
+        validateDecision(approve, input);
         var request = guarded(id, version, input.assetVersion(), input.lockVersion(), "PENDING_ADMIN_DECISION");
         if (approve && "LOSS".equals(request.sourceType()) && !lossWriteOff(input.approvedDisposition())) {
             throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_OUTSIDE_APPROVAL", 409);
         }
-        // Match the locked request version even if an earlier read established a MySQL snapshot.
-        var attachments = db.queryForList("SELECT detail_json FROM fams_scrap_event"
-                + " WHERE request_id=? AND action='SCRAP_ATTACHMENT_ADDED' ORDER BY id FOR UPDATE", String.class, id)
-                .stream().map(json::readTree).toList();
-        if (approve && !attachments.isEmpty()) {
-            sensitive.requireRead(actor);
-        }
+        var attachments = approvalAttachments(id, approve, actor);
         long asset = request.assetId();
         var time = now();
         var source = json.readTree(request.sourceSnapshotJson());
@@ -1432,11 +1418,96 @@ public class ScrapReviewService {
         boolean factory = "FACTORY_REPLACEMENT".equals(request.sourceType());
         boolean repairSource = factory || "REPAIR".equals(request.sourceType());
         boolean inheritedProcessor = repairSource || factoryLoss != null;
+        verifyInheritedProcessor(approve, repairSource, source, request, input, factory, factoryLoss);
+        var outcome = approve
+                ? new DecisionOutcome(inheritedProcessor ? "PROCESSING" : "WAITING_WAREHOUSE_CLAIM",
+                    input.assetVersion())
+                : rejectAndRestore(actor, current, request, input, source, time);
+        String status = outcome.status();
+        long assetVersion = outcome.assetVersion();
+        db.update("UPDATE fams_scrap_request SET request_status=?,decision_snapshot_json=?,asset_version=?,"
+                        + "version=version+1,updated_at=? WHERE id=?",
+                status, json.writeValueAsString(Map.of("decision", input, "decidedBy", Long.toString(current.id()),
+                        "decidedAt", time, "attachmentEvidence", attachments)), assetVersion, time, id);
+        routeDecision(id, time, approve, inheritedProcessor, request, status);
+        String action = approve ? "SCRAP_APPROVED" : "SCRAP_REJECTED";
+        audit(actor, current, Role.ASSET_ADMIN, id, version, action, input, time);
+        LOG.info("Decided scrap request actor={} requestId={} asset={} approved={} status={}",
+                current.id(), id, asset, approve, status);
+        return remember(current, operation, key, hash,
+                new Receipt(Long.toString(id), Long.toString(asset), version + 1, assetVersion,
+                        request.ownershipVersion(), status,
+                        inheritedProcessor && request.processorAccountId() != null
+                                ? request.processorAccountId().toString() : null), time);
+    }
+
+    private static void validateDecision(boolean approve, Decision input) {
+        if (!approve && !"REJECT".equals(input.result())
+                || approve && (input.approvedDisposition() == null || input.approvedDisposition().isBlank())) {
+            throw new AssetHandoverPort.Failure("SCRAP_DECISION_INVALID", 400);
+        }
+    }
+
+    private List<JsonNode> approvalAttachments(long id, boolean approve, Actor actor) {
+        // Match the locked request version even if an earlier read established a MySQL snapshot.
+        var attachments = db.queryForList("SELECT detail_json FROM fams_scrap_event"
+                + " WHERE request_id=? AND action='SCRAP_ATTACHMENT_ADDED' ORDER BY id FOR UPDATE", String.class, id)
+                .stream().map(json::readTree).toList();
+        if (approve && !attachments.isEmpty()) {
+            sensitive.requireRead(actor);
+        }
+        return attachments;
+    }
+
+    private void routeDecision(long id, Instant time, boolean approve, boolean inheritedProcessor,
+            Request request, String status) {
+        closeTodo(id, "APPROVAL", time);
+        if (approve && inheritedProcessor) {
+            todo(id, "EXECUTE", "WAREHOUSE_OPERATOR", request.processorAccountId(), time);
+        } else if (approve) {
+            todo(id, "CLAIM", "WAREHOUSE_OPERATOR", null, time);
+        } else if ("RESTORE_REQUIRED".equals(status)) {
+            todo(id, "RESTORE_REQUIRED", "ASSET_ADMIN", null, time);
+        }
+    }
+
+    private record DecisionOutcome(String status, long assetVersion) { }
+
+    private DecisionOutcome rejectAndRestore(Actor actor, Current current, Request request, Decision input,
+            JsonNode source, Instant time) {
+        long id = request.id();
+        long asset = request.assetId();
+        long version = input.assetVersion();
+        boolean factory = "FACTORY_REPLACEMENT".equals(request.sourceType());
+        boolean restored = switch (request.sourceType()) {
+            case "STANDALONE" -> assets.restoreStandalone(asset, version, id,
+                    source.path("lifecycle_status").asText(), current.id(), time);
+            case "LOSS" -> restoreLoss(asset, version, id, source, current.id(), time);
+            case "REPAIR", "FACTORY_REPLACEMENT" ->
+                    restoreRepair(actor, current, request, version, input.lockVersion(), source, time, factory);
+            default -> false;
+        };
+        if (!restored) {
+            return new DecisionOutcome("RESTORE_REQUIRED", version);
+        }
+        // A repair restoration transfers the existing lock instead of releasing it.
+        if (!factory && !"REPAIR".equals(request.sourceType())) {
+            db.update("UPDATE fams_asset_business_lock SET released_at=?,release_reason='SCRAP_REJECTED',"
+                    + "lock_version=lock_version+1 WHERE asset_id=? AND business_type='SCRAP'"
+                    + " AND business_id=? AND business_item_id=? AND released_at IS NULL",
+                    time, asset, id, id);
+        }
+        return new DecisionOutcome("REJECTED", version + 1);
+    }
+
+    private void verifyInheritedProcessor(boolean approve, boolean repairSource, JsonNode source,
+            ScrapReviewRepository.Request request, ScrapReviewService.Decision input, boolean factory,
+            RepairService.FactoryLossScrap factoryLoss) {
         if (approve && repairSource) {
             var proof = source.path("repairEvidence");
             if (request.processorAccountId() == null || !proof.has("repairVersion")
                     || !repairs.canRestoreFromScrap(request.sourceBusinessId(),
-                            proof.path("repairVersion").asLong(-1), asset, input.assetVersion(),
+                            proof.path("repairVersion").asLong(-1), request.assetId(), input.assetVersion(),
                             request.processorAccountId(), repairBorrowing(proof))) {
                 throw new AssetHandoverPort.Failure("SCRAP_SOURCE_OR_OWNERSHIP_CHANGED", 409);
             }
@@ -1449,52 +1520,9 @@ public class ScrapReviewService {
         }
         if (approve && factoryLoss != null
                 && (!Objects.equals(request.processorAccountId(), factoryLoss.processorAccountId())
-                        || !validFactoryLossRepair(asset, factoryLoss))) {
+                        || !validFactoryLossRepair(request.assetId(), factoryLoss))) {
             throw new AssetHandoverPort.Failure("SCRAP_SOURCE_OR_OWNERSHIP_CHANGED", 409);
         }
-        String status = inheritedProcessor ? "PROCESSING" : "WAITING_WAREHOUSE_CLAIM";
-        long assetVersion = input.assetVersion();
-        if (!approve) {
-            boolean restored = switch (request.sourceType()) {
-                case "STANDALONE" -> assets.restoreStandalone(asset, assetVersion, id,
-                        source.path("lifecycle_status").asText(), current.id(), time);
-                case "LOSS" -> restoreLoss(asset, assetVersion, id, source, current.id(), time);
-                case "REPAIR", "FACTORY_REPLACEMENT" ->
-                    restoreRepair(actor, current, request, assetVersion, input.lockVersion(), source, time, factory);
-                default -> false;
-            };
-            status = restored ? "REJECTED" : "RESTORE_REQUIRED";
-            if (restored) {
-                assetVersion++;
-            }
-            if (restored && !repairSource) {
-                db.update("UPDATE fams_asset_business_lock SET released_at=?,release_reason='SCRAP_REJECTED',"
-                        + "lock_version=lock_version+1 WHERE asset_id=? AND business_type='SCRAP'"
-                        + " AND business_id=? AND business_item_id=? AND released_at IS NULL",
-                        time, asset, id, id);
-            }
-        }
-        db.update("UPDATE fams_scrap_request SET request_status=?,decision_snapshot_json=?,asset_version=?,"
-                        + "version=version+1,updated_at=? WHERE id=?",
-                status, json.writeValueAsString(Map.of("decision", input, "decidedBy", Long.toString(current.id()),
-                        "decidedAt", time, "attachmentEvidence", attachments)), assetVersion, time, id);
-        closeTodo(id, "APPROVAL", time);
-        if (approve && inheritedProcessor) {
-            todo(id, "EXECUTE", "WAREHOUSE_OPERATOR", request.processorAccountId(), time);
-        } else if (approve) {
-            todo(id, "CLAIM", "WAREHOUSE_OPERATOR", null, time);
-        } else if ("RESTORE_REQUIRED".equals(status)) {
-            todo(id, "RESTORE_REQUIRED", "ASSET_ADMIN", null, time);
-        }
-        String action = approve ? "SCRAP_APPROVED" : "SCRAP_REJECTED";
-        audit(actor, current, Role.ASSET_ADMIN, id, version, action, input, time);
-        LOG.info("Decided scrap request actor={} requestId={} asset={} approved={} status={}",
-                current.id(), id, asset, approve, status);
-        return remember(current, operation, key, hash,
-                new Receipt(Long.toString(id), Long.toString(asset), version + 1, assetVersion,
-                        request.ownershipVersion(), status,
-                        inheritedProcessor && request.processorAccountId() != null
-                                ? request.processorAccountId().toString() : null), time);
     }
 
     private boolean restoreRepair(Actor actor, Current current, Request request,
@@ -1714,13 +1742,7 @@ public class ScrapReviewService {
         var current = current(actor, Role.WAREHOUSE_OPERATOR);
         String operation = "EXECUTE:" + id;
         String hash = fingerprint(version, input);
-        var processors = reviews.lockProcessors(id);
-        if (processors.isEmpty()) {
-            throw new AssetHandoverPort.Failure("SCRAP_NOT_FOUND", 404);
-        }
-        if (!java.util.Objects.equals(processors.getFirst(), current.id())) {
-            throw new AssetHandoverPort.Failure("SCRAP_PROCESSOR_REQUIRED", 403);
-        }
+        requireExecutionProcessor(id, current);
         var prior = replay(current, operation, key, hash);
         if (prior != null) {
             return prior;
@@ -1735,12 +1757,8 @@ public class ScrapReviewService {
             throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_OUTSIDE_APPROVAL", 409);
         }
         var time = now();
-        Instant created = row.updatedAt();
-        if (!Boolean.TRUE.equals(input.physicalIdentityVerified()) || input.evidence().strip().length() < 10
-                || input.occurredAt().isBefore(created) || input.occurredAt().isAfter(time.plusSeconds(2))
-                || !input.occurredAt().equals(input.occurredAt().truncatedTo(ChronoUnit.MILLIS))) {
-            throw new AssetHandoverPort.Failure("SCRAP_PHYSICAL_EVIDENCE_INVALID", 400);
-        }
+        validatePhysicalEvidence(input.physicalIdentityVerified(), input.evidence(), input.occurredAt(),
+                row.updatedAt(), time);
         if (!reviews.lockActiveCustodian(input.custodianEmployeeId(), input.custodianVersion())) {
             throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_CUSTODIAN_CHANGED", 409);
         }
@@ -1788,6 +1806,25 @@ public class ScrapReviewService {
         LOG.info("Executed scrap request actor={} requestId={} asset={}", current.id(), id, asset);
         return remember(current, operation, key, hash, new Receipt(Long.toString(id), Long.toString(asset),
                 version + 1, assetVersion, input.ownershipVersion(), "EXECUTED", Long.toString(current.id())), time);
+    }
+
+    private static void validatePhysicalEvidence(Boolean verified, String evidence, Instant occurredAt,
+            Instant earliest, Instant now) {
+        if (!Boolean.TRUE.equals(verified) || evidence == null || evidence.strip().length() < 10
+                || occurredAt == null || occurredAt.isBefore(earliest) || occurredAt.isAfter(now.plusSeconds(2))
+                || !occurredAt.equals(occurredAt.truncatedTo(ChronoUnit.MILLIS))) {
+            throw new AssetHandoverPort.Failure("SCRAP_PHYSICAL_EVIDENCE_INVALID", 400);
+        }
+    }
+
+    private void requireExecutionProcessor(long id, Current current) {
+        var processors = reviews.lockProcessors(id);
+        if (processors.isEmpty()) {
+            throw new AssetHandoverPort.Failure("SCRAP_NOT_FOUND", 404);
+        }
+        if (!Objects.equals(processors.getFirst(), current.id())) {
+            throw new AssetHandoverPort.Failure("SCRAP_PROCESSOR_REQUIRED", 403);
+        }
     }
 
     /**
@@ -1854,13 +1891,7 @@ public class ScrapReviewService {
         var current = current(actor, Role.WAREHOUSE_OPERATOR);
         String operation = "EXECUTE_FACTORY:" + id;
         String hash = fingerprint(version, input);
-        var processors = reviews.lockProcessors(id);
-        if (processors.isEmpty()) {
-            throw new AssetHandoverPort.Failure("SCRAP_NOT_FOUND", 404);
-        }
-        if (!Objects.equals(processors.getFirst(), current.id())) {
-            throw new AssetHandoverPort.Failure("SCRAP_PROCESSOR_REQUIRED", 403);
-        }
+        requireExecutionProcessor(id, current);
         var prior = replay(current, operation, key, hash);
         if (prior != null) {
             return prior;
@@ -1883,11 +1914,7 @@ public class ScrapReviewService {
             throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_OUTSIDE_APPROVAL", 409);
         }
         boolean initial = row.initialBatchId() != null;
-        if (input.occurredAt().isBefore(factory.dispatchedAt()) || input.occurredAt().isAfter(factory.observedAt())
-                || initial && !input.occurredAt().equals(factory.observedAt())
-                || !input.occurredAt().equals(input.occurredAt().truncatedTo(ChronoUnit.MILLIS))) {
-            throw new AssetHandoverPort.Failure("SCRAP_FACTORY_DISPOSITION_TIME_INVALID", 400);
-        }
+        validateFactoryEvidenceTime(input, factory, initial);
         if (!initial) {
             repairs.requireFactoryScrapEvidenceObjects(current, repair, factory);
         }
@@ -1919,6 +1946,15 @@ public class ScrapReviewService {
         LOG.info("Executed factory scrap disposition actor={} requestId={} asset={}", current.id(), id, asset);
         return remember(current, operation, key, hash, new Receipt(Long.toString(id), Long.toString(asset),
                 version + 1, assetVersion, input.ownershipVersion(), "EXECUTED", Long.toString(current.id())), time);
+    }
+
+    private static void validateFactoryEvidenceTime(FactoryExecution input, ScrapEvidence factory,
+            boolean initial) {
+        if (input.occurredAt().isBefore(factory.dispatchedAt()) || input.occurredAt().isAfter(factory.observedAt())
+                || initial && !input.occurredAt().equals(factory.observedAt())
+                || !input.occurredAt().equals(input.occurredAt().truncatedTo(ChronoUnit.MILLIS))) {
+            throw new AssetHandoverPort.Failure("SCRAP_FACTORY_DISPOSITION_TIME_INVALID", 400);
+        }
     }
 
     /**
@@ -1990,29 +2026,12 @@ public class ScrapReviewService {
         if (prior != null) {
             return prior;
         }
-        if (!"PROCESSING".equals(row.requestStatus()) || row.version() != version
-                || row.assetVersion() != input.assetVersion()) {
-            throw new AssetHandoverPort.Failure("SCRAP_REQUEST_CHANGED", 409);
-        }
-        if (!"LOSS".equals(row.sourceType()) || row.ownershipVersion() != input.ownershipVersion()) {
-            throw new AssetHandoverPort.Failure("SCRAP_SOURCE_OR_OWNERSHIP_CHANGED", 409);
-        }
-        var approval = json.readTree(row.decisionSnapshotJson()).path("decision");
-        if (!lossWriteOff(approval.path("approvedDisposition").asText())) {
-            throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_OUTSIDE_APPROVAL", 409);
-        }
-        if (input.evidence().strip().length() < 10) {
-            throw new AssetHandoverPort.Failure("SCRAP_LOSS_EVIDENCE_REQUIRED", 400);
-        }
+        requireLossExecutionScope(row, version, input);
         long reportId = row.sourceBusinessId(), asset = row.assetId();
         var source = json.readTree(row.sourceSnapshotJson());
         var proof = source.path("lossEvidence");
         var loss = losses.requireExecutionEvidence(reportId, proof.path("reportVersion").asLong(-1));
-        if (loss.assetId() != asset || !loss.lifecycle().equals(source.path("lifecycle_status").asText())
-                || !assets.matchesOriginalLossCustody(source, json.readTree(loss.sourceJson()))
-                || !json.readTree(loss.confirmationJson()).equals(proof.path("confirmation"))) {
-            throw new AssetHandoverPort.Failure("SCRAP_LOSS_SOURCE_CHANGED", 409);
-        }
+        verifyLossEvidence(loss, asset, source, proof);
         var time = now();
         long assetVersion = assets.executeLoss(asset, input.assetVersion(), id, input.lockVersion(),
                 source, current.id(), time);
@@ -2052,6 +2071,32 @@ public class ScrapReviewService {
         LOG.info("Wrote off scrap loss actor={} requestId={} asset={} reportId={}", current.id(), id, asset, reportId);
         return remember(current, operation, key, hash, new Receipt(Long.toString(id), Long.toString(asset),
                 version + 1, assetVersion, input.ownershipVersion(), "EXECUTED", Long.toString(current.id())), time);
+    }
+
+    private void requireLossExecutionScope(Request row, long version, LossExecution input) {
+        if (!"PROCESSING".equals(row.requestStatus()) || row.version() != version
+                || row.assetVersion() != input.assetVersion()) {
+            throw new AssetHandoverPort.Failure("SCRAP_REQUEST_CHANGED", 409);
+        }
+        if (!"LOSS".equals(row.sourceType()) || row.ownershipVersion() != input.ownershipVersion()) {
+            throw new AssetHandoverPort.Failure("SCRAP_SOURCE_OR_OWNERSHIP_CHANGED", 409);
+        }
+        var approval = json.readTree(row.decisionSnapshotJson()).path("decision");
+        if (!lossWriteOff(approval.path("approvedDisposition").asText())) {
+            throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_OUTSIDE_APPROVAL", 409);
+        }
+        if (input.evidence().strip().length() < 10) {
+            throw new AssetHandoverPort.Failure("SCRAP_LOSS_EVIDENCE_REQUIRED", 400);
+        }
+    }
+
+    private void verifyLossEvidence(LossScrapSourcePort.ConfirmedLoss loss, long asset, JsonNode source,
+            JsonNode proof) {
+        if (loss.assetId() != asset || !loss.lifecycle().equals(source.path("lifecycle_status").asText())
+                || !assets.matchesOriginalLossCustody(source, json.readTree(loss.sourceJson()))
+                || !json.readTree(loss.confirmationJson()).equals(proof.path("confirmation"))) {
+            throw new AssetHandoverPort.Failure("SCRAP_LOSS_SOURCE_CHANGED", 409);
+        }
     }
 
     private boolean lossWriteOff(String method) {
@@ -2213,17 +2258,7 @@ public class ScrapReviewService {
             }
             return json.readValue(prior.responseJson(), DispositionReceipt.class);
         }
-        if (!"EXECUTED".equals(request.requestStatus()) || !physicalSource(request.sourceType())
-                || request.version() != input.requestVersion()
-                || request.ownershipVersion() != input.ownershipVersion()
-                || !"PENDING_DISPOSITION".equals(disposition.status())
-                || disposition.version() != version) {
-            throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_CHANGED", 409);
-        }
-        var executed = json.readTree(request.executionSnapshotJson());
-        if (!input.method().strip().equals(executed.path("dispositionMethod").asText().strip())) {
-            throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_OUTSIDE_APPROVAL", 409);
-        }
+        var executed = approvedDisposition(request, input, disposition, version);
         var time = now();
         if (input.occurredAt().isBefore(Instant.parse(executed.path("occurredAt").asText()))
                 || input.occurredAt().isAfter(time)
@@ -2237,15 +2272,7 @@ public class ScrapReviewService {
             throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_OPERATOR_CHANGED", 409);
         }
         sensitive.requireRead(actor);
-        var attachments = evidence.getIfAvailable();
-        if (attachments == null) {
-            throw new AssetHandoverPort.Failure("SCRAP_ATTACHMENT_STORAGE_UNAVAILABLE", 503);
-        }
-        if (Set.copyOf(input.evidenceObjectIds()).size() != input.evidenceObjectIds().size()
-                || input.evidenceObjectIds().stream()
-                        .anyMatch(object -> !attachments.clean("SCRAP_DISPOSITION", id, current.id(), object))) {
-            throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_EVIDENCE_INVALID", 409);
-        }
+        requireDispositionEvidence(input, id, current);
         String detail = json.writeValueAsString(Map.of("facts", input, "operatorName", operatorName,
                 "recordedBy", Long.toString(current.id()), "recordedAt", time));
         if (db.update("UPDATE fams_scrap_disposition SET disposition_status='DISPOSED',"
@@ -2267,6 +2294,34 @@ public class ScrapReviewService {
                 json.writeValueAsString(receipt), time));
         LOG.info("Completed scrap disposition actor={} requestId={} newVersion={}", current.id(), id, version + 1);
         return receipt;
+    }
+
+    private JsonNode approvedDisposition(Request request, DispositionCompletion input,
+            ScrapReviewRepository.Disposition disposition, long version) {
+        if (!"EXECUTED".equals(request.requestStatus()) || !physicalSource(request.sourceType())
+                || request.version() != input.requestVersion()
+                || request.ownershipVersion() != input.ownershipVersion()
+                || !"PENDING_DISPOSITION".equals(disposition.status())
+                || disposition.version() != version) {
+            throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_CHANGED", 409);
+        }
+        var executed = json.readTree(request.executionSnapshotJson());
+        if (!input.method().strip().equals(executed.path("dispositionMethod").asText().strip())) {
+            throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_OUTSIDE_APPROVAL", 409);
+        }
+        return executed;
+    }
+
+    private void requireDispositionEvidence(DispositionCompletion input, long id, Current current) {
+        var attachments = evidence.getIfAvailable();
+        if (attachments == null) {
+            throw new AssetHandoverPort.Failure("SCRAP_ATTACHMENT_STORAGE_UNAVAILABLE", 503);
+        }
+        if (Set.copyOf(input.evidenceObjectIds()).size() != input.evidenceObjectIds().size()
+                || input.evidenceObjectIds().stream()
+                        .anyMatch(object -> !attachments.clean("SCRAP_DISPOSITION", id, current.id(), object))) {
+            throw new AssetHandoverPort.Failure("SCRAP_DISPOSITION_EVIDENCE_INVALID", 409);
+        }
     }
 
     private Request lockRequest(long id) {

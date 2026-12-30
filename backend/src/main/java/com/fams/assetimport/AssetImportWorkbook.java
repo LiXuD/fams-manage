@@ -68,6 +68,13 @@ public final class AssetImportWorkbook {
 
     private AssetImportWorkbook() { }
 
+    /** Distinguish sheet validation errors from parser exceptions that also extend IllegalArgumentException. */
+    private static final class SheetValidationException extends IllegalArgumentException {
+        private SheetValidationException(String code) {
+            super(code);
+        }
+    }
+
     /**
      * Parses the asset sheet of an XLSX upload into literal cell text. Enforces the size, row
      * and header limits, skips fully blank rows and records formula, oversized-cell and
@@ -88,10 +95,10 @@ public final class AssetImportWorkbook {
         try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(content))) {
             Sheet sheet = workbook.getSheet("资产");
             if (sheet == null) {
-                throw new IllegalArgumentException("ASSET_IMPORT_SHEET_MISSING");
+                throw new SheetValidationException("ASSET_IMPORT_SHEET_MISSING");
             }
             if (sheet.getLastRowNum() > MAX_ROWS) {
-                throw new IllegalArgumentException("ASSET_IMPORT_ROW_LIMIT");
+                throw new SheetValidationException("ASSET_IMPORT_ROW_LIMIT");
             }
             var formatter = new DataFormatter(Locale.ROOT);
             List<String> columns = readColumns(sheet.getRow(0), formatter);
@@ -101,10 +108,9 @@ public final class AssetImportWorkbook {
                 readRow(sheet.getRow(index), index + 1, columns, formatter, rows, errors);
             }
             return new Parsed(List.copyOf(columns), List.copyOf(rows), List.copyOf(errors));
+        } catch (SheetValidationException validation) {
+            throw validation;
         } catch (IOException | RuntimeException failure) {
-            if (failure instanceof IllegalArgumentException argument) {
-                throw argument;
-            }
             throw new IllegalArgumentException("ASSET_IMPORT_INVALID_XLSX", failure);
         }
     }
@@ -181,18 +187,18 @@ public final class AssetImportWorkbook {
 
     private static List<String> readColumns(Row header, DataFormatter formatter) {
         if (header == null || header.getLastCellNum() < 1 || header.getLastCellNum() > MAX_COLUMNS) {
-            throw new IllegalArgumentException("ASSET_IMPORT_HEADER_INVALID");
+            throw new SheetValidationException("ASSET_IMPORT_HEADER_INVALID");
         }
         List<String> columns = new ArrayList<>();
         var seen = new HashSet<String>();
         for (int index = 0; index < header.getLastCellNum(); index++) {
             Cell cell = header.getCell(index);
             if (cell != null && cell.getCellType() == CellType.FORMULA) {
-                throw new IllegalArgumentException("ASSET_IMPORT_HEADER_INVALID");
+                throw new SheetValidationException("ASSET_IMPORT_HEADER_INVALID");
             }
             String name = text(cell, formatter).strip();
             if (name.isEmpty() || !seen.add(name)) {
-                throw new IllegalArgumentException("ASSET_IMPORT_HEADER_INVALID");
+                throw new SheetValidationException("ASSET_IMPORT_HEADER_INVALID");
             }
             columns.add(name);
         }

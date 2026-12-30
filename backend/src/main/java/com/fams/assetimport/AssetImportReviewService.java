@@ -29,6 +29,7 @@ public class AssetImportReviewService {
                           String operatorUsername, java.time.Instant requestedAt) { }
 
     private final JdbcTemplate db;
+    private final AssetImportEvents events;
     private final AssetImportIntakeRepository intake;
     private final DurableJobService jobs;
     private final ObjectMapper json;
@@ -50,6 +51,7 @@ public class AssetImportReviewService {
         this.jobs = jobs;
         this.json = json;
         this.clock = clock;
+        this.events = new AssetImportEvents(db, json, clock);
     }
 
     /**
@@ -191,7 +193,7 @@ public class AssetImportReviewService {
                     batchId.toString(), windowId, operatorId, expectedVersion,
                     Timestamp.from(clock.instant()));
         }
-        event(batchId, operatorId, "ASSET_IMPORT_REVIEW_REQUESTED",
+        events.append(batchId, operatorId, "ASSET_IMPORT_REVIEW_REQUESTED",
                 Map.of("version", expectedVersion, "windowId", windowId));
         return new Review(batchId, "PENDING", expectedVersion, Long.toString(operatorId), null, null);
     }
@@ -225,29 +227,17 @@ public class AssetImportReviewService {
     @Transactional
     public Review decide(long administratorId, UUID batchId, boolean approve, String reason,
             Integer confirmedReadyRows, Integer confirmedErrorRows, boolean sampleVerified) {
-        if (administratorId < 1 || batchId == null || reason == null || reason.isBlank()
-                || reason.strip().length() > 500) {
-            throw new IllegalArgumentException("ASSET_IMPORT_DECISION_INVALID");
-        }
+        validateDecisionInput(administratorId, batchId, reason);
         var batch = intake.lockReviewDecisionBatch(batchId);
         if (batch == null) { throw new IllegalStateException("ASSET_IMPORT_NOT_FOUND"); }
-        var review = intake.lockReviewWithWindow(batchId);
-        if (review == null || !"PENDING".equals(review.reviewStatus()) || !"PREVIEWED".equals(batch.batchStatus())) {
-            throw new IllegalStateException("ASSET_IMPORT_REVIEW_LOCKED");
-        }
+        var review = requirePendingReview(batchId, batch, administratorId);
         long processorId = review.processorAccountId();
         long version = review.previewVersion();
-        if (processorId == administratorId || version != batch.previewVersion()) {
-            throw new IllegalStateException("ASSET_IMPORT_REVIEW_LOCKED");
-        }
         if (approve && (!"OPEN".equals(review.windowStatus())
                 || !review.expiresAt().toInstant(ZoneOffset.UTC).isAfter(clock.instant()))) {
             throw new IllegalStateException("ASSET_IMPORT_WINDOW_CLOSED");
         }
-        if (approve && (!sampleVerified || confirmedReadyRows == null || confirmedErrorRows == null
-                || confirmedReadyRows != batch.readyRows() || confirmedErrorRows != batch.errorRows())) {
-            throw new IllegalArgumentException("ASSET_IMPORT_DECISION_INVALID");
-        }
+        verifyConfirmedCounts(approve, sampleVerified, confirmedReadyRows, confirmedErrorRows, batch);
         UUID jobId = null;
         if (approve) {
             var job = jobs.submit("ASSET_IMPORT", batchId.toString(), processorId,
@@ -259,15 +249,39 @@ public class AssetImportReviewService {
         db.update("UPDATE fams_asset_import_review SET review_status=?,decided_by=?,decided_at=?,"
                 + "decision_reason=? WHERE batch_id=?", approve ? "APPROVED" : "REJECTED",
                 administratorId, Timestamp.from(clock.instant()), reason.strip(), batchId.toString());
-        event(batchId, administratorId, "ASSET_IMPORT_REVIEW_DECIDED",
+        events.append(batchId, administratorId, "ASSET_IMPORT_REVIEW_DECIDED",
                 Map.of("approved", approve, "version", version, "reason", reason.strip()));
         return new Review(batchId, approve ? "APPROVED" : "REJECTED", version,
                 Long.toString(processorId), Long.toString(administratorId), jobId);
     }
 
-    private void event(UUID batchId, long actorId, String action, Map<String, Object> detail) {
-        db.update("INSERT INTO fams_asset_import_event (batch_id,actor_account_id,action,"
-                + "detail_json,occurred_at) VALUES (?,?,?,?,?)", batchId.toString(), actorId,
-                action, json.writeValueAsString(detail), Timestamp.from(clock.instant()));
+    private static void validateDecisionInput(long administratorId, UUID batchId, String reason) {
+        if (administratorId < 1 || batchId == null || reason == null || reason.isBlank()
+                || reason.strip().length() > 500) {
+            throw new IllegalArgumentException("ASSET_IMPORT_DECISION_INVALID");
+        }
+    }
+
+    private AssetImportIntakeRepository.DecisionReview requirePendingReview(UUID batchId,
+            AssetImportIntakeRepository.ReviewDecisionBatch batch, long administratorId) {
+        var review = intake.lockReviewWithWindow(batchId);
+        if (review == null || !"PENDING".equals(review.reviewStatus()) || !"PREVIEWED".equals(batch.batchStatus())) {
+            throw new IllegalStateException("ASSET_IMPORT_REVIEW_LOCKED");
+        }
+        long processorId = review.processorAccountId();
+        long version = review.previewVersion();
+        if (processorId == administratorId || version != batch.previewVersion()) {
+            throw new IllegalStateException("ASSET_IMPORT_REVIEW_LOCKED");
+        }
+        return review;
+    }
+
+    private static void verifyConfirmedCounts(boolean approve, boolean sampleVerified,
+            Integer confirmedReadyRows, Integer confirmedErrorRows,
+            AssetImportIntakeRepository.ReviewDecisionBatch batch) {
+        if (approve && (!sampleVerified || confirmedReadyRows == null || confirmedErrorRows == null
+                || confirmedReadyRows != batch.readyRows() || confirmedErrorRows != batch.errorRows())) {
+            throw new IllegalArgumentException("ASSET_IMPORT_DECISION_INVALID");
+        }
     }
 }

@@ -370,6 +370,54 @@ class RequisitionService {
             RequisitionInput.Decision input) {
         long id = header.id();
         Draft draft = json.readValue(proposal.proposalJson(), Draft.class);
+        applyApprovedChange(input, current, draft, id, header);
+        long audit =
+                audit(
+                        actor,
+                        current,
+                        "REQUISITION_CHANGE_" + input.result(),
+                        id,
+                        version,
+                        version + 1,
+                        Map.of());
+        db.update(
+                "INSERT INTO fams_requisition_decision"
+                    + " (request_id,request_version,decision_result,approved_scope_json,comment_text,"
+                    + "decided_by_account_id,decided_at,audit_event_id)"
+                    + " VALUES (?,?,?,?,?,?,?,?)",
+                id,
+                header.requestVersion(),
+                input.result(),
+                encode(demands(id).stream().map(row -> demandSnapshot(json, row)).toList()),
+                input.comment(),
+                current.id(),
+                now(),
+                audit);
+        db.update(
+                "UPDATE fams_requisition_change_proposal SET proposal_status=?,decided_at=? WHERE"
+                        + " id=?",
+                input.result(),
+                now(),
+                proposal.id());
+        if ("REJECTED".equals(input.result())) {
+            db.update(
+                    "UPDATE fams_requisition SET request_version=? WHERE id=?",
+                    proposal.previousRequestVersion(),
+                    id);
+        }
+        boolean claimed = workflow.hasActiveOwnership(id);
+        changeStatus(id, claimed ? state(id) : "WAITING_WAREHOUSE_CLAIM");
+        closeTodo(id, "ADMIN_DECISION");
+        if (!claimed) {
+            todo(id, "WAREHOUSE_CLAIM", "WAREHOUSE_OPERATOR", null);
+        }
+        LOG.info("Decided requisition change proposal actor={} requestId={} result={} version={}",
+                current.id(), id, input.result(), version);
+        return finish(current, "decide", key, hash, id, 200);
+    }
+
+    private void applyApprovedChange(RequisitionInput.Decision input, RequisitionActorContext.Current current,
+            RequisitionInput.Draft draft, long id, RequisitionWorkflowRepository.Header header) {
         if ("APPROVED".equals(input.result())) {
             var resolved = resolve(current, draft);
             validateChange(id, draft);
@@ -425,49 +473,6 @@ class RequisitionService {
                         old.id());
             }
         }
-        long audit =
-                audit(
-                        actor,
-                        current,
-                        "REQUISITION_CHANGE_" + input.result(),
-                        id,
-                        version,
-                        version + 1,
-                        Map.of());
-        db.update(
-                "INSERT INTO fams_requisition_decision"
-                    + " (request_id,request_version,decision_result,approved_scope_json,comment_text,"
-                    + "decided_by_account_id,decided_at,audit_event_id)"
-                    + " VALUES (?,?,?,?,?,?,?,?)",
-                id,
-                header.requestVersion(),
-                input.result(),
-                encode(demands(id).stream().map(row -> demandSnapshot(json, row)).toList()),
-                input.comment(),
-                current.id(),
-                now(),
-                audit);
-        db.update(
-                "UPDATE fams_requisition_change_proposal SET proposal_status=?,decided_at=? WHERE"
-                        + " id=?",
-                input.result(),
-                now(),
-                proposal.id());
-        if ("REJECTED".equals(input.result())) {
-            db.update(
-                    "UPDATE fams_requisition SET request_version=? WHERE id=?",
-                    proposal.previousRequestVersion(),
-                    id);
-        }
-        boolean claimed = workflow.hasActiveOwnership(id);
-        changeStatus(id, claimed ? state(id) : "WAITING_WAREHOUSE_CLAIM");
-        closeTodo(id, "ADMIN_DECISION");
-        if (!claimed) {
-            todo(id, "WAREHOUSE_CLAIM", "WAREHOUSE_OPERATOR", null);
-        }
-        LOG.info("Decided requisition change proposal actor={} requestId={} result={} version={}",
-                current.id(), id, input.result(), version);
-        return finish(current, "decide", key, hash, id, 200);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
@@ -567,6 +572,41 @@ class RequisitionService {
         var demand = demand(id, demandId);
         revalidateTargets(List.of(demand));
         requireApprovedScope(header, demand);
+        var predecessor = lockPredecessor(input, id, demandId, demand);
+        var asset = lockAllocationAsset(input, predecessor, demand);
+        long audit =
+                audit(
+                        actor,
+                        current,
+                        "REQUISITION_ALLOCATED",
+                        id,
+                        version,
+                        version + 1,
+                        Map.of(
+                                "assetId",
+                                Long.toString(input.asset().id()),
+                                "demandId",
+                                Long.toString(demandId)));
+        replacePredecessor(predecessor, id, demandId, input);
+        insertAllocation(input, id, demandId, ownerId, asset, audit);
+        if (predecessor == null) {
+            db.update(
+                    "UPDATE fams_requisition_demand SET"
+                        + " pending_allocation_quantity=pending_allocation_quantity-1,"
+                        + "pending_handover_quantity=pending_handover_quantity+1,version=version+1"
+                        + " WHERE id=?",
+                    demandId);
+        }
+        changeStatus(id, state(id));
+        closeTodo(id, "WAREHOUSE_CLAIM");
+        todo(id, "WAREHOUSE_HANDOVER", "WAREHOUSE_OPERATOR", current.id());
+        LOG.info("Allocated asset to requisition actor={} requestId={} demandId={} assetId={}",
+                current.id(), id, demandId, input.asset().id());
+        return finish(current, "allocate", key, hash, id, 200);
+    }
+
+    private RequisitionWorkflowRepository.Predecessor lockPredecessor(RequisitionInput.Allocation input, long id,
+            long demandId, RequisitionWorkflowRepository.DemandRow demand) {
         RequisitionWorkflowRepository.Predecessor predecessor = null;
         if (input.predecessorAllocationId() != null) {
             predecessor = workflow.lockPredecessor(input.predecessorAllocationId(), id, demandId);
@@ -578,6 +618,11 @@ class RequisitionService {
         } else if (demand.pendingAllocationQuantity() < 1) {
             throw RequisitionFailure.conflict("REQUISITION_QUANTITY_EXCEEDED");
         }
+        return predecessor;
+    }
+
+    private RequisitionWorkflowRepository.Asset lockAllocationAsset(RequisitionInput.Allocation input,
+            RequisitionWorkflowRepository.Predecessor predecessor, RequisitionWorkflowRepository.DemandRow demand) {
         var assetIds = new java.util.TreeSet<Long>();
         assetIds.add(input.asset().id());
         if (predecessor != null) {
@@ -601,19 +646,11 @@ class RequisitionService {
         if (workflow.hasActiveAssetLink(input.asset().id())) {
             throw RequisitionFailure.conflict("REQUISITION_ASSET_LOCKED");
         }
-        long audit =
-                audit(
-                        actor,
-                        current,
-                        "REQUISITION_ALLOCATED",
-                        id,
-                        version,
-                        version + 1,
-                        Map.of(
-                                "assetId",
-                                Long.toString(input.asset().id()),
-                                "demandId",
-                                Long.toString(demandId)));
+        return asset;
+    }
+
+    private void replacePredecessor(RequisitionWorkflowRepository.Predecessor predecessor, long id, long demandId,
+            RequisitionInput.Allocation input) {
         if (predecessor != null) {
             long oldLock = predecessor.businessLockId();
             var lock = workflow.lockAssetLink(oldLock);
@@ -638,6 +675,10 @@ class RequisitionService {
                     input.replacementReason(),
                     oldLock);
         }
+    }
+
+    private void insertAllocation(RequisitionInput.Allocation input, long id, long demandId, long ownerId,
+            RequisitionWorkflowRepository.Asset asset, long audit) {
         db.update(
                 "INSERT INTO fams_asset_business_lock"
                     + " (asset_id,business_type,business_id,business_item_id,acquired_at) VALUES"
@@ -663,20 +704,6 @@ class RequisitionService {
                 input.predecessorAllocationId(),
                 now(),
                 audit);
-        if (predecessor == null) {
-            db.update(
-                    "UPDATE fams_requisition_demand SET"
-                        + " pending_allocation_quantity=pending_allocation_quantity-1,"
-                        + "pending_handover_quantity=pending_handover_quantity+1,version=version+1"
-                        + " WHERE id=?",
-                    demandId);
-        }
-        changeStatus(id, state(id));
-        closeTodo(id, "WAREHOUSE_CLAIM");
-        todo(id, "WAREHOUSE_HANDOVER", "WAREHOUSE_OPERATOR", current.id());
-        LOG.info("Allocated asset to requisition actor={} requestId={} demandId={} assetId={}",
-                current.id(), id, demandId, input.asset().id());
-        return finish(current, "allocate", key, hash, id, 200);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
@@ -825,31 +852,7 @@ class RequisitionService {
                 .map(row -> new FollowupReasonSnapshot(row.reasonCode(), row.reasonDescription(),
                         row.quantity(), row.recordedAt().toInstant(ZoneOffset.UTC).toString()))
                 .toList();
-        Demand original = inputFromRow(source, (int) source.unfulfillableQuantity());
-        Reference category = original.category();
-        Reference organization = original.organization();
-        Reference employee = original.employee();
-        Reference location = original.location();
-        // Keep the reference traversal used by the previous follow-up request.
-        for (var field : Map.of("category", category, "organization", organization,
-                "employee", employee, "location", location).entrySet()) {
-            var row = references.current(field.getKey(), field.getValue().id(), true);
-            if (row == null || !"ACTIVE".equals(row.status())) {
-                throw RequisitionFailure.conflict("REQUISITION_REFERENCE_CHANGED");
-            }
-            var currentReference = new Reference(field.getValue().id(), row.version());
-            switch (field.getKey()) {
-                case "category" -> category = currentReference;
-                case "organization" -> organization = currentReference;
-                case "employee" -> employee = currentReference;
-                case "location" -> location = currentReference;
-                default -> throw new IllegalStateException("Unknown reference type");
-            }
-        }
-        var refreshed = new Demand(category, original.specification(), original.preferredBrand(),
-                original.preferredModel(), original.purpose(), original.expectedDate(), original.custodyType(),
-                organization, employee, location, original.quantity());
-        Draft copied = new Draft(List.of(refreshed), header.requestType(), header.expectedReturnDate());
+        var copied = refreshedFollowupDraft(source, header);
         long next = createDraft(current, copied, id, demandId, encode(reasons));
         db.update(
                 "INSERT INTO fams_requisition_followup"
@@ -877,6 +880,36 @@ class RequisitionService {
         LOG.info("Created follow-up requisition actor={} sourceRequestId={} nextRequestId={}",
                 current.id(), id, next);
         return finish(current, "followup", key, hash, next, 200);
+    }
+
+    private RequisitionInput.Draft refreshedFollowupDraft(RequisitionWorkflowRepository.DemandRow source,
+            RequisitionWorkflowRepository.Header header) {
+        Demand original = inputFromRow(source, (int) source.unfulfillableQuantity());
+        Reference category = original.category();
+        Reference organization = original.organization();
+        Reference employee = original.employee();
+        Reference location = original.location();
+        // Keep the reference traversal used by the previous follow-up request.
+        for (var field : Map.of("category", category, "organization", organization,
+                "employee", employee, "location", location).entrySet()) {
+            var row = references.current(field.getKey(), field.getValue().id(), true);
+            if (row == null || !"ACTIVE".equals(row.status())) {
+                throw RequisitionFailure.conflict("REQUISITION_REFERENCE_CHANGED");
+            }
+            var currentReference = new Reference(field.getValue().id(), row.version());
+            switch (field.getKey()) {
+                case "category" -> category = currentReference;
+                case "organization" -> organization = currentReference;
+                case "employee" -> employee = currentReference;
+                case "location" -> location = currentReference;
+                default -> throw new IllegalStateException("Unknown reference type");
+            }
+        }
+        var refreshed = new Demand(category, original.specification(), original.preferredBrand(),
+                original.preferredModel(), original.purpose(), original.expectedDate(), original.custodyType(),
+                organization, employee, location, original.quantity());
+        Draft copied = new Draft(List.of(refreshed), header.requestType(), header.expectedReturnDate());
+        return copied;
     }
 
     private long createDraft(
@@ -914,6 +947,21 @@ class RequisitionService {
             MasterReference employee, MasterReference location) {}
 
     private List<ResolvedDemand> resolve(Current current, Draft input) {
+        validateDemandEnvelope(input);
+        List<ResolvedDemand> result = new ArrayList<>();
+        for (Demand d : input.demands()) {
+            validateDemand(d, input);
+            var category = reference("category", d.category());
+            var organization = reference("organization", d.organization());
+            var employee = reference("employee", d.employee());
+            var location = reference("location", d.location());
+            requireDemandAccess(employee, d, current);
+            result.add(new ResolvedDemand(d, category, organization, employee, location));
+        }
+        return result;
+    }
+
+    private static void validateDemandEnvelope(Draft input) {
         if (input == null
                 || input.demands() == null
                 || input.demands().isEmpty()
@@ -925,34 +973,31 @@ class RequisitionService {
                 || "BORROW".equals(input.requestType()) && input.expectedReturnDate() == null) {
             throw RequisitionFailure.invalid("LOAN_RETURN_DATE_INVALID");
         }
-        List<ResolvedDemand> result = new ArrayList<>();
-        for (Demand d : input.demands()) {
-            if (d.quantity() < 1
-                    || d.quantity() > 10000
-                    || blank(d.specification())
-                    || blank(d.purpose())
-                    || d.expectedDate() == null
-                    || !List.of("PERSONAL", "SHARED").contains(d.custodyType())
-                    || "BORROW".equals(input.requestType()) && !"PERSONAL".equals(d.custodyType())) {
-                throw RequisitionFailure.invalid("REQUISITION_DEMAND_INVALID");
-            }
-            var category = reference("category", d.category());
-            var organization = reference("organization", d.organization());
-            var employee = reference("employee", d.employee());
-            var location = reference("location", d.location());
-            if (employee.organizationId() != d.organization().id()) {
-                throw RequisitionFailure.conflict("REQUISITION_TARGET_ORGANIZATION_MISMATCH");
-            }
-            if (!current.globalApplicant()
-                    && (current.has(Role.DEPARTMENT_ASSET_MANAGER)
-                            ? d.organization().id() != current.organizationId()
-                            : !"PERSONAL".equals(d.custodyType())
-                                    || d.employee().id() != current.employeeId())) {
-                throw RequisitionFailure.forbidden();
-            }
-            result.add(new ResolvedDemand(d, category, organization, employee, location));
+    }
+
+    private void validateDemand(Demand d, Draft input) {
+        if (d.quantity() < 1
+                || d.quantity() > 10000
+                || blank(d.specification())
+                || blank(d.purpose())
+                || d.expectedDate() == null
+                || !List.of("PERSONAL", "SHARED").contains(d.custodyType())
+                || "BORROW".equals(input.requestType()) && !"PERSONAL".equals(d.custodyType())) {
+            throw RequisitionFailure.invalid("REQUISITION_DEMAND_INVALID");
         }
-        return result;
+    }
+
+    private void requireDemandAccess(MasterReference employee, Demand d, Current current) {
+        if (employee.organizationId() != d.organization().id()) {
+            throw RequisitionFailure.conflict("REQUISITION_TARGET_ORGANIZATION_MISMATCH");
+        }
+        if (!current.globalApplicant()
+                && (current.has(Role.DEPARTMENT_ASSET_MANAGER)
+                        ? d.organization().id() != current.organizationId()
+                        : !"PERSONAL".equals(d.custodyType())
+                                || d.employee().id() != current.employeeId())) {
+            throw RequisitionFailure.forbidden();
+        }
     }
 
     private RequisitionMasterDataPort.MasterReference reference(String kind, Reference reference) {

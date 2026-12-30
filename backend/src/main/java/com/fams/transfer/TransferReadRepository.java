@@ -2,6 +2,7 @@ package com.fams.transfer;
 
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
+import com.fams.persistence.IdempotencyRecords;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.DataClassRowMapper;
@@ -297,10 +298,7 @@ class TransferReadRepository {
     }
 
     Receipt lockedReceipt(long accountId, String operation, String key) {
-        return db.query("""
-                SELECT id,expires_at,payload_sha256,response_body_json FROM fams_idempotency_record
-                WHERE actor_account_id=? AND operation_id=? AND idempotency_key=? FOR UPDATE
-                """, RECEIPT, accountId, operation, key).stream().findFirst().orElse(null);
+        return IdempotencyRecords.lock(db, RECEIPT, accountId, operation, key);
     }
 
     long lockedExecutionTodo(long id, long accountId) {

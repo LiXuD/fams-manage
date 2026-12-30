@@ -38,6 +38,16 @@ class InventoryNormalReviewRepository {
     record ReviewWinner(long reviewerAccountId, String reviewerUsername, LocalDateTime reviewedAt,
             String reviewStatus, long version) {}
 
+    boolean hasConflictingEvidence(long taskId, long itemId, long generation) {
+        // Lock every conflict in this round, including those beyond the first matching observation.
+        Long conflicts = db.queryForObject("""
+                SELECT COUNT(*) FROM fams_inventory_observation
+                WHERE task_id=? AND item_id=? AND recheck_generation=?
+                    AND outcome NOT IN ('ACCEPTED','DUPLICATE','EXPIRED','LATE_REVIEW') FOR SHARE
+                """, Long.class, taskId, itemId, generation);
+        return Objects.requireNonNull(conflicts) > 0;
+    }
+
     Observation candidate(long itemId, long generation) {
         return db.query(OBSERVATION_COLUMNS + """
                 FROM fams_inventory_round_result r JOIN fams_inventory_observation o ON o.id=r.observation_id

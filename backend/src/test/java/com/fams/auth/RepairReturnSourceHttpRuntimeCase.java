@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.NativeProcess;
+import com.fams.testsupport.TestWorkers;
+
 import com.fams.auth.RepairHttpRuntimeCase.Session;
 
 import org.junit.jupiter.api.AfterEach;
@@ -654,13 +657,7 @@ class RepairReturnSourceHttpRuntimeCase {
         builder.environment().put("FAMS_TEST_API_PORT", Integer.toString(port));
         builder.environment().put("FAMS_TEST_REPAIR_GRANTS", JSON.writeValueAsString(grants));
         builder.environment().put("FAMS_TEST_RETURN_FOLLOWUP", followup);
-        var process = builder.start();
-        assertTrue(process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS));
-        var output =
-                new String(
-                        process.getInputStream().readAllBytes(),
-                        java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.exitValue(), output);
+        String output = NativeProcess.run(builder, 30);
         assertTrue(output.contains("\"nativeActualReturnSourceClosed\":true"), output);
         assertEquals("CLOSED", followup().get("followup_status"));
         assertEquals("IN_STOCK", asset().get("lifecycle_status"));
@@ -736,7 +733,7 @@ class RepairReturnSourceHttpRuntimeCase {
                 new Session(
                         response.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0],
                         body.path("csrfToken").asText());
-        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var pool = TestWorkers.fixed(2);
         var start = new java.util.concurrent.CountDownLatch(1);
         try {
             String payload = sourceBody(context);

@@ -15,6 +15,13 @@ import org.springframework.transaction.annotation.Propagation;
 @Service
 @Profile("fams-product")
 public class AttachmentRegistry {
+    private static final long MIB = 1024L * 1024;
+    private static final long IMAGE_LIMIT = 10 * MIB;
+    private static final long PDF_LIMIT = 20 * MIB;
+    private static final long SCOPE_LIMIT = 50 * MIB;
+    private static final int MAX_IMAGES = 9;
+    private static final int MAX_PDFS = 5;
+
     private record Usage(long images, long pdfs, long bytes) {}
 
     private final JdbcTemplate db;
@@ -76,14 +83,9 @@ public class AttachmentRegistry {
     @Transactional
     public void register(String businessType, long businessId, long businessVersion, long uploaderId,
             String filename, AttachmentIntake.QuarantinedAttachment attachment) {
-        if (businessType == null || businessType.isBlank() || businessType.length() > 40 || businessId <= 0
-                || businessVersion < 0 || uploaderId <= 0 || filename == null || filename.isBlank()
-                || filename.length() > 255 || filename.indexOf('\0') >= 0) {
-            throw new IllegalArgumentException("Attachment registration metadata is invalid"); }
+        validateMetadata(businessType, businessId, businessVersion, uploaderId, filename);
         var file = attachment.file();
-        long maxFile = attachment.format().image() ? 10L * 1024 * 1024 : 20L * 1024 * 1024;
-        if (file.size() <= 0 || file.size() > maxFile || !file.sha256().matches("[0-9a-f]{64}")) {
-            throw new IllegalArgumentException("Attachment content metadata is invalid"); }
+        validateContent(attachment);
         // The upsert locks even a previously absent scope until this transaction completes.
         db.update("INSERT INTO fams_attachment_scope (business_type,business_id) VALUES (?,?) "
                 + "ON DUPLICATE KEY UPDATE business_id=VALUES(business_id)", businessType, businessId);
@@ -93,15 +95,36 @@ public class AttachmentRegistry {
                 FROM fams_attachment WHERE business_type=? AND business_id=? AND deleted_at IS NULL FOR UPDATE
                 """, (rs, rowNum) -> new Usage(rs.getLong("images"), rs.getLong("pdfs"), rs.getLong("bytes")),
                 businessType, businessId));
-        if ((attachment.format().image() && usage.images() >= 9)
-                || (!attachment.format().image() && usage.pdfs() >= 5)
-                || usage.bytes() > 50L * 1024 * 1024 - file.size()) {
-            throw new IllegalArgumentException("Attachment business quota exceeded"); }
+        requireCapacity(usage, attachment.format().image(), file.size());
         db.update("INSERT INTO fams_attachment (object_id,business_type,business_id,original_filename,"
                 + "content_type,file_format,size_bytes,content_sha256,scan_status,uploader_account_id,"
                 + "business_version,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", file.id().toString(),
                 businessType, businessId, filename, attachment.format().mime(), attachment.format().name(),
                 file.size(), file.sha256(), attachment.scanResult().name(), uploaderId, businessVersion,
                 Instant.now(clock));
+    }
+
+    private static void validateMetadata(String businessType, long businessId, long businessVersion,
+            long uploaderId, String filename) {
+        if (businessType == null || businessType.isBlank() || businessType.length() > 40 || businessId <= 0
+                || businessVersion < 0 || uploaderId <= 0 || filename == null || filename.isBlank()
+                || filename.length() > 255 || filename.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("Attachment registration metadata is invalid");
+        }
+    }
+
+    private static void validateContent(AttachmentIntake.QuarantinedAttachment attachment) {
+        var file = attachment.file();
+        long limit = attachment.format().image() ? IMAGE_LIMIT : PDF_LIMIT;
+        if (file.size() <= 0 || file.size() > limit || !file.sha256().matches("[0-9a-f]{64}")) {
+            throw new IllegalArgumentException("Attachment content metadata is invalid");
+        }
+    }
+
+    private static void requireCapacity(Usage usage, boolean image, long incomingBytes) {
+        boolean countExceeded = image ? usage.images() >= MAX_IMAGES : usage.pdfs() >= MAX_PDFS;
+        if (countExceeded || usage.bytes() > SCOPE_LIMIT - incomingBytes) {
+            throw new IllegalArgumentException("Attachment business quota exceeded");
+        }
     }
 }

@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.TestWorkers;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -13,7 +15,6 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.flywaydb.core.Flyway;
@@ -48,7 +49,7 @@ class DurableJobRuntimeCase {
         var jobs = new DurableJobService(db, new DurableJobRepository(db), clock);
         var tx = new TransactionTemplate(new DataSourceTransactionManager(datasource));
         var start = new CountDownLatch(1);
-        try (var workers = Executors.newFixedThreadPool(2)) {
+        try (var workers = TestWorkers.fixed(2)) {
             var first = workers.submit(() -> { start.await(); return tx.execute(status ->
                     jobs.submit("ASSET_IMPORT", "batch-1", 1, "same-request-0001", HASH)); });
             var second = workers.submit(() -> { start.await(); return tx.execute(status ->

@@ -1,10 +1,10 @@
 package com.fams.auth;
 
-import java.text.Normalizer;
+import static com.fams.auth.AccountNames.normalizeUsername;
+
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -185,12 +185,6 @@ class AuthApplicationService {
                 && (account.lockedUntil() == null || now.isBefore(account.lockedUntil()));
     }
 
-    private String normalizeUsername(String username) {
-        if (username == null) {
-            return "";
-        }
-        return Normalizer.normalize(username.strip(), Normalizer.Form.NFKC).toUpperCase(Locale.ROOT);
-    }
 
     private void appendEvent(
             Long accountId,

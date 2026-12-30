@@ -6,6 +6,7 @@ import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
 import com.fams.masterdata.RequisitionMasterDataPort;
+import com.fams.persistence.StoredFingerprint;
 import com.fams.proxy.ProxyViews;
 import com.fams.requisition.RequisitionHandoverRepository.Allocation;
 import com.fams.requisition.RequisitionHandoverRepository.Demand;
@@ -25,14 +26,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import tools.jackson.databind.ObjectMapper;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.ZoneId;
 import java.util.Base64;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -179,6 +177,33 @@ class RequisitionHandoverService {
         }
         locked(item, input.lockVersion());
         String observed = assets.observedCode(item.assetId(), input.observedAssetCode());
+        recordDelivery(header, allocation, current, input, demand, stock);
+        event(
+                actor,
+                current,
+                "DELIVERED",
+                item,
+                observed,
+                input.evidence(),
+                Role.WAREHOUSE_OPERATOR);
+        todo(allocation, "RECEIPT", "RECEIVER", receiverAccount(target(demand)));
+        progress(request);
+        LOG.info("Delivered requisition allocation actor={} request={} allocation={}", current.id(), request,
+                allocation);
+        return finish(
+                current,
+                "deliver",
+                key,
+                request,
+                allocation,
+                version,
+                input,
+                requisitions.getDetail(actor, request));
+    }
+
+    private void recordDelivery(RequisitionHandoverRepository.Header header, long allocation,
+            RequisitionActorContext.Current current, HandoverInput.Delivery input,
+            RequisitionHandoverRepository.Demand demand, AssetHandoverPort.Stock stock) {
         var parameters = json.readTree(header.parameterSnapshotJson());
         var zone = ZoneId.of(parameters.get("timezone").asText());
         long days = parameters.get("handoverAcceptanceDeadlineNaturalDays").asLong();
@@ -204,27 +229,6 @@ class RequisitionHandoverService {
                     + " WHERE id=?",
                 Timestamp.from(deliveredAt),
                 allocation);
-        event(
-                actor,
-                current,
-                "DELIVERED",
-                item,
-                observed,
-                input.evidence(),
-                Role.WAREHOUSE_OPERATOR);
-        todo(allocation, "RECEIPT", "RECEIVER", receiverAccount(target(demand)));
-        progress(request);
-        LOG.info("Delivered requisition allocation actor={} request={} allocation={}", current.id(), request,
-                allocation);
-        return finish(
-                current,
-                "deliver",
-                key,
-                request,
-                allocation,
-                version,
-                input,
-                requisitions.getDetail(actor, request));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
@@ -266,6 +270,35 @@ class RequisitionHandoverService {
         if (input.assetVersion() != item.assetVersionSnapshot()) {
             throw RequisitionFailure.conflict("HANDOVER_ASSET_CHANGED");
         }
+        var actionDetails = verifyWarehouseAction(item, action, input);
+        applyWarehouseAction(input, allocation, item, actionDetails);
+        invalidate(allocation);
+        event(
+                actor,
+                current,
+                actionDetails.cancel() ? "CANCELLED" : actionDetails.recover() ? "RECOVERED" : "RECOVERY_REQUESTED",
+                item,
+                actionDetails.observed(),
+                actionDetails.recover() ? input.inspectionEvidence() : input.reason(),
+                Role.WAREHOUSE_OPERATOR);
+        progress(request);
+        LOG.info("Applied warehouse handover action actor={} request={} allocation={} action={}",
+                current.id(), request, allocation, action);
+        return finish(
+                current,
+                action,
+                key,
+                request,
+                allocation,
+                version,
+                input,
+                requisitions.getDetail(actor, request));
+    }
+
+    private record WarehouseAction(String observed, boolean cancel, boolean recover) { }
+
+    private WarehouseAction verifyWarehouseAction(RequisitionHandoverRepository.Allocation item, String action,
+            HandoverInput.WarehouseAction input) {
         String state = item.allocationStatus();
         String observed = null;
         boolean cancel = "cancel".equals(action), recover = "recover".equals(action);
@@ -283,14 +316,19 @@ class RequisitionHandoverService {
             }
             observed = assets.observedCode(item.assetId(), input.observedAssetCode());
         }
+        return new WarehouseAction(observed, cancel, recover);
+    }
+
+    private void applyWarehouseAction(HandoverInput.WarehouseAction input, long allocation,
+            RequisitionHandoverRepository.Allocation item, WarehouseAction actionDetails) {
         db.update(
                 "UPDATE fams_requisition_allocation SET allocation_status=?,version=version+1,"
                         + "cancelled_at=?,cancellation_reason=? WHERE id=?",
-                cancel || recover ? "CANCELLED" : "RECOVERY_PENDING_CANCEL",
-                cancel || recover ? now() : null,
+                actionDetails.cancel() || actionDetails.recover() ? "CANCELLED" : "RECOVERY_PENDING_CANCEL",
+                actionDetails.cancel() || actionDetails.recover() ? now() : null,
                 input.reason(),
                 allocation);
-        if (cancel || recover) {
+        if (actionDetails.cancel() || actionDetails.recover()) {
             demand(item);
             db.update(
                     "UPDATE fams_requisition_demand SET"
@@ -302,27 +340,6 @@ class RequisitionHandoverService {
             close(allocation, "RECEIPT");
             close(allocation, "HANDOVER_EXCEPTION");
         }
-        invalidate(allocation);
-        event(
-                actor,
-                current,
-                cancel ? "CANCELLED" : recover ? "RECOVERED" : "RECOVERY_REQUESTED",
-                item,
-                observed,
-                recover ? input.inspectionEvidence() : input.reason(),
-                Role.WAREHOUSE_OPERATOR);
-        progress(request);
-        LOG.info("Applied warehouse handover action actor={} request={} allocation={} action={}",
-                current.id(), request, allocation, action);
-        return finish(
-                current,
-                action,
-                key,
-                request,
-                allocation,
-                version,
-                input,
-                requisitions.getDetail(actor, request));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
@@ -362,26 +379,7 @@ class RequisitionHandoverService {
                 || !"DELIVERED_WAITING_RECEIPT".equals(item.allocationStatus())) {
             throw RequisitionFailure.conflict("HANDOVER_NOT_DELIVERED");
         }
-        var grant = repository.lockGrant(hash(input.grant()));
-        if (grant == null
-                || grant.consumedAt() != null
-                || grant.allocationId() != allocation
-                || grant.receiverAccountId() != current.id()
-                || grant.receiverEmployeeId() != current.employeeId()
-                || grant.authEpoch() != actor.authEpoch()
-                || grant.authorizationVersion() != actor.authorizationVersion()
-                || grant.requestVersion() != header.requestVersion()
-                || grant.allocationVersion() != item.version()
-                || !Objects.requireNonNull(
-                                db.queryForObject(
-                                        "SELECT expires_at FROM fams_requisition_receipt_grant"
-                                                + " WHERE token_hash=?",
-                                        Timestamp.class,
-                                        hash(input.grant())))
-                        .toInstant()
-                        .isAfter(clock.instant())) {
-            throw RequisitionFailure.conflict("HANDOVER_GRANT_INVALID");
-        }
+        verifyReceiptGrant(input, allocation, current, actor, header, item);
         assets.stock(item.assetId(), item.assetVersionSnapshot());
         locked(item, null);
         String observed =
@@ -422,6 +420,31 @@ class RequisitionHandoverService {
                         Long.toString(request),
                         refuse ? "REFUSED" : "RECEIVED",
                         header.version() + 1));
+    }
+
+    private void verifyReceiptGrant(HandoverInput.Receipt input, long allocation,
+            RequisitionActorContext.Current current, RequisitionActorContext.Actor actor,
+            RequisitionHandoverRepository.Header header, RequisitionHandoverRepository.Allocation item) {
+        var grant = repository.lockGrant(hash(input.grant()));
+        if (grant == null
+                || grant.consumedAt() != null
+                || grant.allocationId() != allocation
+                || grant.receiverAccountId() != current.id()
+                || grant.receiverEmployeeId() != current.employeeId()
+                || grant.authEpoch() != actor.authEpoch()
+                || grant.authorizationVersion() != actor.authorizationVersion()
+                || grant.requestVersion() != header.requestVersion()
+                || grant.allocationVersion() != item.version()
+                || !Objects.requireNonNull(
+                                db.queryForObject(
+                                        "SELECT expires_at FROM fams_requisition_receipt_grant"
+                                                + " WHERE token_hash=?",
+                                        Timestamp.class,
+                                        hash(input.grant())))
+                        .toInstant()
+                        .isAfter(clock.instant())) {
+            throw RequisitionFailure.conflict("HANDOVER_GRANT_INVALID");
+        }
     }
 
     private void completeReceipt(Current current, Header header,
@@ -1024,14 +1047,7 @@ class RequisitionHandoverService {
     }
 
     private String hash(String value) {
-        try {
-            return HexFormat.of()
-                    .formatHex(
-                            MessageDigest.getInstance("SHA-256")
-                                    .digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (java.security.NoSuchAlgorithmException error) {
-            throw new IllegalStateException(error);
-        }
+        return StoredFingerprint.hash(value);
     }
 
     private Timestamp now() {

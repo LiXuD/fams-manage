@@ -1,5 +1,6 @@
 package com.fams.inventory;
 
+import com.fams.attachment.AttachmentIntake;
 import com.fams.attachment.AttachmentRegistry;
 import com.fams.attachment.AttachmentStorage;
 import com.fams.attachment.AttachmentWriter;
@@ -140,40 +141,8 @@ public class InventoryPhotoService {
                             if (java.util.List.of("DRAFT", "READY", "DELETED").contains(task.taskStatus())) {
                                 throw new InventoryFailure(409, "INVENTORY_NOT_COLLECTING");
                             }
-                            if (attachment.scanResult()
-                                    == com.fams.attachment.MalwareScanner.Result.UNAVAILABLE) {
-                                throw new InventoryFailure(503, "INVENTORY_PHOTO_SCAN_UNAVAILABLE");
-                            }
-                            if (attachment.scanResult()
-                                    != com.fams.attachment.MalwareScanner.Result.CLEAN) {
-                                throw new InventoryFailure(422, "INVENTORY_PHOTO_REJECTED");
-                            }
-                            if (!attachment.format().image()) {
-                                throw new InventoryFailure(400, "INVENTORY_PHOTO_IMAGE_REQUIRED");
-                            }
-                            var scope = observations.uploadScope(taskId, eventId.toString(), true);
-                            if (scope == null) {
-                                db.update(
-                                        "INSERT INTO"
-                                            + " fams_inventory_upload_scope(task_id,client_event_id,actor_account_id,"
-                                            + "binding_id,device_id,created_at)"
-                                            + " VALUES (?,?,?,?,?,?)",
-                                        taskId,
-                                        eventId.toString(),
-                                        current.id(),
-                                        binding,
-                                        deviceId.toString(),
-                                        clock.instant());
-                                scope = observations.uploadScope(taskId, eventId.toString(), false);
-                            }
-                            if (scope.discardedAt() != null) {
-                                throw new InventoryFailure(410, "INVENTORY_PHOTO_EXPIRED");
-                            }
-                            long id = scope.id();
-                            if (scope.actorAccountId() != current.id() || !Objects.equals(binding, scope.bindingId())
-                                    || !deviceId.toString().equals(scope.deviceId())) {
-                                throw new InventoryFailure(403, "INVENTORY_PHOTO_IDENTITY");
-                            }
+                            requireCleanPhoto(attachment);
+                            var id = lockUploadScope(taskId, eventId, current, binding, deviceId);
                             var prior = observations.photoReceipt(id, photoId.toString());
                             if (prior != null) {
                                 if (!attachment.file().sha256().equals(prior.contentSha256())
@@ -197,32 +166,7 @@ public class InventoryPhotoService {
                                     attachment.file().id().toString(),
                                     attachment.file().sha256(),
                                     filename);
-                            db.update(
-                                    "INSERT INTO"
-                                        + " fams_audit_event(request_id,actor_account_id,actor_role,action,"
-                                        + "resource_type,resource_id,before_version,after_version,occurred_at,"
-                                        + "detail_json)"
-                                        + " VALUES"
-                                        + " (?,?,?,'INVENTORY_PHOTO_UPLOADED','INVENTORY_TASK',?,?,?,?,?)",
-                                    actor.requestId().toString(),
-                                    current.id(),
-                                    current.roles().stream()
-                                            .map(Enum::name)
-                                            .sorted()
-                                            .findFirst()
-                                            .orElseThrow(),
-                                    taskId,
-                                    task.version(),
-                                    task.version(),
-                                    clock.instant(),
-                                    json.writeValueAsString(
-                                            Map.of(
-                                                    "eventId",
-                                                    eventId.toString(),
-                                                    "objectId",
-                                                    attachment.file().id().toString(),
-                                                    "sha256",
-                                                    attachment.file().sha256())));
+                            auditPhoto(actor, current, taskId, task, eventId, attachment);
                             return new FindingViews.PhotoReceipt(
                                     attachment.file().id().toString(), photoId.toString());
                         });
@@ -233,5 +177,78 @@ public class InventoryPhotoService {
         }
         LOG.info("Inventory event photo uploaded for task {} event {} by actor {}.", taskId, eventId, actor.id());
         return result;
+    }
+
+    private void requireCleanPhoto(AttachmentIntake.QuarantinedAttachment attachment) {
+        if (attachment.scanResult()
+                == com.fams.attachment.MalwareScanner.Result.UNAVAILABLE) {
+            throw new InventoryFailure(503, "INVENTORY_PHOTO_SCAN_UNAVAILABLE");
+        }
+        if (attachment.scanResult()
+                != com.fams.attachment.MalwareScanner.Result.CLEAN) {
+            throw new InventoryFailure(422, "INVENTORY_PHOTO_REJECTED");
+        }
+        if (!attachment.format().image()) {
+            throw new InventoryFailure(400, "INVENTORY_PHOTO_IMAGE_REQUIRED");
+        }
+    }
+
+    private long lockUploadScope(long taskId, UUID eventId, RequisitionActorContext.Current current, Long binding,
+            UUID deviceId) {
+        var scope = observations.uploadScope(taskId, eventId.toString(), true);
+        if (scope == null) {
+            db.update(
+                    "INSERT INTO"
+                        + " fams_inventory_upload_scope(task_id,client_event_id,actor_account_id,"
+                        + "binding_id,device_id,created_at)"
+                        + " VALUES (?,?,?,?,?,?)",
+                    taskId,
+                    eventId.toString(),
+                    current.id(),
+                    binding,
+                    deviceId.toString(),
+                    clock.instant());
+            scope = observations.uploadScope(taskId, eventId.toString(), false);
+        }
+        if (scope.discardedAt() != null) {
+            throw new InventoryFailure(410, "INVENTORY_PHOTO_EXPIRED");
+        }
+        long id = scope.id();
+        if (scope.actorAccountId() != current.id() || !Objects.equals(binding, scope.bindingId())
+                || !deviceId.toString().equals(scope.deviceId())) {
+            throw new InventoryFailure(403, "INVENTORY_PHOTO_IDENTITY");
+        }
+        return id;
+    }
+
+    private void auditPhoto(RequisitionActorContext.Actor actor, RequisitionActorContext.Current current,
+            long taskId, InventoryTaskRepository.Task task, UUID eventId,
+            AttachmentIntake.QuarantinedAttachment attachment) {
+        db.update(
+                "INSERT INTO"
+                    + " fams_audit_event(request_id,actor_account_id,actor_role,action,"
+                    + "resource_type,resource_id,before_version,after_version,occurred_at,"
+                    + "detail_json)"
+                    + " VALUES"
+                    + " (?,?,?,'INVENTORY_PHOTO_UPLOADED','INVENTORY_TASK',?,?,?,?,?)",
+                actor.requestId().toString(),
+                current.id(),
+                current.roles().stream()
+                        .map(Enum::name)
+                        .sorted()
+                        .findFirst()
+                        .orElseThrow(),
+                taskId,
+                task.version(),
+                task.version(),
+                clock.instant(),
+                json.writeValueAsString(
+                        Map.of(
+                                "eventId",
+                                eventId.toString(),
+                                "objectId",
+                                attachment.file().id().toString(),
+                                "sha256",
+                                attachment.file().sha256())));
     }
 }

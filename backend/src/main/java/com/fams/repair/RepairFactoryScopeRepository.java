@@ -1,17 +1,15 @@
 package com.fams.repair;
 
+import com.fams.persistence.JdbcTimes;
+
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
-import org.springframework.jdbc.support.JdbcUtils;
 import org.springframework.stereotype.Repository;
 
 /** Storage of factory authorization facts, queried in the caller's repair transaction. */
@@ -54,10 +52,6 @@ class RepairFactoryScopeRepository {
     }
 
     private static Instant instant(ResultSet row, String column) throws SQLException {
-        Object value = JdbcUtils.getResultSetValue(row, row.findColumn(column));
-        if (value instanceof Timestamp timestamp) {
-            return timestamp.toInstant();
-        }
-        return value == null ? null : ((LocalDateTime) value).toInstant(ZoneOffset.UTC);
+        return JdbcTimes.nullableInstant(row, column);
     }
 }

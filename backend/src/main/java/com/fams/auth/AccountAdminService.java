@@ -1,8 +1,9 @@
 package com.fams.auth;
 
+import static com.fams.auth.AccountNames.normalizeUsername;
+
 import org.springframework.context.ApplicationEventPublisher;
 
-import java.text.Normalizer;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -12,7 +13,6 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -586,25 +586,7 @@ class AccountAdminService {
             if (!seenScopes.add(scope.getScopeType())) {
                 throw AuthOperationException.relationConflict("A data scope type can only be configured once.");
             }
-            boolean specifiedOrganizations = scope.getScopeType()
-                    == com.fams.product.contract.model.DataScopeType.SPECIFIED_ORGANIZATIONS;
-            boolean specifiedWarehouses = scope.getScopeType()
-                    == com.fams.product.contract.model.DataScopeType.SPECIFIED_WAREHOUSES;
-            if (specifiedOrganizations && (scope.getOrganizations().isEmpty()
-                    || !scope.getWarehouses().isEmpty())) {
-                throw AuthOperationException.relationConflict(
-                        "SPECIFIED_ORGANIZATIONS requires only organization references.");
-            }
-            if (specifiedWarehouses && (scope.getWarehouses().isEmpty()
-                    || !scope.getOrganizations().isEmpty())) {
-                throw AuthOperationException.relationConflict(
-                        "SPECIFIED_WAREHOUSES requires only warehouse references.");
-            }
-            if (!specifiedOrganizations && !specifiedWarehouses
-                    && (!scope.getOrganizations().isEmpty() || !scope.getWarehouses().isEmpty())) {
-                throw AuthOperationException.relationConflict(
-                        "This data scope does not accept explicit references.");
-            }
+            validateScopeReferences(scope);
             scope.getOrganizations().forEach(reference -> {
                 long referenceId = parseReferenceId(reference.getId());
                 if (accountAdminRepository.countCurrentOrganization(referenceId, reference.getVersion()) != 1) {
@@ -617,6 +599,28 @@ class AccountAdminService {
                     throw AuthOperationException.versionConflict();
                 }
             });
+        }
+    }
+
+    private static void validateScopeReferences(DataScopeGrant scope) {
+        boolean specifiedOrganizations = scope.getScopeType()
+                == com.fams.product.contract.model.DataScopeType.SPECIFIED_ORGANIZATIONS;
+        boolean specifiedWarehouses = scope.getScopeType()
+                == com.fams.product.contract.model.DataScopeType.SPECIFIED_WAREHOUSES;
+        if (specifiedOrganizations && (scope.getOrganizations().isEmpty()
+                || !scope.getWarehouses().isEmpty())) {
+            throw AuthOperationException.relationConflict(
+                    "SPECIFIED_ORGANIZATIONS requires only organization references.");
+        }
+        if (specifiedWarehouses && (scope.getWarehouses().isEmpty()
+                || !scope.getOrganizations().isEmpty())) {
+            throw AuthOperationException.relationConflict(
+                    "SPECIFIED_WAREHOUSES requires only warehouse references.");
+        }
+        if (!specifiedOrganizations && !specifiedWarehouses
+                && (!scope.getOrganizations().isEmpty() || !scope.getWarehouses().isEmpty())) {
+            throw AuthOperationException.relationConflict(
+                    "This data scope does not accept explicit references.");
         }
     }
 
@@ -749,13 +753,6 @@ class AccountAdminService {
         } catch (AuthValidationException exception) {
             throw AuthOperationException.passwordPolicyViolation(exception.getMessage());
         }
-    }
-
-    private String normalizeUsername(String username) {
-        if (username == null) {
-            return "";
-        }
-        return Normalizer.normalize(username.strip(), Normalizer.Form.NFKC).toUpperCase(Locale.ROOT);
     }
 
     private void requireOne(int affectedRows) {

@@ -3,6 +3,7 @@ package com.fams.scrap;
 import com.fams.asset.AssetHandoverPort;
 import com.fams.asset.AssetScrapPort;
 import com.fams.auth.RequisitionActorContext;
+import com.fams.contract.ErrorResponses;
 import com.fams.product.contract.model.ErrorResponse;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -293,32 +294,24 @@ public class ScrapController {
 
     @ExceptionHandler(com.fams.repair.RepairFailure.class)
     ResponseEntity<ErrorResponse> repairRejection(com.fams.repair.RepairFailure failure, HttpServletRequest request) {
-        UUID id = request.getAttribute("fams.request.id") instanceof UUID value ? value : UUID.randomUUID();
-        return ResponseEntity.status(failure.status()).body(new ErrorResponse(failure.getMessage(),
-                failure.getMessage(), id, Map.of()));
+        return ErrorResponses.response(failure.status(), failure.getMessage(), request);
     }
 
     @ExceptionHandler(com.fams.loan.LoanRepairPort.Failure.class)
     ResponseEntity<ErrorResponse> repairLoanRejection(com.fams.loan.LoanRepairPort.Failure failure,
             HttpServletRequest request) {
-        UUID id = request.getAttribute("fams.request.id") instanceof UUID value ? value : UUID.randomUUID();
-        return ResponseEntity.status(409).body(new ErrorResponse(failure.getMessage(),
-                failure.getMessage(), id, Map.of()));
+        return ErrorResponses.response(409, failure.getMessage(), request);
     }
 
     @ExceptionHandler(com.fams.loss.LossFailure.class)
     ResponseEntity<ErrorResponse> lossRejection(com.fams.loss.LossFailure failure, HttpServletRequest request) {
-        UUID id = request.getAttribute("fams.request.id") instanceof UUID value ? value : UUID.randomUUID();
-        return ResponseEntity.status(failure.status()).body(new ErrorResponse(failure.getMessage(),
-                failure.getMessage(), id, Map.of()));
+        return ErrorResponses.response(failure.status(), failure.getMessage(), request);
     }
 
     @ExceptionHandler(com.fams.loan.LoanLossPort.Failure.class)
     ResponseEntity<ErrorResponse> loanRejection(com.fams.loan.LoanLossPort.Failure failure,
             HttpServletRequest request) {
-        UUID id = request.getAttribute("fams.request.id") instanceof UUID value ? value : UUID.randomUUID();
-        return ResponseEntity.status(409).body(new ErrorResponse(failure.getMessage(),
-                failure.getMessage(), id, Map.of()));
+        return ErrorResponses.response(409, failure.getMessage(), request);
     }
 
     @ExceptionHandler(AssetHandoverPort.Failure.class)

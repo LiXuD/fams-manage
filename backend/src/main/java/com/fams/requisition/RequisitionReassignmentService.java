@@ -1,8 +1,5 @@
 package com.fams.requisition;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -13,6 +10,8 @@ import java.util.Map;
 import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.Role;
+import com.fams.business.ReassignmentSnapshot;
+import com.fams.persistence.StoredFingerprint;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
@@ -156,18 +155,13 @@ class RequisitionReassignmentService {
         if (!Boolean.TRUE.equals(input.unsynchronizedResultsChecked())) {
             throw RequisitionFailure.invalid("REQUISITION_REASSIGNMENT_CHECK_REQUIRED"); }
         var checks = checks(id);
-        if (checks.size() != input.items().size()
-                || input.items().stream().map(RequisitionReassignmentController.Item::id).distinct().count()
-                    != checks.size()) { throw RequisitionFailure.conflict(
-                            "REQUISITION_REASSIGNMENT_SNAPSHOT_CHANGED"); }
-        for (var item : checks) {
-            var submitted = input.items().stream().filter(i -> Long.toString(i.id()).equals(item.id()))
-                    .findFirst().orElseThrow(() -> RequisitionFailure.conflict(
-                            "REQUISITION_REASSIGNMENT_SNAPSHOT_CHANGED"));
-            if (submitted.version() != item.version() || !submitted.status().equals(item.status())
-                    || submitted.assetVersion() != item.assetVersion()
-                    || submitted.lockVersion() != item.lockVersion()) {
-                throw RequisitionFailure.conflict("REQUISITION_REASSIGNMENT_SNAPSHOT_CHANGED"); }
+        var lockedItems = checks.stream().map(item -> new ReassignmentSnapshot(
+                item.id(), item.version(), item.status(), item.assetVersion(), item.lockVersion())).toList();
+        var proposedItems = input.items().stream().map(item -> new ReassignmentSnapshot(
+                Long.toString(item.id()), item.version(), item.status(), item.assetVersion(),
+                    item.lockVersion())).toList();
+        if (!ReassignmentSnapshot.matches(lockedItems, proposedItems)) {
+            throw RequisitionFailure.conflict("REQUISITION_REASSIGNMENT_SNAPSHOT_CHANGED");
         }
         Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
         db.update("UPDATE fams_requisition_ownership SET processor_account_id=?,"
@@ -251,9 +245,6 @@ class RequisitionReassignmentService {
     }
 
     private String digest(long id, long version, Object input) {
-        try {
-            return java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(
-                    (id + ":" + version + ":" + json.writeValueAsString(input)).getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
+        return StoredFingerprint.reassignment(json, id, version, input);
     }
 }

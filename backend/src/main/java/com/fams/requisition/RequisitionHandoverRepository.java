@@ -1,5 +1,7 @@
 package com.fams.requisition;
 
+import com.fams.auth.AccountQueries;
+
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -167,9 +169,6 @@ class RequisitionHandoverRepository {
     }
 
     Long receiverAccount(long employeeId) {
-        return db.queryForList("""
-                SELECT id FROM fams_system_account WHERE employee_id=? AND status='ENABLED'
-                """, Long.class, employeeId).stream().findFirst().orElse(null);
+        return AccountQueries.enabledAccountForEmployee(db, employeeId);
     }
-
 }

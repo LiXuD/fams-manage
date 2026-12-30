@@ -1,13 +1,12 @@
 package com.fams.attachment;
 
 import java.io.IOException;
-import java.security.MessageDigest;
 import java.time.Clock;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import com.fams.auth.AttachmentReaderContext;
+import com.fams.persistence.StoredFingerprint;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
@@ -132,7 +131,6 @@ public class AttachmentReadService {
     }
     private AttachmentAccessFailure missing() { return new AttachmentAccessFailure(404, "ATTACHMENT_NOT_FOUND"); }
     private String hash(byte[] bytes) {
-        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }
-        catch (java.security.NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
+        return StoredFingerprint.hash(bytes);
     }
 }

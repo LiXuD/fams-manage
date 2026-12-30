@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.TestWorkers;
+
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -17,7 +19,6 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import com.fams.product.contract.model.NumberingTarget;
@@ -380,6 +381,67 @@ class IdentityMasterDataHttpTest {
                 warehouseOperator, Map.of()).statusCode());
         assertEquals(0, jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM fams_brand WHERE code_normalized = 'OTHER'", Integer.class));
+    }
+
+    @Test
+    void historicalLocationCycleRejectsNewDescendantAndLeavesNoPartialWrite() throws Exception {
+        var admin = login("admin");
+        String path = "/api/v1/locations";
+        long first = createCatalogNode(admin, path, "AREA-A", null, "parentLocation");
+        long second = createCatalogNode(admin, path, "AREA-B", first, "parentLocation");
+        assertEquals(1, jdbcTemplate.update("UPDATE fams_location SET parent_id=? WHERE id=? AND parent_id IS NULL",
+                second, first));
+        try {
+            rejectCyclicParent(admin, path, first, "parentLocation", "LOCATION_CYCLE");
+            assertEquals(0, jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM fams_location WHERE code='LOOP-CHILD'", Integer.class));
+        } finally {
+            jdbcTemplate.update("UPDATE fams_location SET parent_id=NULL WHERE id=? AND parent_id=?", first, second);
+        }
+        createCatalogNode(admin, path, "LOOP-CHILD", first, "parentLocation");
+    }
+
+    @Test
+    void historicalCategoryCycleRejectsNewDescendantAndLeavesNoPartialWrite() throws Exception {
+        var admin = login("admin");
+        String path = "/api/v1/asset-categories";
+        long first = createCatalogNode(admin, path, "TYPE-A", null, "parentCategory");
+        long second = createCatalogNode(admin, path, "TYPE-B", first, "parentCategory");
+        assertEquals(1, jdbcTemplate.update(
+                "UPDATE fams_asset_category SET parent_id=? WHERE id=? AND parent_id IS NULL", second, first));
+        try {
+            rejectCyclicParent(admin, path, first, "parentCategory", "ASSET_CATEGORY_CYCLE");
+            assertEquals(0, jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM fams_asset_category WHERE code='LOOP-CHILD'", Integer.class));
+        } finally {
+            jdbcTemplate.update("UPDATE fams_asset_category SET parent_id=NULL WHERE id=? AND parent_id=?", first, second);
+        }
+        createCatalogNode(admin, path, "LOOP-CHILD", first, "parentCategory");
+    }
+
+    private long createCatalogNode(Session admin, String path, String code, Long parent, String field) throws Exception {
+        var response = postCatalogNode(admin, path, code, parent, field);
+        assertEquals(201, response.statusCode(), response.body());
+        return Long.parseLong(JSON.readTree(response.body()).path("id").asText());
+    }
+
+    private void rejectCyclicParent(Session admin, String path, long parent, String field, String code)
+            throws Exception {
+        var response = postCatalogNode(admin, path, "LOOP-CHILD", parent, field);
+        assertEquals(409, response.statusCode(), response.body());
+        assertEquals(code, JSON.readTree(response.body()).path("code").asText());
+    }
+
+    private HttpResponse<String> postCatalogNode(Session admin, String path, String code, Long parent, String field)
+            throws Exception {
+        var body = JSON.createObjectNode().put("code", code).put("name", code);
+        if ("parentLocation".equals(field)) {
+            body.put("type", "AREA");
+        }
+        if (parent != null) {
+            body.putObject(field).put("id", parent.toString()).put("version", 0);
+        }
+        return request("POST", path, body.toString(), admin, writeHeaders(java.util.UUID.randomUUID().toString(), admin));
     }
 
     @Test
@@ -1023,7 +1085,7 @@ class IdentityMasterDataHttpTest {
         numberAllocations.voidReservation(first.get(1).id());
         assertThrows(MasterDataOperationException.class,
                 () -> numberAllocations.markUsed(first.get(1).id()));
-        try (var pool = Executors.newFixedThreadPool(8)) {
+        try (var pool = TestWorkers.fixed(8)) {
             List<Future<List<NumberReservation>>> futures = new ArrayList<>();
             for (int index = 0; index < 8; index++) {
                 futures.add(pool.submit(() -> numberAllocations.reserve(NumberingTarget.ASSET,
@@ -1284,6 +1346,22 @@ class IdentityMasterDataHttpTest {
                 versionedHeaders("66666666-6666-4666-8666-666666666666", admin, 9));
         assertEquals(409, stale.statusCode());
         assertEquals("MASTER_DATA_VERSION_CONFLICT", JSON.readTree(stale.body()).path("code").asText());
+    }
+
+    @Test
+    void rootOrganizationImportPreservesAbsentParentAndReplaysOnce() throws Exception {
+        Session admin = login("admin");
+        String csv = "recordType,action,code,displayName,parentCode,organizationCode,phone,expectedVersion\n"
+                + "ORGANIZATION,UPDATE,ROOT,Updated Root,,,,0\n";
+        var headers = csvHeaders("3a503523-2fc2-472b-84e3-c3283425e8ea", admin);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var response = request("POST", "/api/v1/identity-imports", csv, admin, headers);
+            assertEquals(200, response.statusCode(), response.body());
+            assertEquals(1, JSON.readTree(response.body()).path("updatedRows").asInt());
+        }
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM fams_organization WHERE id=1 AND parent_id IS NULL "
+                        + "AND name='Updated Root' AND version=1", Integer.class));
     }
 
     @Test

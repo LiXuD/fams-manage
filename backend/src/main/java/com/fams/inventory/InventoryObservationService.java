@@ -6,6 +6,7 @@ import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.Role;
 import com.fams.inventory.InventoryTaskRepository.Item;
 import com.fams.inventory.InventoryTaskRepository.Task;
+import com.fams.persistence.StoredFingerprint;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,13 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import tools.jackson.databind.ObjectMapper;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -281,6 +279,21 @@ public class InventoryObservationService {
         if (List.of("DRAFT", "READY", "DELETED").contains(status)) {
             throw new InventoryFailure(409, "INVENTORY_NOT_COLLECTING");
         }
+        var classification = observationReceipt(input, status, time, item, current, received);
+        var submission = new Submission(current, binding, received, payload, time);
+        storeObservation(input, classification, submission, task);
+        Long observation = observations.observationId(taskId, input.eventId().toString());
+        applyObservation(task, observation, received, input, classification);
+        auditObservation(current, received, actor, task, classification);
+        LOG.info("Inventory observation submitted for task {} by actor {}.", taskId, actor.id());
+        return classification.receipt();
+    }
+
+    private record Classification(SealViews.ObservationReceipt receipt, String fact, boolean terminal, String outcome) { }
+
+    private Classification observationReceipt(InventoryObservationInput.Observation input, String status,
+            InventoryObservationTime.Result time, InventoryTaskRepository.Item item,
+            RequisitionActorContext.Current current, Instant received) {
         String outcome;
         var differences = new java.util.ArrayList<String>();
         String fact = sha(json.writeValueAsString(input.actual()));
@@ -315,15 +328,23 @@ public class InventoryObservationService {
                         differences,
                         received.toString(),
                         "EXPIRED".equals(outcome));
+        return new Classification(receipt, fact, terminal, outcome);
+    }
+
+    private record Submission(RequisitionActorContext.Current current, Long binding, Instant received,
+            String payload, InventoryObservationTime.Result time) { }
+
+    private void storeObservation(InventoryObservationInput.Observation input, Classification classification,
+            Submission submission, InventoryTaskRepository.Task task) {
         // Expiry retains only minimal refusal metadata, never a new late-evidence body.
-        String facts = "EXPIRED".equals(outcome) ? "{}" : json.writeValueAsString(input);
-        if ("EXPIRED".equals(outcome)) {
-            var scope = observations.uploadScope(taskId, input.eventId().toString(), false);
+        String facts = "EXPIRED".equals(classification.outcome()) ? "{}" : json.writeValueAsString(input);
+        if ("EXPIRED".equals(classification.outcome())) {
+            var scope = observations.uploadScope(task.id(), input.eventId().toString(), false);
             var evidence = attachments.getIfAvailable();
             if (evidence != null && scope != null) {
                 evidence.discard("INVENTORY_EVENT", scope.id(), "EVENT_EXPIRED");
                 db.update("UPDATE fams_inventory_upload_scope SET discarded_at=? WHERE id=?",
-                        timestamp(received), scope.id());
+                        timestamp(submission.received()), scope.id());
             }
         }
         db.update(
@@ -334,50 +355,53 @@ public class InventoryObservationService {
                     + "calibrated_persisted_at,calibration_id,received_at,facts_json,payload_sha256,fact_sha256,"
                     + "outcome,receipt_json)"
                     + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                taskId,
+                task.id(),
                 input.eventId().toString(),
-                current.id(),
-                binding,
+                submission.current().id(),
+                submission.binding(),
                 input.deviceId().toString(),
                 input.itemId(),
                 input.assignmentVersion(),
                 input.recheckGeneration(),
                 input.assetVersion(),
                 input.source(),
-                "EXPIRED".equals(outcome) ? null : input.assetCode(),
+                "EXPIRED".equals(classification.outcome()) ? null : input.assetCode(),
                 timestamp(input.rawObservedAt()),
                 timestamp(input.firstPersistedAt()),
                 timestamp(input.expiresAt()),
-                timestamp(time.observedAt()),
-                timestamp(time.persistedAt()),
+                timestamp(submission.time().observedAt()),
+                timestamp(submission.time().persistedAt()),
                 input.calibrationId() == null ? null : input.calibrationId().toString(),
-                timestamp(received),
+                timestamp(submission.received()),
                 facts,
-                payload,
-                fact,
-                outcome,
-                json.writeValueAsString(receipt));
+                submission.payload(),
+                classification.fact(),
+                classification.outcome(),
+                json.writeValueAsString(classification.receipt()));
         db.update(
                 "UPDATE fams_inventory_upload_scope SET submitted_at=? WHERE task_id=? AND"
                     + " client_event_id=?",
-                timestamp(received),
-                taskId,
+                timestamp(submission.received()),
+                task.id(),
                 input.eventId().toString());
-        Long observation = observations.observationId(taskId, input.eventId().toString());
-        if (terminal && !"EXPIRED".equals(outcome)) {
+    }
+
+    private void applyObservation(InventoryTaskRepository.Task task, Long observation, Instant received,
+            InventoryObservationInput.Observation input, Classification classification) {
+        if (classification.terminal() && !"EXPIRED".equals(classification.outcome())) {
             late.append(
                     new InventoryLateEvidencePort.Task(task.id(), task.taskStatus(), task.version()),
                     java.util.Objects.requireNonNull(observation));
         }
-        if ("CONFLICT_REVIEW".equals(outcome) || "DIFFERENCE_REVIEW".equals(outcome)) {
+        if ("CONFLICT_REVIEW".equals(classification.outcome()) || "DIFFERENCE_REVIEW".equals(classification.outcome())) {
             db.update("""
                     INSERT INTO fams_todo
                         (pool_type,business_type,business_id,todo_type,todo_status,opened_at)
                     VALUES ('ASSET_ADMIN','INVENTORY_OBSERVATION',?,?,'OPEN',?)
-                    """, observation, outcome.equals("CONFLICT_REVIEW") ? "INVENTORY_CONFLICT" : "INVENTORY_DIFFERENCE",
+                    """, observation, classification.outcome().equals("CONFLICT_REVIEW") ? "INVENTORY_CONFLICT" : "INVENTORY_DIFFERENCE",
                     timestamp(received));
         }
-        if (receipt.counted()) {
+        if (classification.receipt().counted()) {
             db.update(
                     "INSERT INTO"
                         + " fams_inventory_round_result(item_id,recheck_generation,observation_id,fact_sha256)"
@@ -385,26 +409,30 @@ public class InventoryObservationService {
                     input.itemId(),
                     input.recheckGeneration(),
                     observation,
-                    fact);
+                    classification.fact());
             db.update(
                     "UPDATE fams_inventory_item SET result_count=result_count+1 WHERE id=?",
                     input.itemId());
         }
-        if (!terminal && !"EXPIRED".equals(outcome)) {
+        if (!classification.terminal() && !"EXPIRED".equals(classification.outcome())) {
             db.update(
                     "UPDATE fams_inventory_task SET"
                         + " captured_result_count=captured_result_count+1,version=version+1,updated_at=?"
                         + " WHERE id=?",
                     timestamp(received),
-                    taskId);
+                    task.id());
         }
+    }
+
+    private void auditObservation(RequisitionActorContext.Current current, Instant received,
+            RequisitionActorContext.Actor actor, InventoryTaskRepository.Task task, Classification classification) {
         db.update(
                 "INSERT INTO"
                     + " fams_inventory_task_event(task_id,actor_account_id,action,detail_json,occurred_at)"
                     + " VALUES (?,?,'INVENTORY_OBSERVED',?,?)",
-                taskId,
+                task.id(),
                 current.id(),
-                json.writeValueAsString(receipt),
+                json.writeValueAsString(classification.receipt()),
                 timestamp(received));
         db.update(
                 "INSERT INTO"
@@ -414,13 +442,11 @@ public class InventoryObservationService {
                 actor.requestId().toString(),
                 current.id(),
                 current.roles().stream().map(Enum::name).sorted().findFirst().orElseThrow(),
-                taskId,
+                task.id(),
                 task.version(),
-                task.version() + (!terminal && !"EXPIRED".equals(outcome) ? 1 : 0),
+                task.version() + (!classification.terminal() && !"EXPIRED".equals(classification.outcome()) ? 1 : 0),
                 timestamp(received),
-                json.writeValueAsString(receipt));
-        LOG.info("Inventory observation submitted for task {} by actor {}.", taskId, actor.id());
-        return receipt;
+                json.writeValueAsString(classification.receipt()));
     }
 
     private Task task(RequisitionActorContext.Current current, long id) {
@@ -471,6 +497,18 @@ public class InventoryObservationService {
             Long binding,
             InventoryObservationInput.Observation input,
             boolean inspectPhotos) {
+        validateSourceAndCustody(input);
+        validateObservationIdentifiers(input);
+        requireFindingEvidence(input);
+        if (input.actual().responsibleEmployeeId() != null
+                && !observations.containsResponsibleEmployee(task, input.actual().responsibleEmployeeId().toString())) {
+            throw new InventoryFailure(403, "INVENTORY_PERSON_OUTSIDE_TASK");
+        }
+        requireCompleteFacts(input);
+        verifyPhotoScope(task, input, inspectPhotos, actor, binding);
+    }
+
+    private static void validateSourceAndCustody(InventoryObservationInput.Observation input) {
         if (!List.of("SCAN", "CODE", "MANUAL").contains(input.source())
                 || !List.of("GOOD", "DAMAGED", "UNKNOWN").contains(input.actual().condition())) {
             throw new InventoryFailure(400, "INVENTORY_FACT_INVALID");
@@ -484,6 +522,9 @@ public class InventoryObservationService {
                         .contains(input.actual().custodyType())) {
             throw new InventoryFailure(400, "INVENTORY_CUSTODY_INVALID");
         }
+    }
+
+    private static void validateObservationIdentifiers(InventoryObservationInput.Observation input) {
         if (input.itemId() != null && input.itemId() <= 0
                 || input.actual().locationId() != null && input.actual().locationId() <= 0
                 || input.actual().responsibleEmployeeId() != null
@@ -491,6 +532,9 @@ public class InventoryObservationService {
                 || input.assetVersion() != null && input.assetVersion() < 0) {
             throw new InventoryFailure(400, "INVENTORY_IDENTIFIER_INVALID");
         }
+    }
+
+    private static void requireFindingEvidence(InventoryObservationInput.Observation input) {
         if ((input.itemId() == null || "DAMAGED".equals(input.actual().condition()))
                 && input.photoIds().isEmpty()) {
             throw new InventoryFailure(400, "INVENTORY_PHOTO_REQUIRED");
@@ -500,22 +544,23 @@ public class InventoryObservationService {
                         || input.actual().description().isBlank())) {
             throw new InventoryFailure(400, "INVENTORY_FINDING_DESCRIPTION_REQUIRED");
         }
-        if (input.actual().responsibleEmployeeId() != null
-                && !observations.containsResponsibleEmployee(task, input.actual().responsibleEmployeeId().toString())) {
-            throw new InventoryFailure(403, "INVENTORY_PERSON_OUTSIDE_TASK");
-        }
-        if ((input.actual().locationId() == null
-                        || input.actual().custodyType() == null
-                        || !"STORAGE".equals(input.actual().custodyType())
-                                && input.actual().responsibleEmployeeId() == null
-                        || "UNKNOWN".equals(input.actual().condition()))
-                && (input.actual().unknownReason() == null
-                        || input.actual().unknownReason().isBlank())) {
+    }
+
+    private static void requireCompleteFacts(InventoryObservationInput.Observation input) {
+        var actual = input.actual();
+        boolean custodianMissing = !"STORAGE".equals(actual.custodyType()) && actual.responsibleEmployeeId() == null;
+        boolean incomplete = actual.locationId() == null || actual.custodyType() == null
+                || custodianMissing || "UNKNOWN".equals(actual.condition());
+        if (incomplete && (actual.unknownReason() == null || actual.unknownReason().isBlank())) {
             throw new InventoryFailure(400, "INVENTORY_UNKNOWN_REASON_REQUIRED");
         }
         if (input.photoIds().stream().distinct().count() != input.photoIds().size()) {
             throw new InventoryFailure(400, "INVENTORY_PHOTO_DUPLICATE");
         }
+    }
+
+    private void verifyPhotoScope(long task, InventoryObservationInput.Observation input,
+            boolean inspectPhotos, RequisitionActorContext.Current actor, Long binding) {
         // Expiry skips reading disposed bytes, never authorization to dispose another scope.
         var scope = observations.uploadScope(task, input.eventId().toString(), false);
         if (scope == null) {
@@ -614,13 +659,6 @@ public class InventoryObservationService {
     }
 
     private String sha(String value) {
-        try {
-            return HexFormat.of()
-                    .formatHex(
-                            MessageDigest.getInstance("SHA-256")
-                                    .digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (java.security.NoSuchAlgorithmException error) {
-            throw new IllegalStateException(error);
-        }
+        return StoredFingerprint.hash(value);
     }
 }

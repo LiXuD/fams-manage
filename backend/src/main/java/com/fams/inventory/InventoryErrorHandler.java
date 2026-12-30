@@ -1,5 +1,7 @@
 package com.fams.inventory;
 
+import static com.fams.contract.ErrorResponses.response;
+
 import com.fams.product.contract.model.ErrorResponse;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -13,9 +15,6 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-
-import java.util.Map;
-import java.util.UUID;
 
 @Profile("fams-product")
 @Order(-2)
@@ -41,18 +40,5 @@ class InventoryErrorHandler {
         } else {
             LOG.warn("Inventory request rejected: path={}, code={}", request.getRequestURI(), code);
         }
-    }
-
-    private ResponseEntity<ErrorResponse> response(
-            int status, String code, HttpServletRequest request) {
-        return ResponseEntity.status(status)
-                .body(
-                        new ErrorResponse(
-                                code,
-                                code,
-                                request.getAttribute("fams.request.id") instanceof UUID id
-                                        ? id
-                                        : UUID.randomUUID(),
-                                Map.of()));
     }
 }

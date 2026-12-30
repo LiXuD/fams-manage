@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.NativeProcess;
+import com.fams.testsupport.TestWorkers;
+
 import com.fams.attachment.MalwareScanner;
 import com.fams.auth.RepairHttpRuntimeCase.Session;
 import com.fams.reminder.BusinessReminderService;
@@ -44,7 +47,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Actual HTTP/MySQL/owner ports; only external identity and scanner outcomes are fixtures. */
@@ -493,28 +495,14 @@ class RepairFactoryHttpRuntimeCase {
         builder.environment().put("FAMS_TEST_FACTORY_INITIAL", initial ? "1" : "0");
         builder.environment().put("FAMS_TEST_FACTORY_PRICED", priced ? "1" : "0");
         builder.environment().put("FAMS_TEST_FACTORY_PARTS", parts ? "1" : "0");
-        var process = builder.start();
-        try {
-            assertTrue(process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS));
-            var output =
-                    new String(
-                            process.getInputStream().readAllBytes(),
-                            java.nio.charset.StandardCharsets.UTF_8);
-            assertEquals(0, process.exitValue(), output);
-            assertTrue(output.contains("\"nativeFactoryClosed\":true"), output);
-            if (parts) {
-                assertTrue(output.contains("\"nativePartsObserved\":true"), output);
-                assertTrue(output.contains("\"committedPartsOriginalReplay\":true"), output);
-                assertTrue(output.contains("\"partsImmutable\":true"), output);
-            }
-            System.out.println(output.strip());
-        } finally {
-            if (process.isAlive()) {
-                process.descendants().forEach(ProcessHandle::destroyForcibly);
-                process.destroyForcibly();
-                assertTrue(process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS));
-            }
+        String output = NativeProcess.run(builder, 60);
+        assertTrue(output.contains("\"nativeFactoryClosed\":true"), output);
+        if (parts) {
+            assertTrue(output.contains("\"nativePartsObserved\":true"), output);
+            assertTrue(output.contains("\"committedPartsOriginalReplay\":true"), output);
+            assertTrue(output.contains("\"partsImmutable\":true"), output);
         }
+        System.out.println(output.strip());
         assertEquals("IN_STOCK", lifecycle());
         assertEquals(
                 3L,
@@ -609,7 +597,7 @@ class RepairFactoryHttpRuntimeCase {
         String id = submittedForInitialApproval();
         var decision = initialDecision();
         Session another = login(10);
-        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var pool = TestWorkers.fixed(2);
         try {
             var first =
                     pool.submit(
@@ -900,7 +888,7 @@ class RepairFactoryHttpRuntimeCase {
         var input = replacementInput(id, round, object);
         long version = privateDetail(fixture.warehouse, id).path("version").asLong();
         String operation = path(id, "/rounds/" + round + "/replacements");
-        try (var threads = Executors.newFixedThreadPool(2)) {
+        try (var threads = TestWorkers.fixed(2)) {
             var first = threads.submit(() -> post(fixture.warehouse, operation, version, key(), input));
             var second = threads.submit(() -> post(fixture.warehouse, operation, version, key(), input));
             var replies = List.of(first.get(), second.get());
@@ -1088,24 +1076,13 @@ class RepairFactoryHttpRuntimeCase {
         builder.environment().put("FAMS_TEST_REPAIR_GRANTS", JSON.writeValueAsString(grants));
         builder.environment().put("FAMS_TEST_REPLACEMENT_REPAIR", id);
         builder.environment().put("FAMS_TEST_REPLACEMENT_ROUND", round);
-        var process = builder.start();
         JsonNode result;
-        try {
-            assertTrue(process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS));
-            String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            assertEquals(0, process.exitValue(), output);
-            assertTrue(output.contains("\"nativeReplacementDraft\":true"), output);
-            assertTrue(output.contains("\"replacementOriginalReplay\":true"), output);
-            result = JSON.readTree(output.lines().filter(line -> line.startsWith("{"))
-                    .reduce((first, second) -> second).orElseThrow());
-            System.out.println(output.strip());
-        } finally {
-            if (process.isAlive()) {
-                process.descendants().forEach(ProcessHandle::destroyForcibly);
-                process.destroyForcibly();
-                assertTrue(process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS));
-            }
-        }
+        String output = NativeProcess.run(builder, 60);
+        assertTrue(output.contains("\"nativeReplacementDraft\":true"), output);
+        assertTrue(output.contains("\"replacementOriginalReplay\":true"), output);
+        result = JSON.readTree(output.lines().filter(line -> line.startsWith("{"))
+                .reduce((first, second) -> second).orElseThrow());
+        System.out.println(output.strip());
         String asset = result.path("replacementAssetId").asText();
         var card = ownerOk(ownerCall(fixture.warehouse, "GET", "/assets/" + asset, null, 0));
         assertEquals("DRAFT", card.path("cardStage").asText());
@@ -1409,7 +1386,7 @@ class RepairFactoryHttpRuntimeCase {
         body.put("reason", "Both final facts checked against the same pending round");
         body.put("finalAmountChecked", true);
         body.set("evidenceIds", JSON.createArrayNode());
-        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+        try (var pool = TestWorkers.fixed(2)) {
             var first =
                     pool.submit(
                             () ->
@@ -1512,7 +1489,7 @@ class RepairFactoryHttpRuntimeCase {
         var body = movement(id, round, fixture.warehouse, false, "RESTORED");
         long predictedVersion = detail.path("version").asLong() + 1;
         try (var blocker = Objects.requireNonNull(db.getDataSource()).getConnection();
-                var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+                var pool = TestWorkers.fixed(1)) {
             blocker.setAutoCommit(false);
             try (var query =
                     blocker.prepareStatement(
@@ -2164,7 +2141,7 @@ class RepairFactoryHttpRuntimeCase {
         var decision = scopeDecision(detail, "APPROVE");
         Session otherAdmin = login(10);
         long version = detail.path("version").asLong();
-        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var pool = TestWorkers.fixed(2);
         try {
             var first =
                     pool.submit(
@@ -3062,7 +3039,7 @@ class RepairFactoryHttpRuntimeCase {
         var body = partsBody(id, round, "OLD-PRIVATE-MEMORY", "NEW-PRIVATE-MEMORY");
         long version = privateDetail(fixture.warehouse, id).path("version").asLong();
         String route = path(id, "/rounds/" + round + "/parts"), firstKey = key(), secondKey = key();
-        var pool = Executors.newFixedThreadPool(2);
+        var pool = TestWorkers.fixed(2);
         int first;
         try {
             var one = pool.submit(() -> post(fixture.warehouse, route, version, firstKey, body));

@@ -1,6 +1,7 @@
 package com.fams.inventory;
 
 import com.fams.auth.RequisitionActorContext;
+import com.fams.persistence.LockRetry;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -46,17 +47,7 @@ class InventorySealController {
             @RequestHeader("If-Match-Version") @PositiveOrZero long version,
             @Valid @RequestBody InventorySealInput input) {
         var actor = actors.capture();
-        for (int attempt = 0; ; attempt++) {
-            try {
-                return sealing.seal(actor, task, version, key, input);
-            } catch (org.springframework.dao.CannotAcquireLockException transientConflict) {
-                // The proxied service has rolled back. Reauthorize and retry the exact operation
-                // once.
-                if (attempt >= 1) {
-                    throw transientConflict;
-                }
-            }
-        }
+        return LockRetry.retry(() -> sealing.seal(actor, task, version, key, input));
     }
 
     @GetMapping("/tasks/{task}/report")

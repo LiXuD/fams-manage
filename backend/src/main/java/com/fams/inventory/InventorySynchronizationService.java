@@ -19,15 +19,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import tools.jackson.databind.ObjectMapper;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -158,7 +155,7 @@ public class InventorySynchronizationService {
         }
         var task = reads.lockedTask(taskId);
         participant(taskId, current.id());
-        String payload = sha(version + ":" + json.writeValueAsString(input));
+        String payload = InventoryFingerprint.hash(version + ":" + json.writeValueAsString(input));
         var replay = replay(taskId, key, payload, current, binding,
                 SealViews.SyncDeclarationReceipt.class);
         if (replay != null) {
@@ -176,22 +173,8 @@ public class InventorySynchronizationService {
             throw new InventoryFailure(403, "INVENTORY_SYNC_IDENTITY_INVALID");
         }
         var now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
-        db.update(
-                "INSERT INTO fams_inventory_sync_declaration"
-                    + "(task_id,actor_account_id,binding_id,binding_version,device_id,assignment_version,"
-                    + "observation_watermark,queue_digest,unresolved_count,declared_at)"
-                    + " VALUES (?,?,?,?,?,?,?,?,?,?)",
-                taskId,
-                current.id(),
-                binding,
-                state.bindingVersion(),
-                input.deviceId().toString(),
-                input.assignmentVersion(),
-                Long.parseLong(input.observationWatermark()),
-                sha(input.queueSnapshot()),
-                input.unresolvedCount(),
-                Timestamp.from(now));
-        long id = Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
+        long id = reads.saveDeclaration(taskId, current.id(), binding, state.bindingVersion(),
+                input, InventoryFingerprint.hash(input.queueSnapshot()), now);
         db.update(
                 "UPDATE fams_inventory_task SET version=version+1,updated_at=? WHERE id=?",
                 Timestamp.from(now),
@@ -213,19 +196,7 @@ public class InventorySynchronizationService {
                 "SYNCHRONIZATION_DECLARED",
                 json.writeValueAsString(response),
                 Timestamp.from(now));
-        db.update(
-                "INSERT INTO fams_audit_event"
-                    + "(request_id,actor_account_id,actor_role,action,resource_type,resource_id,"
-                    + "before_version,after_version,occurred_at,detail_json) VALUES"
-                    + " (?,?,?,'SYNCHRONIZATION_DECLARED','INVENTORY_TASK',?,?,?,?,?)",
-                actor.requestId().toString(),
-                current.id(),
-                current.roles().stream().map(Enum::name).sorted().findFirst().orElseThrow(),
-                taskId,
-                version,
-                version + 1,
-                Timestamp.from(now),
-                json.writeValueAsString(response));
+        auditDeclaration(actor, current, taskId, version, now, response);
         db.update(
                 "INSERT INTO fams_inventory_sync_receipt"
                     + "(task_id,request_id,actor_account_id,binding_id,payload_sha256,response_json,created_at)"
@@ -239,6 +210,23 @@ public class InventorySynchronizationService {
                 Timestamp.from(now));
         LOG.info("Device synchronization declaration committed for task {} by actor {}.", taskId, actor.id());
         return response;
+    }
+
+    private void auditDeclaration(RequisitionActorContext.Actor actor, RequisitionActorContext.Current current,
+            long taskId, long version, Instant now, SealViews.SyncDeclarationReceipt response) {
+        db.update(
+                "INSERT INTO fams_audit_event"
+                    + "(request_id,actor_account_id,actor_role,action,resource_type,resource_id,"
+                    + "before_version,after_version,occurred_at,detail_json) VALUES"
+                    + " (?,?,?,'SYNCHRONIZATION_DECLARED','INVENTORY_TASK',?,?,?,?,?)",
+                actor.requestId().toString(),
+                current.id(),
+                current.roles().stream().map(Enum::name).sorted().findFirst().orElseThrow(),
+                taskId,
+                version,
+                version + 1,
+                Timestamp.from(now),
+                json.writeValueAsString(response));
     }
 
     /**
@@ -367,16 +355,5 @@ public class InventorySynchronizationService {
             throw new InventoryFailure(409, "INVENTORY_SYNC_REQUEST_CONFLICT");
         }
         return json.readValue(receipt.responseJson(), type);
-    }
-
-    private static String sha(String value) {
-        try {
-            return HexFormat.of()
-                    .formatHex(
-                            MessageDigest.getInstance("SHA-256")
-                                    .digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException failure) {
-            throw new IllegalStateException(failure);
-        }
     }
 }

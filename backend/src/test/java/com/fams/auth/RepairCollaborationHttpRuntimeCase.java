@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.TestWorkers;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -610,7 +612,7 @@ class RepairCollaborationHttpRuntimeCase {
     void actualConcurrentAdministratorsCreateOneInvitationAndAuditedLoser() throws Exception {
         String repair = submit(employee, 951020).path("id").asText();
         var second = login(10);
-        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+        try (var executor = TestWorkers.fixed(2)) {
             var ready = new java.util.concurrent.CountDownLatch(2);
             var start = new java.util.concurrent.CountDownLatch(1);
             var a =

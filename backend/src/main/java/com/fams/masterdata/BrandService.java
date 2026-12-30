@@ -1,12 +1,13 @@
 package com.fams.masterdata;
 
-import java.text.Normalizer;
+import static com.fams.masterdata.CatalogRules.normalizeCode;
+import static com.fams.masterdata.CatalogRules.optional;
+import static com.fams.masterdata.CatalogRules.requireOne;
+import static com.fams.masterdata.CatalogRules.required;
+
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -26,10 +27,9 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 class BrandService {
 
-    private static final Duration IDEMPOTENCY_RETENTION = Duration.ofHours(24);
     private final BrandRepository brandRepository;
     private final ManufacturerRepository manufacturerRepository;
-    private final IdentityMasterDataRepository identityMasterDataRepository;
+    private final CatalogWrites writes;
     private final MasterDataFingerprint fingerprint;
     private final ObjectMapper objectMapper;
     private final Clock clock;
@@ -37,13 +37,13 @@ class BrandService {
     BrandService(
             BrandRepository brandRepository,
             ManufacturerRepository manufacturerRepository,
-            IdentityMasterDataRepository identityMasterDataRepository,
+            CatalogWrites writes,
             MasterDataFingerprint fingerprint,
             ObjectMapper objectMapper,
             Clock authClock) {
         this.brandRepository = brandRepository;
         this.manufacturerRepository = manufacturerRepository;
-        this.identityMasterDataRepository = identityMasterDataRepository;
+        this.writes = writes;
         this.fingerprint = fingerprint;
         this.objectMapper = objectMapper;
         this.clock = authClock;
@@ -72,7 +72,7 @@ class BrandService {
     public Brand create(long actorId, BrandCreateRequest request, String key, UUID requestId) {
         String operation = "createBrand";
         String digest = fingerprint.of(operation, objectMapper.writeValueAsString(request));
-        Optional<Brand> replay = replay(actorId, operation, key, digest);
+        Optional<Brand> replay = writes.replay(actorId, operation, key, digest, Brand.class);
         if (replay.isPresent()) {
             return replay.orElseThrow();
         }
@@ -85,7 +85,7 @@ class BrandService {
                 optional(request.getDescription(), 500), manufacturerId, actorId, now);
         requireOne(brandRepository.insert(row));
         Brand result = get(row.getId());
-        audit(actorId, requestId, "BRAND_CREATED", row.getId(), now);
+        writes.audit(actorId, requestId, "BRAND_CREATED", row.getId(), now);
         record(actorId, operation, key, digest, 201, result);
         return result;
     }
@@ -96,7 +96,7 @@ class BrandService {
         String operation = "updateBrand";
         String digest = fingerprint.of(operation, Long.toString(id), Long.toString(expectedVersion),
                 objectMapper.writeValueAsString(request));
-        Optional<Brand> replay = replay(actorId, operation, key, digest);
+        Optional<Brand> replay = writes.replay(actorId, operation, key, digest, Brand.class);
         if (replay.isPresent()) {
             return replay.orElseThrow();
         }
@@ -114,7 +114,7 @@ class BrandService {
         requireOne(brandRepository.update(id, expectedVersion, code, normalizeCode(code), name,
                 manufacturerId, description, actorId, now));
         Brand result = get(id);
-        audit(actorId, requestId, "BRAND_UPDATED", id, now);
+        writes.audit(actorId, requestId, "BRAND_UPDATED", id, now);
         record(actorId, operation, key, digest, 200, result);
         return result;
     }
@@ -124,7 +124,7 @@ class BrandService {
             String reason, String key, UUID requestId) {
         String operation = enabled ? "enableBrand" : "disableBrand";
         String digest = fingerprint.of(operation, Long.toString(id), Long.toString(expectedVersion), reason);
-        Optional<Brand> replay = replay(actorId, operation, key, digest);
+        Optional<Brand> replay = writes.replay(actorId, operation, key, digest, Brand.class);
         if (replay.isPresent()) {
             return replay.orElseThrow();
         }
@@ -139,7 +139,7 @@ class BrandService {
         Instant now = clock.instant();
         requireOne(brandRepository.changeStatus(id, expectedVersion, status, actorId, now));
         Brand result = get(id);
-        audit(actorId, requestId, enabled ? "BRAND_ENABLED" : "BRAND_DISABLED", id, now);
+        writes.audit(actorId, requestId, enabled ? "BRAND_ENABLED" : "BRAND_DISABLED", id, now);
         record(actorId, operation, key, digest, 200, result);
         return result;
     }
@@ -196,28 +196,9 @@ class BrandService {
         }
     }
 
-    private Optional<Brand> replay(long actorId, String operation, String key, String digest) {
-        IdempotencyRow existing = identityMasterDataRepository.findIdempotency(
-                actorId, operation, key, clock.instant());
-        if (existing == null) {
-            return Optional.empty();
-        }
-        if (!existing.payloadSha256().equals(digest)) {
-            throw MasterDataOperationException.idempotencyConflict();
-        }
-        return Optional.of(objectMapper.readValue(existing.responseBodyJson(), Brand.class));
-    }
-
     private void record(long actorId, String operation, String key, String digest, int status, Brand result) {
-        Instant now = clock.instant();
-        requireOne(identityMasterDataRepository.insertIdempotency(actorId, operation, key, digest, status,
-                objectMapper.writeValueAsString(result), "BRAND", Long.parseLong(result.getId()),
-                result.getVersion(), now, now.plus(IDEMPOTENCY_RETENTION)));
-    }
-
-    private void audit(long actorId, UUID requestId, String action, long targetId, Instant now) {
-        requireOne(identityMasterDataRepository.insertAudit(actorId, requestId.toString(), now,
-                objectMapper.writeValueAsString(Map.of("action", action, "targetId", targetId))));
+        writes.record(actorId, operation, key, digest, status, result,
+                new CatalogWrites.Target("BRAND", result.getId(), result.getVersion()));
     }
 
     private Brand toBrand(BrandRow row) {
@@ -229,29 +210,5 @@ class BrandService {
         }
         result.setDescription(row.description());
         return result;
-    }
-
-    private String normalizeCode(String value) {
-        return Normalizer.normalize(value.strip(), Normalizer.Form.NFKC).toUpperCase(Locale.ROOT);
-    }
-
-    private String required(String value, int maximumLength, String field) {
-        if (value == null || value.isBlank() || value.strip().length() > maximumLength) {
-            throw MasterDataOperationException.invalid(field + " must be non-empty and within its limit.");
-        }
-        return value.strip();
-    }
-
-    private String optional(String value, int maximumLength) {
-        if (value != null && value.length() > maximumLength) {
-            throw MasterDataOperationException.invalid("Description exceeds its limit.");
-        }
-        return value;
-    }
-
-    private void requireOne(int count) {
-        if (count != 1) {
-            throw MasterDataOperationException.writeConflict("The catalog write was not applied.");
-        }
     }
 }

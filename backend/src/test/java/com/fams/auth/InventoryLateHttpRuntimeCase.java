@@ -3,6 +3,8 @@ package com.fams.auth;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fams.testsupport.NativeProcess;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -946,26 +948,12 @@ class InventoryLateHttpRuntimeCase {
                                         grant.accountId(),
                                         "bindingId",
                                         grant.bindingId())));
-        var process = builder.redirectErrorStream(true).start();
-        try {
-            assertTrue(process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS));
-            String output =
-                    new String(
-                            process.getInputStream().readAllBytes(),
-                            java.nio.charset.StandardCharsets.UTF_8);
-            assertEquals(0, process.exitValue(), output);
-            var proof = JSON.readTree(output.strip());
-            assertTrue(proof.path("nativeSupplementOriginalReplyRecovered").asBoolean());
-            assertTrue(proof.path("exactOriginalKeyPayloadAndVersion").asBoolean());
-            assertTrue(proof.path("immutableHistoryRead").asBoolean());
-            System.out.println("D6-18B3 native supplemental proof: " + proof);
-        } finally {
-            if (process.isAlive()) {
-                process.descendants().forEach(ProcessHandle::destroyForcibly);
-                process.destroyForcibly();
-                process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS);
-            }
-        }
+        String output = NativeProcess.run(builder, 60);
+        var proof = JSON.readTree(output.strip());
+        assertTrue(proof.path("nativeSupplementOriginalReplyRecovered").asBoolean());
+        assertTrue(proof.path("exactOriginalKeyPayloadAndVersion").asBoolean());
+        assertTrue(proof.path("immutableHistoryRead").asBoolean());
+        System.out.println("D6-18B3 native supplemental proof: " + proof);
         assertEquals(
                 before,
                 db.queryForMap("SELECT * FROM fams_inventory_sealed_report WHERE task_id=948000"));

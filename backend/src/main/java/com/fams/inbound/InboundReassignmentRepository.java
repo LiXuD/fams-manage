@@ -1,5 +1,7 @@
 package com.fams.inbound;
 
+import com.fams.auth.AccountQueries;
+
 import java.util.List;
 import java.util.Objects;
 
@@ -66,11 +68,7 @@ class InboundReassignmentRepository {
     }
 
     boolean lockEligibleOperator(long accountId, Long employeeId) {
-        return !db.queryForList("""
-                SELECT e.id FROM fams_employee e JOIN fams_organization o ON o.id=e.organization_id
-                JOIN fams_account_role r ON r.account_id=? WHERE e.id=? AND e.status='ACTIVE'
-                  AND o.status='ACTIVE' AND r.role_code='WAREHOUSE_OPERATOR' FOR UPDATE
-                """, Long.class, accountId, employeeId).isEmpty();
+        return AccountQueries.lockEligibleOperator(db, accountId, employeeId);
     }
 
     List<Item> lockItems(long receiptId) {

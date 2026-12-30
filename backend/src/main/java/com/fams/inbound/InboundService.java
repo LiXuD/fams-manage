@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import com.fams.auth.InboundActorContext.Actor;
+import com.fams.auth.InboundActorContext;
 import com.fams.masterdata.BusinessCalendar;
 import com.fams.masterdata.InboundNumberPort;
 import org.slf4j.Logger;
@@ -350,11 +351,7 @@ class InboundService {
         if (line == null) { throw InboundFailure.missing(); }
         if (!"PENDING".equals(line.executionStatus())) {
             throw InboundFailure.conflict("INBOUND_ITEM_ALREADY_ACCEPTED"); }
-        var scope = transitions.approval(receiptId, itemId);
-        if (scope == null || scope.approvedAssetId() != line.assetId()
-                || scope.approvedWarehouseId() != line.targetWarehouseId()
-                || scope.approvedLocationId() != line.targetLocationId()) {
-            throw InboundFailure.conflict("INBOUND_APPROVED_SCOPE_MISMATCH"); }
+        var scope = requireApprovedScope(receiptId, itemId, line);
         var asset = transitions.lockDraftAsset(line.assetId());
         long assetVersion = body.assetVersion();
         if (asset.version() != assetVersion
@@ -396,6 +393,28 @@ class InboundService {
                 line.targetWarehouseId(), line.targetLocationId(),
                 targets.warehouse().version(), targets.location().version(),
                 body.notes(), auditId);
+        advanceReceiptStatus(receiptId, version, now, actor, owner);
+        // Constructor argument order frozen: receipt document (with its sub-reads) is assembled
+        // before the item and the accepted asset row, exactly as the pre-batch HashMap puts did.
+        InboundViews.AcceptResult result = new InboundViews.AcceptResult(
+                receipt(receiptId), item(itemId), acceptedAsset(line.assetId()));
+        record(actor, "acceptInboundReceiptItem", key, digest, 200, result, receiptId);
+        LOG.info("Inbound item {} accepted by actor {}.", itemId, actor.id());
+        return result;
+    }
+
+    private InboundTransitionRepository.Approval requireApprovedScope(long receiptId, long itemId,
+            InboundTransitionRepository.Line line) {
+        var scope = transitions.approval(receiptId, itemId);
+        if (scope == null || scope.approvedAssetId() != line.assetId()
+                || scope.approvedWarehouseId() != line.targetWarehouseId()
+                || scope.approvedLocationId() != line.targetLocationId()) {
+            throw InboundFailure.conflict("INBOUND_APPROVED_SCOPE_MISMATCH"); }
+        return scope;
+    }
+
+    private void advanceReceiptStatus(long receiptId, long version, Instant now, InboundActorContext.Actor actor,
+            InboundTransitionRepository.Owner owner) {
         long pending = Objects.requireNonNull(db.queryForObject(
                 "SELECT COUNT(*) FROM fams_inbound_receipt_item "
                 + "WHERE receipt_id=? AND execution_status='PENDING'", Long.class, receiptId));
@@ -406,13 +425,6 @@ class InboundService {
                     + "archive_reason='COMPLETED' WHERE id=?", now, owner.id());
             closeTodo(receiptId, "WAREHOUSE_EXECUTION", now);
         } else { transition(receiptId, version, "WAREHOUSE_PROCESSING", now, actor, null); }
-        // Constructor argument order frozen: receipt document (with its sub-reads) is assembled
-        // before the item and the accepted asset row, exactly as the pre-batch HashMap puts did.
-        InboundViews.AcceptResult result = new InboundViews.AcceptResult(
-                receipt(receiptId), item(itemId), acceptedAsset(line.assetId()));
-        record(actor, "acceptInboundReceiptItem", key, digest, 200, result, receiptId);
-        LOG.info("Inbound item {} accepted by actor {}.", itemId, actor.id());
-        return result;
     }
 
     // The port owns its transaction and may skip a receipt rejected by the visibility rules.

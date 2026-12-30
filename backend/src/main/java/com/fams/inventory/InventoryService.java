@@ -328,40 +328,7 @@ public class InventoryService {
             throw new InventoryFailure(400, "INVENTORY_DUPLICATE_ITEM");
         }
         long assignment = task.assignmentVersion() + 1;
-        for (long itemId : input.itemIds().stream().sorted().toList()) {
-            var item = tasks.lockedItem(id, itemId);
-            boolean reviewed = tasks.reviewed(itemId, item.recheckGeneration());
-            if ((item.resultCount() > 0 || reviewed) && !input.recheck()) {
-                throw new InventoryFailure(409, "INVENTORY_RECHECK_REQUIRED");
-            }
-            if (Objects.equals(item.executorAccountId(), input.executorAccountId())
-                    && !input.recheck()) {
-                throw new InventoryFailure(409, "INVENTORY_EXECUTOR_UNCHANGED");
-            }
-            long generation = item.recheckGeneration() + (input.recheck() ? 1 : 0);
-            db.update(
-                    "INSERT INTO"
-                        + " fams_inventory_assignment(task_id,item_id,old_executor_account_id,new_executor_account_id,"
-                        + "assignment_version,recheck_generation,reason,actor_account_id,assigned_at)"
-                        + " VALUES (?,?,?,?,?,?,?,?,?)",
-                    id,
-                    itemId,
-                    item.executorAccountId(),
-                    input.executorAccountId(),
-                    assignment,
-                    generation,
-                    input.reason().strip(),
-                    current.id(),
-                    now());
-            db.update(
-                    "UPDATE fams_inventory_item SET"
-                        + " executor_account_id=?,assignment_version=?,recheck_generation=? WHERE"
-                        + " id=?",
-                    input.executorAccountId(),
-                    assignment,
-                    generation,
-                    itemId);
-        }
+        assignItems(input, id, assignment, current);
         db.update(
                 "INSERT INTO fams_inventory_participant(task_id,account_id,first_assigned_at)"
                     + " VALUES (?,?,?) ON DUPLICATE KEY UPDATE first_assigned_at=first_assigned_at",
@@ -398,6 +365,44 @@ public class InventoryService {
                 version + 1);
         LOG.info("Inventory task {} executors assigned by actor {}.", id, actor.id());
         return finish(current, "assign:" + id, key, version, input, taskRow(id));
+    }
+
+    private void assignItems(InventoryInput.Assign input, long id, long assignment,
+            RequisitionActorContext.Current current) {
+        for (long itemId : input.itemIds().stream().sorted().toList()) {
+            var item = tasks.lockedItem(id, itemId);
+            boolean reviewed = tasks.reviewed(itemId, item.recheckGeneration());
+            if ((item.resultCount() > 0 || reviewed) && !input.recheck()) {
+                throw new InventoryFailure(409, "INVENTORY_RECHECK_REQUIRED");
+            }
+            if (Objects.equals(item.executorAccountId(), input.executorAccountId())
+                    && !input.recheck()) {
+                throw new InventoryFailure(409, "INVENTORY_EXECUTOR_UNCHANGED");
+            }
+            long generation = item.recheckGeneration() + (input.recheck() ? 1 : 0);
+            db.update(
+                    "INSERT INTO"
+                        + " fams_inventory_assignment(task_id,item_id,old_executor_account_id,new_executor_account_id,"
+                        + "assignment_version,recheck_generation,reason,actor_account_id,assigned_at)"
+                        + " VALUES (?,?,?,?,?,?,?,?,?)",
+                    id,
+                    itemId,
+                    item.executorAccountId(),
+                    input.executorAccountId(),
+                    assignment,
+                    generation,
+                    input.reason().strip(),
+                    current.id(),
+                    now());
+            db.update(
+                    "UPDATE fams_inventory_item SET"
+                        + " executor_account_id=?,assignment_version=?,recheck_generation=? WHERE"
+                        + " id=?",
+                    input.executorAccountId(),
+                    assignment,
+                    generation,
+                    itemId);
+        }
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)

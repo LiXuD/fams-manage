@@ -4,7 +4,6 @@ import com.fams.asset.AssetInventoryReviewPort;
 import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
-import com.fams.auth.Role;
 import com.fams.inventory.InventoryNormalReviewRepository.Observation;
 import com.fams.inventory.InventorySelectionRepository.Review;
 import com.fams.inventory.InventoryTaskRepository.Item;
@@ -87,8 +86,8 @@ public class InventoryReviewService {
      */
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public FindingViews.ReviewTaskDetail detail(Actor actor, long taskId, int page, int size) {
-        admin(actor);
-        var task = task(taskId);
+        InventoryReviewAccess.requireAdmin(actors, actor);
+        var task = InventoryReviewAccess.lockTask(tasks, taskId);
         var rows = tasks.sharedReviewItems(taskId, size, (page - 1L) * size);
         var contexts = assets.contexts(rows.stream().map(Item::assetId).toList(),
                 task.publishedAt().toInstant(ZoneOffset.UTC));
@@ -136,8 +135,8 @@ public class InventoryReviewService {
      */
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public FindingViews.ObservationPage observations(Actor actor, long taskId, Long itemId, int page, int size) {
-        admin(actor);
-        task(taskId);
+        InventoryReviewAccess.requireAdmin(actors, actor);
+        InventoryReviewAccess.lockTask(tasks, taskId);
         if (itemId != null) {
             var owned = db.queryForList("SELECT id FROM fams_inventory_item WHERE task_id=? AND id=? FOR SHARE",
                     Long.class, taskId, itemId);
@@ -185,8 +184,8 @@ public class InventoryReviewService {
         noRollbackFor = InventoryReviewConflict.class)
     public FindingViews.NormalBatchReceipt acceptNormal(Actor actor, long taskId, long expectedVersion, UUID key,
             InventoryReviewInput.NormalBatch input) {
-        var current = admin(actor);
-        var task = task(taskId);
+        var current = InventoryReviewAccess.requireAdmin(actors, actor);
+        var task = InventoryReviewAccess.lockTask(tasks, taskId);
         String fingerprint = fingerprint(expectedVersion, input);
         var prior = selections.receipt(taskId, current.id(), "ACCEPT_NORMAL", key);
         if (prior != null) {
@@ -203,6 +202,24 @@ public class InventoryReviewService {
         if (input.items().stream().map(InventoryReviewInput.Item::itemId).distinct().count() != input.items().size()) {
             throw new InventoryFailure(400, "INVENTORY_REVIEW_ITEM_DUPLICATE");
         }
+        var ordered = orderedItems(input, taskId);
+        var outcomes = new ArrayList<FindingViews.NormalBatchItem>();
+        var accepted = reviewItems(ordered, taskId, outcomes, task, input, current);
+        long afterVersion = expectedVersion + (accepted > 0 ? 1 : 0);
+        if (accepted > 0) {
+            db.update("UPDATE fams_inventory_task SET version=version+1,updated_at=? WHERE id=?", now(), taskId);
+        }
+        var response = new FindingViews.NormalBatchReceipt(Long.toString(taskId), afterVersion, accepted,
+                outcomes.size() - accepted, outcomes, reviewedCount(taskId));
+        audit(actor, current, taskId, "INVENTORY_NORMAL_REVIEWED", expectedVersion, afterVersion, response);
+        db.update("INSERT INTO fams_inventory_review_receipt(task_id,actor_account_id,operation,request_id,"
+                + "payload_sha256,response_json,created_at) VALUES (?,?,'ACCEPT_NORMAL',?,?,?,?)",
+                taskId, current.id(), key.toString(), fingerprint, json.writeValueAsString(response), now());
+        LOG.info("Normal review batch accepted for task {} by actor {}.", taskId, actor.id());
+        return response;
+    }
+
+    private ArrayList<InventoryReviewInput.Item> orderedItems(InventoryReviewInput.NormalBatch input, long taskId) {
         var ordered = new ArrayList<>(input.items());
         // Stable asset order also serializes overlapping asset reviews in different tasks.
         var args = new ArrayList<Object>();
@@ -216,7 +233,12 @@ public class InventoryReviewService {
             order.put(orderedRows.get(index), index);
         }
         ordered.sort(java.util.Comparator.comparingInt(item -> order.getOrDefault(item.itemId(), Integer.MAX_VALUE)));
-        var outcomes = new ArrayList<FindingViews.NormalBatchItem>();
+        return ordered;
+    }
+
+    private int reviewItems(ArrayList<InventoryReviewInput.Item> ordered, long taskId,
+            ArrayList<FindingViews.NormalBatchItem> outcomes, InventoryTaskRepository.Task task,
+            InventoryReviewInput.NormalBatch input, RequisitionActorContext.Current current) {
         int accepted = 0;
         for (var entry : ordered) {
             var item = tasks.findLockedReviewItem(taskId, entry.itemId());
@@ -260,18 +282,7 @@ public class InventoryReviewService {
             outcomes.add(new FindingViews.NormalBatchItem(Long.toString(entry.itemId()), "ACCEPTED",
                     json.valueToTree(FindingViews.normalReviewState(Objects.requireNonNull(review(item)))), null, null));
         }
-        long afterVersion = expectedVersion + (accepted > 0 ? 1 : 0);
-        if (accepted > 0) {
-            db.update("UPDATE fams_inventory_task SET version=version+1,updated_at=? WHERE id=?", now(), taskId);
-        }
-        var response = new FindingViews.NormalBatchReceipt(Long.toString(taskId), afterVersion, accepted,
-                outcomes.size() - accepted, outcomes, reviewedCount(taskId));
-        audit(actor, current, taskId, "INVENTORY_NORMAL_REVIEWED", expectedVersion, afterVersion, response);
-        db.update("INSERT INTO fams_inventory_review_receipt(task_id,actor_account_id,operation,request_id,"
-                + "payload_sha256,response_json,created_at) VALUES (?,?,'ACCEPT_NORMAL',?,?,?,?)",
-                taskId, current.id(), key.toString(), fingerprint, json.writeValueAsString(response), now());
-        LOG.info("Normal review batch accepted for task {} by actor {}.", taskId, actor.id());
-        return response;
+        return accepted;
     }
 
     private String normalProblem(Item item, Observation candidate,
@@ -295,27 +306,8 @@ public class InventoryReviewService {
                 return "INVENTORY_REVIEW_PERIOD_MOVEMENT";
             }
         }
-        Long conflict = db.queryForObject("SELECT COUNT(*) FROM fams_inventory_observation WHERE task_id=?"
-                + " AND item_id=? AND recheck_generation=?"
-                + " AND outcome NOT IN ('ACCEPTED','DUPLICATE','EXPIRED','LATE_REVIEW') FOR SHARE",
-                Long.class, item.taskId(), item.id(), item.recheckGeneration());
-        return conflict != null && conflict > 0 ? "INVENTORY_REVIEW_EVIDENCE_CONFLICT" : null;
-    }
-
-    private Current admin(Actor actor) {
-        var current = actors.revalidateLocked(actor);
-        if (!current.has(Role.ASSET_ADMIN)) {
-            throw new InventoryFailure(403, "INVENTORY_REVIEW_ADMIN_REQUIRED");
-        }
-        return current;
-    }
-
-    private Task task(long id) {
-        var task = tasks.findTask(id, true);
-        if (task == null || List.of("DRAFT", "DELETED").contains(task.taskStatus())) {
-            throw new InventoryFailure(404, "INVENTORY_REVIEW_TASK_NOT_FOUND");
-        }
-        return task;
+        return reads.hasConflictingEvidence(item.taskId(), item.id(), item.recheckGeneration())
+                ? "INVENTORY_REVIEW_EVIDENCE_CONFLICT" : null;
     }
 
     private Observation candidate(Item item) {

@@ -11,6 +11,7 @@
 | 第 5 步核对了什么 | [设计覆盖结论](superpowers/specs/2026-09-11-fams-prototype-validation-usability-test.md)和[功能映射](superpowers/specs/2026-09-11-fams-usability-test-matrix.csv)，范围限于设计 |
 | 开发任务还有哪些依赖 | [开发计划 §四.5](superpowers/plans/2026-09-12-fams-stage6-development-plan.md#5-里程碑与任务台账)的父子任务表，版本和执行记录见[§六](superpowers/plans/2026-09-12-fams-stage6-development-plan.md#2-当前检查点) |
 | 接口、权限与数据如何实现 | [OpenAPI 契约](../contracts/fams-core-v1.yaml)、[权限与错误设计](development/D6-02C-permission-error-contract.md)、[领域设计](development/D6-02C-domain-data-design.md)、[版本化迁移](../backend/src/main/resources/db/migration/d6_04/) |
+| 如何复查 Java 方法 | [第六批全后端分支](development/2026-12-27-java-backend-branches.md)、[第五批 120 个未覆盖分支](development/2026-12-26-java-coverage.md)、[第四批 45 个高分支方法](development/2026-12-24-java-branch-review.md)、[第三批 80 项整改对照](development/2026-12-20-java-method-review.md)、[第二批盘点与维修](development/2026-12-20-java-inventory-review.md)、[首次全量审查](development/2026-12-19-java-review.md)及 [JDK 21 方法清单工具](../tools/quality/MethodAudit.java) |
 | 如何追溯一次验收 | 在[开发追溯矩阵](development/traceability-matrix.csv)查 AC 编号，沿页面、流程、接口、测试和证据定位，再按 [D6-26](development/D6-26-coverage.md#固定候选开发门禁) 核对版本与覆盖范围 |
 | 如何复现样本或准备验收 | [D6-27 交接单](development/D6-27-handoff.md)含隔离环境、造数、负载和恢复步骤。业务人员另存[业务验证表](development/D6-27-business-verification.csv)，按实测填写 |
 

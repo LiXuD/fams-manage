@@ -1,5 +1,6 @@
 package com.fams.loss;
 
+import com.fams.asset.AssetBusinessLocks;
 import com.fams.auth.RequisitionActorContext.Current;
 import com.fams.auth.Role;
 
@@ -129,8 +130,7 @@ class LossReadRepository {
     }
 
     boolean hasLockedAssetBusinessLock(long assetId) {
-        return !db.queryForList("SELECT id FROM fams_asset_business_lock WHERE asset_id=?"
-                + " AND released_at IS NULL FOR UPDATE", Long.class, assetId).isEmpty();
+        return AssetBusinessLocks.lockOpen(db, assetId);
     }
 
     Receipt lockedReceipt(long accountId, String operation, UUID key) {

@@ -1,5 +1,6 @@
 package com.fams.repair;
 
+import com.fams.persistence.JdbcTimes;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
@@ -19,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Typed wire shapes of the repair domain core exits (JAVA-16a), mirroring the frozen
@@ -740,13 +742,7 @@ public final class RepairViews {
 
     /** The legacy wire() DATETIME branch: ISO instants for both driver shapes, null stays. */
     static String timeValue(Object value) {
-        if (value == null) {
-            return null;
-        }
-        return (value instanceof Timestamp timestamp
-                        ? timestamp.toInstant()
-                        : ((LocalDateTime) value).toInstant(ZoneOffset.UTC))
-                .toString();
+        return JdbcTimes.timeValue(value);
     }
 
     private static JsonNode node(ObjectMapper json, Map<String, Object> row, String key) {
@@ -1216,9 +1212,10 @@ public final class RepairViews {
     }
 
     /** The cost snapshot retains the stored column keys, order and original value shapes. */
-    static Map<String, Object> factoryAuthorization(ObjectMapper json, RepairFactoryScopeRepository.Scope row) {
+    static Optional<Map<String, Object>> factoryAuthorization(
+            ObjectMapper json, RepairFactoryScopeRepository.Scope row) {
         if (row == null) {
-            return null;
+            return Optional.empty();
         }
         var snapshot = new LinkedHashMap<String, Object>();
         snapshot.put("id", row.id());
@@ -1237,7 +1234,7 @@ public final class RepairViews {
         snapshot.put("pending_repair_id", row.pendingRepairId());
         snapshot.put("cost_policy", row.costPolicy());
         snapshot.put("cost_limit", row.costLimit() == null ? null : row.costLimit().toPlainString());
-        return snapshot;
+        return Optional.of(snapshot);
     }
 
     static FactoryQuoteRow factoryQuote(ObjectMapper json, Map<String, Object> row) {
@@ -1469,5 +1466,4 @@ public final class RepairViews {
                 ? decimal.toPlainString()
                 : value.toString();
     }
-
 }

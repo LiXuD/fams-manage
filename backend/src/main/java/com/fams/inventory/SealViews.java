@@ -1,14 +1,12 @@
 package com.fams.inventory;
 
+import com.fams.persistence.JdbcTimes;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.sql.Timestamp;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 
@@ -414,13 +412,7 @@ public final class SealViews {
 
     /** The legacy wire() DATETIME branch: ISO instants for both driver shapes, null stays null. */
     static String timeValue(Object value) {
-        if (value == null) {
-            return null;
-        }
-        return (value instanceof Timestamp timestamp
-                        ? timestamp.toInstant()
-                        : ((LocalDateTime) value).toInstant(ZoneOffset.UTC))
-                .toString();
+        return JdbcTimes.timeValue(value);
     }
 
     private static JsonNode node(ObjectMapper json, Map<String, Object> row, String key) {

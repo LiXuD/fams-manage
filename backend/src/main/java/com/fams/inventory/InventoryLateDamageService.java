@@ -1,10 +1,11 @@
 package com.fams.inventory;
 
+import static com.fams.inventory.InventoryFingerprint.hash;
+
 import com.fams.asset.AssetInventoryReviewPort;
 import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
-import com.fams.auth.Role;
 import com.fams.inventory.InventoryLateRepository.Damage;
 import com.fams.inventory.InventoryLateRepository.DamageOrigin;
 import com.fams.inventory.InventoryTaskRepository.Task;
@@ -20,13 +21,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import tools.jackson.databind.ObjectMapper;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,12 +36,13 @@ public class InventoryLateDamageService {
     private static final Logger LOG = LoggerFactory.getLogger(InventoryLateDamageService.class);
     private static final String OPERATION = "LATE_DAMAGE_REPAIR";
     private final JdbcTemplate db;
+    private final InventoryReviewAudit reviewAudit;
     private final InventoryLateRepository late;
     private final InventoryTaskRepository tasks;
     private final ObjectMapper json;
     private final RequisitionActorContext actors;
     private final AssetInventoryReviewPort assets;
-    private final InventoryRepairPort repairs;
+    private final InventoryRepairDecision repairDecision;
     private final Clock clock;
 
     /**
@@ -75,8 +73,9 @@ public class InventoryLateDamageService {
         this.json = json;
         this.actors = actors;
         this.assets = assets;
-        this.repairs = repairs;
+        this.repairDecision = new InventoryRepairDecision(repairs, json, clock);
         this.clock = clock;
+        this.reviewAudit = new InventoryReviewAudit(db, json, clock);
     }
 
     /**
@@ -106,7 +105,7 @@ public class InventoryLateDamageService {
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public InventoryViews.InventoryLateDamageDetail detail(
             Actor actor, long taskId, long observation, int page, int size) {
-        admin(actor);
+        InventoryReviewAccess.requireAdmin(actors, actor);
         var task = task(taskId);
         var source = source(taskId, observation);
         var state = state(observation);
@@ -183,7 +182,7 @@ public class InventoryLateDamageService {
             long version,
             UUID key,
             InventoryLateDamageInput input) {
-        var current = admin(actor);
+        var current = InventoryReviewAccess.requireAdmin(actors, actor);
         var task = task(taskId);
         String fingerprint = hash(json.writeValueAsString(List.of(observation, version, input)));
         var prior = late.receipt(taskId, current.id(), OPERATION, key);
@@ -213,95 +212,36 @@ public class InventoryLateDamageService {
         if (!refresh && !assets.matchesVersion(asset, input.assetVersion())) {
             conflict(actor, current, task, observation, "INVENTORY_REVIEW_ASSET_CHANGED");
         }
-        InventoryRepairPort.Link linked;
-        try {
-            if (refresh) {
-                if (state.repairId() == null) {
-                    throw new InventoryFailure(409, "INVENTORY_REPAIR_LINK_REQUIRED");
-                }
-                linked = repairs.progress(actor, state.repairId(), asset);
-            } else {
-                var damage = input.repair();
-                if (damage == null
-                        || !damage.physicalDamageChecked()
-                        || !damage.discoveryTimeVerified()
-                        || damage.verifiedDiscoveryAt() == null
-                        || damage.verifiedDiscoveryAt().isAfter(clock.instant())
-                        || !damage.verifiedDiscoveryAt()
-                                .equals(
-                                        damage.verifiedDiscoveryAt()
-                                                .truncatedTo(ChronoUnit.MILLIS))) {
-                    throw new InventoryFailure(400, "INVENTORY_REPAIR_VERIFICATION_REQUIRED");
-                }
-                var photos = new ArrayList<UUID>();
-                for (var photo :
-                        json.readTree(source.factsJson()).path("photoIds")) {
-                    photos.add(UUID.fromString(photo.asText()));
-                }
-                if (photos.isEmpty()) {
-                    throw new InventoryFailure(409, "INVENTORY_REPAIR_ORIGINAL_PHOTO_REQUIRED");
-                }
-                var origin =
-                        new InventoryRepairPort.Evidence(
-                                "LATE",
-                                Long.toString(taskId),
-                                Long.toString(observation),
-                                source.clientEventId(),
-                                photos,
-                                SelectionViews.timeValue(source.rawObservedAt()),
-                                source.factsJson(),
-                                damage.verifiedDiscoveryAt(),
-                                input.evidence().strip());
-                if ("FORMAL_REPAIR".equals(input.method())) {
-                    if (damage.repairId() != null
-                            || damage.fault() == null
-                            || damage.fault().strip().length() < 3
-                            || damage.fault().length() > 2000
-                            || damage.impact() == null
-                            || !List.of("LOW", "MEDIUM", "HIGH").contains(damage.impact())) {
-                        throw new InventoryFailure(400, "INVENTORY_REPAIR_SUBMISSION_INVALID");
-                    }
-                    var repairKey =
-                            UUID.nameUUIDFromBytes(
-                                    ("inventory-late-damage:"
-                                                    + taskId
-                                                    + ":"
-                                                    + observation
-                                                    + ":"
-                                                    + key)
-                                            .getBytes(StandardCharsets.UTF_8));
-                    linked =
-                            repairs.create(
-                                    actor,
-                                    repairKey,
-                                    asset,
-                                    input.assetVersion(),
-                                    damage.fault().strip(),
-                                    damage.impact(),
-                                    origin);
-                } else {
-                    if (damage.repairId() == null || damage.repairVersion() == null) {
-                        throw new InventoryFailure(400, "INVENTORY_REPAIR_LINK_REQUIRED");
-                    }
-                    linked =
-                            repairs.link(
-                                    actor,
-                                    damage.repairId(),
-                                    asset,
-                                    damage.repairVersion(),
-                                    origin);
-                }
-            }
-        } catch (InventoryRepairPort.Failure failure) {
-            throw new InventoryFailure(failure.status(), failure.getMessage());
-        }
-        String status =
-                "COMPLETED".equals(linked.status())
-                        ? "CLOSED"
-                        : List.of("REJECTED", "CANCELLED").contains(linked.status())
-                                ? "OPEN"
-                                : "PROCESSING";
+        var origin = new InventoryRepairDecision.Source(InventoryRepairDecision.Kind.LATE, taskId, observation,
+                source.clientEventId(), source.rawObservedAt(), source.factsJson());
+        var request = new InventoryRepairDecision.Request(input.method(), input.assetVersion(), input.repair(), input.evidence());
+        var linked = repairDecision.apply(actor, asset, key, state.repairId(), origin, request);
+        String status = InventoryRepairDecision.progressStatus(linked.status());
         var now = now();
+        saveDecision(current, state, input, linked, status, now);
+        updateTodo(observation, status, now);
+        var response = receipt(current, taskId, state, input, linked, status, now);
+        reviewAudit.late(actor, current, task, "INVENTORY_LATE_DAMAGE_DECIDED", response);
+        db.update(
+                "INSERT INTO"
+                    + " fams_inventory_review_receipt(task_id,actor_account_id,operation,request_id,payload_sha256,"
+                    + "response_json,created_at)"
+                    + " VALUES (?,?,?,?,?,?,?)",
+                taskId,
+                current.id(),
+                OPERATION,
+                key.toString(),
+                fingerprint,
+                json.writeValueAsString(response),
+                now);
+        LOG.info("Late damage decision committed for observation {} by actor {}.", observation, actor.id());
+        return response;
+    }
+
+    private void saveDecision(Current current, Damage state, InventoryLateDamageInput input,
+            InventoryRepairPort.Link linked, String status, Timestamp now) {
+        long observation = state.observationId();
+        long version = state.version();
         int changed =
                 db.update(
                         "UPDATE fams_inventory_late_damage SET"
@@ -330,12 +270,15 @@ public class InventoryLateDamageService {
                 status,
                 linked.repairId(),
                 linked.status(),
-                refresh ? null : input.assetVersion(),
+                "REFRESH_REPAIR".equals(input.method()) ? null : input.assetVersion(),
                 input.reason().strip(),
                 input.evidence().strip(),
                 current.id(),
                 current.username(),
                 now);
+    }
+
+    private void updateTodo(long observation, String status, Timestamp now) {
         if ("CLOSED".equals(status)) {
             db.update(
                     "UPDATE fams_todo SET todo_status='CLOSED',closed_at=? WHERE"
@@ -354,39 +297,28 @@ public class InventoryLateDamageService {
                     observation,
                     now);
         }
+    }
+
+    private InventoryViews.InventoryLateDamageDecisionReceipt receipt(Current current, long taskId, Damage state,
+            InventoryLateDamageInput input, InventoryRepairPort.Link linked, String status, Timestamp now) {
+        long observation = state.observationId();
         // Declaration order is the legacy put order (recheckResult then todoOpen run their FOR
         // SHARE reads exactly where the legacy assembly ran them), so the receipt text stored in
         // fams_inventory_review_receipt.response_json stays byte-identical.
-        var response =
-                new InventoryViews.InventoryLateDamageDecisionReceipt(
-                        Long.toString(taskId),
-                        Long.toString(observation),
-                        version + 1,
-                        input.method(),
-                        status,
-                        linked.repairId(),
-                        linked.status(),
-                        late.recheckResult(observation),
-                        late.todoOpen(observation),
-                        current.username(),
-                        now.toInstant().toString(),
-                        true,
-                        false);
-        audit(actor, current, task, "INVENTORY_LATE_DAMAGE_DECIDED", response);
-        db.update(
-                "INSERT INTO"
-                    + " fams_inventory_review_receipt(task_id,actor_account_id,operation,request_id,payload_sha256,"
-                    + "response_json,created_at)"
-                    + " VALUES (?,?,?,?,?,?,?)",
-                taskId,
-                current.id(),
-                OPERATION,
-                key.toString(),
-                fingerprint,
-                json.writeValueAsString(response),
-                now);
-        LOG.info("Late damage decision committed for observation {} by actor {}.", observation, actor.id());
-        return response;
+        return new InventoryViews.InventoryLateDamageDecisionReceipt(
+                Long.toString(taskId),
+                Long.toString(observation),
+                state.version() + 1,
+                input.method(),
+                status,
+                linked.repairId(),
+                linked.status(),
+                late.recheckResult(observation),
+                late.todoOpen(observation),
+                current.username(),
+                now.toInstant().toString(),
+                true,
+                false);
     }
 
     private DamageOrigin source(long taskId, long observationId) {
@@ -428,14 +360,6 @@ public class InventoryLateDamageService {
         return row;
     }
 
-    private Current admin(Actor actor) {
-        var current = actors.revalidateLocked(actor);
-        if (!current.has(Role.ASSET_ADMIN)) {
-            throw new InventoryFailure(403, "INVENTORY_REVIEW_ADMIN_REQUIRED");
-        }
-        return current;
-    }
-
     private Task task(long id) {
         var row = tasks.findTask(id, true);
         if (row == null) {
@@ -465,7 +389,7 @@ public class InventoryLateDamageService {
             fields.put("processedBy", decision.actorUsername());
             fields.put("processedAt", SelectionViews.timeValue(decision.decidedAt()));
         }
-        audit(
+        reviewAudit.late(
                 actor,
                 current,
                 task,
@@ -480,46 +404,8 @@ public class InventoryLateDamageService {
         throw new InventoryReviewConflict(code, fields);
     }
 
-    private void audit(
-            Actor actor, Current current, Task task, String action, Object details) {
-        String value = json.writeValueAsString(details);
-        var now = now();
-        db.update(
-                "INSERT INTO"
-                    + " fams_inventory_task_event(task_id,actor_account_id,action,detail_json,occurred_at)"
-                    + " VALUES (?,?,?,?,?)",
-                task.id(),
-                current.id(),
-                action,
-                value,
-                now);
-        db.update(
-                "INSERT INTO"
-                    + " fams_audit_event(request_id,actor_account_id,actor_role,action,resource_type,resource_id,"
-                    + "before_version,after_version,occurred_at,detail_json)"
-                    + " VALUES (?,?,'ASSET_ADMIN',?,'INVENTORY_TASK',?,?,?,?,?)",
-                actor.requestId().toString(),
-                current.id(),
-                action,
-                task.id(),
-                task.version(),
-                task.version(),
-                now,
-                value);
-    }
 
     private Timestamp now() {
         return Timestamp.from(clock.instant().truncatedTo(ChronoUnit.MILLIS));
-    }
-
-    private String hash(String value) {
-        try {
-            return java.util.HexFormat.of()
-                    .formatHex(
-                            MessageDigest.getInstance("SHA-256")
-                                    .digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException failure) {
-            throw new IllegalStateException(failure);
-        }
     }
 }

@@ -1,5 +1,7 @@
 package com.fams.inventory;
 
+import static com.fams.inventory.InventoryFingerprint.hash;
+
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 
@@ -13,9 +15,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import tools.jackson.databind.ObjectMapper;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.List;
 
 /**
@@ -103,6 +102,53 @@ public class InventoryLateEvidencePort {
         Long assetId = itemId == null ? null : registration.assetId(task.id(), itemId);
         Object facts = json.readValue(raw.factsJson(), Object.class);
         String reportHash = report == null ? null : report.reportSha256();
+        var baseline = acceptedBaseline(itemId, report, task);
+        var kind = comparisonKind(raw, itemId, baseline.acceptedId(), task);
+        var packet = new SnapshotPacket(Long.toString(task.id()), task.taskStatus(), task.version(),
+                Long.toString(observationId), "TERMINAL_TASK_AT_REGISTRATION",
+                assetId == null ? null : assetId.toString(), SelectionViews.timeValue(raw.rawObservedAt()),
+                SelectionViews.timeValue(raw.calibratedObservedAt()), SelectionViews.timeValue(raw.receivedAt()),
+                raw.outcome(), facts, report == null ? null : SelectionViews.timeValue(report.createdAt()),
+                reportHash, baseline.frozenItem(), baseline.acceptedReview(), baseline.acceptedId() == null ? null : baseline.acceptedId().toString(),
+                kind, true, false);
+        String snapshot = json.writeValueAsString(packet);
+        LOG.debug("Recording late supplemental evidence rows for task {} observation {}.", task.id(), observationId);
+        boolean needsReview =
+                !"FACTS_MATCH".equals(kind)
+                        || InventoryLatePolicy.requiresRecheck(
+                                kind, json.readTree(raw.factsJson()));
+        db.update(
+                "INSERT INTO"
+                    + " fams_inventory_late_case(observation_id,task_id,comparison_kind,needs_review,report_sha256,"
+                    + "accepted_observation_id,snapshot_json,snapshot_sha256,created_at)"
+                    + " VALUES (?,?,?,?,?,?,?,?,?)",
+                observationId,
+                task.id(),
+                kind,
+                needsReview,
+                reportHash,
+                baseline.acceptedId(),
+                snapshot,
+                hash(snapshot),
+                raw.receivedAt());
+        if (needsReview) {
+            db.update(
+                    "INSERT INTO"
+                        + " fams_todo(pool_type,assignee_account_id,business_type,business_id,todo_type,todo_status,"
+                        + "opened_at)"
+                        + " VALUES"
+                        + " ('ASSET_ADMIN',NULL,'INVENTORY_LATE',?,'LATE_EVIDENCE_REVIEW','OPEN',?)"
+                        + " ON DUPLICATE KEY UPDATE id=id",
+                    observationId,
+                    raw.receivedAt());
+        }
+        openLateDamage(assetId, raw, observationId);
+    }
+
+    private record AcceptedBaseline(Object frozenItem, FindingViews.ReviewState acceptedReview, Long acceptedId) { }
+
+    private AcceptedBaseline acceptedBaseline(Long itemId, InventoryLateRegistrationRepository.Seal report,
+            InventoryLateEvidencePort.Task task) {
         Object frozenItem = null;
         FindingViews.ReviewState acceptedReview = null;
         Long acceptedId = null;
@@ -127,6 +173,11 @@ public class InventoryLateEvidencePort {
                 }
             }
         }
+        return new AcceptedBaseline(frozenItem, acceptedReview, acceptedId);
+    }
+
+    private String comparisonKind(InventoryLateRegistrationRepository.Observation raw, Long itemId,
+            Long acceptedId, InventoryLateEvidencePort.Task task) {
         String kind;
         if ("TIME_REVIEW".equals(raw.outcome())) {
             kind = "TIME_UNVERIFIED";
@@ -141,44 +192,11 @@ public class InventoryLateEvidencePort {
                             ? "FACTS_MATCH"
                             : "FROZEN_CONFLICT";
         }
-        var packet = new SnapshotPacket(Long.toString(task.id()), task.taskStatus(), task.version(),
-                Long.toString(observationId), "TERMINAL_TASK_AT_REGISTRATION",
-                assetId == null ? null : assetId.toString(), SelectionViews.timeValue(raw.rawObservedAt()),
-                SelectionViews.timeValue(raw.calibratedObservedAt()), SelectionViews.timeValue(raw.receivedAt()),
-                raw.outcome(), facts, report == null ? null : SelectionViews.timeValue(report.createdAt()),
-                reportHash, frozenItem, acceptedReview, acceptedId == null ? null : acceptedId.toString(),
-                kind, true, false);
-        String snapshot = json.writeValueAsString(packet);
-        LOG.debug("Recording late supplemental evidence rows for task {} observation {}.", task.id(), observationId);
-        boolean needsReview =
-                !"FACTS_MATCH".equals(kind)
-                        || InventoryLatePolicy.requiresRecheck(
-                                kind, json.readTree(raw.factsJson()));
-        db.update(
-                "INSERT INTO"
-                    + " fams_inventory_late_case(observation_id,task_id,comparison_kind,needs_review,report_sha256,"
-                    + "accepted_observation_id,snapshot_json,snapshot_sha256,created_at)"
-                    + " VALUES (?,?,?,?,?,?,?,?,?)",
-                observationId,
-                task.id(),
-                kind,
-                needsReview,
-                reportHash,
-                acceptedId,
-                snapshot,
-                hash(snapshot),
-                raw.receivedAt());
-        if (needsReview) {
-            db.update(
-                    "INSERT INTO"
-                        + " fams_todo(pool_type,assignee_account_id,business_type,business_id,todo_type,todo_status,"
-                        + "opened_at)"
-                        + " VALUES"
-                        + " ('ASSET_ADMIN',NULL,'INVENTORY_LATE',?,'LATE_EVIDENCE_REVIEW','OPEN',?)"
-                        + " ON DUPLICATE KEY UPDATE id=id",
-                    observationId,
-                    raw.receivedAt());
-        }
+        return kind;
+    }
+
+    private void openLateDamage(Long assetId, InventoryLateRegistrationRepository.Observation raw,
+            long observationId) {
         if (assetId != null
                 && "DAMAGED"
                         .equals(
@@ -200,17 +218,6 @@ public class InventoryLateEvidencePort {
                         + " ('ASSET_ADMIN',NULL,'INVENTORY_LATE',?,'LATE_DAMAGE_REPAIR','OPEN',?)",
                     observationId,
                     raw.receivedAt());
-        }
-    }
-
-    private String hash(String value) {
-        try {
-            return java.util.HexFormat.of()
-                    .formatHex(
-                            MessageDigest.getInstance("SHA-256")
-                                    .digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException failure) {
-            throw new IllegalStateException(failure);
         }
     }
 }

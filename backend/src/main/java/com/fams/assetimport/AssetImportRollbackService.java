@@ -6,8 +6,6 @@ import com.fams.job.DurableJobService;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -31,7 +29,9 @@ public class AssetImportRollbackService {
     public record Pending(UUID batchId, long version, int assetCount, String operatorUsername,
                           String reason, Instant requestedAt) { }
 
+    private static final int ROLLBACK_QUERY_BATCH_SIZE = 500;
     private final JdbcTemplate db;
+    private final AssetImportEvents events;
     private final AssetImportExecutionRepository execution;
     private final AssetInitialPublicationPort assets;
     private final AssetDailyPublicationPort dailyAssets;
@@ -61,6 +61,7 @@ public class AssetImportRollbackService {
         this.jobs = jobs;
         this.json = json;
         this.clock = clock;
+        this.events = new AssetImportEvents(db, json, clock);
     }
 
     /**
@@ -155,7 +156,7 @@ public class AssetImportRollbackService {
                     + "VALUES (?,'PENDING',?,?,?,?)", batchId.toString(), operatorId, operatorId,
                     reason.strip(), Timestamp.from(clock.instant()));
         }
-        event(batchId, operatorId, "ASSET_IMPORT_ROLLBACK_REQUESTED",
+        events.append(batchId, operatorId, "ASSET_IMPORT_ROLLBACK_REQUESTED",
                 Map.of("version", version, "reason", reason.strip()));
         return new Rollback(batchId, "PENDING", version, null);
     }
@@ -190,7 +191,7 @@ public class AssetImportRollbackService {
         db.update("UPDATE fams_asset_import_rollback SET rollback_status=?,decided_by=?,"
                 + "decision_reason=?,decided_at=? WHERE batch_id=?", approve ? "APPROVED" : "REJECTED",
                 administratorId, reason.strip(), Timestamp.from(clock.instant()), batchId.toString());
-        event(batchId, administratorId, "ASSET_IMPORT_ROLLBACK_DECIDED",
+        events.append(batchId, administratorId, "ASSET_IMPORT_ROLLBACK_DECIDED",
                 Map.of("approved", approve, "reason", reason.strip()));
         return new Rollback(batchId, approve ? "APPROVED" : "REJECTED",
                 row.version(), null);
@@ -269,7 +270,7 @@ public class AssetImportRollbackService {
                 Timestamp.from(now), batchId.toString());
         db.update("UPDATE fams_asset_import_rollback SET rollback_status='COMPLETED',executed_at=? "
                 + "WHERE batch_id=?", Timestamp.from(now), batchId.toString());
-        event(batchId, claim.actorId(), "ASSET_IMPORT_ROLLED_BACK",
+        events.append(batchId, claim.actorId(), "ASSET_IMPORT_ROLLED_BACK",
                 Map.of("assetCount", published.size()));
     }
 
@@ -318,26 +319,9 @@ public class AssetImportRollbackService {
         }
         var ids = rows.stream().map(AssetImportExecutionRepository.PublishedAsset::id).toList();
         String originEvent = daily ? "ASSET_DAILY_IMPORTED" : "ASSET_INITIAL_IMPORTED";
-        for (int offset = 0; offset < ids.size(); offset += 500) {
-            List<Long> part = ids.subList(offset, Math.min(ids.size(), offset + 500));
-            String markers = String.join(",", Collections.nCopies(part.size(), "?"));
-            List<Object> eventArgs = new ArrayList<>(part);
-            eventArgs.add(originEvent);
-            Integer changes = db.queryForObject("SELECT COUNT(*) FROM fams_asset_timeline_event "
-                    + "WHERE asset_id IN (" + markers + ") AND event_type<>?",
-                    Integer.class, eventArgs.toArray());
-            // The batch owns its opening locks. Its downstream guards prove those records are untouched.
-            List<Object> lockArgs = new ArrayList<>(part);
-            lockArgs.add(batchId.toString());
-            lockArgs.add(batchId.toString());
-            Integer locks = db.queryForObject("SELECT COUNT(*) FROM fams_asset_business_lock l "
-                    + "WHERE l.asset_id IN (" + markers + ") AND l.released_at IS NULL AND NOT EXISTS ("
-                    + "SELECT 1 FROM fams_scrap_request r WHERE r.id=l.business_id"
-                    + " AND l.business_type='SCRAP' AND r.initial_batch_id=?) AND NOT EXISTS ("
-                    + "SELECT 1 FROM fams_repair_request r WHERE r.id=l.business_id"
-                    + " AND l.business_type='REPAIR' AND r.initial_batch_id=?)",
-                    Integer.class, lockArgs.toArray());
-            if (changes == null || changes != 0 || locks == null || locks != 0) {
+        for (int offset = 0; offset < ids.size(); offset += ROLLBACK_QUERY_BATCH_SIZE) {
+            List<Long> part = ids.subList(offset, Math.min(ids.size(), offset + ROLLBACK_QUERY_BATCH_SIZE));
+            if (execution.hasDownstreamEvent(part, originEvent) || execution.hasExternalLock(part, batchId)) {
                 throw new IllegalStateException("ASSET_IMPORT_ROLLBACK_DOWNSTREAM");
             }
         }
@@ -354,11 +338,5 @@ public class AssetImportRollbackService {
         if (reason == null || reason.isBlank() || reason.strip().length() > 500) {
             throw new IllegalArgumentException("ASSET_IMPORT_ROLLBACK_REASON_INVALID");
         }
-    }
-
-    private void event(UUID batchId, long actorId, String action, Map<String, Object> detail) {
-        db.update("INSERT INTO fams_asset_import_event (batch_id,actor_account_id,action,"
-                + "detail_json,occurred_at) VALUES (?,?,?,?,?)", batchId.toString(), actorId,
-                action, json.writeValueAsString(detail), Timestamp.from(clock.instant()));
     }
 }

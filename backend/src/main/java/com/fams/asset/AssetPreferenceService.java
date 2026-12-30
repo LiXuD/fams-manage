@@ -19,6 +19,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @Profile("fams-product")
@@ -103,15 +104,17 @@ class AssetPreferenceService {
     }
 
     private AssetSavedFilterWrite values(Actor actor, String name, AssetFilterCriteria criteria) {
-        if (name == null || name.isBlank() || name.strip().length() > 64 || criteria == null
-                || json.readTree(json.writeValueAsString(criteria)).size() == 0) {
+        // Generated DTOs may serialize every absent property as null. A false flag is still a criterion.
+        String criteriaJson = json.writeValueAsString(criteria);
+        if (name == null || name.isBlank() || name.strip().length() > 64
+                || json.readTree(criteriaJson).valueStream().allMatch(JsonNode::isNull)) {
             throw AssetOperationException.invalid("ASSET_SAVED_FILTER_INVALID",
                     "A name and typed criteria are required.");
         }
         String stripped = name.strip();
         return new AssetSavedFilterWrite(actor.id(), stripped,
                 Normalizer.normalize(stripped, Normalizer.Form.NFKC).toUpperCase(Locale.ROOT),
-                json.writeValueAsString(criteria), now());
+                criteriaJson, now());
     }
 
     private AssetSavedFilterRow require(Actor actor, long id) {

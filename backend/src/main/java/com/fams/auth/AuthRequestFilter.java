@@ -2,6 +2,7 @@ package com.fams.auth;
 
 import java.io.IOException;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import jakarta.servlet.FilterChain;
@@ -22,6 +23,9 @@ final class AuthRequestFilter extends OncePerRequestFilter {
 
     private static final String API_PREFIX = "/api/";
     private static final String LOGIN_PATH = "/api/v1/auth/login";
+    private static final Set<String> PUBLIC_PATHS = Set.of(
+            LOGIN_PATH, "/api/v1/mini/auth/login", "/api/v1/mini/auth/support",
+            "/api/v1/mini/auth/binding-challenges", "/api/v1/mini/auth/binding");
 
     private final AuthApplicationService authService;
     private final AuthSessionManager sessionManager;
@@ -51,28 +55,14 @@ final class AuthRequestFilter extends OncePerRequestFilter {
         }
 
         UUID requestId = AuthRequestContext.requestId(request);
-        if (LOGIN_PATH.equals(path) || "/api/v1/mini/auth/login".equals(path)
-                || "/api/v1/mini/auth/support".equals(path)
-                || "/api/v1/mini/auth/binding-challenges".equals(path)
-                || "/api/v1/mini/auth/binding".equals(path)) {
+        if (PUBLIC_PATHS.contains(path)) {
             filterChain.doFilter(request, response);
             return;
         }
 
         try {
             if (path.startsWith("/api/v1/mini/")) {
-                // A Cookie cannot substitute for the explicit mini credential.
-                if (request.getHeaders(MiniAuthController.HEADER).asIterator().hasNext()) {
-                    var headers = request.getHeaders(MiniAuthController.HEADER);
-                    headers.nextElement();
-                    if (headers.hasMoreElements()) {
-                        throw AuthOperationException.sessionInvalid();
-                    }
-                }
-                MiniSessionService.Current current = miniSessions.requireCurrent(
-                        request.getHeader(MiniAuthController.HEADER));
-                request.setAttribute(MiniAuthController.CURRENT, current);
-                request.setAttribute(AuthRequestContext.ACCOUNT_ATTRIBUTE, current.account());
+                authenticateMini(request);
                 filterChain.doFilter(request, response);
                 return;
             }
@@ -98,6 +88,21 @@ final class AuthRequestFilter extends OncePerRequestFilter {
             authService.audit(accountId, eventType, requestId, exception.code());
             writeError(response, exception, requestId);
         }
+    }
+
+    private void authenticateMini(HttpServletRequest request) {
+        // A Cookie cannot substitute for the explicit mini credential.
+        var headers = request.getHeaders(MiniAuthController.HEADER);
+        if (headers.hasMoreElements()) {
+            headers.nextElement();
+            if (headers.hasMoreElements()) {
+                throw AuthOperationException.sessionInvalid();
+            }
+        }
+        MiniSessionService.Current current = miniSessions.requireCurrent(
+                request.getHeader(MiniAuthController.HEADER));
+        request.setAttribute(MiniAuthController.CURRENT, current);
+        request.setAttribute(AuthRequestContext.ACCOUNT_ATTRIBUTE, current.account());
     }
 
     private boolean isWrite(String method) {

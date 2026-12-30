@@ -162,17 +162,7 @@ class BusinessParameterService {
         if (snapshot == null) {
             throw MasterDataOperationException.invalid("The parameter snapshot is required.");
         }
-        String timezone = snapshot.getTimezone();
-        if (timezone == null) {
-            throw new MasterDataOperationException("BUSINESS_PARAMETER_TIMEZONE_INVALID",
-                    "The timezone is not a valid IANA zone.", 400);
-        }
-        try {
-            ZoneId.of(timezone);
-        } catch (DateTimeException exception) {
-            throw new MasterDataOperationException("BUSINESS_PARAMETER_TIMEZONE_INVALID",
-                    "The timezone is not a valid IANA zone.", 400);
-        }
+        requireTimezone(snapshot);
         if (snapshot.getWorkWeek() == null || snapshot.getWorkWeek().isEmpty()) {
             throw MasterDataOperationException.invalid("The work week must not be empty.");
         }
@@ -186,6 +176,24 @@ class BusinessParameterService {
                         "Holidays and adjusted workdays cannot overlap.", 400);
             }
         }
+        requirePositiveDurations(snapshot);
+    }
+
+    private static void requireTimezone(BusinessParameterSnapshot snapshot) {
+        String timezone = snapshot.getTimezone();
+        if (timezone == null) {
+            throw new MasterDataOperationException("BUSINESS_PARAMETER_TIMEZONE_INVALID",
+                    "The timezone is not a valid IANA zone.", 400);
+        }
+        try {
+            ZoneId.of(timezone);
+        } catch (DateTimeException exception) {
+            throw new MasterDataOperationException("BUSINESS_PARAMETER_TIMEZONE_INVALID",
+                    "The timezone is not a valid IANA zone.", 400);
+        }
+    }
+
+    private void requirePositiveDurations(BusinessParameterSnapshot snapshot) {
         NotificationEscalationThresholds thresholds = snapshot.getNotificationEscalationThresholds();
         if (!positive(snapshot.getAdminDecisionDeadlineWorkdays())
                 || !positive(snapshot.getWarehouseClaimDeadlineWorkdays())

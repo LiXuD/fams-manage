@@ -4,7 +4,8 @@ import com.fams.asset.AssetInventoryReviewPort;
 import com.fams.auth.RequisitionActorContext;
 import com.fams.auth.RequisitionActorContext.Actor;
 import com.fams.auth.RequisitionActorContext.Current;
-import com.fams.auth.Role;
+import com.fams.inventory.InventorySelectionRepository.Subject;
+import com.fams.inventory.InventoryTaskRepository.Task;
 import com.fams.repair.InventoryRepairPort;
 import com.fams.transfer.InventoryTransferPort;
 
@@ -16,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.sql.Timestamp;
@@ -35,13 +37,14 @@ import java.util.UUID;
 public class InventoryDifferenceService {
     private static final Logger LOG = LoggerFactory.getLogger(InventoryDifferenceService.class);
     private final JdbcTemplate db;
+    private final InventoryReviewAudit reviewAudit;
     private final InventoryTaskRepository tasks;
     private final InventorySelectionRepository selection;
     private final ObjectMapper json;
     private final RequisitionActorContext actors;
     private final AssetInventoryReviewPort assets;
     private final InventoryTransferPort transfers;
-    private final InventoryRepairPort repairs;
+    private final InventoryRepairDecision repairDecision;
     private final Clock clock;
 
     public InventoryDifferenceService(
@@ -61,14 +64,15 @@ public class InventoryDifferenceService {
         this.actors = actors;
         this.assets = assets;
         this.transfers = transfers;
-        this.repairs = repairs;
+        this.repairDecision = new InventoryRepairDecision(repairs, json, clock);
         this.clock = clock;
+        this.reviewAudit = new InventoryReviewAudit(db, json, clock);
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public SelectionViews.DifferencePage list(Actor actor, long taskId, int page, int size) {
-        admin(actor);
-        task(taskId);
+        InventoryReviewAccess.requireAdmin(actors, actor);
+        InventoryReviewAccess.lockTask(tasks, taskId);
         var rows = selection.differenceSubjects(taskId, size, (page - 1) * size);
         var values = new ArrayList<SelectionViews.DifferenceSubjectRow>();
         for (var row : rows) {
@@ -93,8 +97,8 @@ public class InventoryDifferenceService {
             long version,
             UUID key,
             InventoryDifferenceInput.Prepare input) {
-        var current = admin(actor);
-        var task = task(taskId);
+        var current = InventoryReviewAccess.requireAdmin(actors, actor);
+        var task = InventoryReviewAccess.lockTask(tasks, taskId);
         String hash = hash(version, input);
         var prior =
                 replay(
@@ -198,58 +202,67 @@ public class InventoryDifferenceService {
             }
             var book = json.readTree(item.snapshotJson());
             var actual = json.readTree(observation.factsJson()).path("actual");
-            if (!Objects.equals(
-                    scalar(book.path("locationId")), scalar(actual.path("locationId")))) {
-                dimensions.add("LOCATION");
-            }
-            if (!Objects.equals(
-                    scalar(book.path("custodyType")), scalar(actual.path("custodyType")))) {
-                dimensions.add("USAGE_MODE");
-            }
-            var owner =
-                    "SHARED".equals(scalar(book.path("custodyType")))
-                            ? book.path("departmentResponsibleEmployeeId")
-                            : book.path("responsibleEmployeeId");
-            if (!Objects.equals(scalar(owner), scalar(actual.path("responsibleEmployeeId")))) {
-                dimensions.add("RESPONSIBILITY");
-            }
-            if (!"GOOD".equals(scalar(actual.path("condition")))) {
-                dimensions.add("CONDITION");
-            }
-            if (scalar(actual.path("unknownReason")) != null
-                    && !actual.path("unknownReason").asText().isBlank()) {
-                dimensions.add("UNKNOWN");
-            }
-            var context =
-                    assets.contexts(
-                                    List.of(item.assetId()),
-                                    publishedAt)
-                            .get(item.assetId());
-            if (context == null || !context.movements().isEmpty()) {
-                dimensions.add("PERIOD_MOVEMENT");
-            }
-            if (context != null) {
-                var latest = json.readTree(context.snapshotJson());
-                for (String field :
-                        List.of(
-                                "locationId",
-                                "custodyType",
-                                "responsibleEmployeeId",
-                                "departmentResponsibleEmployeeId",
-                                "usingOrganizationId",
-                                "owningOrganizationId",
-                                "lifecycle",
-                                "exception",
-                                "warehouseId")) {
-                    if (!Objects.equals(scalar(book.path(field)), scalar(latest.path(field)))) {
-                        dimensions.add("PERIOD_MOVEMENT");
-                        break;
-                    }
-                }
-            }
+            collectPhysicalDifferences(book, actual, dimensions);
+            collectPeriodMovements(item, publishedAt, dimensions, book);
         }
         LOG.debug("Required difference dimensions resolved for a locked observation.");
         return java.util.Set.copyOf(dimensions);
+    }
+
+    private void collectPhysicalDifferences(JsonNode book, JsonNode actual, LinkedHashSet<String> dimensions) {
+        if (!Objects.equals(
+                scalar(book.path("locationId")), scalar(actual.path("locationId")))) {
+            dimensions.add("LOCATION");
+        }
+        if (!Objects.equals(
+                scalar(book.path("custodyType")), scalar(actual.path("custodyType")))) {
+            dimensions.add("USAGE_MODE");
+        }
+        var owner =
+                "SHARED".equals(scalar(book.path("custodyType")))
+                        ? book.path("departmentResponsibleEmployeeId")
+                        : book.path("responsibleEmployeeId");
+        if (!Objects.equals(scalar(owner), scalar(actual.path("responsibleEmployeeId")))) {
+            dimensions.add("RESPONSIBILITY");
+        }
+        if (!"GOOD".equals(scalar(actual.path("condition")))) {
+            dimensions.add("CONDITION");
+        }
+        if (scalar(actual.path("unknownReason")) != null
+                && !actual.path("unknownReason").asText().isBlank()) {
+            dimensions.add("UNKNOWN");
+        }
+    }
+
+    private void collectPeriodMovements(InventoryTaskRepository.Item item, Instant publishedAt,
+            LinkedHashSet<String> dimensions, JsonNode book) {
+        var context =
+                assets.contexts(
+                                List.of(item.assetId()),
+                                publishedAt)
+                        .get(item.assetId());
+        if (context == null || !context.movements().isEmpty()) {
+            dimensions.add("PERIOD_MOVEMENT");
+        }
+        if (context != null) {
+            var latest = json.readTree(context.snapshotJson());
+            for (String field :
+                    List.of(
+                            "locationId",
+                            "custodyType",
+                            "responsibleEmployeeId",
+                            "departmentResponsibleEmployeeId",
+                            "usingOrganizationId",
+                            "owningOrganizationId",
+                            "lifecycle",
+                            "exception",
+                            "warehouseId")) {
+                if (!Objects.equals(scalar(book.path(field)), scalar(latest.path(field)))) {
+                    dimensions.add("PERIOD_MOVEMENT");
+                    break;
+                }
+            }
+        }
     }
 
     @Transactional(
@@ -262,8 +275,8 @@ public class InventoryDifferenceService {
             long version,
             UUID key,
             InventoryDifferenceInput.Decision input) {
-        var current = admin(actor);
-        var task = task(taskId);
+        var current = InventoryReviewAccess.requireAdmin(actors, actor);
+        var task = InventoryReviewAccess.lockTask(tasks, taskId);
         String hash = hash(version, input);
         var prior =
                 replay(
@@ -284,7 +297,33 @@ public class InventoryDifferenceService {
                 .contains(input.method())) {
             throw new InventoryFailure(400, "INVENTORY_REVIEW_METHOD_INVALID");
         }
-        var rows = new ArrayList<InventorySelectionRepository.Subject>();
+        var rows = lockJointSubjects(actor, current, task, input);
+        reviewable(actor, current, task, version);
+        long asset = selection.lockedAssetId(taskId, rows.getFirst().itemId());
+        if (!assets.matchesVersion(asset, input.assetVersion())) {
+            reject(actor, current, task, "INVENTORY_REVIEW_ASSET_CHANGED", null);
+        }
+        var links = transferProgress(actor, rows, input.method());
+        var created = createTransfer(actor, taskId, key, asset, input);
+        var decisions = recordTransfers(taskId, current, input, rows, links, created);
+        LOG.info("Difference decision committed for inventory task {} by actor {}.", taskId, actor.id());
+        return finish(
+                actor,
+                current,
+                task,
+                version,
+                key,
+                "DECIDE_DIFFERENCES",
+                hash,
+                new SelectionViews.DifferenceDecisionReply(
+                        decisions, Long.toString(task.id()), versionAfter(version, true)),
+                true);
+    }
+
+    private List<Subject> lockJointSubjects(Actor actor, Current current, Task task,
+            InventoryDifferenceInput.Decision input) {
+        long taskId = task.id();
+        var rows = new ArrayList<Subject>();
         var identities = new LinkedHashSet<String>();
         Long itemId = null;
         for (var ref : input.subjects()) {
@@ -309,11 +348,13 @@ public class InventoryDifferenceService {
             itemId = owner;
             rows.add(subject);
         }
-        reviewable(actor, current, task, version);
-        long asset = selection.lockedAssetId(taskId, itemId);
-        if (!assets.matchesVersion(asset, input.assetVersion())) {
-            reject(actor, current, task, "INVENTORY_REVIEW_ASSET_CHANGED", null);
+        if (rows.isEmpty()) {
+            throw new InventoryFailure(400, "INVENTORY_REVIEW_JOINT_ASSET_REQUIRED");
         }
+        return rows;
+    }
+
+    private List<InventoryTransferPort.Link> transferProgress(Actor actor, List<Subject> rows, String method) {
         var links = new ArrayList<InventoryTransferPort.Link>();
         for (var row : rows) {
             if ("PROCESSING".equals(row.subjectStatus())
@@ -322,16 +363,16 @@ public class InventoryDifferenceService {
             }
             if ("PROCESSING".equals(row.subjectStatus())
                     && selection.hasSharedTransferLink(row.observationId(), row.dimension())
-                    && !"REFRESH_TRANSFER".equals(input.method())) {
+                    && !"REFRESH_TRANSFER".equals(method)) {
                 throw new InventoryFailure(409, "INVENTORY_TRANSFER_PROGRESS_REQUIRED");
             }
-            if ("REFRESH_TRANSFER".equals(input.method())) {
+            if ("REFRESH_TRANSFER".equals(method)) {
                 var transferId = selection.latestTransferId(row.observationId(), row.dimension());
                 if (transferId == null) {
                     throw new InventoryFailure(409, "INVENTORY_TRANSFER_LINK_REQUIRED");
                 }
                 links.add(progress(actor, transferId));
-            } else if ("CONTINUE_SEARCH".equals(input.method())) {
+            } else if ("CONTINUE_SEARCH".equals(method)) {
                 if (!List.of("UNKNOWN", "CONFLICT", "OLD_ASSIGNMENT", "TIME")
                         .contains(row.dimension())) {
                     throw new InventoryFailure(400, "INVENTORY_SEARCH_DIMENSION_INVALID");
@@ -341,24 +382,28 @@ public class InventoryDifferenceService {
                 throw new InventoryFailure(409, "INVENTORY_SPECIAL_EVIDENCE_REQUIRED");
             }
         }
-        InventoryTransferPort.Link created = null;
-        if ("FORMAL_TRANSFER".equals(input.method())) {
-            if (input.transferTarget() == null) {
-                throw new InventoryFailure(400, "INVENTORY_TRANSFER_TARGET_REQUIRED");
-            }
-            try {
-                created =
-                        transfers.createAndSubmit(
-                                actor,
-                                "inventory:" + taskId + ":" + key,
-                                asset,
-                                input.assetVersion(),
-                                input.transferTarget(),
-                                input.reason());
-            } catch (InventoryTransferPort.Failure failure) {
-                throw new InventoryFailure(failure.status(), failure.getMessage());
-            }
+        return links;
+    }
+
+    private InventoryTransferPort.Link createTransfer(Actor actor, long taskId, UUID key, long asset,
+            InventoryDifferenceInput.Decision input) {
+        if (!"FORMAL_TRANSFER".equals(input.method())) {
+            return null;
         }
+        if (input.transferTarget() == null) {
+            throw new InventoryFailure(400, "INVENTORY_TRANSFER_TARGET_REQUIRED");
+        }
+        try {
+            return transfers.createAndSubmit(actor, "inventory:" + taskId + ":" + key, asset,
+                    input.assetVersion(), input.transferTarget(), input.reason());
+        } catch (InventoryTransferPort.Failure failure) {
+            throw new InventoryFailure(failure.status(), failure.getMessage());
+        }
+    }
+
+    private List<SelectionViews.DifferenceDecisionItem> recordTransfers(long taskId, Current current,
+            InventoryDifferenceInput.Decision input, List<Subject> rows,
+            List<InventoryTransferPort.Link> links, InventoryTransferPort.Link created) {
         int index = 0;
         var decisions = new ArrayList<SelectionViews.DifferenceDecisionItem>();
         for (var row : rows) {
@@ -372,41 +417,7 @@ public class InventoryDifferenceService {
                                         ? "OPEN"
                                         : "PROCESSING";
             }
-            long before = row.version(), after = before + 1;
-            db.update(
-                    "UPDATE fams_inventory_review_subject SET"
-                        + " subject_status=?,method=?,reason=?,evidence=?,reviewer_account_id=?,reviewer_username=?,"
-                        + "reviewed_at=?,version=?"
-                        + " WHERE observation_id=? AND dimension=?",
-                    status,
-                    input.method(),
-                    input.reason(),
-                    input.evidence(),
-                    current.id(),
-                    current.username(),
-                    now(),
-                    after,
-                    row.observationId(),
-                    row.dimension());
-            db.update(
-                    "INSERT INTO"
-                        + " fams_inventory_review_decision(task_id,observation_id,dimension,before_version,"
-                        + "after_version,method,subject_status,reason,evidence,reviewed_asset_version,actor_account_id,"
-                        + "actor_username,occurred_at)"
-                        + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    taskId,
-                    row.observationId(),
-                    row.dimension(),
-                    before,
-                    after,
-                    input.method(),
-                    status,
-                    input.reason(),
-                    input.evidence(),
-                    input.assetVersion(),
-                    current.id(),
-                    current.username(),
-                    now());
+            long after = recordDecision(taskId, current, row, input, status);
             if (created != null) {
                 db.update(
                         "INSERT INTO"
@@ -431,25 +442,55 @@ public class InventoryDifferenceService {
                             null));
             index++;
         }
-        LOG.info("Difference decision committed for inventory task {} by actor {}.", taskId, actor.id());
-        return finish(
-                actor,
-                current,
-                task,
-                version,
-                key,
-                "DECIDE_DIFFERENCES",
-                hash,
-                new SelectionViews.DifferenceDecisionReply(
-                        decisions, Long.toString(task.id()), versionAfter(version, true)),
-                true);
+        return decisions;
+    }
+
+    private long recordDecision(long taskId, Current current, Subject row, InventoryDifferenceInput.Decision input,
+            String status) {
+        long before = row.version();
+        long after = before + 1;
+        db.update(
+                "UPDATE fams_inventory_review_subject SET"
+                    + " subject_status=?,method=?,reason=?,evidence=?,reviewer_account_id=?,reviewer_username=?,"
+                    + "reviewed_at=?,version=?"
+                    + " WHERE observation_id=? AND dimension=?",
+                status,
+                input.method(),
+                input.reason(),
+                input.evidence(),
+                current.id(),
+                current.username(),
+                now(),
+                after,
+                row.observationId(),
+                row.dimension());
+        db.update(
+                "INSERT INTO"
+                    + " fams_inventory_review_decision(task_id,observation_id,dimension,before_version,"
+                    + "after_version,method,subject_status,reason,evidence,reviewed_asset_version,actor_account_id,"
+                    + "actor_username,occurred_at)"
+                    + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                taskId,
+                row.observationId(),
+                row.dimension(),
+                before,
+                after,
+                input.method(),
+                status,
+                input.reason(),
+                input.evidence(),
+                input.assetVersion(),
+                current.id(),
+                current.username(),
+                now());
+        return after;
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public SelectionViews.DifferenceRepairContext repairContext(
             Actor actor, long taskId, long observationId) {
-        admin(actor);
-        var task = task(taskId);
+        InventoryReviewAccess.requireAdmin(actors, actor);
+        var task = InventoryReviewAccess.lockTask(tasks, taskId);
         var subject = repairSubject(taskId, observationId);
         var observation = repairObservation(taskId, observationId);
         long asset = tasks.sharedItem(taskId, subject.itemId()).assetId();
@@ -503,117 +544,12 @@ public class InventoryDifferenceService {
         if ("PROCESSING".equals(subject.subjectStatus()) && !refresh) {
             throw new InventoryFailure(409, "INVENTORY_REPAIR_PROGRESS_REQUIRED");
         }
-        InventoryRepairPort.Link linked;
-        try {
-            if (refresh) {
-                if (existing == null) {
-                    throw new InventoryFailure(409, "INVENTORY_REPAIR_LINK_REQUIRED");
-                }
-                linked = repairs.progress(actor, existing, asset);
-            } else {
-                var damage = input.repair();
-                if (damage == null
-                        || !damage.physicalDamageChecked()
-                        || !damage.discoveryTimeVerified()
-                        || damage.verifiedDiscoveryAt() == null
-                        || damage.verifiedDiscoveryAt().isAfter(clock.instant())
-                        || !damage.verifiedDiscoveryAt()
-                                .equals(
-                                        damage.verifiedDiscoveryAt()
-                                                .truncatedTo(
-                                                        java.time.temporal.ChronoUnit.MILLIS))) {
-                    throw new InventoryFailure(400, "INVENTORY_REPAIR_VERIFICATION_REQUIRED");
-                }
-                var facts = json.readTree(observation.factsJson());
-                var photos = new ArrayList<UUID>();
-                for (var photo : facts.path("photoIds")) {
-                    photos.add(UUID.fromString(photo.asText()));
-                }
-                var evidence =
-                        new InventoryRepairPort.Evidence(
-                                "CONDITION",
-                                Long.toString(taskId),
-                                Long.toString(ref.observationId()),
-                                observation.clientEventId(),
-                                photos,
-                                SelectionViews.timeValue(observation.rawObservedAt()),
-                                observation.factsJson(),
-                                damage.verifiedDiscoveryAt(),
-                                input.evidence());
-                if ("FORMAL_REPAIR".equals(input.method())) {
-                    if (damage.repairId() != null
-                            || damage.fault() == null
-                            || damage.fault().isBlank()
-                            || damage.fault().length() < 3
-                            || damage.fault().length() > 2000
-                            || damage.impact() == null
-                            || !List.of("LOW", "MEDIUM", "HIGH").contains(damage.impact())) {
-                        throw new InventoryFailure(400, "INVENTORY_REPAIR_SUBMISSION_INVALID");
-                    }
-                    linked =
-                            repairs.create(
-                                    actor,
-                                    key,
-                                    asset,
-                                    input.assetVersion(),
-                                    damage.fault(),
-                                    damage.impact(),
-                                    evidence);
-                } else {
-                    if (damage.repairId() == null || damage.repairVersion() == null) {
-                        throw new InventoryFailure(400, "INVENTORY_REPAIR_LINK_REQUIRED");
-                    }
-                    linked =
-                            repairs.link(
-                                    actor,
-                                    damage.repairId(),
-                                    asset,
-                                    damage.repairVersion(),
-                                    evidence);
-                }
-            }
-        } catch (InventoryRepairPort.Failure failure) {
-            throw new InventoryFailure(failure.status(), failure.getMessage());
-        }
-        String status =
-                refresh && "COMPLETED".equals(linked.status())
-                        ? "CLOSED"
-                        : refresh && List.of("REJECTED", "CANCELLED").contains(linked.status())
-                                ? "OPEN"
-                                : "PROCESSING";
-        long before = subject.version(), after = before + 1;
-        db.update(
-                "UPDATE fams_inventory_review_subject SET"
-                    + " subject_status=?,method=?,reason=?,evidence=?,reviewer_account_id=?,reviewer_username=?,"
-                    + "reviewed_at=?,version=?"
-                    + " WHERE observation_id=? AND dimension='CONDITION'",
-                status,
-                input.method(),
-                input.reason(),
-                input.evidence(),
-                current.id(),
-                current.username(),
-                now(),
-                after,
-                ref.observationId());
-        db.update(
-                "INSERT INTO"
-                    + " fams_inventory_review_decision(task_id,observation_id,dimension,before_version,after_version,"
-                    + "method,subject_status,reason,evidence,reviewed_asset_version,actor_account_id,actor_username,"
-                    + "occurred_at)"
-                    + " VALUES (?,?,'CONDITION',?,?,?,?,?,?,?,?,?,?)",
-                taskId,
-                ref.observationId(),
-                before,
-                after,
-                input.method(),
-                status,
-                input.reason(),
-                input.evidence(),
-                input.assetVersion(),
-                current.id(),
-                current.username(),
-                now());
+        var source = new InventoryRepairDecision.Source(InventoryRepairDecision.Kind.CONDITION, taskId,
+                ref.observationId(), observation.clientEventId(), observation.rawObservedAt(), observation.factsJson());
+        var request = new InventoryRepairDecision.Request(input.method(), input.assetVersion(), input.repair(), input.evidence());
+        var linked = repairDecision.apply(actor, asset, key, existing, source, request);
+        String status = refresh ? InventoryRepairDecision.progressStatus(linked.status()) : "PROCESSING";
+        long after = recordDecision(taskId, current, subject, input, status);
         if (!refresh) {
             db.update(
                     "INSERT INTO"
@@ -678,22 +614,6 @@ public class InventoryDifferenceService {
         }
     }
 
-    private Current admin(Actor actor) {
-        var current = actors.revalidateLocked(actor);
-        if (!current.has(Role.ASSET_ADMIN)) {
-            throw new InventoryFailure(403, "INVENTORY_REVIEW_ADMIN_REQUIRED");
-        }
-        return current;
-    }
-
-    private InventoryTaskRepository.Task task(long id) {
-        var task = tasks.findTask(id, true);
-        if (task == null || List.of("DRAFT", "DELETED").contains(task.taskStatus())) {
-            throw new InventoryFailure(404, "INVENTORY_REVIEW_TASK_NOT_FOUND");
-        }
-        return task;
-    }
-
     private void reviewable(Actor actor, Current current, InventoryTaskRepository.Task task, long version) {
         if (task.version() != version || !List.of("IN_PROGRESS", "WAITING_REVIEW").contains(task.taskStatus())) {
             reject(actor, current, task, "INVENTORY_REVIEW_TASK_CHANGED", null);
@@ -730,7 +650,7 @@ public class InventoryDifferenceService {
             }
         }
         fields.put("result", subject == null ? task.taskStatus() : subject.subjectStatus());
-        audit(actor, current, task, "INVENTORY_DIFFERENCE_CONFLICT_REJECTED", Map.of("code", code, "fields", fields));
+        reviewAudit.review(actor, current, task, "INVENTORY_DIFFERENCE_CONFLICT_REJECTED", Map.of("code", code, "fields", fields));
         throw new InventoryReviewConflict(code, fields);
     }
 
@@ -776,7 +696,7 @@ public class InventoryDifferenceService {
                     now(),
                     task.id());
         }
-        audit(actor, current, task, operation, result);
+        reviewAudit.review(actor, current, task, operation, result);
         db.update(
                 "INSERT INTO"
                     + " fams_inventory_review_receipt(task_id,actor_account_id,operation,request_id,payload_sha256,"
@@ -797,35 +717,6 @@ public class InventoryDifferenceService {
         return version + (changed ? 1 : 0);
     }
 
-    private void audit(
-            Actor actor, Current current, InventoryTaskRepository.Task task, String action, Object detail) {
-        String body = json.writeValueAsString(detail);
-        db.update(
-                "INSERT INTO"
-                    + " fams_inventory_task_event(task_id,actor_account_id,action,detail_json,occurred_at)"
-                    + " VALUES (?,?,?,?,?)",
-                task.id(),
-                current.id(),
-                action,
-                body,
-                now());
-        db.update(
-                "INSERT INTO"
-                    + " fams_audit_event(request_id,actor_account_id,actor_role,action,resource_type,resource_id,"
-                    + "before_version,after_version,occurred_at,detail_json)"
-                    + " VALUES (?,?,'ASSET_ADMIN',?,'INVENTORY_TASK',?,?,?,?,?)",
-                actor.requestId().toString(),
-                current.id(),
-                action,
-                task.id(),
-                task.version(),
-                db.queryForObject(
-                        "SELECT version FROM fams_inventory_task WHERE id=?",
-                        Long.class,
-                        task.id()),
-                now(),
-                body);
-    }
 
     private String hash(long version, Object input) {
         try {
