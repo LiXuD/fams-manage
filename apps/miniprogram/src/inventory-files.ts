@@ -19,6 +19,8 @@ export interface InventoryFileRuntime {
 }
 const uuid = /^[0-9a-f-]{36}$/i;
 const identityPart = /^[1-9][0-9]*$/;
+// Keep headroom under the platform's 200MB USER_DATA_PATH quota for evidence copies and metadata.
+const OFFLINE_BUDGET_BYTES = 160 * 1024 * 1024;
 
 /** Owned user files survive temporary-file cleanup; all deletions are confined to one identity. */
 export function createInventoryFiles(wx: InventoryFileRuntime, identity: { accountId: string; bindingId: string }) {
@@ -27,7 +29,21 @@ export function createInventoryFiles(wx: InventoryFileRuntime, identity: { accou
     const key = `fams.identity.${identity.accountId}.${identity.bindingId}`;
     // Task snapshots live under child keys of this identity's queue key.
     const ownedKey = (target: string) => target === key || target.startsWith(`${key}.`);
-    const root = `${wx.env.USER_DATA_PATH}/fams-inventory-${identity.accountId}-${identity.bindingId}`;
+    const base = wx.env.USER_DATA_PATH.replace(/\/$/, "");
+    const root = `${base}/fams-inventory-${identity.accountId}-${identity.bindingId}`;
+    const directoryBytes = (dir: string, depth: number): number => {
+        if (depth > 2) return 0;
+        let total = 0, names: string[];
+        try { names = fs.readdirSync(dir); } catch { return 0; }
+        for (const name of names) {
+            const target = `${dir}/${name}`;
+            try {
+                const stat = fs.statSync(target);
+                total += stat.isFile() ? stat.size : directoryBytes(target, depth + 1);
+            } catch { /* Skip entries that disappeared or cannot be inspected. */ }
+        }
+        return total;
+    };
     const owned = (path: string) => path.startsWith(`${root}/`) && !path.slice(root.length + 1).includes("/")
         && !path.includes("..") && !path.includes("\\");
     const exists = (path: string) => {
@@ -61,6 +77,7 @@ export function createInventoryFiles(wx: InventoryFileRuntime, identity: { accou
             const target = `${root}/${eventId}-${photoId}.${extension}`;
             // A repeat cannot overwrite bytes referenced by a possibly submitted event.
             if (exists(target)) throw new Error("Inventory photo identity already exists");
+            if (directoryBytes(base, 0) + photo.size > OFFLINE_BUDGET_BYTES) throw new Error("本机离线存储空间不足，请先同步并清理待上传记录后再采集。");
             fs.mkdirSync(root, true);
             try {
                 fs.copyFileSync(photo.path, target);

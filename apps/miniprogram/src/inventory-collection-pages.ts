@@ -18,6 +18,8 @@ const blank = (): Data => ({ task: null, selected: null, candidates: [], locatio
     custodyType: null, condition: "UNKNOWN", difference: false, photos: [], pending: [], receipts: [], busy: false, offline: false, error: "", message: "" });
 interface TaskSnapshotMeta { version: number; assignmentVersion: number; taskStatus: string; total: number; at: number }
 const SNAPSHOT_TTL_MS = 30_000;
+// Unsaved photo files from live pages; pruned only when no page or queue event references them.
+const activeDrafts = new Set<string>();
 const base = "/api/v1/mini/inventory-observations";
 const receiptText: Record<string, string> = { ACCEPTED: "正常观察已记录，待管理员复核", DIFFERENCE_REVIEW: "差异已记录，待复核",
     DUPLICATE: "重复证据已保留，未重复计数", CONFLICT_REVIEW: "事实冲突，待复核", LATE_REVIEW: "迟到证据已追加，未改原报告",
@@ -70,6 +72,7 @@ export function createInventoryCollectionPage(getServices: () => MiniServices) {
     };
     const revoke = async (page: Context, epoch: number, message: string) => {
         const photos = page.data.photos; page.setData({ ...blank(), error: message });
+        for (const photo of photos) activeDrafts.delete(photo.path);
         if (!valid(epoch) || !services.sessions.identity) return;
         const local = runtime();
         try {
@@ -186,14 +189,14 @@ export function createInventoryCollectionPage(getServices: () => MiniServices) {
             this.setData({ ...blank(), busy: true });
             try {
                 const local = runtime(); await local.queue.expire();
-                if (epoch === 1 && local.files.prune(local.queue.photoPaths()) > 0) this.setData({ message: "发现未保存的照片草稿，已清理；对应现场事实需重新采集。" });
+                if (epoch === 1 && local.files.prune([...local.queue.photoPaths(), ...activeDrafts]) > 0) this.setData({ message: "发现未保存的照片草稿，已清理；对应现场事实需重新采集。" });
                 const cached = local.queue.cached(taskId); if (cached) catalog(this, cached); pending(this);
                 await refreshSnapshot(this, epoch, local, cached);
             } catch { if (valid(epoch)) this.setData({ error: "持久存储不可用，不能开始采集。" }); }
             finally { if (valid(epoch)) this.setData({ busy: false }); else identityChanged(this, epoch); }
         },
-        onHide() { live = false; generation++; },
-        onUnload() { live = false; generation++; },
+        onHide(this: Context) { live = false; generation++; for (const photo of this.data.photos) activeDrafts.delete(photo.path); },
+        onUnload(this: Context) { live = false; generation++; for (const photo of this.data.photos) activeDrafts.delete(photo.path); },
         onInput(this: Context, event: Input) {
             const field = event.currentTarget.dataset.field;
             if (["query", "roomDraft", "manualReason", "unknownReason", "responsibilityHint", "description"].includes(field || "")) this.setData({ [field!]: event.detail.value } as Partial<Data>);
@@ -213,6 +216,7 @@ export function createInventoryCollectionPage(getServices: () => MiniServices) {
             try { for (const photo of this.data.photos) await runtime().files.storage.removePhoto(photo.path); }
             catch { if (valid(epoch)) this.setData({ error: "本机未保存照片清理失败，请重试放弃操作。" }); return; }
             if (!valid(epoch)) { identityChanged(this, epoch); return; }
+            for (const photo of this.data.photos) activeDrafts.delete(photo.path);
             eventId = ""; this.setData({ photos: [], selected: null, difference: false, error: "", message: "未保存编辑已放弃。" });
         },
         onPerson(this: Context, event: Input) { const person = this.data.people[Number(event.detail.value)]; this.setData({ personId: person?.id ?? null, personName: person?.name || "" }); },
@@ -250,6 +254,7 @@ export function createInventoryCollectionPage(getServices: () => MiniServices) {
                 if (!valid(epoch)) { identityChanged(this, epoch); return; } selecting = false;
                 if (this.data.photos.reduce((sum, value) => sum + value.size, 0) + photo.size > 50 * 1024 * 1024) throw new Error("此条观察的照片合计不能超过50MB。");
                 eventId ||= services.createKey(); const durable = runtime().files.persist(photo, eventId, services.createKey());
+                activeDrafts.add(durable.path);
                 this.setData({ photos: [...this.data.photos, durable] });
             } catch (error) { if (valid(epoch)) this.setData({ error: selecting && error instanceof Error ? error.message : "照片未能持久保存，可能空间不足；尚未保存现场记录。" }); }
             finally { if (valid(epoch)) this.setData({ busy: false }); else identityChanged(this, epoch); }
@@ -281,6 +286,7 @@ export function createInventoryCollectionPage(getServices: () => MiniServices) {
                     recheckGeneration: item?.recheck_generation || 0, assetVersion: item?.asset_version ?? null, source,
                     assetCode: String(snapshot?.assetCode || this.data.query || "") || null, manualReason: this.data.manualReason || null,
                     actual, rawScannedAt: scannedAt, rawObservedAt: now, calibrationId: local.queue.calibration()?.calibrationId || null, photos: this.data.photos });
+                for (const photo of this.data.photos) activeDrafts.delete(photo.path);
                 if (!valid(epoch)) { identityChanged(this, epoch); return; }
                 this.setData({ selected: null, photos: [], difference: false, message: `已在本机保存，待上传（${saved.expiresAt}前同步）。` }); eventId = ""; pending(this);
             } catch (error) { if (valid(epoch)) this.setData({ error: error instanceof Error ? error.message : "保存失败（可能空间不足），尚未记录。" }); }

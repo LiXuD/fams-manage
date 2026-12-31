@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createInventoryCollectionPage } from "../src/inventory-collection-pages.ts";
 import { InventoryQueue } from "../src/inventory-queue.ts";
+import { createInventoryFiles } from "../src/inventory-files.ts";
 import { MiniRequestError } from "../src/session.ts";
 const device = "11111111-1111-4111-8111-111111111111";
 const calibrationId = "44444444-4444-4444-8444-444444444444";
@@ -172,6 +176,49 @@ test("lookup treats transport failures as offline leads but HTTP errors as retry
         }
         assert.equal(f.queue.list().length, 0);
     }
+});
+
+test("another live collection page keeps unsaved drafts until they are released", async t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "fams-drafts-"));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const io = { mkdirSync: (p, recursive) => fs.mkdirSync(p, { recursive }), copyFileSync: fs.copyFileSync,
+        statSync: fs.statSync, unlinkSync: fs.unlinkSync, readdirSync: fs.readdirSync, accessSync: fs.accessSync };
+    const store = new Map();
+    const wx = { env: { USER_DATA_PATH: root }, getFileSystemManager: () => io,
+        getStorageSync: key => store.get(key), setStorageSync: (key, value) => store.set(key, structuredClone(value)),
+        removeStorageSync: key => store.delete(key), getStorageInfoSync: () => ({ keys: [...store.keys()] }) };
+    const owner = { accountId: "1", bindingId: "2" };
+    const files = createInventoryFiles(wx, owner);
+    const queue = new InventoryQueue(owner, device, files.storage, { now: () => Date.now() });
+    const source = path.join(root, "draft-source.png"); fs.writeFileSync(source, "draft");
+    let serial = 0;
+    const services = { sessions: { identity: owner, request: async (method, pathname, body) => {
+            if (pathname.endsWith("/calibrations")) return { calibrationId, clientTime: body.clientTime, serverTime: body.clientTime };
+            const taskId = pathname.match(/inventory-tasks\/(\d+)/)?.[1] ?? "9";
+            return { task: { id: taskId, name: "Inventory " + taskId, task_status: "IN_PROGRESS", version: 3, assignment_version: 1 },
+                items: [{ id: "9007199254740993", executor_account_id: "1", assignment_version: 1, recheck_generation: 0, asset_version: 0,
+                    snapshot_json: { assetCode: "A-1", name: "Desk", locationId: "4", locationName: "Room A", custodyType: "STORAGE" } }], total: 1 };
+        } },
+        inventory: () => ({ queue, files, deviceId: device }),
+        chooseInventoryPhoto: async () => ({ path: source, name: "现场照片.png", size: 5 }),
+        createKey: () => `${String(++serial).padStart(8, "0")}-2222-4222-8222-222222222222`,
+        confirm: async () => true, navigate() {} };
+    const open = async taskId => {
+        const page = createInventoryCollectionPage(() => services);
+        page.data = structuredClone(page.data); page.setData = value => Object.assign(page.data, value);
+        page.onLoad({ taskId }); await page.onShow(); return page;
+    };
+    const first = await open("9");
+    await first.onPhoto({ currentTarget: { dataset: { field: "camera" } } });
+    const draft = first.data.photos[0].path;
+    assert.equal(fs.existsSync(draft), true);
+    const second = await open("10");
+    assert.equal(fs.existsSync(draft), true, "a live page draft must survive another page's startup prune");
+    assert.doesNotMatch(second.data.message, /未保存的照片草稿/);
+    first.onHide();
+    const third = await open("11");
+    assert.equal(fs.existsSync(draft), false, "released drafts are pruned on the next entry");
+    assert.match(third.data.message, /未保存的照片草稿/);
 });
 
 test("unreadable local photo preview does not claim a saved observation", async () => {

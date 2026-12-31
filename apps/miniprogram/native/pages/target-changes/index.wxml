@@ -1,3 +1,11 @@
+<wxs module="pick">
+function name(items, id) {
+  if (!items || !id) return '';
+  for (var i = 0; i < items.length; i++) { if (items[i].id === id) return items[i].name || ''; }
+  return '';
+}
+module.exports = { name: name };
+</wxs>
 <view class="page">
   <view class="title">批准目标更正</view>
   <view class="hint">仅更正未完成明细。原责任、交出地点及物理锁保持；批准后仍须原业务实际接收或现场收妥。</view>
@@ -16,15 +24,15 @@
     <view wx:if="{{snapshot.physical.destination}}">原交出地点：{{snapshot.physical.destination}} · {{snapshot.physical.deliveryEvidence}}</view>
     <view wx:for="{{snapshot.handover}}" wx:key="rowKey">原交出地点：{{item.destinationText}}</view>
     <view wx:if="{{businessType === 'TRANSFER'}}">新所属组织
-      <picker range="{{owners}}" range-key="name" data-field="owning" bindchange="onChoice" disabled="{{busy || retryable}}"><view wx:if="{{!owning}}">请选择</view><view wx:for="{{organizations}}" wx:key="id" wx:if="{{item.id === owning}}">{{item.name}}</view></picker>
+      <picker range="{{owners}}" range-key="name" data-field="owning" bindchange="onChoice" disabled="{{busy || retryable}}"><view wx:if="{{!owning}}">请选择</view><view wx:if="{{owning}}">{{pick.name(organizations, owning)}}</view></picker>
     </view>
     <view wx:if="{{!stock}}">新使用组织
-      <picker range="{{organizations}}" range-key="name" data-field="using" bindchange="onChoice" disabled="{{busy || retryable}}"><view wx:if="{{!using}}">请选择</view><view wx:for="{{organizations}}" wx:key="id" wx:if="{{item.id === using}}">{{item.name}}</view></picker>
+      <picker range="{{organizations}}" range-key="name" data-field="using" bindchange="onChoice" disabled="{{busy || retryable}}"><view wx:if="{{!using}}">请选择</view><view wx:if="{{using}}">{{pick.name(organizations, using)}}</view></picker>
       <view>新责任模式</view><picker range="{{custodyNames}}" data-field="custody" bindchange="onChoice" disabled="{{busy || retryable}}"><view>{{custody === 'SHARED' ? '部门公用' : '个人使用'}}</view></picker>
-      <view>新责任人</view><picker range="{{people}}" range-key="name" data-field="employee" bindchange="onChoice" disabled="{{busy || retryable}}"><view wx:if="{{!employee}}">请选择</view><view wx:for="{{people}}" wx:key="id" wx:if="{{item.id === employee}}">{{item.name}}</view></picker>
+      <view>新责任人</view><picker range="{{people}}" range-key="name" data-field="employee" bindchange="onChoice" disabled="{{busy || retryable}}"><view wx:if="{{!employee}}">请选择</view><view wx:if="{{employee}}">{{pick.name(people, employee)}}</view></picker>
     </view>
-    <view wx:else>新目标仓库<picker range="{{warehouses}}" range-key="name" data-field="warehouse" bindchange="onChoice" disabled="{{busy || retryable}}"><view wx:if="{{!warehouse}}">请选择</view><view wx:for="{{warehouses}}" wx:key="id" wx:if="{{item.id === warehouse}}">{{item.name}}</view></picker></view>
-    <view>新固定位置</view><picker range="{{places}}" range-key="name" data-field="location" bindchange="onChoice" disabled="{{busy || retryable}}"><view wx:if="{{!location}}">请选择</view><view wx:for="{{places}}" wx:key="id" wx:if="{{item.id === location}}">{{item.name}}</view></picker>
+    <view wx:else>新目标仓库<picker range="{{warehouses}}" range-key="name" data-field="warehouse" bindchange="onChoice" disabled="{{busy || retryable}}"><view wx:if="{{!warehouse}}">请选择</view><view wx:if="{{warehouse}}">{{pick.name(warehouses, warehouse)}}</view></picker></view>
+    <view>新固定位置</view><picker range="{{places}}" range-key="name" data-field="location" bindchange="onChoice" disabled="{{busy || retryable}}"><view wx:if="{{!location}}">请选择</view><view wx:if="{{location}}">{{pick.name(places, location)}}</view></picker>
     <textarea placeholder="更正原因" value="{{reason}}" data-field="reason" bindinput="onField" maxlength="1000" disabled="{{busy || retryable}}" />
     <input placeholder="实物资产编码" value="{{code}}" data-field="code" bindinput="onField" maxlength="128" disabled="{{busy || retryable}}" />
     <textarea placeholder="实物去向与核对记录" value="{{physical}}" data-field="physical" bindinput="onField" maxlength="1000" disabled="{{busy || retryable}}" />

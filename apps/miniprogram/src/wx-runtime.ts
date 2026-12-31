@@ -27,7 +27,50 @@ export interface WxApi {
     setStorageSync(key: string, value: unknown): void;
     removeStorageSync(key: string): void;
     redirectTo(input: { url: string }): void;
+    reLaunch?(input: { url: string }): void;
     showModal(input: { title: string; content: string; success(reply: { confirm: boolean }): void; fail?(error: unknown): void }): void;
+    getRealtimeLogManager?(): { error(...args: string[]): void };
+}
+
+const AUTH_ROUTES: ReadonlySet<string> = new Set(["/pages/login/index", "/pages/mine/index"]);
+const TRANSFER_TIMEOUT_MS = 120_000;
+
+/** Auth transitions replace the whole stack; ordinary navigation replaces only the current page. */
+export function navigateWechat(wx: Pick<WxApi, "redirectTo" | "reLaunch">, url: string): void {
+    if (AUTH_ROUTES.has(url) && wx.reLaunch) { wx.reLaunch({ url }); return; }
+    wx.redirectTo({ url });
+}
+
+/** Opens a local evidence copy; sensitive documents disable the forward menu. */
+export function openWechatEvidence(wx: WxApi, filePath: string, filename: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+        if (filename && /\.(png|jpe?g|webp)$/i.test(filename)) {
+            if (!wx.previewImage) { reject(new Error("当前微信无法预览图片，请更新后重试。")); return; }
+            wx.previewImage({ current: filePath, urls: [filePath], success: resolve, fail: reject });
+            return;
+        }
+        if (!wx.openDocument) { reject(new Error("当前微信无法打开文件，请更新后重试。")); return; }
+        wx.openDocument({ filePath, showMenu: false, success: resolve, fail: reject });
+    });
+}
+
+/** Short, sanitized error text safe for realtime logs; never serializes the whole payload. */
+export function errorSummary(error: unknown): string {
+    const detail = typeof error === "object" && error !== null
+        ? error as { message?: unknown; errMsg?: unknown } : null;
+    const raw = error instanceof Error ? `${error.name}: ${error.message}`
+        : typeof error === "string" ? error
+        : typeof detail?.errMsg === "string" ? detail.errMsg
+        : typeof detail?.message === "string" ? detail.message
+        : "unknown";
+    return raw.replace(/\s+/g, " ").trim().slice(0, 240);
+}
+
+/** Console plus WeChat realtime log (best effort; absence or failure never breaks the app). */
+export function reportError(wx: Pick<WxApi, "getRealtimeLogManager">, scope: string, error: unknown): void {
+    const summary = errorSummary(error);
+    console.error(`[fams-mini] ${scope}: ${summary}`);
+    try { wx.getRealtimeLogManager?.().error(scope, summary); } catch { /* logging must not throw */ }
 }
 
 interface WxFailure { errMsg?: unknown; errno?: unknown }
@@ -132,7 +175,7 @@ export function createWxRuntime(wx: WxApi): MiniRuntime & WechatLogin {
             if (!wx.downloadFile || !factory) { reject(new Error("当前微信无法安全读取返厂原件。")); return; }
             const reserved = factory.reserve(input.identity, createUuid(), input.contentType);
             const failed = (error: unknown) => { try { factory.discard(reserved.path); } catch (cleanup) { reject(cleanup); return; } reject(error); };
-            try { wx.downloadFile({ url: input.url, header: input.header, filePath: reserved.path, timeout: 60000,
+            try { wx.downloadFile({ url: input.url, header: input.header, filePath: reserved.path, timeout: TRANSFER_TIMEOUT_MS,
                 success: reply => {
                     try {
                         if (reply.filePath !== reserved.path) throw new Error("返厂原件未写入当前身份专属位置。");
@@ -146,7 +189,7 @@ export function createWxRuntime(wx: WxApi): MiniRuntime & WechatLogin {
             if (!wx.downloadFile || !evidence) { reject(new Error("当前微信无法安全读取现场照片。")); return; }
             const reserved = evidence.reserve(input.identity, createUuid(), input.contentType);
             const failed = (error: unknown) => { try { evidence.discard(reserved.path); } catch (cleanup) { reject(cleanup); return; } reject(error); };
-            try { wx.downloadFile({ url: input.url, header: input.header, filePath: reserved.path, timeout: 60000,
+            try { wx.downloadFile({ url: input.url, header: input.header, filePath: reserved.path, timeout: TRANSFER_TIMEOUT_MS,
                 success: reply => {
                     try {
                         if (reply.filePath !== reserved.path) throw new Error("照片未写入当前身份的专属位置。");
@@ -162,7 +205,7 @@ export function createWxRuntime(wx: WxApi): MiniRuntime & WechatLogin {
         },
         upload: input => new Promise((resolve, reject) => {
             if (!wx.uploadFile) { reject(new Error("Evidence upload unavailable")); return; }
-            wx.uploadFile({ ...input, ...(input.formData ? { formData: { ...input.formData } } : {}), name: "file", timeout: 60000,
+            wx.uploadFile({ ...input, ...(input.formData ? { formData: { ...input.formData } } : {}), name: "file", timeout: TRANSFER_TIMEOUT_MS,
                 success: reply => {
                     try { resolve({ statusCode: reply.statusCode, data: JSON.parse(reply.data) as unknown }); }
                     catch { reject(new Error("Invalid upload response")); }
@@ -170,7 +213,7 @@ export function createWxRuntime(wx: WxApi): MiniRuntime & WechatLogin {
         }),
         download: input => new Promise((resolve, reject) => {
             if (!wx.downloadFile) { reject(new Error("Evidence download unavailable")); return; }
-            wx.downloadFile({ ...input, timeout: 60000, success: resolve, fail: reject });
+            wx.downloadFile({ ...input, timeout: TRANSFER_TIMEOUT_MS, success: resolve, fail: reject });
         }),
         request: input => new Promise((resolve, reject) => wx.request({ ...input, timeout: 10000,
             header: { "Content-Type": "application/json", ...input.header }, success: resolve, fail: reject })),
