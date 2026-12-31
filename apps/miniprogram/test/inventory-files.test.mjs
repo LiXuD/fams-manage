@@ -10,7 +10,8 @@ function fixture() {
         statSync: path => { if (!files.has(path)) throw new Error("Absent"); return { size: files.get(path).length, isFile: () => true }; },
         unlinkSync: path => files.delete(path), readdirSync: path => [...files.keys()].filter(key => key.startsWith(path + "/")).map(key => key.slice(path.length + 1)) };
     const wx = { env: { USER_DATA_PATH: "owned" }, getFileSystemManager: () => fs,
-        getStorageSync: key => disk.get(key), setStorageSync: (key, value) => disk.set(key, value), removeStorageSync: key => disk.delete(key) };
+        getStorageSync: key => disk.get(key), setStorageSync: (key, value) => disk.set(key, value), removeStorageSync: key => disk.delete(key),
+        getStorageInfoSync: () => ({ keys: [...disk.keys()] }) };
     return { files, disk, wx, input: { path: "tmp/photo", name: "现场.jpg", size: files.get("tmp/photo").length } };
 }
 test("durable identity photo survives temp cleanup and cannot be overwritten by retry", async () => {
@@ -28,6 +29,19 @@ test("clear removes only the selected identity's durable bytes and queue", () =>
     a.clear(); assert.equal(f.files.has(first.path), false); assert.equal(f.files.has(second.path), true);
     assert.equal(f.disk.has("fams.identity.1.2"), false); assert.equal(f.disk.has("fams.identity.1.3"), true);
 });
+test("clear sweeps task snapshot child keys of the selected identity only", () => {
+    const f = fixture(); const a = createInventoryFiles(f.wx, { accountId: "1", bindingId: "2" });
+    const b = createInventoryFiles(f.wx, { accountId: "1", bindingId: "3" });
+    a.storage.write("fams.identity.1.2.task.9", { id: "9" });
+    a.storage.write("fams.identity.1.2.task.9.1.0", []);
+    b.storage.write("fams.identity.1.3.task.9", { id: "9" });
+    assert.throws(() => a.storage.write("fams.identity.1.3.task.9.1.0", []), /owner mismatch/);
+    a.storage.remove("fams.identity.1.2.task.9.1.0");
+    a.storage.write("fams.identity.1.2.task.9.1.0", []);
+    a.clear();
+    assert.deepEqual([...f.disk.keys()], ["fams.identity.1.3.task.9"]);
+});
+
 test("copy mismatch fails without retaining incomplete durable bytes", () => {
     const f = fixture(); const a = createInventoryFiles(f.wx, { accountId: "1", bindingId: "2" });
     assert.throws(() => a.persist({ ...f.input, size: 1 }, event, photo), /incomplete/);

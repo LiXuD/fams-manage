@@ -17,7 +17,9 @@ const diskPath = key => path.join(directory, `${key}.json`);
 const read = key => fs.existsSync(diskPath(key)) ? JSON.parse(fs.readFileSync(diskPath(key), "utf8")) : null;
 const write = (key, value) => { const target = diskPath(key); fs.writeFileSync(target + ".new", JSON.stringify(value)); fs.renameSync(target + ".new", target); };
 const wx = { env: { USER_DATA_PATH: directory }, getStorageSync: read, setStorageSync: write,
-    removeStorageSync: key => fs.rmSync(diskPath(key), { force: true }), getFileSystemManager: () => ({
+    removeStorageSync: key => fs.rmSync(diskPath(key), { force: true }),
+    getStorageInfoSync: () => ({ keys: fs.readdirSync(directory).filter(name => name.endsWith(".json")).map(name => name.slice(0, -5)) }),
+    getFileSystemManager: () => ({
         mkdirSync: (name, recursive) => fs.mkdirSync(name, { recursive }), copyFileSync: fs.copyFileSync,
         statSync: fs.statSync, unlinkSync: fs.unlinkSync, readdirSync: fs.readdirSync, accessSync: fs.accessSync }) };
 const origin = "https://inventory-test.invalid"; let dropped = false;

@@ -28,6 +28,9 @@ App({
                     const storage = { ...files.storage, write: (key: string, value: unknown) => {
                         if (JSON.stringify(sessions.identity) !== owner) throw new Error("Identity changed before durable save");
                         files.storage.write(key, value);
+                    }, remove: (key: string) => {
+                        if (JSON.stringify(sessions.identity) !== owner) throw new Error("Identity changed before durable save");
+                        files.storage.remove(key);
                     } };
                     return { queue: new InventoryQueue(identity, device, storage, { now: () => Date.now() }), files, deviceId: device };
                 },

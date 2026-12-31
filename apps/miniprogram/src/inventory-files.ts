@@ -15,6 +15,7 @@ export interface InventoryFileRuntime {
     getStorageSync(key: string): unknown;
     setStorageSync(key: string, value: unknown): void;
     removeStorageSync(key: string): void;
+    getStorageInfoSync?(): { keys: string[] };
 }
 const uuid = /^[0-9a-f-]{36}$/i;
 const identityPart = /^[1-9][0-9]*$/;
@@ -24,6 +25,8 @@ export function createInventoryFiles(wx: InventoryFileRuntime, identity: { accou
     if (!identityPart.test(identity.accountId) || !identityPart.test(identity.bindingId)) throw new Error("Invalid inventory file owner");
     const fs = wx.getFileSystemManager();
     const key = `fams.identity.${identity.accountId}.${identity.bindingId}`;
+    // Task snapshots live under child keys of this identity's queue key.
+    const ownedKey = (target: string) => target === key || target.startsWith(`${key}.`);
     const root = `${wx.env.USER_DATA_PATH}/fams-inventory-${identity.accountId}-${identity.bindingId}`;
     const owned = (path: string) => path.startsWith(`${root}/`) && !path.slice(root.length + 1).includes("/")
         && !path.includes("..") && !path.includes("\\");
@@ -35,8 +38,9 @@ export function createInventoryFiles(wx: InventoryFileRuntime, identity: { accou
         if (exists(path)) fs.unlinkSync(path);
     };
     const storage: InventoryQueueStorage = {
-        read: target => { if (target !== key) throw new Error("Inventory storage owner mismatch"); return wx.getStorageSync(key) || null; },
-        write: (target, value) => { if (target !== key) throw new Error("Inventory storage owner mismatch"); wx.setStorageSync(key, value); },
+        read: target => { if (!ownedKey(target)) throw new Error("Inventory storage owner mismatch"); return wx.getStorageSync(target) || null; },
+        write: (target, value) => { if (!ownedKey(target)) throw new Error("Inventory storage owner mismatch"); wx.setStorageSync(target, value); },
+        remove: target => { if (!ownedKey(target)) throw new Error("Inventory storage owner mismatch"); wx.removeStorageSync(target); },
         photoExists: async path => exists(path), removePhoto: async path => remove(path),
     };
     return {
@@ -66,10 +70,17 @@ export function createInventoryFiles(wx: InventoryFileRuntime, identity: { accou
             return { path: target, name: photo.name, size: photo.size };
         },
         clear() {
-            try { fs.accessSync(root); } catch { wx.removeStorageSync(key); return; }
-            const files = fs.readdirSync(root);
-            for (const file of files) remove(`${root}/${file}`);
-            wx.removeStorageSync(key);
+            let present = true;
+            try { fs.accessSync(root); } catch { present = false; }
+            if (present) for (const file of fs.readdirSync(root)) remove(`${root}/${file}`);
+            const targets = new Set<string>([key]);
+            if (wx.getStorageInfoSync) {
+                try {
+                    const info = wx.getStorageInfoSync();
+                    if (info && Array.isArray(info.keys)) for (const name of info.keys) if (name.startsWith(`${key}.`)) targets.add(name);
+                } catch { /* the main queue key is still removed */ }
+            }
+            for (const target of targets) wx.removeStorageSync(target);
         },
     };
 }

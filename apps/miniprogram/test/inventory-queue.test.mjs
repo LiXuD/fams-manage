@@ -9,9 +9,10 @@ function fixture() {
     const disk = new Map(); const photos = new Set(["owned/photo.jpg"]);
     const storage = { read: key => structuredClone(disk.get(key)),
         write: (key, value) => { if (failWrite) throw new Error("Storage full"); disk.set(key, structuredClone(value)); },
+        remove: key => disk.delete(key),
         photoExists: async path => photos.has(path), removePhoto: async path => { photos.delete(path); } };
     const clock = { now: () => now };
-    const create = (who = identity) => new InventoryQueue(who, device, storage, clock);
+    const create = (who = identity, limits) => new InventoryQueue(who, device, storage, clock, limits);
     const input = { eventId, taskId: "9", itemId: "3", assignmentVersion: 1, recheckGeneration: 0,
         assetVersion: 0, source: "SCAN", assetCode: "A-1", manualReason: null,
         actual: { locationId: "4", locationHint: null, custodyType: "STORAGE", responsibleEmployeeId: null,
@@ -83,6 +84,56 @@ test("revocation survives cleanup failure and process reconstruction before any 
     await assert.rejects(restarted.uploadable(eventId), /authorization revoked/);
     await assert.rejects(restarted.save({ ...f.input, eventId: "33333333-3333-4333-8333-333333333333" }), /authorization revoked/);
 });
+test("large task snapshots split across bounded keys and rotation removes stale chunks", async () => {
+    const f = fixture(); const queue = f.create();
+    const items = Array.from({ length: 3000 }, (_, index) => ({ id: String(index + 1), assignment_version: 1,
+        recheck_generation: 0, asset_version: 0, snapshot_json: { assetCode: `A-${index}`, name: `资产名称 ${index}`,
+            locationId: "4", locationName: "库房 A", custodyType: "STORAGE" } }));
+    const key = `fams.identity.${identity.accountId}.${identity.bindingId}`;
+    queue.cache({ id: "9", name: "大型任务", task_status: "IN_PROGRESS", items });
+    assert.equal(f.disk.has(key), false, "task snapshots must not inflate the durable queue envelope");
+    const chunks = [...f.disk.keys()].filter(name => name.startsWith(`${key}.task.9.`));
+    assert.ok(chunks.length >= 2, "3000-item snapshot must span multiple storage keys");
+    for (const name of chunks) assert.ok(Buffer.byteLength(JSON.stringify(f.disk.get(name)), "utf8") <= 256 * 1024 + 256);
+    const restored = queue.cached("9");
+    assert.equal(restored.items.length, 3000);
+    assert.deepEqual(restored.items[2999], items[2999]);
+    await queue.save({ ...f.input, photos: [] });
+    assert.equal(queue.summaries()[0].name, "大型任务");
+    queue.cache({ id: "9", name: "更新后的任务", task_status: "IN_PROGRESS", items: items.slice(0, 10) });
+    assert.equal(queue.cached("9").name, "更新后的任务");
+    assert.equal(queue.cached("9").items.length, 10);
+    assert.deepEqual([...f.disk.keys()].filter(name => name.startsWith(`${key}.task.9.`)), [`${key}.task.9.2.0`]);
+});
+
+test("corrupted or missing task snapshot chunks degrade to a cache miss instead of throwing", async () => {
+    const f = fixture(); const queue = f.create();
+    const key = `fams.identity.${identity.accountId}.${identity.bindingId}`;
+    queue.cache({ id: "9", name: "Task", task_status: "IN_PROGRESS", items: [{ id: "1", assignment_version: 1,
+        recheck_generation: 0, asset_version: 0, snapshot_json: { assetCode: "A-1" } }] });
+    assert.equal(queue.cached("9").items.length, 1);
+    f.disk.set(`${key}.task.9.1.0`, "damaged chunk");
+    assert.equal(queue.cached("9"), null);
+    f.disk.set(`${key}.task.9`, { id: "9", name: "Task", task_status: "IN_PROGRESS", generation: 1, chunks: 0 });
+    assert.equal(queue.cached("9"), null);
+});
+
+test("durable envelope refuses new facts at capacity and accepts again after receipts free space", async () => {
+    const f = fixture(); const key = `fams.identity.${identity.accountId}.${identity.bindingId}`;
+    const event2 = "33333333-3333-4333-8333-333333333333", event3 = "44444444-4444-4444-8444-444444444444";
+    await f.create(identity, { envelopeBytes: 4096 }).save({ ...f.input, photos: [] });
+    await f.create(identity, { envelopeBytes: 4096 }).save({ ...f.input, eventId: event2, photos: [] });
+    const twoEvents = Buffer.byteLength(JSON.stringify(f.disk.get(key)), "utf8");
+    const tight = f.create(identity, { envelopeBytes: twoEvents + 200 });
+    await assert.rejects(tight.save({ ...f.input, eventId: event3, photos: [] }), /容量上限/);
+    assert.deepEqual(tight.list().map(event => event.eventId), [eventId, event2]);
+    await tight.acknowledge(eventId, "ACCEPTED");
+    assert.deepEqual(tight.list().map(event => event.eventId), [event2]);
+    const saved = await tight.save({ ...f.input, eventId: event3, photos: [] });
+    assert.equal(saved.eventId, event3);
+    assert.deepEqual(tight.list().map(event => event.eventId), [event2, event3]);
+});
+
 test("minimal original receipt survives cleanup failure without storing observation facts in history", async () => {
     const f = fixture(); await f.create().save(f.input);
     let blocked = true;

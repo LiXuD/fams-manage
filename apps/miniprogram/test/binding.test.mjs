@@ -150,6 +150,16 @@ test("native mine confirms unbind, uses version and clears identity cache", asyn
     assert.deepEqual(services.navigations, ["/pages/login/index"]);
 });
 
+test("mine page reports missing permission as authorization failure, not a network retry", async () => {
+    const { services, sessions, rt } = fixture();
+    await sessions.login("code");
+    rt.request = async () => ({ statusCode: 403, data: { code: "ACCOUNT_FORBIDDEN" } });
+    const page = mount(createMinePage(() => services));
+    await page.onShow();
+    assert.match(page.data.error, /没有此操作权限/);
+    assert.equal(page.data.busy, false);
+});
+
 test("wx bridge maps request/login and scopes storage cleanup to the old identity", async () => {
     const storage = new Map([["fams.identity.1.2", "queue"], ["fams.identity.3.4", "other"]]);
     let request;

@@ -19,7 +19,7 @@ function fixture() {
     } }, inventory: () => ({ queue, files: { storage, prune: () => 0 }, deviceId: device }), createKey: () => `${String(serial++).padStart(8,"0")}-2222-4222-8222-222222222222`,
         confirm: async () => true, navigate() {} };
     const create = () => { const page = createInventoryCollectionPage(() => services); page.data = structuredClone(page.data); page.setData = value => Object.assign(page.data, value); page.onLoad({ taskId: "9" }); return page; };
-    return { create, queue, services, uploads, lose: () => { loseReply = true; } };
+    return { create, queue, services, uploads, item, lose: () => { loseReply = true; } };
 }
 const input = (field, value) => ({ currentTarget: { dataset: { field } }, detail: { value } });
 async function record(f) {
@@ -107,6 +107,73 @@ test("a scanner callback after hiding the page cannot issue an old-task request"
     const page = f.create(); await page.onShow(); const scan = page.onScan(); page.onHide();
     release("A".repeat(43)); await scan; assert.equal(lookups, 0); assert.equal(f.queue.list().length, 0);
 });
+test("revisiting a task reuses its cached snapshot unless the task header changes", async () => {
+    const f = fixture(); const original = f.services.sessions.request; const paths = [];
+    let version = 3, taskName = "Inventory", skew = 0;
+    f.services.sessions.request = async (method, path, body) => {
+        if (method !== "GET") return original(method, path, body);
+        paths.push(path);
+        const task = { id: "9", name: taskName, task_status: "IN_PROGRESS", version, assignment_version: 1 };
+        if (path.endsWith("pageSize=1")) return { task, items: [], total: 1 };
+        return { task, items: [f.item], total: 1 };
+    };
+    const originalNow = Date.now;
+    Date.now = () => originalNow() + skew;
+    try {
+        const page = f.create(); await page.onShow();
+        assert.deepEqual(paths, ["/api/v1/mini/inventory-tasks/9?page=1&pageSize=100"]);
+        assert.equal(page.data.task.name, "Inventory");
+        paths.length = 0;
+        await page.onShow();
+        assert.deepEqual(paths, [], "repeated onShow within the throttle window must not re-query the task");
+        skew = 60_000;
+        await page.onShow();
+        assert.deepEqual(paths, ["/api/v1/mini/inventory-tasks/9?page=1&pageSize=1"]);
+        assert.equal(page.data.task.name, "Inventory");
+        paths.length = 0;
+        version = 4; taskName = "Inventory v2"; skew = 120_000;
+        await page.onShow();
+        assert.deepEqual(paths, ["/api/v1/mini/inventory-tasks/9?page=1&pageSize=1", "/api/v1/mini/inventory-tasks/9?page=1&pageSize=100"]);
+        assert.equal(page.data.task.name, "Inventory v2");
+        assert.equal(f.queue.cached("9").name, "Inventory v2");
+        paths.length = 0; skew = 180_000;
+        f.services.sessions.request = async (method, path, body) => {
+            if (method === "GET") throw new MiniRequestError(503, "INVENTORY_UNAVAILABLE");
+            return original(method, path, body);
+        };
+        await page.onShow();
+        assert.match(page.data.message, /任务快照未能刷新/);
+        assert.equal(page.data.offline, false);
+        assert.equal(page.data.task.name, "Inventory v2");
+    } finally { Date.now = originalNow; }
+});
+
+test("lookup treats transport failures as offline leads but HTTP errors as retryable failures", async () => {
+    for (const kind of ["transport", "http"]) {
+        const f = fixture(); const original = f.services.sessions.request;
+        f.services.sessions.request = async (method, path, body) => {
+            if (path.endsWith("/identification")) {
+                if (kind === "transport") throw new Error("network down");
+                throw new MiniRequestError(503, "INVENTORY_LOOKUP_FAILED");
+            }
+            return original(method, path, body);
+        };
+        const page = f.create(); await page.onShow();
+        page.onInput(input("query", "X-999")); await page.onSearch();
+        assert.equal(page.data.busy, false);
+        if (kind === "transport") {
+            assert.equal(page.data.offline, true);
+            assert.equal(page.data.difference, true);
+            assert.match(page.data.message, /离线暂无法核实/);
+        } else {
+            assert.equal(page.data.offline, false);
+            assert.equal(page.data.difference, false);
+            assert.match(page.data.error, /识别请求未完成/);
+        }
+        assert.equal(f.queue.list().length, 0);
+    }
+});
+
 test("unreadable local photo preview does not claim a saved observation", async () => {
     const f = fixture(); f.services.openEvidence = async () => { throw new Error("Missing file"); };
     const page = f.create(); await page.onShow(); page.data.photos = [{ path: "owned/missing.png", name: "scene.png", size: 1 }];

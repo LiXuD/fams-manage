@@ -17,7 +17,7 @@ async function fixture(t) {
     const values = new Map(); let now = Date.parse("2026-10-18T01:00:00Z");
     const wx = { env: { USER_DATA_PATH: root }, getFileSystemManager: () => fs,
         getStorageSync: key => values.get(key), setStorageSync: (key, value) => values.set(key, structuredClone(value)),
-        removeStorageSync: key => values.delete(key) };
+        removeStorageSync: key => values.delete(key), getStorageInfoSync: () => ({ keys: [...values.keys()] }) };
     const owner = { accountId: "9007199254740993", bindingId: "2" };
     const files = createInventoryFiles(wx, owner);
     const restore = () => new InventoryQueue(owner, device, files.storage, { now: () => now });

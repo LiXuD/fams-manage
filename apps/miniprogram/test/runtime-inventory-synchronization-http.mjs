@@ -10,7 +10,8 @@ const port = process.env.FAMS_TEST_API_PORT, task = process.env.FAMS_TEST_INVENT
 assert.match(port ?? "", /^[0-9]{1,5}$/); assert.match(task ?? "", /^[1-9][0-9]*$/);
 const saved = JSON.parse(process.env.FAMS_TEST_MINI_GRANT), writes = [];
 let drop = true;
-const root = mkdtempSync(join(tmpdir(), "fams-native-sync-")), disk = join(root, "queue.json");
+const root = mkdtempSync(join(tmpdir(), "fams-native-sync-"));
+const entry = key => join(root, `${key}.json`);
 try {
     const sessions = new MiniSessionClient("https://synchronization-test.invalid", {
         readSession: () => saved, writeSession() { throw new Error("No new login allowed"); }, removeSession() {}, clearIdentityData() {},
@@ -32,8 +33,9 @@ try {
     });
     const deviceId = "22222222-2222-4222-8222-222222222222";
     const queue = new InventoryQueue(saved, deviceId, {
-        read() { try { return JSON.parse(readFileSync(disk, "utf8")); } catch (error) { if (error.code === "ENOENT") return null; throw error; } },
-        write(key, value) { assert.ok(key.startsWith("fams.identity.")); writeFileSync(disk + ".new", JSON.stringify(value)); renameSync(disk + ".new", disk); },
+        read(key) { try { return JSON.parse(readFileSync(entry(key), "utf8")); } catch (error) { if (error.code === "ENOENT") return null; throw error; } },
+        write(key, value) { assert.ok(key.startsWith("fams.identity.")); const target = entry(key); writeFileSync(target + ".new", JSON.stringify(value)); renameSync(target + ".new", target); },
+        remove(key) { assert.ok(key.startsWith("fams.identity.")); rmSync(entry(key), { force: true }); },
         photoExists: async () => false, removePhoto: async () => { throw new Error("No photos owned by empty queue"); },
     }, { now: () => Date.now() });
     queue.cache({ id: task, name: "Owned sync task", task_status: "IN_PROGRESS", items: [] });

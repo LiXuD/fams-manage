@@ -3,5 +3,6 @@
   "compileType": "miniprogram",
   "miniprogramRoot": "./",
   "setting": { "urlCheck": true, "es6": true, "minified": true },
-  "projectname": "fams-miniprogram"
+  "projectname": "fams-miniprogram",
+  "libVersion": "3.16.3"
 }

@@ -16,6 +16,8 @@ interface Input { detail: { value: string }; currentTarget: { dataset: { field?:
 const blank = (): Data => ({ task: null, selected: null, candidates: [], locations: [], people: [], roomId: null,
     roomName: "", roomDraft: "", query: "", manualReason: "", unknownReason: "", responsibilityHint: "", description: "", personId: null, personName: "",
     custodyType: null, condition: "UNKNOWN", difference: false, photos: [], pending: [], receipts: [], busy: false, offline: false, error: "", message: "" });
+interface TaskSnapshotMeta { version: number; assignmentVersion: number; taskStatus: string; total: number; at: number }
+const SNAPSHOT_TTL_MS = 30_000;
 const base = "/api/v1/mini/inventory-observations";
 const receiptText: Record<string, string> = { ACCEPTED: "正常观察已记录，待管理员复核", DIFFERENCE_REVIEW: "差异已记录，待复核",
     DUPLICATE: "重复证据已保留，未重复计数", CONFLICT_REVIEW: "事实冲突，待复核", LATE_REVIEW: "迟到证据已追加，未改原报告",
@@ -31,6 +33,7 @@ export function createInventoryCollectionPage(getServices: () => MiniServices) {
     let eventId = ""; let source: InventoryObservation["source"] = "CODE";
     let scannedAt: string | null = null;
     let taskItems: InventoryCachedItem[] = [];
+    let snapshotStamp: TaskSnapshotMeta | null = null;
     const valid = (epoch: number) => live && epoch === generation && identity === JSON.stringify(services.sessions.identity);
     const runtime = () => {
         if (identity !== JSON.stringify(services.sessions.identity) || !services.inventory) throw new Error("身份已改变，请重新进入盘点任务。");
@@ -80,6 +83,71 @@ export function createInventoryCollectionPage(getServices: () => MiniServices) {
             }
         }
     };
+    type Local = ReturnType<typeof runtime>;
+    const stampOf = (task: { version?: unknown; assignment_version?: unknown; task_status?: unknown }, total: unknown): TaskSnapshotMeta | null =>
+        Number.isSafeInteger(task.version) && Number.isSafeInteger(task.assignment_version)
+        && typeof task.task_status === "string" && task.task_status.length <= 64 && Number.isSafeInteger(total)
+            ? { version: task.version as number, assignmentVersion: task.assignment_version as number,
+                taskStatus: task.task_status, total: total as number, at: Date.now() } : null;
+    const calibrate = async (page: Context, epoch: number, local: Local) => {
+        const clientTime = new Date().toISOString();
+        try {
+            const calibration = await services.sessions.request("POST", `${base}/calibrations`, { deviceId: local.deviceId, clientTime }) as { calibrationId: string; clientTime: string; serverTime: string };
+            if (valid(epoch)) local.queue.calibrate(calibration);
+        } catch (error) {
+            if (authorizationDenied(error)) throw error;
+            if (valid(epoch)) page.setData({ message: "当前时间校准不可用，保留已有记录；新观察可能进入时间异常复核。" });
+        }
+    };
+    /** Reuses a cached snapshot unless the task header changed; probes with one row instead of paging the whole task. */
+    const refreshSnapshot = async (page: Context, epoch: number, local: Local, cached: InventoryCachedTask | null) => {
+        if (cached && snapshotStamp && Date.now() - snapshotStamp.at < SNAPSHOT_TTL_MS) return;
+        let savingSnapshot = false;
+        try {
+            if (cached && snapshotStamp) {
+                const probe = await services.sessions.request("GET", `/api/v1/mini/inventory-tasks/${taskId}?page=1&pageSize=1`) as {
+                    task: InventoryCachedTask & { version?: number; assignment_version?: number }; items: unknown[]; total: number };
+                if (!valid(epoch)) { identityChanged(page, epoch); return; }
+                const stamp = stampOf(probe.task, probe.total);
+                if (stamp && probe.task.id === cached.id && stamp.version === snapshotStamp.version
+                    && stamp.assignmentVersion === snapshotStamp.assignmentVersion
+                    && stamp.taskStatus === snapshotStamp.taskStatus && stamp.total === snapshotStamp.total) {
+                    snapshotStamp = stamp;
+                    await calibrate(page, epoch, local);
+                    return;
+                }
+            }
+            let pageNo = 1; let fetched = 0; let version: string | null = null; const items: InventoryCachedItem[] = []; let task: InventoryCachedTask;
+            let stamp: TaskSnapshotMeta | null = null;
+            while (true) {
+                const response = await services.sessions.request("GET", `/api/v1/mini/inventory-tasks/${taskId}?page=${pageNo++}&pageSize=100`) as {
+                    task: InventoryCachedTask & { version?: number; assignment_version: number; task_status: string };
+                    items: (InventoryCachedItem & { executor_account_id?: string })[]; total: number };
+                if (!valid(epoch)) { identityChanged(page, epoch); return; }
+                task = { id: response.task.id, name: response.task.name, task_status: response.task.task_status, items: [] };
+                const scopeVersion = `${response.task.assignment_version}:${response.task.task_status}`;
+                if (!Number.isSafeInteger(response.task.assignment_version) || version !== null && version !== scopeVersion) throw new Error("Task assignment changed during snapshot download");
+                version = scopeVersion; fetched += response.items.length;
+                items.push(...response.items.filter(item => item.executor_account_id === services.sessions.identity?.accountId));
+                stamp = stampOf(response.task, response.total);
+                if (fetched >= response.total) break;
+                if (!response.items.length) throw new Error("Task snapshot pagination incomplete");
+            }
+            task!.items = items; savingSnapshot = true; local.queue.cache(task!); savingSnapshot = false; catalog(page, task!); snapshotStamp = stamp;
+            const focused = items.find(item => item.id === focusItem);
+            if (focused) page.setData({ query: String(focused.snapshot_json.assetCode ?? ""),
+                message: "已定位本任务资产。请在任务内扫码，或核对编码后记录观察。" });
+            await calibrate(page, epoch, local);
+        } catch (error) {
+            if (!valid(epoch)) { identityChanged(page, epoch); return; }
+            if (authorizationDenied(error) || error instanceof MiniRequestError && error.status === 404 && error.code === "INVENTORY_TASK_NOT_FOUND") {
+                snapshotStamp = null;
+                await revoke(page, epoch, "任务或身份已失效，已停止采集。");
+            } else if (savingSnapshot) page.setData({ offline: true, error: "任务快照持久保存失败，可能空间不足；仅保留此前已保存内容。" });
+            else if (error instanceof MiniRequestError) page.setData({ message: "任务快照未能刷新，继续使用本机缓存；请稍后重试。" });
+            else page.setData({ offline: true, message: "当前离线，使用此前授权快照；上传时仍由服务器重新校验。" });
+        }
+    };
     const lookup = async (page: Context, value: string, method: "SCAN" | "CODE") => {
         if (page.data.photos.length) { page.setData({ error: "请先保存或放弃当前未保存照片。" }); return; }
         const epoch = generation; source = method; scannedAt = method === "SCAN" ? new Date().toISOString() : null; page.setData({ busy: true, error: "", candidates: [], selected: null });
@@ -94,6 +162,11 @@ export function createInventoryCollectionPage(getServices: () => MiniServices) {
             if (authorizationDenied(error)) {
                 await revoke(page,epoch,"身份或任务授权已失效，停止采集。"); return;
             }
+            // Only a transport failure becomes an offline lead; an HTTP error must not fabricate a pending fact.
+            if (error instanceof MiniRequestError) {
+                page.setData({ error: error.status === 404 ? "未找到可核实的资产或任务条目，请核对编码后重试。" : "识别请求未完成，请稍后重试；离线时可手工记录待核实实物。" });
+                return;
+            }
             eventId = services.createKey(); page.setData({ query: value, difference: true, offline: true, message: "离线暂无法核实标签，只能保存待核实线索；不能据此判盘盈。" });
         } finally { if (valid(epoch)) page.setData({ busy: false }); else identityChanged(page, epoch); }
     };
@@ -106,45 +179,16 @@ export function createInventoryCollectionPage(getServices: () => MiniServices) {
         async onShow(this: Context) {
             live = true; const epoch = ++generation;
             try { services = getServices(); } catch { this.setData({ ...blank(), error: "服务未就绪，请联系企业管理员。" }); return; }
-            identity = JSON.stringify(services.sessions.identity);
+            const nextIdentity = JSON.stringify(services.sessions.identity);
+            if (nextIdentity !== identity) snapshotStamp = null;
+            identity = nextIdentity;
             if (!/^[1-9][0-9]*$/.test(taskId) || !services.sessions.identity) { this.setData({ error: "请先登录并从授权任务进入。" }); return; }
             this.setData({ ...blank(), busy: true });
             try {
                 const local = runtime(); await local.queue.expire();
                 if (epoch === 1 && local.files.prune(local.queue.photoPaths()) > 0) this.setData({ message: "发现未保存的照片草稿，已清理；对应现场事实需重新采集。" });
                 const cached = local.queue.cached(taskId); if (cached) catalog(this, cached); pending(this);
-                let savingSnapshot = false;
-                try {
-                    let page = 1; let fetched = 0; let version: string | null = null; const items: InventoryCachedItem[] = []; let task: InventoryCachedTask;
-                    while (true) {
-                        const response = await services.sessions.request("GET", `/api/v1/mini/inventory-tasks/${taskId}?page=${page++}&pageSize=100`) as { task: InventoryCachedTask & { version: number; assignment_version: number }; items: (InventoryCachedItem & { executor_account_id?: string })[]; total: number };
-                        if (!valid(epoch)) { identityChanged(this, epoch); return; } task = { id: response.task.id, name: response.task.name, task_status: response.task.task_status, items: [] };
-                        const scopeVersion = `${response.task.assignment_version}:${response.task.task_status}`;
-                        if (!Number.isSafeInteger(response.task.assignment_version) || version !== null && version !== scopeVersion) throw new Error("Task assignment changed during snapshot download");
-                        version = scopeVersion; fetched += response.items.length;
-                        items.push(...response.items.filter(item => item.executor_account_id === services.sessions.identity?.accountId));
-                        if (fetched >= response.total) break;
-                        if (!response.items.length) throw new Error("Task snapshot pagination incomplete");
-                    }
-                    task!.items = items; savingSnapshot = true; local.queue.cache(task!); savingSnapshot = false; catalog(this, task!);
-                    const focused = items.find(item => item.id === focusItem);
-                    if (focused) this.setData({ query: String(focused.snapshot_json.assetCode ?? ""),
-                        message: "已定位本任务资产。请在任务内扫码，或核对编码后记录观察。" });
-                    const clientTime = new Date().toISOString();
-                    try {
-                        const calibration = await services.sessions.request("POST", `${base}/calibrations`, { deviceId: local.deviceId, clientTime }) as { calibrationId: string; clientTime: string; serverTime: string };
-                        if (valid(epoch)) local.queue.calibrate(calibration);
-                    } catch (error) {
-                        if (authorizationDenied(error)) throw error;
-                        if (valid(epoch)) this.setData({ message: "当前时间校准不可用，保留已有记录；新观察可能进入时间异常复核。" });
-                    }
-                } catch (error) {
-                    if (!valid(epoch)) { identityChanged(this, epoch); return; }
-                    if (authorizationDenied(error) || error instanceof MiniRequestError && error.status === 404 && error.code === "INVENTORY_TASK_NOT_FOUND") {
-                        await revoke(this,epoch,"任务或身份已失效，已停止采集。");
-                    } else if (savingSnapshot) this.setData({ offline: true, error: "任务快照持久保存失败，可能空间不足；仅保留此前已保存内容。" });
-                    else this.setData({ offline: true, message: "当前离线，使用此前授权快照；上传时仍由服务器重新校验。" });
-                }
+                await refreshSnapshot(this, epoch, local, cached);
             } catch { if (valid(epoch)) this.setData({ error: "持久存储不可用，不能开始采集。" }); }
             finally { if (valid(epoch)) this.setData({ busy: false }); else identityChanged(this, epoch); }
         },
@@ -181,7 +225,7 @@ export function createInventoryCollectionPage(getServices: () => MiniServices) {
                 const value = await services.scan();
                 if (!valid(epoch)) { identityChanged(this, epoch); return; }
                 this.setData({ busy: false }); await lookup(this, value, "SCAN");
-            } catch { if (valid(epoch)) this.setData({ error: "扫码未完成，可按编码或名称查找并填写原因。" }); }
+            } catch (error) { if (valid(epoch)) this.setData({ error: error instanceof Error ? error.message : "扫码未完成，可按编码或名称查找并填写原因。" }); }
             finally { if (valid(epoch)) this.setData({ busy: false }); else identityChanged(this, epoch); }
         },
         async onSearch(this: Context) {
