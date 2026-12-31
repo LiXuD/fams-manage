@@ -1,12 +1,20 @@
 <view class="page">
-  <view class="title">代确认结果核查</view><view class="hint">资产管理员共享查看，不因查看保留审批权。核查请求不自动解除责任，请核对原凭证后按现有业务处理。</view>
-  <view wx:if="{{error}}" class="error">{{error}}</view>
-  <button bindtap="onRefresh" disabled="{{busy}}">刷新核查列表</button>
-  <view wx:for="{{reviews}}" wx:key="noticeId" class="card"><view class="value">{{item.recipient}} · {{item.businessType === 'REPAIR' ? '维修返还' : item.businessType === 'TRANSFER' ? '调拨' : '领用 / 借用'}} {{item.businessId}}</view>
-    <view>{{item.reason}}</view><view>{{item.createdAtDisplay}}</view>
-    <button data-id="{{item.executionId}}" bindtap="onOpen" disabled="{{busy}}">查看原许可与签收凭证</button></view>
-  <view wx:if="{{!reviews.length}}" class="hint">暂无待核查请求。</view>
-  <button wx:if="{{page > 1}}" bindtap="onPrevious" disabled="{{busy}}">上一页</button>
-  <button wx:if="{{page * 20 < total}}" bindtap="onNext" disabled="{{busy}}">下一页</button>
-  <navigator url="/pages/mine/index" open-type="redirect">返回我的账号</navigator>
+  <view wx:if="{{error}}" class="alert" role="alert">{{error}}</view>
+
+  <button class="btn btn-outline" bindtap="onRefresh" disabled="{{busy}}">刷新核查列表</button>
+
+  <view wx:for="{{reviews}}" wx:key="noticeId" class="panel panel-gap">
+    <view class="item-title">{{item.recipient}} · {{item.businessType === 'REPAIR' ? '维修返还' : item.businessType === 'TRANSFER' ? '调拨' : '领用 / 借用'}} {{item.businessId}}</view>
+    <view class="item-line">{{item.reason}}</view>
+    <view class="item-line muted">{{item.createdAtDisplay}}</view>
+    <button class="btn btn-primary block-btn" data-id="{{item.executionId}}" bindtap="onOpen" disabled="{{busy}}">查看原许可与签收凭证</button>
+  </view>
+  <view wx:if="{{!reviews.length}}" class="empty">暂无待核查请求。</view>
+
+  <view class="pager">
+    <button wx:if="{{page > 1}}" class="btn btn-outline pager-btn" bindtap="onPrevious" disabled="{{busy}}">上一页</button>
+    <button wx:if="{{page * 20 < total}}" class="btn btn-outline pager-btn" bindtap="onNext" disabled="{{busy}}">下一页</button>
+  </view>
+
+  <navigator class="home-link" url="/pages/mine/index" open-type="redirect" hover-class="home-hover">返回我的账号</navigator>
 </view>
