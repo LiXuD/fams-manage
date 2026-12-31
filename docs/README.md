@@ -8,6 +8,7 @@
 |---|---|
 | 一期做什么，验收什么 | [PRD V1.5](superpowers/specs/2026-09-03-fixed-asset-product-design.md) 的业务规则与 §19 验收项 |
 | 页面和流程如何对应 | [IA D0.2](superpowers/specs/2026-09-06-fixed-asset-ia-interaction-design.md)、[交互原型](superpowers/prototypes/2026-09-06-fixed-asset/README.md)、[D0.4 视觉交接](superpowers/designs/2026-09-06-fams-ui/HANDOFF-D0.4.md) |
+| 小程序页面按什么标准改 | [小程序页面视觉重构设计规范](superpowers/designs/2026-12-31-miniprogram-ui-restyle-standard.md) |
 | 第 5 步核对了什么 | [设计覆盖结论](superpowers/specs/2026-09-11-fams-prototype-validation-usability-test.md)和[功能映射](superpowers/specs/2026-09-11-fams-usability-test-matrix.csv)，范围限于设计 |
 | 开发任务还有哪些依赖 | [开发计划 §四.5](superpowers/plans/2026-09-12-fams-stage6-development-plan.md#5-里程碑与任务台账)的父子任务表，版本和执行记录见[§六](superpowers/plans/2026-09-12-fams-stage6-development-plan.md#2-当前检查点) |
 | 接口、权限与数据如何实现 | [OpenAPI 契约](../contracts/fams-core-v1.yaml)、[权限与错误设计](development/D6-02C-permission-error-contract.md)、[领域设计](development/D6-02C-domain-data-design.md)、[版本化迁移](../backend/src/main/resources/db/migration/d6_04/) |
