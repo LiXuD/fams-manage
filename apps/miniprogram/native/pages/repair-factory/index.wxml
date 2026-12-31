@@ -4,107 +4,303 @@ var events={FACTORY_SCOPE_REQUESTED:'已申请返厂范围',FACTORY_SCOPE_APPROV
 module.exports={state:function(s){return states[s]||'历史阶段';},event:function(s){return events[s]||'历史办理';}};
 </wxs>
 <view class="page">
-<view class="title">返厂范围与原机往返</view>
-<view class="hint">按本维修已批准范围办理返厂。实际收回与费用核实分别记录；原机收回本身不结束维修，整机换新不能按原机收回。</view>
-<view wx:if="{{error}}" class="error" role="alert">{{error}}</view><view wx:if="{{notice}}" class="hint">{{notice}}</view>
-<button bindtap="onRefresh" disabled="{{busy || confirmation}}">刷新核对当前只读进度</button>
-<view wx:if="{{retry}}" class="card"><view>原办理结果待核对：{{pendingLabel}}</view><button bindtap="onRetry" disabled="{{busy}}">用原返厂操作重试</button></view>
-<view wx:if="{{confirmation}}" class="card"><view>请核对：{{confirmation}}。保存后保留本次原记录。</view><button bindtap="onConfirm" disabled="{{busy}}">确认保存返厂办理</button><button bindtap="onCancel" disabled="{{busy}}">返回修改返厂资料</button></view>
-<view wx:if="{{detail}}">
-<view class="card"><view class="title">维修 {{detail.repairId}} · {{labels.state(detail.status)}}</view>
-<view wx:if="{{detail.pendingScope}}">{{labels.state(detail.pendingScope.scopeStatus)}} · {{detail.pendingScope.requestReason}}；申请费用范围：{{pendingCostLabel}}（尚未批准）</view>
-<view wx:if="{{detail.approvedScope}}">返厂范围已批准 · {{approvedCostLabel}} · {{detail.approvedScope.decisionReason}}</view>
-<view wx:if="{{detail.costSummary}}">本维修已核实累计费用 {{detail.costSummary.confirmedTotal}} 元；已收回但费用待核实 {{detail.costSummary.unassessedCount}} 轮。<view wx:if="{{detail.costSummary.overrun}}">累计费用超出现批准范围，须明确申请新范围；普通结束继续保留。</view></view>
-<view wx:if="{{detail.summary}}">已实际寄出 {{detail.summary.actualDispatchCount}} 次；{{detail.summary.followupOpen ? '返厂事项仍在办理' : detail.status === 'COMPLETED' ? '维修已实际结束，原轮次保留' : '返厂事项已记录，整单维修继续办理'}}。</view>
-<view wx:if="{{detail.actions.requestScope || detail.actions.requestCostScope || detail.actions.decideScope || detail.actions.withdrawScope || detail.actions.cancelRound}}">
-<view>本次范围或取消原因</view><textarea value="{{reason}}" data-field="reason" bindinput="onField" maxlength="1000" disabled="{{busy || retry || confirmation || stale}}"/>
-<button wx:if="{{detail.actions.requestScope && !detail.actions.requestCostScope}}" data-action="requestScope" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">申请必要的无费用返厂</button>
-<view wx:if="{{detail.actions.requestCostScope}}"><picker range="{{costPolicyLabels}}" value="{{costPolicyIndex}}" bindchange="onCostPolicy" disabled="{{busy || retry || confirmation || stale}}"><view>本维修全部返厂轮次费用约束：{{costPolicyLabels[costPolicyIndex]}}</view></picker>
-<input wx:if="{{costPolicyIndex === 1}}" value="{{costLimit}}" data-field="costLimit" bindinput="onField" type="digit" maxlength="15" placeholder="所有轮次累计限额（元）" disabled="{{busy || retry || confirmation || stale}}"/>
-<button data-action="requestCostScope" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">申请返厂费用范围变更</button></view>
-<button wx:if="{{detail.actions.decideScope}}" data-action="approveScope" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">批准所申请的返厂范围</button>
-<button wx:if="{{detail.actions.decideScope}}" data-action="rejectScope" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">驳回返厂范围</button>
-<button wx:if="{{detail.actions.withdrawScope}}" data-action="withdrawScope" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">撤回未决定的范围申请</button>
-<button wx:if="{{activeSelected && detail.actions.cancelRound}}" data-action="cancelRound" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">取消尚未寄出的本轮</button></view></view>
-<view wx:if="{{detail.actions.createRound}}" class="card"><view class="title">新建一轮待寄出记录</view>
-<view>厂家或服务商</view><input value="{{provider}}" data-field="provider" bindinput="onField" maxlength="200" disabled="{{busy || retry || confirmation || stale}}"/>
-<view>服务联系人</view><input value="{{contact}}" data-field="contact" bindinput="onField" maxlength="100" disabled="{{busy || retry || confirmation || stale}}"/>
-<view>服务电话</view><input value="{{phone}}" data-field="phone" bindinput="onField" maxlength="64" disabled="{{busy || retry || confirmation || stale}}"/>
-<view>预计收回日期（年-月-日）</view><input value="{{due}}" data-field="due" bindinput="onField" placeholder="2026-11-01" disabled="{{busy || retry || confirmation || stale}}"/>
-<view>本轮实际故障</view><textarea value="{{fault}}" data-field="fault" bindinput="onField" maxlength="2000" disabled="{{busy || retry || confirmation || stale}}"/>
-<button data-action="createRound" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">核对新建待寄出轮次</button></view>
-<view class="card"><view class="title">独立轮次 · 共{{total}}轮</view>
-<button wx:for="{{rows}}" wx:key="id" data-id="{{item.id}}" bindtap="onRound" disabled="{{busy || retry || confirmation || stale}}">第{{item.roundNumber}}轮 · {{item.providerName}} · {{labels.state(item.roundStatus)}}</button>
-<button wx:if="{{page > 1}}" data-kind="rounds" data-delta="-1" bindtap="onPage" disabled="{{busy || retry || confirmation || stale}}">上一页返厂轮次</button><view>轮次第{{page}}页</view><button wx:if="{{page * 20 < total}}" data-kind="rounds" data-delta="1" bindtap="onPage" disabled="{{busy || retry || confirmation || stale}}">下一页返厂轮次</button></view>
-<view wx:if="{{selected}}" class="card"><view class="title">第{{selected.roundNumber}}轮 · {{labels.state(selected.roundStatus)}}</view>
-<view>{{selected.providerName}} · {{selected.serviceContact}} · {{selected.servicePhone}}</view><view>预计收回 {{selected.expectedReturnDate}}</view><view>{{selected.fault}}</view>
-<view>实际寄出 {{selected.dispatchedAt || '尚未记录'}}；实际原机收回 {{selected.receivedAt || '尚未记录'}}</view>
-<view wx:if="{{selected.cancelReason}}">取消原因：{{selected.cancelReason}}；本轮未计实际寄出次数。</view>
-<view wx:if="{{selected.receivedAt}}">原机状况：{{selected.conditionResult === 'RESTORED' ? '已恢复' : '仍有故障'}}；{{selected.treatmentResult}}；实际费用 {{detail.costSummary === null ? '未授权查看' : selected.actualCost === null ? '待核实' : selected.actualCost + ' 元'}}。</view>
-<view class="title">本轮原始凭证</view><view wx:if="{{!detail.photosAvailable}}">原件服务暂不可用，请保留实物及原始文件。</view>
-<button wx:for="{{selected.files}}" wx:key="objectId" data-id="{{item.objectId}}" bindtap="onFile" disabled="{{busy || retry || confirmation || stale || item.scanStatus !== 'CLEAN'}}">读取厂家原件 {{item.filename}}</button>
-<view wx:if="{{(activeSelected && detail.actions.uploadEvidence) || selected.actions.uploadFinancialEvidence || parts.canRecord}}">
-<picker range="{{purposeLabels}}" value="{{purposeIndex}}" bindchange="onPurpose" disabled="{{busy || retry || confirmation || stale}}"><view>本次凭证用途：{{purposeLabels[purposeIndex]}}</view></picker>
-<button bindtap="onChoose" disabled="{{busy || retry || confirmation || stale}}">选择图片或PDF原件</button><view>{{fileName}}</view><button data-action="upload" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale || !fileName}}">核对追加本轮原件</button></view>
-<view wx:if="{{selected.quotes.length}}"><view class="title">本轮报价记录（不计作实际费用）</view><view wx:for="{{selected.quotes}}" wx:key="rowKey">报价 {{item.amount}} 元</view></view>
-<view wx:if="{{selected.actualCost !== null}}">本轮已确认最终费用 {{selected.actualCost}} 元。</view>
-<view wx:if="{{selected.actions.recordQuote || selected.actions.recordCost}}"><view class="title">本轮报价与最终费用</view><view>请先追加对应用途的原件。报价与最终实际费用分别确认；最终费用确认后保留原记录。</view>
-<input value="{{moneyAmount}}" data-field="moneyAmount" bindinput="onField" type="digit" maxlength="15" placeholder="金额（元，最多两位小数）" disabled="{{busy || retry || confirmation || stale}}"/>
-<textarea value="{{moneyReason}}" data-field="moneyReason" bindinput="onField" maxlength="1000" placeholder="本次费用核对依据" disabled="{{busy || retry || confirmation || stale}}"/>
-<checkbox-group bindchange="onMoneyEvidence"><label wx:for="{{financialFiles}}" wx:key="object_id"><checkbox value="{{item.object_id}}" checked="{{item.checked}}" disabled="{{busy || retry || confirmation || stale}}"/>{{item.purpose === 'QUOTE' ? '报价原件：' : '费用原件：'}}{{item.filename}}</label></checkbox-group>
-<checkbox-group bindchange="onMoneyChecked"><label><checkbox value="checked" checked="{{moneyChecked}}" disabled="{{busy || retry || confirmation || stale}}"/>已亲自核对本次金额及所选本轮原件</label></checkbox-group>
-<button wx:if="{{selected.actions.recordQuote}}" data-action="quote" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">核对登记本轮报价</button><button wx:if="{{selected.actions.recordCost}}" data-action="cost" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">核对确认本轮最终费用</button></view>
-<view wx:if="{{selected.roundStatus === 'RECEIVED'}}" class="card"><view class="title">同一原机的部件变更</view><view>核实部件前后资料并保留原记录；本次核实不结束维修，整机换新须独立建卡。</view>
-<button bindtap="onParts" disabled="{{busy || confirmation}}">核对部件变更记录</button>
-<view wx:if="{{parts}}"><view>本轮部件核实记录共{{parts.total}}条 · 第{{partsPage}}页</view>
-<view wx:for="{{parts.items}}" wx:key="id"><view>{{item.partName}}</view><view>变更前：{{item.beforeInfo}}</view><view>变更后：{{item.afterInfo}}</view><view>实际核实 {{item.observedAt}}；记录于 {{item.recordedAt}}</view></view>
-<button wx:if="{{partsPage > 1}}" data-delta="-1" bindtap="onParts" disabled="{{busy || confirmation}}">上一页部件记录</button><button wx:if="{{partsPage * 20 < parts.total}}" data-delta="1" bindtap="onParts" disabled="{{busy || confirmation}}">下一页部件记录</button>
-<view wx:if="{{!parts.canRecord}}">当前仅可核对原记录，须由当前处理库管在最新原机收回且实物仍待办理时核实部件。</view>
-<view wx:else><view>请先在本轮原始凭证中选择“本轮部件变更原件”用途追加原件，再核实原机 {{selected.originalIdentity.assetCode}}；{{selected.originalIdentity.serialNumber}}。</view>
-<input value="{{partsName}}" data-field="partsName" bindinput="onField" maxlength="100" placeholder="核实的部件名称" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>
-<textarea value="{{partsBefore}}" data-field="partsBefore" bindinput="onField" maxlength="2000" placeholder="变更前部件或身份资料" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>
-<textarea value="{{partsAfter}}" data-field="partsAfter" bindinput="onField" maxlength="2000" placeholder="变更后部件或身份资料" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>
-<input value="{{observedCode}}" data-field="observedCode" bindinput="onField" maxlength="2048" placeholder="部件核实的原机资产编码" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>
-<input wx:if="{{selected.originalIdentity.serialNumber}}" value="{{serial}}" data-field="serial" bindinput="onField" maxlength="128" placeholder="部件核实的原机序列号" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>
-<button bindtap="onNow" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}">使用当前部件核实时间</button>
-<input value="{{actualDate}}" data-field="actualDate" bindinput="onField" placeholder="部件核实日期（年-月-日，本机时区）" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>
-<input value="{{actualTime}}" data-field="actualTime" bindinput="onField" placeholder="部件核实时刻（时:分:秒，本机时区）" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>
-<textarea value="{{partsReason}}" data-field="partsReason" bindinput="onField" maxlength="1000" placeholder="部件变更核实依据（至少10字）" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>
-<checkbox-group bindchange="onPartsEvidence"><label wx:for="{{partsFiles}}" wx:key="object_id"><checkbox value="{{item.object_id}}" checked="{{item.checked}}" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>选用部件变更原件 {{item.filename}}</label></checkbox-group>
-<checkbox-group bindchange="onChecked"><label><checkbox value="original" checked="{{originalChecked}}" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>已亲自核实仍为原实物，部件前后资料与所选原件相符</label></checkbox-group>
-<button data-action="parts" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}">核对保存部件变更</button></view></view></view>
-<view wx:if="{{activeSelected && detail.actions.receive && detail.lockVersion == null}}">当前轮次没有返厂维修锁，请先核对关联业务进度。</view>
-<view wx:if="{{activeSelected && detail.lockVersion != null && (detail.actions.dispatch || detail.actions.receive)}}">
-<view class="title">{{detail.actions.receive ? '核实原机实际收回' : '登记原机实际寄出'}}</view><view>本轮原机：{{selected.originalIdentity.assetCode}}；{{selected.originalIdentity.serialNumber}}</view>
-<view>现场核对的资产编码</view><input value="{{observedCode}}" data-field="observedCode" bindinput="onField" maxlength="2048" disabled="{{busy || retry || confirmation || stale}}"/>
-<view wx:if="{{selected.originalIdentity.serialNumber}}">现场核对的原机序列号<input value="{{serial}}" data-field="serial" bindinput="onField" maxlength="128" disabled="{{busy || retry || confirmation || stale}}"/></view>
-<button bindtap="onNow" disabled="{{busy || retry || confirmation || stale}}">使用当前办理时间</button>
-<view>实际办理日期（年-月-日，本机时区）</view><input value="{{actualDate}}" data-field="actualDate" bindinput="onField" disabled="{{busy || retry || confirmation || stale}}"/>
-<view>实际办理时刻（时:分:秒，本机时区）</view><input value="{{actualTime}}" data-field="actualTime" bindinput="onField" disabled="{{busy || retry || confirmation || stale}}"/>
-<checkbox-group bindchange="onChecked"><label><checkbox value="original" checked="{{originalChecked}}" disabled="{{busy || retry || confirmation || stale}}"/>已亲自核实是本轮原机，编码与身份一致</label><label wx:if="{{detail.actions.receive && detail.costSummary === null}}">未授权查看维修费用，本次只登记实物收回，保留原费用记录。</label><label wx:if="{{detail.actions.receive && detail.costSummary !== null}}"><checkbox value="noCost" checked="{{noCostChecked}}" disabled="{{busy || retry || confirmation || stale}}"/>{{selected.actualCost === null ? '已核实本轮实际没有费用' : '已核对本轮已记录最终费用'}}{{selected.actualCost === null ? '' : ' ' + selected.actualCost + ' 元'}}</label><label wx:if="{{detail.actions.receive && detail.costSummary !== null && selected.actualCost === null}}"><checkbox value="unassessed" checked="{{costUnassessed}}" disabled="{{busy || retry || confirmation || stale}}"/>费用尚待核实，先记录原机实际收回</label></checkbox-group>
-<view>明确选用本轮对应原件</view><checkbox-group bindchange="onEvidence"><label wx:for="{{eligibleFiles}}" wx:key="object_id"><checkbox value="{{item.object_id}}" checked="{{item.checked}}" disabled="{{busy || retry || confirmation || stale}}"/>{{item.filename}}</label></checkbox-group>
-<view wx:if="{{!eligibleFiles.length}}">请先上传本轮对应阶段原件，再明确选用。</view>
-<view wx:if="{{detail.actions.receive}}"><picker range="{{['请选择实际状况','已恢复','仍有故障，继续维修']}}" value="{{conditionIndex}}" bindchange="onCondition" disabled="{{busy || retry || confirmation || stale}}"><view>原机实际状况：{{['请选择实际状况','已恢复','仍有故障，继续维修'][conditionIndex]}}</view></picker>
-<button bindtap="onLocations" disabled="{{busy || retry || confirmation || stale}}">查询有效实际收回地点</button>
-<button wx:for="{{locations}}" wx:key="id" data-id="{{item.id}}" bindtap="onLocation" disabled="{{busy || retry || confirmation || stale}}">{{locationId === item.id ? '已选：' : '选择：'}}{{item.name}}</button>
-<button wx:if="{{locationPage > 1}}" data-delta="-1" bindtap="onLocations" disabled="{{busy || retry || confirmation || stale}}">上一页收回地点</button><button wx:if="{{locationPage * 20 < locationTotal}}" data-delta="1" bindtap="onLocations" disabled="{{busy || retry || confirmation || stale}}">下一页收回地点</button></view>
-<view>{{detail.actions.receive ? '实际收回状况与处理结果（至少10字）' : '实际寄出与厂家接收依据（至少10字）'}}</view><textarea value="{{evidence}}" data-field="evidence" bindinput="onField" maxlength="2000" disabled="{{busy || retry || confirmation || stale}}"/>
-<button wx:if="{{detail.actions.dispatch}}" data-action="dispatch" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">核对原机已实际寄出</button><button wx:if="{{detail.actions.receive}}" data-action="receive" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">核对原机已实际收回</button></view></view>
-<button wx:if="{{linkedLoss}}" bindtap="onLinkedLoss" disabled="{{busy || retry || confirmation || stale}}">查看报失单并上传情况图片</button>
-<view wx:if="{{activeSelected && detail.actions.receive && detail.lockVersion != null}}" class="card">
-  <view>返厂原机无法收回</view>
-  <view>最后见到原机的当地日期和时间</view>
-  <picker mode="date" value="{{lossDate}}" data-field="lossDate" bindchange="onField" disabled="{{busy || retry || confirmation || stale}}"><view>{{lossDate || '选择日期'}}</view></picker>
-  <picker mode="time" value="{{lossTime}}" data-field="lossTime" bindchange="onField" disabled="{{busy || retry || confirmation || stale}}"><view>{{lossTime || '选择时间'}}</view></picker>
-  <view>最后见到原机的位置</view>
-  <input value="{{lossLocation}}" data-field="lossLocation" bindinput="onField" maxlength="500" disabled="{{busy || retry || confirmation || stale}}"/>
-  <view>无法收回的依据（至少10字）</view>
-  <textarea value="{{lossCircumstances}}" data-field="lossCircumstances" bindinput="onField" maxlength="2000" disabled="{{busy || retry || confirmation || stale}}"/>
-  <button data-action="reportLoss" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">核对返厂原机报失</button>
-</view>
+  <view wx:if="{{error}}" class="alert" role="alert">{{error}}</view>
+  <view wx:if="{{notice}}" class="notice">{{notice}}</view>
 
-<view wx:if="{{previewPath}}" class="card"><view>{{previewName}}</view><image wx:if="{{previewMime !== 'application/pdf'}}" src="{{previewPath}}" mode="widthFix"/><button bindtap="onViewFile" disabled="{{busy || retry || confirmation || stale}}">打开这份原件</button><button bindtap="onCloseFile">关闭并清理原件</button></view>
-<view class="card"><view class="title">独立办理历史 · 共{{historyTotal}}条</view><view wx:for="{{history}}" wx:key="id">{{item.actor_username}} · {{item.recorded_at}} · {{labels.event(item.action)}}</view>
-<button wx:if="{{historyPage > 1}}" data-kind="history" data-delta="-1" bindtap="onPage" disabled="{{busy || retry || confirmation || stale}}">上一页返厂历史</button><view>历史第{{historyPage}}页</view><button wx:if="{{historyPage * 20 < historyTotal}}" data-kind="history" data-delta="1" bindtap="onPage" disabled="{{busy || retry || confirmation || stale}}">下一页返厂历史</button></view>
-</view><button wx:if="{{selected.roundStatus === 'DISPATCHED' || selected.roundStatus === 'RECEIVED'}}" bindtap="onReplacement" disabled="{{busy || retry || confirmation || stale}}">核对整机换新与独立入库</button><button bindtap="onBack" disabled="{{busy || retry || confirmation}}">返回维修单</button>
+  <button class="btn btn-outline" bindtap="onRefresh" disabled="{{busy || confirmation}}">刷新核对当前只读进度</button>
+
+  <view wx:if="{{retry}}" class="warn-note">原办理结果待核对：{{pendingLabel}}<view><button class="btn btn-outline action-btn" bindtap="onRetry" disabled="{{busy}}">用原返厂操作重试</button></view></view>
+
+  <view wx:if="{{confirmation}}" class="confirm-card">
+    <view class="item-line">请核对：{{confirmation}}。保存后保留本次原记录。</view>
+    <button class="btn btn-primary action-btn" bindtap="onConfirm" disabled="{{busy}}">确认保存返厂办理</button>
+    <button class="btn btn-outline action-btn" bindtap="onCancel" disabled="{{busy}}">返回修改返厂资料</button>
+  </view>
+
+  <view wx:if="{{detail}}">
+    <view class="panel">
+      <view class="row-head">
+        <view class="item-title">维修 {{detail.repairId}}</view>
+        <view class="tag">{{labels.state(detail.status)}}</view>
+      </view>
+      <view wx:if="{{detail.pendingScope}}" class="item-line warn-text">{{labels.state(detail.pendingScope.scopeStatus)}} · {{detail.pendingScope.requestReason}}；申请费用范围：{{pendingCostLabel}}（尚未批准）</view>
+      <view wx:if="{{detail.approvedScope}}" class="inner-card">
+        <view class="item-sub">返厂范围已批准</view>
+        <view class="kv"><view class="kv-key">费用约束</view><view class="kv-val">{{approvedCostLabel}}</view></view>
+        <view class="kv"><view class="kv-key">决定意见</view><view class="kv-val">{{detail.approvedScope.decisionReason}}</view></view>
+      </view>
+      <view wx:if="{{detail.costSummary}}" class="item-line">本维修已核实累计费用 {{detail.costSummary.confirmedTotal}} 元；已收回但费用待核实 {{detail.costSummary.unassessedCount}} 轮。
+        <view wx:if="{{detail.costSummary.overrun}}" class="warn-text">累计费用超出现批准范围，须明确申请新范围；普通结束继续保留。</view>
+      </view>
+      <view wx:if="{{detail.summary}}" class="item-line muted">已实际寄出 {{detail.summary.actualDispatchCount}} 次；{{detail.summary.followupOpen ? '返厂事项仍在办理' : detail.status === 'COMPLETED' ? '维修已实际结束，原轮次保留' : '返厂事项已记录，整单维修继续办理'}}。</view>
+
+      <view wx:if="{{detail.actions.requestScope || detail.actions.requestCostScope || detail.actions.decideScope || detail.actions.withdrawScope || detail.actions.cancelRound}}" class="inner-card">
+        <view class="field">
+          <view class="field-label">本次范围或取消原因</view>
+          <textarea class="field-textarea" value="{{reason}}" data-field="reason" bindinput="onField" maxlength="1000" disabled="{{busy || retry || confirmation || stale}}"/>
+        </view>
+        <button wx:if="{{detail.actions.requestScope && !detail.actions.requestCostScope}}" class="btn btn-primary action-btn" data-action="requestScope" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">申请必要的无费用返厂</button>
+        <view wx:if="{{detail.actions.requestCostScope}}">
+          <view class="field">
+            <view class="field-label">本维修全部返厂轮次费用约束</view>
+            <picker range="{{costPolicyLabels}}" value="{{costPolicyIndex}}" bindchange="onCostPolicy" disabled="{{busy || retry || confirmation || stale}}">
+              <view class="field-picker">{{costPolicyLabels[costPolicyIndex]}}</view>
+            </picker>
+          </view>
+          <view wx:if="{{costPolicyIndex === 1}}" class="field">
+            <input class="field-input" value="{{costLimit}}" data-field="costLimit" bindinput="onField" type="digit" maxlength="15" placeholder="所有轮次累计限额（元）" placeholder-class="field-ph" disabled="{{busy || retry || confirmation || stale}}"/>
+          </view>
+          <button class="btn btn-primary action-btn" data-action="requestCostScope" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">申请返厂费用范围变更</button>
+        </view>
+        <button wx:if="{{detail.actions.decideScope}}" class="btn btn-primary action-btn" data-action="approveScope" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">批准所申请的返厂范围</button>
+        <button wx:if="{{detail.actions.decideScope}}" class="btn btn-danger-soft action-btn" data-action="rejectScope" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">驳回返厂范围</button>
+        <button wx:if="{{detail.actions.withdrawScope}}" class="btn btn-outline action-btn" data-action="withdrawScope" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">撤回未决定的范围申请</button>
+        <button wx:if="{{activeSelected && detail.actions.cancelRound}}" class="btn btn-outline action-btn" data-action="cancelRound" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">取消尚未寄出的本轮</button>
+      </view>
+    </view>
+
+    <view wx:if="{{detail.actions.createRound}}" class="panel">
+      <view class="inner-title">新建一轮待寄出记录</view>
+      <view class="field field-gap">
+        <view class="field-label">厂家或服务商</view>
+        <input class="field-input" value="{{provider}}" data-field="provider" bindinput="onField" maxlength="200" disabled="{{busy || retry || confirmation || stale}}"/>
+      </view>
+      <view class="field">
+        <view class="field-label">服务联系人</view>
+        <input class="field-input" value="{{contact}}" data-field="contact" bindinput="onField" maxlength="100" disabled="{{busy || retry || confirmation || stale}}"/>
+      </view>
+      <view class="field">
+        <view class="field-label">服务电话</view>
+        <input class="field-input" value="{{phone}}" data-field="phone" bindinput="onField" maxlength="64" disabled="{{busy || retry || confirmation || stale}}"/>
+      </view>
+      <view class="field">
+        <view class="field-label">预计收回日期（年-月-日）</view>
+        <input class="field-input" value="{{due}}" data-field="due" bindinput="onField" placeholder="2026-11-01" placeholder-class="field-ph" disabled="{{busy || retry || confirmation || stale}}"/>
+      </view>
+      <view class="field">
+        <view class="field-label">本轮实际故障</view>
+        <textarea class="field-textarea" value="{{fault}}" data-field="fault" bindinput="onField" maxlength="2000" disabled="{{busy || retry || confirmation || stale}}"/>
+      </view>
+      <button class="btn btn-primary" data-action="createRound" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">核对新建待寄出轮次</button>
+    </view>
+
+    <view class="section-title">独立轮次 · 共{{total}}轮</view>
+    <view class="panel">
+      <button wx:for="{{rows}}" wx:key="id" class="btn btn-outline list-btn" data-id="{{item.id}}" bindtap="onRound" disabled="{{busy || retry || confirmation || stale}}">第{{item.roundNumber}}轮 · {{item.providerName}} · {{labels.state(item.roundStatus)}}</button>
+      <view class="pager-info">轮次第{{page}}页</view>
+      <view class="pager">
+        <button wx:if="{{page > 1}}" class="btn btn-outline pager-btn" data-kind="rounds" data-delta="-1" bindtap="onPage" disabled="{{busy || retry || confirmation || stale}}">上一页返厂轮次</button>
+        <button wx:if="{{page * 20 < total}}" class="btn btn-outline pager-btn" data-kind="rounds" data-delta="1" bindtap="onPage" disabled="{{busy || retry || confirmation || stale}}">下一页返厂轮次</button>
+      </view>
+    </view>
+
+    <view wx:if="{{selected}}" class="panel">
+      <view class="row-head">
+        <view class="item-title">第{{selected.roundNumber}}轮</view>
+        <view class="tag">{{labels.state(selected.roundStatus)}}</view>
+      </view>
+      <view class="item-line">{{selected.providerName}} · {{selected.serviceContact}} · {{selected.servicePhone}}</view>
+      <view class="kv"><view class="kv-key">预计收回</view><view class="kv-val">{{selected.expectedReturnDate}}</view></view>
+      <view class="kv"><view class="kv-key">实际寄出</view><view class="kv-val">{{selected.dispatchedAt || '尚未记录'}}</view></view>
+      <view class="kv"><view class="kv-key">实际原机收回</view><view class="kv-val">{{selected.receivedAt || '尚未记录'}}</view></view>
+      <view class="item-line">{{selected.fault}}</view>
+      <view wx:if="{{selected.cancelReason}}" class="item-line muted">取消原因：{{selected.cancelReason}}；本轮未计实际寄出次数。</view>
+      <view wx:if="{{selected.receivedAt}}" class="item-line">原机状况：{{selected.conditionResult === 'RESTORED' ? '已恢复' : '仍有故障'}}；{{selected.treatmentResult}}；实际费用 {{detail.costSummary === null ? '未授权查看' : selected.actualCost === null ? '待核实' : selected.actualCost + ' 元'}}。</view>
+
+      <view class="inner-card">
+        <view class="inner-title">本轮原始凭证</view>
+        <view wx:if="{{!detail.photosAvailable}}" class="warn-note">原件服务暂不可用，请保留实物及原始文件。</view>
+        <button wx:for="{{selected.files}}" wx:key="objectId" class="btn btn-outline list-btn" data-id="{{item.objectId}}" bindtap="onFile" disabled="{{busy || retry || confirmation || stale || item.scanStatus !== 'CLEAN'}}">读取厂家原件 {{item.filename}}</button>
+        <view wx:if="{{(activeSelected && detail.actions.uploadEvidence) || selected.actions.uploadFinancialEvidence || parts.canRecord}}">
+          <view class="field field-gap">
+            <view class="field-label">本次凭证用途</view>
+            <picker range="{{purposeLabels}}" value="{{purposeIndex}}" bindchange="onPurpose" disabled="{{busy || retry || confirmation || stale}}">
+              <view class="field-picker">{{purposeLabels[purposeIndex]}}</view>
+            </picker>
+          </view>
+          <button class="btn btn-outline action-btn" bindtap="onChoose" disabled="{{busy || retry || confirmation || stale}}">选择图片或PDF原件</button>
+          <view class="item-line muted">{{fileName}}</view>
+          <button class="btn btn-primary action-btn" data-action="upload" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale || !fileName}}">核对追加本轮原件</button>
+        </view>
+      </view>
+
+      <view wx:if="{{selected.quotes.length}}" class="inner-card">
+        <view class="inner-title">本轮报价记录（不计作实际费用）</view>
+        <view wx:for="{{selected.quotes}}" wx:key="rowKey" class="record">报价 {{item.amount}} 元</view>
+      </view>
+      <view wx:if="{{selected.actualCost !== null}}" class="info-note">本轮已确认最终费用 {{selected.actualCost}} 元。</view>
+
+      <view wx:if="{{selected.actions.recordQuote || selected.actions.recordCost}}" class="inner-card">
+        <view class="inner-title">本轮报价与最终费用</view>
+        <view class="item-line muted">请先追加对应用途的原件。报价与最终实际费用分别确认；最终费用确认后保留原记录。</view>
+        <view class="field field-gap">
+          <input class="field-input" value="{{moneyAmount}}" data-field="moneyAmount" bindinput="onField" type="digit" maxlength="15" placeholder="金额（元，最多两位小数）" placeholder-class="field-ph" disabled="{{busy || retry || confirmation || stale}}"/>
+        </view>
+        <view class="field">
+          <textarea class="field-textarea" value="{{moneyReason}}" data-field="moneyReason" bindinput="onField" maxlength="1000" placeholder="本次费用核对依据" placeholder-class="field-ph" disabled="{{busy || retry || confirmation || stale}}"/>
+        </view>
+        <checkbox-group bindchange="onMoneyEvidence" class="check-group">
+          <label wx:for="{{financialFiles}}" wx:key="object_id" class="check-label"><checkbox value="{{item.object_id}}" checked="{{item.checked}}" disabled="{{busy || retry || confirmation || stale}}"/>{{item.purpose === 'QUOTE' ? '报价原件：' : '费用原件：'}}{{item.filename}}</label>
+        </checkbox-group>
+        <checkbox-group bindchange="onMoneyChecked" class="check-group">
+          <label class="check-label"><checkbox value="checked" checked="{{moneyChecked}}" disabled="{{busy || retry || confirmation || stale}}"/>已亲自核对本次金额及所选本轮原件</label>
+        </checkbox-group>
+        <button wx:if="{{selected.actions.recordQuote}}" class="btn btn-primary action-btn" data-action="quote" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">核对登记本轮报价</button>
+        <button wx:if="{{selected.actions.recordCost}}" class="btn btn-primary action-btn" data-action="cost" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">核对确认本轮最终费用</button>
+      </view>
+
+      <view wx:if="{{selected.roundStatus === 'RECEIVED'}}" class="inner-card">
+        <view class="inner-title">同一原机的部件变更</view>
+        <button class="btn btn-outline action-btn" bindtap="onParts" disabled="{{busy || confirmation}}">核对部件变更记录</button>
+        <view wx:if="{{parts}}">
+          <view class="item-line muted">本轮部件核实记录共{{parts.total}}条 · 第{{partsPage}}页</view>
+          <view wx:for="{{parts.items}}" wx:key="id" class="record">
+            <view class="record-head">{{item.partName}}</view>
+            <view class="record-sub">变更前：{{item.beforeInfo}}</view>
+            <view class="record-sub">变更后：{{item.afterInfo}}</view>
+            <view class="record-sub">实际核实 {{item.observedAt}}；记录于 {{item.recordedAt}}</view>
+          </view>
+          <view class="pager">
+            <button wx:if="{{partsPage > 1}}" class="btn btn-outline pager-btn" data-delta="-1" bindtap="onParts" disabled="{{busy || confirmation}}">上一页部件记录</button>
+            <button wx:if="{{partsPage * 20 < parts.total}}" class="btn btn-outline pager-btn" data-delta="1" bindtap="onParts" disabled="{{busy || confirmation}}">下一页部件记录</button>
+          </view>
+          <view wx:if="{{!parts.canRecord}}" class="info-note">当前仅可核对原记录，须由当前处理库管在最新原机收回且实物仍待办理时核实部件。</view>
+          <view wx:else>
+            <view class="warn-note">请先在本轮原始凭证中选择“本轮部件变更原件”用途追加原件，再核实原机 {{selected.originalIdentity.assetCode}}；{{selected.originalIdentity.serialNumber}}。</view>
+            <view class="field field-gap">
+              <input class="field-input" value="{{partsName}}" data-field="partsName" bindinput="onField" maxlength="100" placeholder="核实的部件名称" placeholder-class="field-ph" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>
+            </view>
+            <view class="field">
+              <textarea class="field-textarea" value="{{partsBefore}}" data-field="partsBefore" bindinput="onField" maxlength="2000" placeholder="变更前部件或身份资料" placeholder-class="field-ph" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>
+            </view>
+            <view class="field">
+              <textarea class="field-textarea" value="{{partsAfter}}" data-field="partsAfter" bindinput="onField" maxlength="2000" placeholder="变更后部件或身份资料" placeholder-class="field-ph" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>
+            </view>
+            <view class="field">
+              <input class="field-input" value="{{observedCode}}" data-field="observedCode" bindinput="onField" maxlength="2048" placeholder="部件核实的原机资产编码" placeholder-class="field-ph" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>
+            </view>
+            <view wx:if="{{selected.originalIdentity.serialNumber}}" class="field">
+              <input class="field-input" value="{{serial}}" data-field="serial" bindinput="onField" maxlength="128" placeholder="部件核实的原机序列号" placeholder-class="field-ph" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>
+            </view>
+            <button class="btn btn-outline action-btn" bindtap="onNow" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}">使用当前部件核实时间</button>
+            <view class="field field-gap">
+              <input class="field-input" value="{{actualDate}}" data-field="actualDate" bindinput="onField" placeholder="部件核实日期（年-月-日，本机时区）" placeholder-class="field-ph" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>
+            </view>
+            <view class="field">
+              <input class="field-input" value="{{actualTime}}" data-field="actualTime" bindinput="onField" placeholder="部件核实时刻（时:分:秒，本机时区）" placeholder-class="field-ph" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>
+            </view>
+            <view class="field">
+              <textarea class="field-textarea" value="{{partsReason}}" data-field="partsReason" bindinput="onField" maxlength="1000" placeholder="部件变更核实依据（至少10字）" placeholder-class="field-ph" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>
+            </view>
+            <checkbox-group bindchange="onPartsEvidence" class="check-group">
+              <label wx:for="{{partsFiles}}" wx:key="object_id" class="check-label"><checkbox value="{{item.object_id}}" checked="{{item.checked}}" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>选用部件变更原件 {{item.filename}}</label>
+            </checkbox-group>
+            <checkbox-group bindchange="onChecked" class="check-group">
+              <label class="check-label"><checkbox value="original" checked="{{originalChecked}}" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}"/>已亲自核实仍为原实物，部件前后资料与所选原件相符</label>
+            </checkbox-group>
+            <button class="btn btn-primary" data-action="parts" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale || !detail.photosAvailable}}">核对保存部件变更</button>
+          </view>
+        </view>
+      </view>
+
+      <view wx:if="{{activeSelected && detail.actions.receive && detail.lockVersion == null}}" class="warn-note">当前轮次没有返厂维修锁，请先核对关联业务进度。</view>
+
+      <view wx:if="{{activeSelected && detail.lockVersion != null && (detail.actions.dispatch || detail.actions.receive)}}" class="inner-card">
+        <view class="inner-title">{{detail.actions.receive ? '核实原机实际收回' : '登记原机实际寄出'}}</view>
+        <view class="item-line muted">本轮原机：{{selected.originalIdentity.assetCode}}；{{selected.originalIdentity.serialNumber}}</view>
+        <view class="field field-gap">
+          <view class="field-label">现场核对的资产编码</view>
+          <input class="field-input" value="{{observedCode}}" data-field="observedCode" bindinput="onField" maxlength="2048" disabled="{{busy || retry || confirmation || stale}}"/>
+        </view>
+        <view wx:if="{{selected.originalIdentity.serialNumber}}" class="field">
+          <view class="field-label">现场核对的原机序列号</view>
+          <input class="field-input" value="{{serial}}" data-field="serial" bindinput="onField" maxlength="128" disabled="{{busy || retry || confirmation || stale}}"/>
+        </view>
+        <button class="btn btn-outline action-btn" bindtap="onNow" disabled="{{busy || retry || confirmation || stale}}">使用当前办理时间</button>
+        <view class="field field-gap">
+          <view class="field-label">实际办理日期（年-月-日，本机时区）</view>
+          <input class="field-input" value="{{actualDate}}" data-field="actualDate" bindinput="onField" disabled="{{busy || retry || confirmation || stale}}"/>
+        </view>
+        <view class="field">
+          <view class="field-label">实际办理时刻（时:分:秒，本机时区）</view>
+          <input class="field-input" value="{{actualTime}}" data-field="actualTime" bindinput="onField" disabled="{{busy || retry || confirmation || stale}}"/>
+        </view>
+        <checkbox-group bindchange="onChecked" class="check-group">
+          <label class="check-label"><checkbox value="original" checked="{{originalChecked}}" disabled="{{busy || retry || confirmation || stale}}"/>已亲自核实是本轮原机，编码与身份一致</label>
+          <label wx:if="{{detail.actions.receive && detail.costSummary === null}}" class="check-label">未授权查看维修费用，本次只登记实物收回，保留原费用记录。</label>
+          <label wx:if="{{detail.actions.receive && detail.costSummary !== null}}" class="check-label"><checkbox value="noCost" checked="{{noCostChecked}}" disabled="{{busy || retry || confirmation || stale}}"/>{{selected.actualCost === null ? '已核实本轮实际没有费用' : '已核对本轮已记录最终费用'}}{{selected.actualCost === null ? '' : ' ' + selected.actualCost + ' 元'}}</label>
+          <label wx:if="{{detail.actions.receive && detail.costSummary !== null && selected.actualCost === null}}" class="check-label"><checkbox value="unassessed" checked="{{costUnassessed}}" disabled="{{busy || retry || confirmation || stale}}"/>费用尚待核实，先记录原机实际收回</label>
+        </checkbox-group>
+        <view class="field-label">明确选用本轮对应原件</view>
+        <checkbox-group bindchange="onEvidence" class="check-group">
+          <label wx:for="{{eligibleFiles}}" wx:key="object_id" class="check-label"><checkbox value="{{item.object_id}}" checked="{{item.checked}}" disabled="{{busy || retry || confirmation || stale}}"/>{{item.filename}}</label>
+        </checkbox-group>
+        <view wx:if="{{!eligibleFiles.length}}" class="warn-note">请先上传本轮对应阶段原件，再明确选用。</view>
+
+        <view wx:if="{{detail.actions.receive}}">
+          <picker class="picker-block" range="{{['请选择实际状况','已恢复','仍有故障，继续维修']}}" value="{{conditionIndex}}" bindchange="onCondition" disabled="{{busy || retry || confirmation || stale}}">
+            <view class="field-picker">原机实际状况：{{['请选择实际状况','已恢复','仍有故障，继续维修'][conditionIndex]}}</view>
+          </picker>
+          <button class="btn btn-outline action-btn" bindtap="onLocations" disabled="{{busy || retry || confirmation || stale}}">查询有效实际收回地点</button>
+          <view wx:for="{{locations}}" wx:key="id" class="pick-row">
+            <view class="pick-info"><view class="pick-name">{{item.name}}</view></view>
+            <button class="btn {{locationId === item.id ? 'btn-primary' : 'btn-outline'}} pick-action" data-id="{{item.id}}" bindtap="onLocation" disabled="{{busy || retry || confirmation || stale}}">{{locationId === item.id ? '已选' : '选择'}}</button>
+          </view>
+          <view class="pager">
+            <button wx:if="{{locationPage > 1}}" class="btn btn-outline pager-btn" data-delta="-1" bindtap="onLocations" disabled="{{busy || retry || confirmation || stale}}">上一页收回地点</button>
+            <button wx:if="{{locationPage * 20 < locationTotal}}" class="btn btn-outline pager-btn" data-delta="1" bindtap="onLocations" disabled="{{busy || retry || confirmation || stale}}">下一页收回地点</button>
+          </view>
+        </view>
+
+        <view class="field field-gap">
+          <view class="field-label">{{detail.actions.receive ? '实际收回状况与处理结果（至少10字）' : '实际寄出与厂家接收依据（至少10字）'}}</view>
+          <textarea class="field-textarea" value="{{evidence}}" data-field="evidence" bindinput="onField" maxlength="2000" disabled="{{busy || retry || confirmation || stale}}"/>
+        </view>
+        <button wx:if="{{detail.actions.dispatch}}" class="btn btn-primary action-btn" data-action="dispatch" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">核对原机已实际寄出</button>
+        <button wx:if="{{detail.actions.receive}}" class="btn btn-primary action-btn" data-action="receive" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">核对原机已实际收回</button>
+      </view>
+
+      <button wx:if="{{linkedLoss}}" class="btn btn-outline block-btn" bindtap="onLinkedLoss" disabled="{{busy || retry || confirmation || stale}}">查看报失单并上传情况图片</button>
+
+      <view wx:if="{{activeSelected && detail.actions.receive && detail.lockVersion != null}}" class="inner-card">
+        <view class="inner-title">返厂原机无法收回</view>
+        <view class="field field-gap">
+          <view class="field-label">最后见到原机的当地日期和当地时间</view>
+          <view class="field-row">
+            <picker class="field-half" mode="date" value="{{lossDate}}" data-field="lossDate" bindchange="onField" disabled="{{busy || retry || confirmation || stale}}"><view class="field-picker">{{lossDate || '选择日期'}}</view></picker>
+            <picker class="field-half field-half-gap" mode="time" value="{{lossTime}}" data-field="lossTime" bindchange="onField" disabled="{{busy || retry || confirmation || stale}}"><view class="field-picker">{{lossTime || '选择时间'}}</view></picker>
+          </view>
+        </view>
+        <view class="field">
+          <view class="field-label">最后见到原机的位置</view>
+          <input class="field-input" value="{{lossLocation}}" data-field="lossLocation" bindinput="onField" maxlength="500" disabled="{{busy || retry || confirmation || stale}}"/>
+        </view>
+        <view class="field">
+          <view class="field-label">无法收回的依据（至少10字）</view>
+          <textarea class="field-textarea" value="{{lossCircumstances}}" data-field="lossCircumstances" bindinput="onField" maxlength="2000" disabled="{{busy || retry || confirmation || stale}}"/>
+        </view>
+        <button class="btn btn-primary" data-action="reportLoss" bindtap="onPrepare" disabled="{{busy || retry || confirmation || stale}}">核对返厂原机报失</button>
+      </view>
+    </view>
+
+    <view wx:if="{{previewPath}}" class="panel">
+      <view class="item-line">{{previewName}}</view>
+      <image wx:if="{{previewMime !== 'application/pdf'}}" class="photo-img" src="{{previewPath}}" mode="widthFix"/>
+      <button class="btn btn-outline action-btn" bindtap="onViewFile" disabled="{{busy || retry || confirmation || stale}}">打开这份原件</button>
+      <button class="btn btn-outline action-btn" bindtap="onCloseFile">关闭并清理原件</button>
+    </view>
+
+    <view class="section-title">独立办理历史 · 共{{historyTotal}}条</view>
+    <view class="panel">
+      <view wx:for="{{history}}" wx:key="id" class="record">{{item.actor_username}} · {{item.recorded_at}} · {{labels.event(item.action)}}</view>
+      <view class="pager-info">历史第{{historyPage}}页</view>
+      <view class="pager">
+        <button wx:if="{{historyPage > 1}}" class="btn btn-outline pager-btn" data-kind="history" data-delta="-1" bindtap="onPage" disabled="{{busy || retry || confirmation || stale}}">上一页返厂历史</button>
+        <button wx:if="{{historyPage * 20 < historyTotal}}" class="btn btn-outline pager-btn" data-kind="history" data-delta="1" bindtap="onPage" disabled="{{busy || retry || confirmation || stale}}">下一页返厂历史</button>
+      </view>
+    </view>
+
+    <button wx:if="{{selected.roundStatus === 'DISPATCHED' || selected.roundStatus === 'RECEIVED'}}" class="btn btn-primary block-btn" bindtap="onReplacement" disabled="{{busy || retry || confirmation || stale}}">核对整机换新与独立入库</button>
+    <button class="btn btn-outline block-btn" bindtap="onBack" disabled="{{busy || retry || confirmation}}">返回维修单</button>
+  </view>
 </view>

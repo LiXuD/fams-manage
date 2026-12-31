@@ -1,0 +1,344 @@
+/* 我的借用与归还页：企业资产管理系统视觉（D0.4 token 取色，仅作用于本页） */
+page {
+  background: #F0F3F8;
+}
+
+.page {
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 24rpx 32rpx calc(48rpx + env(safe-area-inset-bottom));
+}
+
+.alert {
+  margin-bottom: 24rpx;
+  padding: 24rpx;
+  border-radius: 16rpx;
+  background: #FFF0EF;
+  color: #B4232E;
+  font-size: 28rpx;
+  line-height: 40rpx;
+  overflow-wrap: anywhere;
+}
+
+.notice {
+  margin-bottom: 24rpx;
+  padding: 24rpx;
+  border-radius: 16rpx;
+  background: #EAF0FF;
+  color: #1943AE;
+  font-size: 28rpx;
+  line-height: 40rpx;
+}
+
+.toolbar {
+  display: flex;
+  align-items: stretch;
+  margin-bottom: 24rpx;
+}
+
+.section-title {
+  margin: 40rpx 12rpx 16rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #53657D;
+  line-height: 40rpx;
+}
+
+.panel {
+  margin-bottom: 20rpx;
+  padding: 28rpx;
+  border-radius: 24rpx;
+  background: #FFFFFF;
+  box-shadow: 0 4rpx 16rpx rgba(24, 38, 61, 0.06);
+}
+
+.item-title {
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #153580;
+  line-height: 46rpx;
+  overflow-wrap: anywhere;
+}
+
+.item-line {
+  margin-top: 8rpx;
+  font-size: 28rpx;
+  color: #18263D;
+  line-height: 42rpx;
+  overflow-wrap: anywhere;
+}
+
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 12rpx;
+}
+
+.tag {
+  flex: none;
+  margin: 0 12rpx 8rpx 0;
+  padding: 6rpx 20rpx;
+  border-radius: 999rpx;
+  background: #EAF0FF;
+  color: #1943AE;
+  font-size: 24rpx;
+  font-weight: 500;
+  line-height: 36rpx;
+}
+
+.tag-danger {
+  background: #FFF0EF;
+  color: #B4232E;
+}
+
+.row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.row-head .tag {
+  flex: none;
+  margin: 0 0 0 20rpx;
+}
+
+.muted {
+  color: #53657D;
+  font-size: 26rpx;
+}
+
+.kv {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid #EEF1F6;
+}
+
+.kv-key {
+  flex: none;
+  width: 180rpx;
+  font-size: 26rpx;
+  color: #53657D;
+  line-height: 40rpx;
+}
+
+.kv-val {
+  flex: 1;
+  text-align: right;
+  font-size: 28rpx;
+  color: #18263D;
+  line-height: 40rpx;
+  overflow-wrap: anywhere;
+}
+
+.warn {
+  margin-top: 20rpx;
+  padding: 20rpx 24rpx;
+  border-radius: 16rpx;
+  background: #FFF4DE;
+  color: #8A5300;
+  font-size: 26rpx;
+  line-height: 38rpx;
+}
+
+.record {
+  padding: 20rpx 0 8rpx;
+  border-bottom: 1rpx solid #EEF1F6;
+  font-size: 28rpx;
+  color: #18263D;
+  line-height: 42rpx;
+  overflow-wrap: anywhere;
+}
+
+.record:last-child {
+  border-bottom: none;
+}
+
+.record-sub {
+  margin-top: 6rpx;
+  font-size: 26rpx;
+  color: #53657D;
+  line-height: 38rpx;
+}
+
+.block-gap {
+  margin-top: 20rpx;
+}
+
+.empty {
+  padding: 48rpx 0;
+  text-align: center;
+  font-size: 28rpx;
+  color: #53657D;
+  line-height: 42rpx;
+}
+
+.field {
+  margin-bottom: 24rpx;
+}
+
+.field-gap {
+  margin-top: 20rpx;
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 12rpx;
+  font-size: 26rpx;
+  font-weight: 500;
+  color: #53657D;
+  line-height: 40rpx;
+}
+
+.field-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 88rpx;
+  min-height: 88rpx;
+  margin: 0;
+  padding: 0 24rpx;
+  border: 2rpx solid #DCE3EE;
+  border-radius: 16rpx;
+  background: #F7F9FC;
+  font-size: 32rpx;
+  color: #18263D;
+}
+
+.field-picker {
+  box-sizing: border-box;
+  min-height: 88rpx;
+  padding: 22rpx 24rpx;
+  border: 2rpx solid #DCE3EE;
+  border-radius: 16rpx;
+  background: #F7F9FC;
+  font-size: 32rpx;
+  color: #18263D;
+  line-height: 44rpx;
+}
+
+.field-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 160rpx;
+  margin: 0;
+  padding: 20rpx 24rpx;
+  border: 2rpx solid #DCE3EE;
+  border-radius: 16rpx;
+  background: #F7F9FC;
+  font-size: 30rpx;
+  color: #18263D;
+  line-height: 44rpx;
+}
+
+.sub-notice {
+  margin-top: 16rpx;
+  font-size: 24rpx;
+  color: #53657D;
+  line-height: 38rpx;
+}
+
+.sub-notice:empty {
+  display: none;
+}
+
+/* ---------- 按钮 ---------- */
+.btn {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 88rpx;
+  margin: 0;
+  padding: 0;
+  line-height: 84rpx;
+  text-align: center;
+  font-size: 32rpx;
+  font-weight: 500;
+  border-radius: 16rpx;
+  background: #FFFFFF;
+  color: #153580;
+}
+
+.btn::after {
+  border: none;
+}
+
+.btn-primary {
+  border: 2rpx solid #153580;
+  background: #153580;
+  color: #FFFFFF;
+}
+
+.btn-outline {
+  border: 2rpx solid #C9D4E1;
+  background: #FFFFFF;
+  color: #153580;
+}
+
+.btn[disabled] {
+  opacity: 0.5;
+}
+
+/* 尺寸与间距类需写在 .btn 之后，避免被 .btn 的 margin: 0 / height 覆盖 */
+.toolbar-grow {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+.toolbar-side {
+  flex: none;
+  width: 260rpx;
+  margin-left: 20rpx;
+}
+
+.block-btn {
+  margin-top: 20rpx;
+}
+
+.action-btn {
+  margin-top: 20rpx;
+}
+
+.inline-btn {
+  height: 64rpx;
+  margin-top: 12rpx;
+  line-height: 60rpx;
+  font-size: 26rpx;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  margin-top: 28rpx;
+}
+
+.pager-btn {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  height: 76rpx;
+  line-height: 72rpx;
+  font-size: 28rpx;
+}
+
+.pager-text {
+  flex: none;
+  padding: 0 20rpx;
+  font-size: 26rpx;
+  color: #53657D;
+  line-height: 40rpx;
+}
+
+.home-link {
+  display: block;
+  margin-top: 32rpx;
+  text-align: center;
+  font-size: 28rpx;
+  color: #2457D6;
+  line-height: 64rpx;
+}
+
+.home-hover {
+  opacity: 0.6;
+}
