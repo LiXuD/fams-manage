@@ -3190,3 +3190,11 @@ D6-27 已启动，提交环境、样本、性能工具、安全清单、故障�
 - 预览：`auto_preview --project apps/miniprogram/dist` 成功，包体积 `761164` 字节，已推送到当前登录开发者微信（测试 AppID，API 源未配置，仅验证编译与预览链路）。
 - 局限：使用测试 AppID 与未配置 API 源，只验证页面编译、模拟器渲染、错误兜底与预览打包，未验证真实登录/短信/业务流程；模拟器截图在系统临时目录，未入库。
 - 相关命令：`wechatide -c WorkBuddy open_project_window/simulator_open_page/get_simulator_console/simulator_screenshot/automation_evaluate/auto_preview` 均在非沙箱执行。
+
+### 2026-12-31 小程序测试 AppID + 本地后端联调验证
+
+- 环境：Docker Compose 项目 `fams-mini-local` 启动隔离 MySQL 8.4.11（`127.0.0.1:33306`，库 `fams_local`）；使用仓库自带 `LocalMiniServerApplication`（`fams-product` + `local-mini` profile）启动产品后端于 `127.0.0.1:18080`，Flyway 执行 93 个迁移；本地自签 HTTPS 反向代理监听 `127.0.0.1:18443` 转发到 `18080`。小程序以 `FAMS_MINI_APPID=wx2b4e01325ea67c44 FAMS_MINI_API_ORIGIN=https://127.0.0.1:18443` 构建（`urlCheck:false`，仅本机联调），DevTools 打开 `apps/miniprogram/dist`（WeChatLib 3.16.3）。`local-mini` 替身为固定微信身份 `local-openid-1` 与短信写入 `/tmp/fams-mini-sms.txt`，不是真实微信/短信/HTTPS 环境。
+- 种子：在隔离库写入组织、员工 `BIND920001`（手机 `13800138000`，`mobile_lookup_hash` 按 HMAC 密钥计算）与启用账号 `920001`（EMPLOYEE、WAREHOUSE_OPERATOR、ASSET_ADMIN、DEPARTMENT_ASSET_MANAGER），以及最小主数据（分类/仓库/位置/编号规则/参数版本）与资产 `FA-00000010`、`FA-00000011`。
+- 实测链路：登录页从真实后端拉到 `supportText`；模拟器输入工号与手机号发送验证码，`/tmp/fams-mini-sms.txt` 捕获验证码后完成绑定，页面跳转「我的账号」并显示 `accountId=920001`，`fams.session` 落盘；清除本地会话并重启应用后点击微信登录（走既有绑定）直接进入「我的账号」；数据库核对 `fams_mini_binding` 1 条、`fams_mini_session` 2 条、`fams_asset` 2 条。依次打开消息、盘点任务、申请中心、申请、借用、部门资产、待上传、接收、调拨接收、报修、报废、报失、资产查询共 13 个页面，均无错误（空态列表）；资产查询输入 `FA-00000010` 返回真实资产「联调资产-笔记本」。DevTools console 仅系统 info，后端日志无 ERROR/500。
+- 证据：`output/mini-local-devtools-2026-12-31/login-local.jpg`、`mine-bound.jpg`、`asset-lookup.jpg`（本地忽略目录）。验证后已停止后端/代理并执行 `docker compose -p fams-mini-local down --volumes` 清理隔离库，并恢复无 API 源的测试 AppID 构建。
+- 局限：验证覆盖登录、短信绑定、会话、重复登录、主要页面真实接口空态与资产查询；未覆盖真实微信登录码交换、真实短信、公网 HTTPS/域名、真机、盘点采集上传/附件扫描（未配置附件隔离与 clamd）及完整业务审批流。
