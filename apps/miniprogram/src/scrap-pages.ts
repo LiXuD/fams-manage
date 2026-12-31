@@ -427,7 +427,8 @@ export function createScrapPage(getServices: () => MiniServices) {
             focusAssetId = /^[1-9][0-9]{0,18}$/.test(options.assetId ?? "") ? options.assetId! : "";
         },
         async onShow(this: Context) {
-            live = true; const next = getServices();
+            live = true; let next: ReturnType<typeof getServices>;
+            try { next = getServices(); } catch { this.setData({ ...blank(), error: "服务未就绪，请联系企业管理员。" }); return; }
             if (services && identity !== JSON.stringify([next.sessions.identity, next.sessions.identityRevision])) wipe(this);
             services = next; identity = owner(); await read(this); preparePicked(this);
         },

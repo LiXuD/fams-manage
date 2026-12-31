@@ -54,7 +54,8 @@ export function createInventoryRepairPhotoPage(getServices: () => MiniServices) 
             if (!repair || !observation) this.setData({ error: "来源编号无效，请从维修单重新进入。" });
         },
         async onShow(this: Context) {
-            live = true; generation++; services = getServices();
+            live = true; generation++;
+            try { services = getServices(); } catch { this.setData({ ...blank(), error: "服务未就绪，请联系企业管理员。" }); return; }
             const next = owner();
             if (identity && identity !== next) { repair = ""; observation = ""; this.setData({ ...blank(), error: "身份已变化，请从当前维修单重新进入。" }); cleanup(this); }
             identity = next; await load(this);

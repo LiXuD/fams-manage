@@ -67,7 +67,8 @@ export function createBusinessResultPage(getServices: () => MiniServices, admini
     return {
         data: empty(administrator),
         async onShow(this: Context) {
-            live = true; const current = ++generation; services = getServices();
+            live = true; const current = ++generation;
+            try { services = getServices(); } catch { this.setData({ ...empty(administrator), error: "服务未就绪，请联系企业管理员。" }); return; }
             const next = JSON.stringify(services.sessions.identity);
             if (next !== identity) { identity = next; pending = null; this.setData(empty(administrator)); }
             if (!services.sessions.identity) { clear(this); services.navigate("/pages/login/index"); return; }

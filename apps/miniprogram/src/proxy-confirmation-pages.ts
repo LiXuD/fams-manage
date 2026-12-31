@@ -133,7 +133,8 @@ export function createProxyConfirmationPage(getServices: () => MiniServices) {
                 initialContext = { businessType: "REPAIR", businessId: options.businessId!, itemId: options.itemId! };
         },
         async onShow(this: Context) {
-            live = true; const current = ++generation; services = getServices();
+            live = true; const current = ++generation;
+            try { services = getServices(); } catch { this.setData({ ...empty(), error: "服务未就绪，请联系企业管理员。" }); return; }
             const next = ownerKey();
             if (next !== identity) {
                 if (identity) { initialId = ""; initialContext = null; }

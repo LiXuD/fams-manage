@@ -119,7 +119,8 @@ export function createMessagesPage(getServices: () => MiniServices, view: "INBOX
     return {
         data: empty(exception),
         async onShow(this: Context) {
-            live = true; const current = ++generation; services = getServices();
+            live = true; const current = ++generation;
+            try { services = getServices(); } catch { this.setData({ ...empty(exception), error: "服务未就绪，请联系企业管理员。" }); return; }
             const next = JSON.stringify(services.sessions.identity);
             if (next !== identity) { identity = next; pending = null; this.setData(empty(exception)); }
             if (!services.sessions.identity) { clear(this); services.navigate("/pages/login/index"); return; }

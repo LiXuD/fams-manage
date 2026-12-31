@@ -65,7 +65,9 @@ export function createInventorySynchronizationPage(getServices: () => MiniServic
             if (/^[1-9][0-9]*$/.test(options.taskId ?? "")) this.setData({ taskId: options.taskId! });
         },
         async onShow(this: Context) {
-            live = true; services = getServices(); const next = JSON.stringify(services.sessions.identity);
+            live = true;
+            try { services = getServices(); } catch { this.setData({ ...blank(), taskId: this.data.taskId, error: "服务未就绪，请联系企业管理员。" }); return; }
+            const next = JSON.stringify(services.sessions.identity);
             if (identity !== next) { pending = null; this.setData({ ...blank(), taskId: this.data.taskId }); }
             identity = next; if (this.data.taskId) await read(this);
         },

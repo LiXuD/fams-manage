@@ -107,7 +107,7 @@ export function createRepairPage(getServices: () => MiniServices) {
             if (/^[1-9][0-9]{0,18}$/.test(options.id ?? "")) selectedId = options.id!;
             if (/^[1-9][0-9]{0,18}$/.test(options.assetId ?? "")) focusAssetId = options.assetId!;
         },
-        async onShow(this: Context) { live = true; services = getServices(); const next = owner();
+        async onShow(this: Context) { live = true; try { services = getServices(); } catch { this.setData({ ...blank(), error: "服务未就绪，请联系企业管理员。" }); return; } const next = owner();
             if (next !== identity) { pending = null; if (identity) { selectedId = ""; focusAssetId = ""; } clearPhoto(); this.setData(blank()); } identity = next; await read(this); },
         onHide(this: Context) { live = false; generation++; clearPhoto(); this.setData(blank()); },
         onUnload(this: Context) { live = false; generation++; clearPhoto(); pending = null; selectedId = ""; focusAssetId = ""; this.setData(blank()); },

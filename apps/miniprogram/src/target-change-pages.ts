@@ -96,7 +96,8 @@ export function createTargetChangePage(getServices: () => MiniServices) {
     return {
         data: empty(),
         async onShow(this: Context) {
-            live = true; const current = ++generation; services = getServices();
+            live = true; const current = ++generation;
+            try { services = getServices(); } catch { this.setData({ ...empty(), error: "服务未就绪，请联系企业管理员。" }); return; }
             const next = owner();
             if (next !== identity) { identity = next; pending = null; this.setData(empty()); }
             this.setData({ busy: false, retryable: pending !== null }); if (pending) return;

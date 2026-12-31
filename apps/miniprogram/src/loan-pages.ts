@@ -99,7 +99,8 @@ export function createLoanPage(getServices: () => MiniServices) {
         },
         async onShow(this: Context) {
             live = true; const current = ++generation;
-            services = getServices(); const next = owner(services);
+            try { services = getServices(); } catch { this.setData({ busy: false, error: "服务未就绪，请联系企业管理员。" }); return; }
+            const next = owner(services);
             if (identity !== next) { if (identity) focusAssetId = ""; identity = next; pending = null;
                 this.setData({ loans: [], returns: [], assets: [], selected: null, selectedAsset: null, returnProgress: null,
                     reason: "", dueDate: "", page: 1, retryable: false, subscriptionTemplate: "", subscriptionNotice: "",

@@ -43,7 +43,9 @@ export function createRepairReturnSourcePage(getServices: () => MiniServices) {
     return {
         data: blank(),
         async onShow(this: Context) {
-            live = true; generation++; services = getServices(); const next = JSON.stringify(services.sessions.identity);
+            live = true; generation++;
+            try { services = getServices(); } catch { this.setData({ ...blank(), error: "服务未就绪，请联系企业管理员。" }); return; }
+            const next = JSON.stringify(services.sessions.identity);
             if (identity !== next) { pending = null; prepared = null; this.setData(blank()); }
             identity = next;
             if (!services.sessions.identity) { pending = null; prepared = null; this.setData(blank()); services.navigate("/pages/login/index"); return; }

@@ -334,7 +334,11 @@ export function createLossPage(getServices: () => MiniServices) {
             this.setData({ assetPage: 1 });
             return read(this);
         },
-        async onShow(this: Context) { live = true; const next = getServices(); if (services && identity !== JSON.stringify([next.sessions.identity,next.sessions.identityRevision])) wipe(this); services = next; identity = owner(); await read(this); },
+        async onShow(this: Context) {
+            live = true; let next: ReturnType<typeof getServices>;
+            try { next = getServices(); } catch { this.setData({ ...blank(), error: "服务未就绪，请联系企业管理员。" }); return; }
+            if (services && identity !== JSON.stringify([next.sessions.identity,next.sessions.identityRevision])) wipe(this); services = next; identity = owner(); await read(this);
+        },
         onHide(this: Context) { live = false; generation++; const file = prepared?.file; prepared = null; clearPhoto(); discard(file); this.setData(blank()); },
         onUnload(this: Context) { live = false; generation++; wipe(this); },
         async onMode(this: Context, event: { currentTarget: { dataset: { mode: string } } }) { if (!editable(this)) return; followUpOnly = event.currentTarget.dataset.mode === "followups"; selectedId = ""; this.setData({ page: 1 }); await read(this); },

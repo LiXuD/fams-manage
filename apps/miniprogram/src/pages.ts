@@ -159,7 +159,8 @@ export function createMinePage(getServices: () => MiniServices) {
         data: blank(),
         async onShow(this: MineContext) {
             live = true; const epoch = ++generation;
-            services = getServices(); const nextIdentity = JSON.stringify(services.sessions.identity);
+            try { services = getServices(); } catch { this.setData({ ...blank(), error: "服务未就绪，请联系企业管理员。" }); return; }
+            const nextIdentity = JSON.stringify(services.sessions.identity);
             if (nextIdentity !== identity) unbindKey = null; identity = nextIdentity;
             this.setData({ ...blank(), busy: true }); count(this);
             try {

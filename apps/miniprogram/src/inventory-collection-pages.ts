@@ -104,7 +104,9 @@ export function createInventoryCollectionPage(getServices: () => MiniServices) {
             focusItem = /^[1-9][0-9]{0,18}$/.test(options.itemId ?? "") ? options.itemId! : "";
         },
         async onShow(this: Context) {
-            live = true; const epoch = ++generation; services = getServices(); identity = JSON.stringify(services.sessions.identity);
+            live = true; const epoch = ++generation;
+            try { services = getServices(); } catch { this.setData({ ...blank(), error: "服务未就绪，请联系企业管理员。" }); return; }
+            identity = JSON.stringify(services.sessions.identity);
             if (!/^[1-9][0-9]*$/.test(taskId) || !services.sessions.identity) { this.setData({ error: "请先登录并从授权任务进入。" }); return; }
             this.setData({ ...blank(), busy: true });
             try {

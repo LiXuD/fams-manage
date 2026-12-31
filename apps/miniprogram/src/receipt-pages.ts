@@ -78,7 +78,8 @@ export function createReceiptPage(getServices: () => MiniServices) {
         },
         async onShow(this: Context) {
             live = true; const current = ++generation;
-            services = getServices(); const next = JSON.stringify(services.sessions.identity);
+            try { services = getServices(); } catch { this.setData({ busy: false, error: "服务未就绪，请联系企业管理员。" }); return; }
+            const next = JSON.stringify(services.sessions.identity);
             if (identity !== next) {
                 identity = next; pending = null; grant = null;
                 this.setData({ rows: [], selected: null, observedCode: "", checked: false, reason: "", retryable: false, page: 1,

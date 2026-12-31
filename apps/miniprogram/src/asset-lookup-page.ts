@@ -118,7 +118,8 @@ export function createAssetLookupPage(services: () => MiniServices) {
     return {
         data: { code: "", busy: false, error: "", result: null, scanned: null, links: [], status: "", assistance: "" } as Data,
         onShow(this: Context) {
-            if (!services().sessions.identity) services().navigate("/pages/login/index");
+            try { if (!services().sessions.identity) services().navigate("/pages/login/index"); }
+            catch { this.setData({ error: "服务未就绪，请联系企业管理员。" }); }
         },
         onHide(this: Context) { clear(this); },
         onUnload(this: Context) { clear(this); },

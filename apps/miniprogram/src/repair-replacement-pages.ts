@@ -113,7 +113,9 @@ export function createRepairReplacementPage(getServices: () => MiniServices) {
     return {
         data: blank(),
         onLoad(options: { id?: string; round?: string }) { repairId = idPattern.test(options.id ?? "") ? options.id! : ""; roundId = idPattern.test(options.round ?? "") ? options.round! : ""; },
-        async onShow(this: Context) { live = true; const next = getServices(); if (services && identity !== JSON.stringify([next.sessions.identity, next.sessions.identityRevision])) { try { wipe(this); } catch { this.setData(blank()); } } services = next; identity = owner(); await read(this); },
+        async onShow(this: Context) { live = true; let next: ReturnType<typeof getServices>;
+            try { next = getServices(); } catch { this.setData({ ...blank(), error: "服务未就绪，请联系企业管理员。" }); return; }
+            if (services && identity !== JSON.stringify([next.sessions.identity, next.sessions.identityRevision])) { try { wipe(this); } catch { this.setData(blank()); } } services = next; identity = owner(); await read(this); },
         onHide(this: Context) { live = false; generation++; chosen = null; instant = ""; const file = prepared?.file; prepared = null; try { discard(file); } finally { this.setData(blank()); } },
         onUnload(this: Context) { live = false; generation++; try { wipe(this); } finally { repairId = ""; roundId = ""; } },
         async onRefresh(this: Context) { await read(this); },

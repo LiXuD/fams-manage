@@ -27,7 +27,27 @@ export interface WxApi {
     setStorageSync(key: string, value: unknown): void;
     removeStorageSync(key: string): void;
     redirectTo(input: { url: string }): void;
-    showModal(input: { title: string; content: string; success(reply: { confirm: boolean }): void }): void;
+    showModal(input: { title: string; content: string; success(reply: { confirm: boolean }): void; fail?(error: unknown): void }): void;
+}
+
+interface WxFailure { errMsg?: unknown; errno?: unknown }
+
+/** Maps platform fail payloads (user cancel, privacy or permission denial, undeclared scope) to actionable text. */
+export function wxFailureMessage(error: unknown, action: string): string {
+    const failure = typeof error === "object" && error !== null ? error as WxFailure : {};
+    const errMsg = typeof failure.errMsg === "string" ? failure.errMsg : "";
+    if (/cancel/i.test(errMsg)) return `已取消${action}。`;
+    if (failure.errno === 112 || /not declared in the privacy agreement/i.test(errMsg))
+        return "当前小程序尚未完成隐私授权配置，请联系企业管理员。";
+    if (failure.errno === 104 || /privacy|auth den|authorize|permission/i.test(errMsg))
+        return `未同意隐私授权或未允许${action}，请在右上角「…」-「设置」中开启后重试。`;
+    return `${action}未完成，请重试。`;
+}
+
+/** A modal that always settles: dismissal or platform failure resolves as "not confirmed". */
+export function confirmModal(wx: Pick<WxApi, "showModal">, title: string, content: string): Promise<boolean> {
+    return new Promise(resolve => wx.showModal({ title, content,
+        success: reply => resolve(reply.confirm), fail: () => resolve(false) }));
 }
 
 /** Dedicated scene-photo entry, separate from business-document selection. Server checks bytes again. */
@@ -41,7 +61,26 @@ export function chooseInventoryPhoto(wx: WxApi, source: "camera" | "album"): Pro
                 if (!extension) { reject(new Error("请使用JPG、PNG或WEBP现场照片。")); return; }
                 resolve({ path: photo.tempFilePath, name: `现场照片.${extension}`, size: photo.size });
             }, fail: () => reject(new Error("照片无法读取，请重新拍摄或选择。")) });
-        }, fail: () => reject(new Error("拍照或选图未完成，请重试。")) });
+        }, fail: error => reject(new Error(wxFailureMessage(error, "拍照或选图"))) });
+    });
+}
+
+/** Selects one business document from chat files; failures distinguish cancel, refusal and undeclared scope. */
+export function chooseWechatFile(wx: WxApi): Promise<{ path: string; name: string; size: number }> {
+    return new Promise((resolve, reject) => {
+        if (!wx.chooseMessageFile) { reject(new Error("当前微信无法选择文件，请更新后重试。")); return; }
+        wx.chooseMessageFile({ count: 1, type: "file", extension: ["pdf", "png", "jpg", "jpeg", "webp"],
+            success: result => result.tempFiles[0] ? resolve(result.tempFiles[0]) : reject(new Error("尚未选择文件。")),
+            fail: error => reject(new Error(wxFailureMessage(error, "选择文件"))) });
+    });
+}
+
+/** Camera-only scan entry for asset labels and receipt verification. */
+export function scanWechatCode(wx: WxApi): Promise<string> {
+    return new Promise((resolve, reject) => {
+        if (!wx.scanCode) { reject(new Error("当前微信无法扫码，请更新后重试。")); return; }
+        wx.scanCode({ onlyFromCamera: true, success: result => resolve(result.result),
+            fail: error => reject(new Error(wxFailureMessage(error, "扫码"))) });
     });
 }
 
@@ -57,7 +96,10 @@ export function requestSubscribe(wx: WxApi, templateId: string): Promise<"accept
 export function createWxRuntime(wx: WxApi): MiniRuntime & WechatLogin {
     const evidence = wx.env && wx.getFileSystemManager ? createInventoryEvidenceFiles(wx as InventoryFileRuntime) : null;
     const factory = wx.env && wx.getFileSystemManager ? createInventoryEvidenceFiles(wx as InventoryFileRuntime, "factory") : null;
-    try { evidence?.cleanupAbandoned(); } finally { factory?.cleanupAbandoned(); }
+    // Startup cleanup is best-effort: a damaged registry or a locked file must not trap the whole app.
+    // Failed owners stay registered and are retried on the next launch.
+    try { evidence?.cleanupAbandoned(); } catch { /* retried next launch */ }
+    try { factory?.cleanupAbandoned(); } catch { /* retried next launch */ }
     const clean = (identity: { accountId: string; bindingId: string }) => {
         try { evidence?.clear(identity); }
         finally {
@@ -70,7 +112,8 @@ export function createWxRuntime(wx: WxApi): MiniRuntime & WechatLogin {
     };
     const pending = wx.getStorageSync("fams.inventory-cleanup") as { accountId?: unknown; bindingId?: unknown } | null;
     if (pending && typeof pending.accountId === "string" && typeof pending.bindingId === "string") {
-        clean({ accountId: pending.accountId, bindingId: pending.bindingId }); wx.removeStorageSync("fams.inventory-cleanup");
+        try { clean({ accountId: pending.accountId, bindingId: pending.bindingId }); wx.removeStorageSync("fams.inventory-cleanup"); }
+        catch { /* keep the marker for the next launch; a failed cleanup must not block startup */ }
     }
     return {
         stageFactoryEvidence: input => {

@@ -24,7 +24,9 @@ export function createInventoryPendingPage(getServices: () => MiniServices) {
     return {
         data: blank(),
         async onShow(this: Context) {
-            live = true; services = getServices(); identity = JSON.stringify(services.sessions.identity);
+            live = true;
+            try { services = getServices(); } catch { this.setData({ ...blank(), error: "服务未就绪，请联系企业管理员。" }); return; }
+            identity = JSON.stringify(services.sessions.identity);
             await read(this);
         },
         onHide(this: Context) { live = false; generation++; this.setData(blank()); },

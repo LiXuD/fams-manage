@@ -19,4 +19,6 @@ rtk proxy env FAMS_MINI_API_ORIGIN=https://your-corporate-api.example rtk npm ru
 
 验证码有效 5 分钟、发送间隔 60 秒、按 UTC 日期每人/设备最多 10 次；连续 5 次验证错误锁绑定 30 分钟。验证码、工号输入和手机号仅留页面内存，不保存到缓存；离开页面销毁验证上下文。确认丢失时在当前页面以原幂等键重试。换绑撤销原绑定及所有旧会话，号码更正推进员工版本并使旧验证码失效，但保留既有绑定。
 
+隐私与授权：`native/app.json` 显式开启 `__usePrivacyCheck__`，客户端不接管 `wx.onNeedPrivacyAuthorization`，由微信平台默认隐私弹窗完成授权。上线前须在微信公众平台《用户隐私保护指引》声明本小程序实际使用的信息类型——摄像头（现场拍照、扫码识别）、你选择的照片或视频信息（选择现场照片）、选中的文件（选择业务附件与原件）；声明后约 5 分钟生效，无须重新提审代码。未声明时相关接口返回 errno 112（`api scope is not declared in the privacy agreement`）；用户取消、拒绝隐私授权或拒绝权限时，`src/wx-runtime.ts` 的 `wxFailureMessage` 分别给出取消、去设置开启、联系管理员三类提示，页面保留按编码查询、手工记录等降级入口。若需自建隐私弹窗，必须改用 `wx.onNeedPrivacyAuthorization` 接管并提供 `<button open-type="agreePrivacyAuthorization">`，不得用普通按钮代替。
+
 `test/binding.test.mjs` 验证同一原生页面处理器与 wx 端口；`test/runtime-binding-http.mjs` 只由真实 MySQL/HTTP 测试启动，驱动页面处理器访问真实 Spring 服务并核对持久化效果。该测试的微信身份、短信捕获和 loopback 传输均是明确替身，不是 WXML 渲染、真实短信、HTTPS 或真机证据。真实绑定按 D6-10B 验证，其余设备与通道检查见 [D6-27 交接单](../../docs/development/D6-27-handoff.md#版本与验证顺序)。

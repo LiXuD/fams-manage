@@ -155,7 +155,7 @@ export function createDepartmentTransferPage(getServices: () => MiniServices) {
         data: blank(),
         onLoad(options: { assetId?: string }) { assetId = validId(options.assetId ?? "") ? options.assetId! : ""; },
         onShow(this: Context) {
-            services = getServices();
+            try { services = getServices(); } catch { this.setData({ ...blank(), error: "服务未就绪，请联系企业管理员。" }); return; }
             const next = principal();
             active = true;
             if (identity && identity !== next) {

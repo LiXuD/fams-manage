@@ -1,7 +1,7 @@
 import { API_ORIGIN } from "./config.ts";
 import { MiniBindingClient } from "./binding.ts";
 import { MiniSessionClient } from "./session.ts";
-import { createUuid, createWxRuntime, deviceId, chooseInventoryPhoto, requestSubscribe } from "./wx-runtime.ts";
+import { createUuid, createWxRuntime, deviceId, chooseInventoryPhoto, chooseWechatFile, confirmModal, requestSubscribe, scanWechatCode } from "./wx-runtime.ts";
 import type { MiniServices } from "./pages.ts";
 import { InventoryQueue } from "./inventory-queue.ts";
 import { createInventoryFiles, type InventoryFileRuntime } from "./inventory-files.ts";
@@ -34,12 +34,7 @@ App({
                 binding: new MiniBindingClient(API_ORIGIN, runtime, sessions, runtime, deviceId(wx), createUuid),
                 createKey: createUuid,
                 chooseInventoryPhoto: source => chooseInventoryPhoto(wx, source),
-                chooseEvidence: () => new Promise((resolve, reject) => {
-                    if (!wx.chooseMessageFile) { reject(new Error("File picker unavailable")); return; }
-                    wx.chooseMessageFile({ count: 1, type: "file", extension: ["pdf", "png", "jpg", "jpeg", "webp"],
-                        success: result => result.tempFiles[0] ? resolve(result.tempFiles[0]) : reject(new Error("No evidence selected")),
-                        fail: reject });
-                }),
+                chooseEvidence: () => chooseWechatFile(wx),
                 openEvidence: (filePath, filename) => new Promise((resolve, reject) => {
                     if (filename && /\.(png|jpe?g|webp)$/i.test(filename)) {
                         if (!wx.previewImage) { reject(new Error("Image viewer unavailable")); return; }
@@ -49,14 +44,10 @@ App({
                     if (!wx.openDocument) { reject(new Error("Document viewer unavailable")); return; }
                     wx.openDocument({ filePath, showMenu: true, success: resolve, fail: reject });
                 }),
-                scan: () => new Promise((resolve, reject) => {
-                    if (!wx.scanCode) { reject(new Error("Scanner unavailable")); return; }
-                    wx.scanCode({ onlyFromCamera: true, success: result => resolve(result.result), fail: reject });
-                }),
+                scan: () => scanWechatCode(wx),
                 requestSubscribe: templateId => requestSubscribe(wx, templateId),
                 navigate: url => wx.redirectTo({ url }),
-                confirm: (title, content) => new Promise(resolve => wx.showModal({ title, content,
-                    success: result => resolve(result.confirm) })),
+                confirm: (title, content) => confirmModal(wx, title, content),
             };
         }
         return services;

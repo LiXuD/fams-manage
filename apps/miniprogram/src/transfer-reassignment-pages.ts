@@ -59,7 +59,8 @@ export function createTransferReassignmentPage(getServices: () => MiniServices) 
             this.setData({ declarationMode: options.mode === "declare" });
         },
         onShow(this: Context) {
-            live = true; generation++; services = getServices();
+            live = true; generation++;
+            try { services = getServices(); } catch { this.setData({ ...empty(), declarationMode: this.data.declarationMode, error: "服务未就绪，请联系企业管理员。" }); return; }
             const next = JSON.stringify(services.sessions.identity);
             if (next !== identity) {
                 identity = next; pending = null;

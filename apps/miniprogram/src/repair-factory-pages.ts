@@ -250,7 +250,8 @@ export function createRepairFactoryPage(getServices: () => MiniServices) {
         data: blank(),
         onLoad(options: { id?: string }) { repairId = idPattern.test(options.id ?? "") ? options.id! : ""; },
         async onShow(this: Context) {
-            live = true; const next = getServices();
+            live = true; let next: ReturnType<typeof getServices>;
+            try { next = getServices(); } catch { this.setData({ ...blank(), error: "服务未就绪，请联系企业管理员。" }); return; }
             if (services && identity !== JSON.stringify([next.sessions.identity, next.sessions.identityRevision])) {
                 try { wipe(this, ""); } catch { this.setData({ ...blank(), error: "原件清理未完成，请重新启动后重试。" }); }
             }

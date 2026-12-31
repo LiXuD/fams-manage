@@ -39,12 +39,18 @@ export function createDepartmentAssetsPage(services: () => MiniServices) {
     const identity = () => JSON.stringify([services().sessions.identity, services().sessions.identityRevision]);
     let loadedIdentity = "";
     async function read(view: Context, scope: Scope, page: number) {
-        const api = services().sessions;
-        if (!api.identity) {
-            services().navigate("/pages/login/index");
+        let api: MiniServices["sessions"], owner: string;
+        try {
+            api = services().sessions;
+            if (!api.identity) {
+                services().navigate("/pages/login/index");
+                return;
+            }
+            owner = identity();
+        } catch {
+            view.setData({ ...initial(), scope, page, error: "服务未就绪，请联系企业管理员。" });
             return;
         }
-        const owner = identity();
         const request = ++generation;
         const current = () => request === generation && owner === identity();
         loadedIdentity = "";
