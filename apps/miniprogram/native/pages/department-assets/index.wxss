@@ -1,0 +1,251 @@
+/* 部门资产页：企业资产管理系统视觉（D0.4 token 取色，仅作用于本页） */
+page {
+  background: #F0F3F8;
+}
+
+.page {
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 24rpx 32rpx calc(48rpx + env(safe-area-inset-bottom));
+}
+
+.page-title {
+  padding: 8rpx 8rpx 20rpx;
+  font-size: 40rpx;
+  font-weight: 600;
+  color: #153580;
+  line-height: 56rpx;
+}
+
+.alert {
+  margin-bottom: 24rpx;
+  padding: 24rpx;
+  border-radius: 16rpx;
+  background: #FFF0EF;
+  color: #B4232E;
+  font-size: 28rpx;
+  line-height: 40rpx;
+  overflow-wrap: anywhere;
+}
+
+.state-text {
+  padding: 16rpx 8rpx;
+  font-size: 26rpx;
+  color: #53657D;
+  line-height: 40rpx;
+}
+
+.empty {
+  padding: 80rpx 0;
+  text-align: center;
+  font-size: 28rpx;
+  color: #53657D;
+  line-height: 42rpx;
+}
+
+.panel {
+  margin-bottom: 20rpx;
+  padding: 28rpx;
+  border-radius: 24rpx;
+  background: #FFFFFF;
+  box-shadow: 0 4rpx 16rpx rgba(24, 38, 61, 0.06);
+}
+
+/* ---------- 范围切换 ---------- */
+.seg {
+  display: flex;
+  padding: 6rpx;
+  border-radius: 16rpx;
+  background: #F0F3F8;
+}
+
+.seg-btn {
+  flex: 1;
+  box-sizing: border-box;
+  height: 72rpx;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 12rpx;
+  background: transparent;
+  color: #53657D;
+  font-size: 28rpx;
+  line-height: 72rpx;
+  text-align: center;
+}
+
+.seg-btn::after {
+  border: none;
+}
+
+.seg-btn[disabled] {
+  opacity: 1;
+  color: #53657D;
+}
+
+.seg-btn-on,
+.seg-btn-on[disabled] {
+  background: #FFFFFF;
+  color: #153580;
+  font-weight: 600;
+  box-shadow: 0 2rpx 8rpx rgba(24, 38, 61, 0.08);
+}
+
+.panel-link {
+  display: block;
+  margin-top: 24rpx;
+  padding: 24rpx 48rpx 0 0;
+  border-top: 1rpx solid #EEF1F6;
+  font-size: 30rpx;
+  color: #2457D6;
+  line-height: 44rpx;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239AA8BA' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 6l6 6-6 6'/%3E%3C/svg%3E") no-repeat right 4rpx center / 28rpx 28rpx;
+}
+
+.panel-link-hover {
+  opacity: 0.6;
+}
+
+/* ---------- 资产卡片 ---------- */
+.row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.item-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #18263D;
+  line-height: 46rpx;
+  overflow-wrap: anywhere;
+}
+
+.tag {
+  flex: none;
+  margin-left: 20rpx;
+  padding: 6rpx 20rpx;
+  border-radius: 999rpx;
+  background: #EAF0FF;
+  color: #1943AE;
+  font-size: 24rpx;
+  font-weight: 500;
+  line-height: 36rpx;
+}
+
+.item-code {
+  margin-top: 4rpx;
+  font-size: 26rpx;
+  color: #53657D;
+  line-height: 38rpx;
+}
+
+.kv {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid #EEF1F6;
+}
+
+.kv-key {
+  flex: none;
+  width: 120rpx;
+  font-size: 26rpx;
+  color: #53657D;
+  line-height: 40rpx;
+}
+
+.kv-val {
+  flex: 1;
+  text-align: right;
+  font-size: 28rpx;
+  color: #18263D;
+  line-height: 40rpx;
+  overflow-wrap: anywhere;
+}
+
+.ops {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+/* ---------- 按钮 ---------- */
+.btn {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 88rpx;
+  margin: 0;
+  padding: 0;
+  line-height: 84rpx;
+  text-align: center;
+  font-size: 32rpx;
+  font-weight: 500;
+  border-radius: 16rpx;
+  background: #FFFFFF;
+  color: #153580;
+}
+
+.btn::after {
+  border: none;
+}
+
+.btn-primary {
+  border: 2rpx solid #153580;
+  background: #153580;
+  color: #FFFFFF;
+}
+
+.btn-outline {
+  border: 2rpx solid #C9D4E1;
+  background: #FFFFFF;
+  color: #153580;
+}
+
+.btn[disabled] {
+  opacity: 0.5;
+}
+
+/* 尺寸与间距类需写在 .btn 之后，避免被 .btn 的 margin: 0 / height 覆盖 */
+.retry-btn {
+  margin-bottom: 24rpx;
+}
+
+.op-btn {
+  width: calc(50% - 8rpx);
+  height: 76rpx;
+  margin-top: 16rpx;
+  line-height: 72rpx;
+  font-size: 28rpx;
+}
+
+.block-btn {
+  margin-top: 20rpx;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  margin-top: 28rpx;
+}
+
+.pager-btn {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  height: 76rpx;
+  line-height: 72rpx;
+  font-size: 28rpx;
+}
+
+.pager-text {
+  flex: none;
+  padding: 0 20rpx;
+  font-size: 26rpx;
+  color: #53657D;
+  line-height: 40rpx;
+}

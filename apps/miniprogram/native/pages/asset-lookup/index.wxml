@@ -1,26 +1,59 @@
 <view class="page">
-  <view class="title">资产查询</view>
-  <navigator url="/pages/mine/index" open-type="redirect">回首页</navigator>
-  <button bindtap="onScan" disabled="{{busy}}">扫描资产标签</button>
-  <view class="label">资产编码</view>
-  <input value="{{code}}" bindinput="onCode" maxlength="128" disabled="{{busy}}" aria-label="资产编码" />
-  <button bindtap="onSearch" disabled="{{busy || !code}}">查询资产</button>
-  <button bindtap="onAssistance" disabled="{{busy || !code}}">资产受占用，求助管理员</button>
-  <view wx:if="{{error}}" class="error">{{error}}</view>
-  <view wx:if="{{assistance}}" class="hint">{{assistance}}</view>
-  <view wx:if="{{busy}}" class="hint">正在处理</view>
-  <view wx:if="{{scanned}}" class="card">
-    <view class="value">{{scanned.assetCode}} · {{scanned.assetName}}</view>
-    <view>当前状态 {{status}}</view>
-    <button wx:for="{{links}}" wx:key="key" data-key="{{item.key}}" bindtap="onAction">{{item.title}}</button>
+  <view class="topbar">
+    <navigator class="home-link" url="/pages/mine/index" open-type="redirect" hover-class="home-hover">回首页</navigator>
   </view>
-  <view wx:if="{{result}}" class="card">
-    <view class="value">{{result.asset.assetCode}} · {{result.asset.name}}</view>
-    <view>当前状态 {{status}}</view>
-    <view class="label">时间线履历</view>
-    <view wx:if="{{!result.timeline.length}}" class="hint">当前页没有可见履历。</view>
-    <view wx:for="{{result.timeline}}" wx:key="id">{{item.occurredAt}} · {{item.summary || item.eventLabel || item.eventType}}</view>
-    <button wx:if="{{result.page > 1}}" bindtap="onPrevious">上一页履历</button>
-    <button wx:if="{{result.more}}" bindtap="onNext">下一页履历</button>
+
+  <view wx:if="{{error}}" class="alert" role="alert">{{error}}</view>
+  <view wx:if="{{assistance}}" class="assist">{{assistance}}</view>
+  <view wx:if="{{busy}}" class="busy">正在处理</view>
+
+  <button class="scan-card" bindtap="onScan" disabled="{{busy}}" hover-class="scan-hover">
+    <view class="scan-icon"></view>
+    <view class="scan-title">扫描资产标签</view>
+    <view class="scan-arrow"></view>
+  </button>
+
+  <view class="panel">
+    <view class="field">
+      <view class="field-label">资产编码</view>
+      <input class="field-input" value="{{code}}" bindinput="onCode" maxlength="128" disabled="{{busy}}" aria-label="资产编码" placeholder="请输入资产编码" placeholder-class="field-ph" />
+    </view>
+    <button class="btn btn-primary" bindtap="onSearch" disabled="{{busy || !code}}">查询资产</button>
+    <button class="btn btn-outline btn-gap" bindtap="onAssistance" disabled="{{busy || !code}}">资产受占用，求助管理员</button>
+  </view>
+
+  <view wx:if="{{scanned}}" class="result-card">
+    <view class="result-head">
+      <view class="result-code">{{scanned.assetCode}}</view>
+      <view class="result-name">{{scanned.assetName}}</view>
+    </view>
+    <view class="status-row">
+      <view class="status-label">当前状态</view>
+      <view class="status-value">{{status}}</view>
+    </view>
+    <view class="link-list">
+      <button wx:for="{{links}}" wx:key="key" data-key="{{item.key}}" bindtap="onAction" class="btn btn-outline link-btn">{{item.title}}</button>
+    </view>
+  </view>
+
+  <view wx:if="{{result}}" class="result-card">
+    <view class="result-head">
+      <view class="result-code">{{result.asset.assetCode}}</view>
+      <view class="result-name">{{result.asset.name}}</view>
+    </view>
+    <view class="status-row">
+      <view class="status-label">当前状态</view>
+      <view class="status-value">{{status}}</view>
+    </view>
+    <view class="section-label">时间线履历</view>
+    <view wx:if="{{!result.timeline.length}}" class="empty">当前页没有可见履历。</view>
+    <view wx:for="{{result.timeline}}" wx:key="id" class="timeline-item">
+      <view class="timeline-time">{{item.occurredAt}}</view>
+      <view class="timeline-text">{{item.summary || item.eventLabel || item.eventType}}</view>
+    </view>
+    <view class="pager">
+      <button wx:if="{{result.page > 1}}" class="btn btn-outline pager-btn" bindtap="onPrevious">上一页履历</button>
+      <button wx:if="{{result.more}}" class="btn btn-outline pager-btn" bindtap="onNext">下一页履历</button>
+    </view>
   </view>
 </view>

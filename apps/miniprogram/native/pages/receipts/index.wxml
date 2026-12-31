@@ -1,28 +1,53 @@
 <view class="page">
-  <view class="title">待接收与实物核对</view>
-  <view wx:if="{{error}}" class="error">{{error}}</view><view wx:if="{{notice}}">{{notice}}</view>
-  <button disabled="{{busy}}" bindtap="onRefresh">刷新结果</button>
-  <button wx:if="{{retryable}}" disabled="{{busy}}" bindtap="onRetry">重试上次操作</button>
-  <view wx:for="{{rows}}" wx:key="id" class="card">
-    <view>{{item.requestNo}} · {{item.assetSnapshotJson.assetCode}} · {{item.assetSnapshotJson.name}}</view>
-    <view>交出：{{item.deliveredAt}} · 截止：{{item.receiptDeadlineAt}}</view><view>实物去向：{{item.destinationText}}</view>
-    <button disabled="{{busy || retryable}}" data-request="{{item.requestId}}" data-id="{{item.id}}" bindtap="onOpen">逐件核对实物</button>
+  <view wx:if="{{error}}" class="alert" role="alert">{{error}}</view>
+  <view wx:if="{{notice}}" class="notice" role="status">{{notice}}</view>
+
+  <view class="toolbar">
+    <button class="btn btn-outline toolbar-grow" disabled="{{busy}}" bindtap="onRefresh">刷新结果</button>
+    <button wx:if="{{retryable}}" class="btn btn-outline toolbar-side" disabled="{{busy}}" bindtap="onRetry">重试上次操作</button>
   </view>
-  <view wx:if="{{!rows.length && !busy}}">没有当前可接收的已交出资产。</view>
-  <button disabled="{{busy || retryable || page === 1}}" bindtap="onPrevious">上一页</button>
-  <view>{{page}} 页 · {{total}} 条</view><button disabled="{{busy || retryable || page * 20 >= total}}" bindtap="onNext">下一页</button>
-  <view wx:if="{{selected}}" class="card">
-    <view>{{selected.asset.assetCode}} · {{selected.asset.name}} · {{selected.asset.model}}</view>
-    <view>交出：{{selected.handover.deliveredAt}} · 接收截止：{{selected.handover.receiptDeadlineAt}}</view>
-    <view>去向：{{selected.handover.destinationText}}</view>
-    <view wx:if="{{selected.requestType === 'BORROW'}}">借用 · 预计归还日：{{selected.expectedReturnDate}}</view>
-    <button disabled="{{busy || retryable}}" bindtap="onScan">扫描实物标签</button>
-    <input disabled="{{busy || retryable}}" value="{{observedCode}}" maxlength="128" bindinput="onCode" placeholder="标签损坏时填写实际资产编码" />
-    <checkbox-group bindchange="onCheck"><label><checkbox value="checked" checked="{{checked}}" disabled="{{busy || retryable}}" />我已核对收到的实物和编码</label></checkbox-group>
-    <button disabled="{{busy || retryable || !checked || !observedCode}}" bindtap="onReceive">确认实物接收</button>
-    <textarea disabled="{{busy || retryable}}" value="{{reason}}" maxlength="1000" bindinput="onReason" placeholder="实物不符或拒收原因" />
-    <button disabled="{{busy || retryable || !checked || !observedCode || !reason}}" bindtap="onRefuse">反馈不符 / 拒收</button>
-    <button wx:if="{{subscriptionTemplate}}" disabled="{{busy || retryable}}" bindtap="onSubscribeReceipt">订阅接收提醒</button>
-    <view wx:if="{{subscriptionNotice}}">{{subscriptionNotice}}</view>
+
+  <view wx:for="{{rows}}" wx:key="id" class="panel">
+    <view class="item-title">{{item.requestNo}}</view>
+    <view class="item-sub">{{item.assetSnapshotJson.assetCode}} · {{item.assetSnapshotJson.name}}</view>
+    <view class="kv"><view class="kv-key">交出</view><view class="kv-val">{{item.deliveredAt}}</view></view>
+    <view class="kv"><view class="kv-key">截止</view><view class="kv-val">{{item.receiptDeadlineAt}}</view></view>
+    <view class="kv"><view class="kv-key">实物去向</view><view class="kv-val">{{item.destinationText}}</view></view>
+    <button class="btn btn-primary block-btn" disabled="{{busy || retryable}}" data-request="{{item.requestId}}" data-id="{{item.id}}" bindtap="onOpen">逐件核对实物</button>
+  </view>
+  <view wx:if="{{!rows.length && !busy}}" class="empty">没有当前可接收的已交出资产。</view>
+
+  <view class="pager">
+    <button class="btn btn-outline pager-btn" disabled="{{busy || retryable || page === 1}}" bindtap="onPrevious">上一页</button>
+    <view class="pager-text">{{page}} 页 · {{total}} 条</view>
+    <button class="btn btn-outline pager-btn" disabled="{{busy || retryable || page * 20 >= total}}" bindtap="onNext">下一页</button>
+  </view>
+
+  <view wx:if="{{selected}}">
+    <view class="panel">
+      <view class="item-title">{{selected.asset.assetCode}} · {{selected.asset.name}}</view>
+      <view class="item-sub">{{selected.asset.model}}</view>
+      <view class="kv"><view class="kv-key">交出</view><view class="kv-val">{{selected.handover.deliveredAt}}</view></view>
+      <view class="kv"><view class="kv-key">接收截止</view><view class="kv-val">{{selected.handover.receiptDeadlineAt}}</view></view>
+      <view class="kv"><view class="kv-key">去向</view><view class="kv-val">{{selected.handover.destinationText}}</view></view>
+      <view wx:if="{{selected.requestType === 'BORROW'}}" class="item-line">借用 · 预计归还日：{{selected.expectedReturnDate}}</view>
+    </view>
+
+    <view class="panel">
+      <button class="btn btn-outline" disabled="{{busy || retryable}}" bindtap="onScan">扫描实物标签</button>
+      <view class="field field-gap">
+        <input class="field-input" disabled="{{busy || retryable}}" value="{{observedCode}}" maxlength="128" bindinput="onCode" placeholder="标签损坏时填写实际资产编码" placeholder-class="field-ph" />
+      </view>
+      <view class="check-row">
+        <checkbox-group bindchange="onCheck"><label class="check-label"><checkbox value="checked" checked="{{checked}}" disabled="{{busy || retryable}}" />我已核对收到的实物和编码</label></checkbox-group>
+      </view>
+      <button class="btn btn-primary" disabled="{{busy || retryable || !checked || !observedCode}}" bindtap="onReceive">确认实物接收</button>
+      <view class="field field-gap">
+        <textarea class="field-textarea" disabled="{{busy || retryable}}" value="{{reason}}" maxlength="1000" bindinput="onReason" placeholder="实物不符或拒收原因" placeholder-class="field-ph" />
+      </view>
+      <button class="btn btn-danger-soft" disabled="{{busy || retryable || !checked || !observedCode || !reason}}" bindtap="onRefuse">反馈不符 / 拒收</button>
+      <button wx:if="{{subscriptionTemplate}}" class="btn btn-outline action-btn" disabled="{{busy || retryable}}" bindtap="onSubscribeReceipt">订阅接收提醒</button>
+      <view wx:if="{{subscriptionNotice}}" class="sub-notice">{{subscriptionNotice}}</view>
+    </view>
   </view>
 </view>

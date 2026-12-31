@@ -1,0 +1,317 @@
+/* 部门代办申请页：企业资产管理系统视觉（D0.4 token 取色，仅作用于本页） */
+page {
+  background: #F0F3F8;
+}
+
+.page {
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 24rpx 32rpx calc(48rpx + env(safe-area-inset-bottom));
+}
+
+.alert {
+  margin-bottom: 24rpx;
+  padding: 24rpx;
+  border-radius: 16rpx;
+  background: #FFF0EF;
+  color: #B4232E;
+  font-size: 28rpx;
+  line-height: 40rpx;
+  overflow-wrap: anywhere;
+}
+
+.notice {
+  margin-bottom: 24rpx;
+  padding: 24rpx;
+  border-radius: 16rpx;
+  background: #EAF0FF;
+  color: #1943AE;
+  font-size: 28rpx;
+  line-height: 40rpx;
+}
+
+/* ---------- 顶部动作 ---------- */
+.toolbar {
+  display: flex;
+  align-items: stretch;
+  margin-bottom: 24rpx;
+}
+
+.retry-btn {
+  margin-bottom: 24rpx;
+}
+
+/* ---------- 申请列表 ---------- */
+.row-card {
+  margin-bottom: 20rpx;
+  padding: 28rpx;
+  border-radius: 24rpx;
+  background: #FFFFFF;
+  box-shadow: 0 4rpx 16rpx rgba(24, 38, 61, 0.06);
+}
+
+.row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.row-no {
+  flex: 1;
+  min-width: 0;
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #153580;
+  line-height: 48rpx;
+  overflow-wrap: anywhere;
+}
+
+.tag {
+  flex: none;
+  margin-left: 20rpx;
+  padding: 6rpx 20rpx;
+  border-radius: 999rpx;
+  background: #EAF0FF;
+  color: #1943AE;
+  font-size: 24rpx;
+  font-weight: 500;
+  line-height: 36rpx;
+}
+
+.row-meta {
+  margin-top: 12rpx;
+  margin-bottom: 4rpx;
+  font-size: 26rpx;
+  color: #53657D;
+  line-height: 38rpx;
+}
+
+.empty {
+  padding: 64rpx 0 32rpx;
+  text-align: center;
+  font-size: 28rpx;
+  color: #53657D;
+  line-height: 42rpx;
+}
+
+/* ---------- 卡片与表单 ---------- */
+.panel {
+  margin-bottom: 24rpx;
+  padding: 32rpx;
+  border-radius: 24rpx;
+  background: #FFFFFF;
+  box-shadow: 0 4rpx 16rpx rgba(24, 38, 61, 0.06);
+}
+
+.form-mode {
+  margin: 8rpx 8rpx 20rpx;
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #153580;
+  line-height: 48rpx;
+}
+
+.demand-head {
+  margin-bottom: 24rpx;
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #18263D;
+  line-height: 44rpx;
+}
+
+.field {
+  margin-bottom: 24rpx;
+}
+
+.field-after {
+  margin: 24rpx 0 0;
+}
+
+.field-gap {
+  margin-top: 24rpx;
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 12rpx;
+  font-size: 26rpx;
+  font-weight: 500;
+  color: #53657D;
+  line-height: 40rpx;
+}
+
+.field-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 88rpx;
+  min-height: 88rpx;
+  margin: 0;
+  padding: 0 24rpx;
+  border: 2rpx solid #DCE3EE;
+  border-radius: 16rpx;
+  background: #F7F9FC;
+  font-size: 32rpx;
+  color: #18263D;
+}
+
+.field-ph {
+  color: #9AA8BA;
+}
+
+/* 详情页独立的说明输入框：与相邻按钮同外观、文字居中 */
+.reason-input {
+  border: 2rpx solid #C9D4E1;
+  background: #FFFFFF;
+  color: #153580;
+  font-weight: 500;
+  text-align: center;
+}
+
+.field-picker {
+  box-sizing: border-box;
+  min-height: 88rpx;
+  padding: 22rpx 24rpx;
+  border: 2rpx solid #DCE3EE;
+  border-radius: 16rpx;
+  background: #F7F9FC;
+  font-size: 32rpx;
+  color: #18263D;
+  line-height: 44rpx;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 申请详情 ---------- */
+.meta {
+  margin-top: 12rpx;
+  font-size: 26rpx;
+  color: #53657D;
+  line-height: 38rpx;
+}
+
+.demand-title {
+  font-size: 32rpx;
+  font-weight: 500;
+  color: #18263D;
+  line-height: 46rpx;
+  overflow-wrap: anywhere;
+}
+
+.demand-meta {
+  margin-top: 10rpx;
+  font-size: 26rpx;
+  color: #53657D;
+  line-height: 38rpx;
+}
+
+.demand-qty {
+  margin-top: 10rpx;
+  font-size: 26rpx;
+  color: #53657D;
+  line-height: 40rpx;
+  overflow-wrap: anywhere;
+}
+
+.record {
+  padding: 20rpx 0;
+  border-bottom: 1rpx solid #EEF1F6;
+  font-size: 26rpx;
+  color: #53657D;
+  line-height: 38rpx;
+  overflow-wrap: anywhere;
+}
+
+.record:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+/* ---------- 按钮 ---------- */
+.btn {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 88rpx;
+  margin: 0;
+  padding: 0;
+  line-height: 84rpx;
+  text-align: center;
+  font-size: 32rpx;
+  font-weight: 500;
+  border-radius: 16rpx;
+  background: #FFFFFF;
+  color: #153580;
+}
+
+.btn::after {
+  border: none;
+}
+
+.btn-primary {
+  border: 2rpx solid #153580;
+  background: #153580;
+  color: #FFFFFF;
+}
+
+.btn-outline {
+  border: 2rpx solid #C9D4E1;
+  background: #FFFFFF;
+  color: #153580;
+}
+
+.btn[disabled] {
+  opacity: 0.5;
+}
+
+/* 工具栏按钮需写在 .btn 之后，避免被 width:100% 覆盖导致挤压变形 */
+.toolbar-grow {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+.toolbar-side {
+  flex: none;
+  width: 220rpx;
+  margin-left: 20rpx;
+}
+
+/* 按钮尺寸与间距类需写在 .btn 之后，避免被 .btn 的 margin: 0 / height 覆盖 */
+.row-btn {
+  height: 72rpx;
+  margin-top: 24rpx;
+  line-height: 68rpx;
+  font-size: 28rpx;
+}
+
+.pager-btn {
+  margin-top: 20rpx;
+}
+
+.followup-btn {
+  margin-top: 20rpx;
+}
+
+.add-btn {
+  margin-top: 8rpx;
+}
+
+.save-btn {
+  margin-top: 20rpx;
+}
+
+.action-btn {
+  margin-top: 20rpx;
+}
+
+.home-link {
+  display: block;
+  margin-top: 32rpx;
+  text-align: center;
+  font-size: 28rpx;
+  color: #2457D6;
+  line-height: 64rpx;
+}
+
+.home-hover {
+  opacity: 0.6;
+}
