@@ -1,0 +1,145 @@
+/* 登录与绑定页：企业资产管理系统视觉（D0.4 token 取色，仅作用于本页） */
+page {
+  background: #F0F3F8;
+}
+
+.page {
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 32rpx 32rpx calc(48rpx + env(safe-area-inset-bottom));
+}
+
+.brand {
+  padding: 8rpx 0 32rpx;
+}
+
+.brand-title {
+  font-size: 52rpx;
+  font-weight: 600;
+  color: #153580;
+  line-height: 72rpx;
+  letter-spacing: 2rpx;
+}
+
+.brand-sub {
+  margin-top: 8rpx;
+  font-size: 26rpx;
+  color: #53657D;
+  line-height: 40rpx;
+}
+
+.alert {
+  margin-bottom: 24rpx;
+  padding: 24rpx;
+  border-radius: 16rpx;
+  background: #FFF0EF;
+  color: #B4232E;
+  font-size: 28rpx;
+  line-height: 40rpx;
+  overflow-wrap: anywhere;
+}
+
+.panel {
+  margin-bottom: 24rpx;
+  padding: 32rpx;
+  border-radius: 24rpx;
+  background: #FFFFFF;
+  box-shadow: 0 4rpx 16rpx rgba(24, 38, 61, 0.06);
+}
+
+.field {
+  margin-bottom: 24rpx;
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 12rpx;
+  font-size: 26rpx;
+  font-weight: 500;
+  color: #53657D;
+  line-height: 40rpx;
+}
+
+.field-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 88rpx;
+  min-height: 88rpx;
+  margin: 0;
+  padding: 0 24rpx;
+  border: 2rpx solid #DCE3EE;
+  border-radius: 16rpx;
+  background: #F7F9FC;
+  font-size: 32rpx;
+  color: #18263D;
+}
+
+.field-ph {
+  color: #9AA8BA;
+}
+
+.note {
+  margin: 20rpx 0 24rpx;
+  font-size: 24rpx;
+  color: #53657D;
+  line-height: 38rpx;
+}
+
+.code-group {
+  margin-top: 8rpx;
+}
+
+.btn {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 88rpx;
+  margin: 0;
+  padding: 0;
+  line-height: 84rpx;
+  text-align: center;
+  font-size: 32rpx;
+  font-weight: 500;
+  border-radius: 16rpx;
+  background: #FFFFFF;
+  color: #153580;
+}
+
+.btn::after {
+  border: none;
+}
+
+.btn-primary {
+  border: 2rpx solid #153580;
+  background: #153580;
+  color: #FFFFFF;
+}
+
+.btn-outline {
+  border: 2rpx solid #C9D4E1;
+  background: #FFFFFF;
+  color: #153580;
+}
+
+.btn[disabled] {
+  opacity: 0.5;
+}
+
+.tail-note {
+  margin: 8rpx 8rpx 0;
+  font-size: 24rpx;
+  color: #53657D;
+  line-height: 38rpx;
+}
+
+.support {
+  margin-top: 16rpx;
+  padding: 24rpx;
+  border-radius: 16rpx;
+  background: #FFFFFF;
+  box-shadow: 0 4rpx 16rpx rgba(24, 38, 61, 0.06);
+  font-size: 24rpx;
+  color: #53657D;
+  line-height: 38rpx;
+  overflow-wrap: anywhere;
+}

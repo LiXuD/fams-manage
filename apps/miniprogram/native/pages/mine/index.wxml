@@ -1,37 +1,165 @@
 <view class="page">
-  <view class="title">我的账号</view>
-  <view wx:if="{{error}}" class="error" role="alert">{{error}}</view>
-  <view class="card">
-    <view class="label">企业账号</view>
-    <view class="value">{{accountId}}</view>
-    <view class="hint">已绑定当前微信。账号权限及登录有效期由企业实时管理。</view>
+  <view wx:if="{{error}}" class="alert" role="alert">{{error}}</view>
+
+  <view class="acct-card">
+    <view class="acct-head">
+      <view class="acct-title">企业账号</view>
+      <view class="status-tag {{accountId ? 'status-ok' : 'status-off'}}">{{accountId ? '已绑定' : '未绑定'}}</view>
+    </view>
+    <view class="acct-row">
+      <view class="acct-key">账号编号</view>
+      <view class="acct-val">{{accountId || '—'}}</view>
+    </view>
+    <view class="acct-row">
+      <view class="acct-key">绑定状态</view>
+      <view class="acct-val">{{accountId ? '已绑定当前微信' : '未绑定当前微信'}}</view>
+    </view>
+    <view class="acct-hint">账号权限及登录有效期由企业实时管理。</view>
+    <navigator wx:if="{{!accountId}}" class="relogin" url="/pages/login/index" open-type="reLaunch" hover-class="relogin-hover">重新登录</navigator>
   </view>
-  <view class="card">
-    <navigator url="/pages/asset-lookup/index">扫码或按编码查询资产</navigator>
-    <navigator url="/pages/request-center/index" open-type="redirect">申请中心</navigator>
-    <navigator url="/pages/requests/index" open-type="redirect">我的申请与进度</navigator>
-    <navigator url="/pages/loans/index" open-type="redirect">我的借用、延期与归还</navigator>
-    <navigator url="/pages/department-assets/index">部门公用资产</navigator>
+
+  <view class="group">
+    <view class="group-title">资产查询与申请</view>
+    <view class="menu-card">
+      <navigator class="menu-item" hover-class="menu-hover" url="/pages/asset-lookup/index">
+        <view class="menu-icon icon-scan"></view>
+        <view class="menu-body">
+          <view class="menu-name">资产查询</view>
+        </view>
+        <view class="menu-arrow"></view>
+      </navigator>
+      <navigator class="menu-item" hover-class="menu-hover" url="/pages/request-center/index" open-type="redirect">
+        <view class="menu-icon icon-request"></view>
+        <view class="menu-body">
+          <view class="menu-name">申请中心</view>
+        </view>
+        <view class="menu-arrow"></view>
+      </navigator>
+      <navigator class="menu-item" hover-class="menu-hover" url="/pages/requests/index" open-type="redirect">
+        <view class="menu-icon icon-requests"></view>
+        <view class="menu-body">
+          <view class="menu-name">我的申请与进度</view>
+        </view>
+        <view class="menu-arrow"></view>
+      </navigator>
+    </view>
   </view>
-  <view class="card">
-    <button bindtap="onLogout" disabled="{{busy}}">退出登录</button>
-    <button class="danger" bindtap="onUnbind" disabled="{{busy}}">解除微信绑定</button>
-    <view class="hint">退出登录会清除本设备身份资料。解除绑定后，再次使用需重新短信验证；换设备可从登录页完成换绑。</view>
+
+  <view class="group">
+    <view class="group-title">借用归还</view>
+    <view class="menu-card">
+      <navigator class="menu-item" hover-class="menu-hover" url="/pages/loans/index" open-type="redirect">
+        <view class="menu-icon icon-loans"></view>
+        <view class="menu-body">
+          <view class="menu-name">我的借用、延期与归还</view>
+        </view>
+        <view class="menu-arrow"></view>
+      </navigator>
+      <navigator class="menu-item" hover-class="menu-hover" url="/pages/receipts/index">
+        <view class="menu-icon icon-receive"></view>
+        <view class="menu-body">
+          <view class="menu-name">待接收与实物核对</view>
+        </view>
+        <view class="menu-arrow"></view>
+      </navigator>
+      <navigator class="menu-item" hover-class="menu-hover" url="/pages/department-assets/index">
+        <view class="menu-icon icon-department"></view>
+        <view class="menu-body">
+          <view class="menu-name">部门公用资产</view>
+        </view>
+        <view class="menu-arrow"></view>
+      </navigator>
+    </view>
   </view>
-  <view class="card">
-    <navigator url="/pages/receipts/index">待接收与实物核对</navigator>
-    <navigator url="/pages/transfer-receipts/index">调拨实物接收</navigator>
-    <navigator url="/pages/transfer-reassignment/index">调拨受控转派（资产管理员）</navigator>
-    <navigator url="/pages/transfer-reassignment/index?mode=declare">登记无法继续处理调拨（当前库管）</navigator>
-    <navigator url="/pages/proxy-confirmations/index">异常代确认（库管 / 资产管理员）</navigator>
-    <navigator url="/pages/business-result-notices/index">业务结果通知与责任核查</navigator>
-    <navigator url="/pages/business-result-reviews/index">代确认结果核查（资产管理员）</navigator>
-    <navigator url="/pages/target-changes/index">批准目标更正（库管 / 资产管理员）</navigator>
-    <navigator url="/pages/inventory-tasks/index">我的盘点任务与应盘资产</navigator>
-    <navigator url="/pages/inventory-pending/index">盘点待上传与回执（未获回执 {{pendingCount}} 条）</navigator>
-    <view wx:if="{{queueError}}" class="error">本机待上传数量暂不可读，请进入待上传页核查。</view>
-    <navigator wx:if="{{!accountId}}" url="/pages/login/index" open-type="reLaunch">重新登录</navigator>
-    <navigator url="/pages/repairs/index">报修与内部维修（按当前权限）</navigator>
-    <navigator url="/pages/scrap-requests/index">报废与处置（按当前权限）</navigator>
+
+  <view class="group">
+    <view class="group-title">资产管理操作</view>
+    <view class="menu-card">
+      <navigator class="menu-item" hover-class="menu-hover" url="/pages/transfer-receipts/index">
+        <view class="menu-icon icon-transfer"></view>
+        <view class="menu-body">
+          <view class="menu-name">调拨实物接收</view>
+        </view>
+        <view class="menu-arrow"></view>
+      </navigator>
+      <navigator class="menu-item" hover-class="menu-hover" url="/pages/transfer-reassignment/index">
+        <view class="menu-icon icon-reassign"></view>
+        <view class="menu-body">
+          <view class="menu-name">调拨受控转派</view>
+        </view>
+        <view class="menu-arrow"></view>
+      </navigator>
+      <navigator class="menu-item" hover-class="menu-hover" url="/pages/transfer-reassignment/index?mode=declare">
+        <view class="menu-icon icon-declare"></view>
+        <view class="menu-body">
+          <view class="menu-name">登记无法继续处理调拨</view>
+        </view>
+        <view class="menu-arrow"></view>
+      </navigator>
+      <navigator class="menu-item" hover-class="menu-hover" url="/pages/proxy-confirmations/index">
+        <view class="menu-icon icon-proxy"></view>
+        <view class="menu-body">
+          <view class="menu-name">异常代确认</view>
+        </view>
+        <view class="menu-arrow"></view>
+      </navigator>
+      <navigator class="menu-item" hover-class="menu-hover" url="/pages/business-result-notices/index">
+        <view class="menu-icon icon-notice"></view>
+        <view class="menu-body">
+          <view class="menu-name">业务结果通知与责任核查</view>
+        </view>
+        <view class="menu-arrow"></view>
+      </navigator>
+      <navigator class="menu-item" hover-class="menu-hover" url="/pages/business-result-reviews/index">
+        <view class="menu-icon icon-review"></view>
+        <view class="menu-body">
+          <view class="menu-name">代确认结果核查</view>
+        </view>
+        <view class="menu-arrow"></view>
+      </navigator>
+      <navigator class="menu-item" hover-class="menu-hover" url="/pages/target-changes/index">
+        <view class="menu-icon icon-target"></view>
+        <view class="menu-body">
+          <view class="menu-name">批准目标更正</view>
+        </view>
+        <view class="menu-arrow"></view>
+      </navigator>
+      <navigator class="menu-item" hover-class="menu-hover" url="/pages/inventory-tasks/index">
+        <view class="menu-icon icon-inventory"></view>
+        <view class="menu-body">
+          <view class="menu-name">我的盘点任务与应盘资产</view>
+        </view>
+        <view class="menu-arrow"></view>
+      </navigator>
+      <navigator class="menu-item" hover-class="menu-hover" url="/pages/inventory-pending/index">
+        <view class="menu-icon icon-upload"></view>
+        <view class="menu-body">
+          <view class="menu-name">盘点待上传与回执</view>
+        </view>
+        <view wx:if="{{pendingCount}}" class="menu-badge">{{pendingCount}}</view>
+        <view class="menu-arrow"></view>
+      </navigator>
+      <view wx:if="{{queueError}}" class="menu-alert">本机待上传数量暂不可读，请进入待上传页核查。</view>
+      <navigator class="menu-item" hover-class="menu-hover" url="/pages/repairs/index">
+        <view class="menu-icon icon-repair"></view>
+        <view class="menu-body">
+          <view class="menu-name">报修与内部维修</view>
+        </view>
+        <view class="menu-arrow"></view>
+      </navigator>
+      <navigator class="menu-item" hover-class="menu-hover" url="/pages/scrap-requests/index">
+        <view class="menu-icon icon-scrap"></view>
+        <view class="menu-body">
+          <view class="menu-name">报废与处置</view>
+        </view>
+        <view class="menu-arrow"></view>
+      </navigator>
+    </view>
+  </view>
+
+  <view class="actions">
+    <button class="btn btn-outline" bindtap="onLogout" disabled="{{busy}}">退出登录</button>
+    <button class="btn btn-danger" bindtap="onUnbind" disabled="{{busy}}">解除微信绑定</button>
+    <view class="actions-hint">退出登录会清除本设备身份资料。解除绑定后，再次使用需重新短信验证；换设备可从登录页完成换绑。</view>
   </view>
 </view>
