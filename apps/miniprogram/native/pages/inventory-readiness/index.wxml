@@ -1,38 +1,88 @@
 <view class="page">
- <view class="title">未盘原因与待复核</view><view>未盘不计正常；实物未找到仍须真实查找或报失后续，不能用原因文字或同步确认代替。</view>
- <view wx:if="{{error}}" role="alert">{{error}}</view><view wx:if="{{notice}}">{{notice}}</view>
- <button bindtap="onRefresh" disabled="{{busy}}">刷新当前授权与未盘情况</button>
- <view wx:if="{{view}}">尚无结果或明确原因 {{view.missingCount}} 项 · 明确未盘 {{view.notObservedCount}} 项</view>
- <view wx:for="{{view.items}}" wx:key="rowId" class="card"><view>{{item.item.snapshot_json.assetCode}} · {{item.item.snapshot_json.name}}</view>
-  <view wx:if="{{item.item.review_status === 'NOT_OBSERVED'}}">明确未盘，不计正常 · {{item.item.reason}}</view>
-  <view wx:if="{{item.physicalMissingOpen}}">实物未找到：真实后续尚待闭环</view>
-  <view wx:for="{{item.missingLosses}}" wx:for-item="source" wx:key="reasonId">
-   <view>第 {{source.generation + 1}} 轮 · {{source.reason}}</view>
-   <button wx:if="{{source.report}}" data-id="{{source.report.reportId}}" bindtap="onOpenLoss" disabled="{{busy || retry}}">报失 {{source.report.reportId}} · {{lossStates[source.report.status] || source.report.status}}</button>
-   <view wx:if="{{source.report.nextReviewDate}}">下次复核 {{source.report.nextReviewDate}}</view>
-   <button wx:if="{{source.canSubmit}}" data-item="{{item.item.id}}" data-reason="{{source.reasonId}}" bindtap="onSelectLoss" disabled="{{busy || retry}}">{{source.report ? '重新发起关联报失' : '发起关联报失'}}</button>
+  <view wx:if="{{error}}" class="alert" role="alert">{{error}}</view>
+  <view wx:if="{{notice}}" class="notice">{{notice}}</view>
+
+  <button class="btn btn-outline" bindtap="onRefresh" disabled="{{busy}}">刷新当前授权与未盘情况</button>
+
+  <view wx:if="{{view}}" class="panel">
+    <view class="stats">
+      <view class="stat">
+        <view class="stat-value">{{view.missingCount}}</view>
+        <view class="stat-label">尚无结果或明确原因（项）</view>
+      </view>
+      <view class="stat">
+        <view class="stat-value">{{view.notObservedCount}}</view>
+        <view class="stat-label">明确未盘（项）</view>
+      </view>
+    </view>
   </view>
-  <button data-id="{{item.item.id}}" bindtap="onSelect" disabled="{{busy || retry || !item.canRecord}}">记录本轮未盘原因</button>
-  <button data-id="{{item.item.id}}" bindtap="onHistory" disabled="{{busy || retry}}">历次未盘原因</button>
- </view>
- <view wx:if="{{lossSource}}" class="card">
-  <view>盘亏转报失</view>
-  <picker mode="date" data-field="lossDate" value="{{lossDate}}" bindchange="onField" disabled="{{busy || retry}}"><view>最后见到日期：{{lossDate || '请选择'}}</view></picker>
-  <picker mode="time" data-field="lossTime" value="{{lossTime}}" bindchange="onField" disabled="{{busy || retry}}"><view>最后见到时间：{{lossTime || '请选择'}}</view></picker>
-  <input data-field="lossLocation" value="{{lossLocation}}" bindinput="onField" maxlength="500" placeholder="最后见到地点" disabled="{{busy || retry}}" />
-  <textarea data-field="lossCircumstances" value="{{lossCircumstances}}" bindinput="onField" maxlength="2000" placeholder="实物查找情况" disabled="{{busy || retry}}" />
-  <button bindtap="onReportLoss" disabled="{{busy || retry || !lossDate || !lossTime || !lossLocation || lossCircumstances.length < 10}}">核对并提交关联报失</button>
- </view>
- <view wx:if="{{selected}}" class="card"><view>{{selected.item.snapshot_json.assetCode}}</view>
-  <picker range="{{kindNames}}" value="{{kindIndex}}" bindchange="onKind" disabled="{{busy || retry}}"><view>类型：{{kindNames[kindIndex]}}</view></picker>
-  <textarea data-field="reason" value="{{reason}}" bindinput="onField" disabled="{{busy || retry}}" maxlength="1000" placeholder="未盘原因" />
-  <textarea data-field="evidence" value="{{evidence}}" bindinput="onField" disabled="{{busy || retry}}" maxlength="2000" placeholder="明确依据" />
-  <button bindtap="onSave" disabled="{{busy || retry}}">确认记录本轮未盘</button>
- </view>
- <view wx:if="{{view.task.task_status === 'IN_PROGRESS'}}"><textarea data-field="waitingReason" value="{{waitingReason}}" bindinput="onField" disabled="{{busy || retry}}" maxlength="1000" placeholder="进入待复核原因" />
-  <button bindtap="onWaiting" disabled="{{busy || retry || view.missingCount}}">核对并进入待复核</button></view>
- <button wx:if="{{retry}}" bindtap="onRetry" disabled="{{busy || !view}}">原键重试未确认操作</button>
- <button data-delta="-1" bindtap="onPage" disabled="{{busy || retry || page === 1}}">上页应盘检查</button><view>第 {{page}} 页</view><button data-delta="1" bindtap="onPage" disabled="{{busy || retry || page * 20 >= view.total}}">下页应盘检查</button>
- <view wx:if="{{historyItem}}"><view>历次未盘原因</view><view wx:for="{{history}}" wx:key="id">第 {{item.recheck_generation + 1}} 轮 · {{item.reason}} · {{item.evidence}} · {{item.actor_username}} · {{item.recorded_at}}</view>
-  <button data-delta="-1" bindtap="onHistoryPage" disabled="{{busy || retry || historyPage === 1}}">上页历史</button><button data-delta="1" bindtap="onHistoryPage" disabled="{{busy || retry || historyPage * 20 >= historyTotal}}">下页历史</button></view>
+
+  <view wx:for="{{view.items}}" wx:key="rowId" class="panel panel-gap">
+    <view class="item-title">{{item.item.snapshot_json.assetCode}} · {{item.item.snapshot_json.name}}</view>
+    <view wx:if="{{item.item.review_status === 'NOT_OBSERVED'}}" class="item-line warn-text">明确未盘，不计正常 · {{item.item.reason}}</view>
+    <view wx:if="{{item.physicalMissingOpen}}" class="item-line warn-text">实物未找到：真实后续尚待闭环</view>
+
+    <view wx:for="{{item.missingLosses}}" wx:for-item="source" wx:key="reasonId" class="inner-card">
+      <view class="item-sub">第 {{source.generation + 1}} 轮 · {{source.reason}}</view>
+      <button wx:if="{{source.report}}" class="btn btn-outline action-btn" data-id="{{source.report.reportId}}" bindtap="onOpenLoss" disabled="{{busy || retry}}">报失 {{source.report.reportId}} · {{lossStates[source.report.status] || source.report.status}}</button>
+      <view wx:if="{{source.report.nextReviewDate}}" class="item-line muted">下次复核 {{source.report.nextReviewDate}}</view>
+      <button wx:if="{{source.canSubmit}}" class="btn btn-primary action-btn" data-item="{{item.item.id}}" data-reason="{{source.reasonId}}" bindtap="onSelectLoss" disabled="{{busy || retry}}">{{source.report ? '重新发起关联报失' : '发起关联报失'}}</button>
+    </view>
+
+    <button class="btn btn-primary block-btn" data-id="{{item.item.id}}" bindtap="onSelect" disabled="{{busy || retry || !item.canRecord}}">记录本轮未盘原因</button>
+    <button class="btn btn-outline action-btn" data-id="{{item.item.id}}" bindtap="onHistory" disabled="{{busy || retry}}">历次未盘原因</button>
+  </view>
+
+  <view wx:if="{{lossSource}}" class="panel">
+    <view class="inner-title">盘亏转报失</view>
+    <picker class="picker-block picker-gap" mode="date" data-field="lossDate" value="{{lossDate}}" bindchange="onField" disabled="{{busy || retry}}"><view class="field-picker">最后见到日期：{{lossDate || '请选择'}}</view></picker>
+    <picker class="picker-block" mode="time" data-field="lossTime" value="{{lossTime}}" bindchange="onField" disabled="{{busy || retry}}"><view class="field-picker">最后见到时间：{{lossTime || '请选择'}}</view></picker>
+    <view class="field">
+      <input class="field-input" data-field="lossLocation" value="{{lossLocation}}" bindinput="onField" maxlength="500" placeholder="最后见到地点" placeholder-class="field-ph" disabled="{{busy || retry}}" />
+    </view>
+    <view class="field">
+      <textarea class="field-textarea" data-field="lossCircumstances" value="{{lossCircumstances}}" bindinput="onField" maxlength="2000" placeholder="实物查找情况" placeholder-class="field-ph" disabled="{{busy || retry}}" />
+    </view>
+    <button class="btn btn-primary" bindtap="onReportLoss" disabled="{{busy || retry || !lossDate || !lossTime || !lossLocation || lossCircumstances.length < 10}}">核对并提交关联报失</button>
+  </view>
+
+  <view wx:if="{{selected}}" class="panel">
+    <view class="item-title">{{selected.item.snapshot_json.assetCode}}</view>
+    <picker class="picker-block picker-gap" range="{{kindNames}}" value="{{kindIndex}}" bindchange="onKind" disabled="{{busy || retry}}"><view class="field-picker">类型：{{kindNames[kindIndex]}}</view></picker>
+    <view class="field">
+      <textarea class="field-textarea" data-field="reason" value="{{reason}}" bindinput="onField" disabled="{{busy || retry}}" maxlength="1000" placeholder="未盘原因" placeholder-class="field-ph" />
+    </view>
+    <view class="field">
+      <textarea class="field-textarea" data-field="evidence" value="{{evidence}}" bindinput="onField" disabled="{{busy || retry}}" maxlength="2000" placeholder="明确依据" placeholder-class="field-ph" />
+    </view>
+    <button class="btn btn-primary" bindtap="onSave" disabled="{{busy || retry}}">确认记录本轮未盘</button>
+  </view>
+
+  <view wx:if="{{view.task.task_status === 'IN_PROGRESS'}}" class="panel">
+    <view class="field">
+      <textarea class="field-textarea" data-field="waitingReason" value="{{waitingReason}}" bindinput="onField" disabled="{{busy || retry}}" maxlength="1000" placeholder="进入待复核原因" placeholder-class="field-ph" />
+    </view>
+    <button class="btn btn-primary" bindtap="onWaiting" disabled="{{busy || retry || view.missingCount}}">核对并进入待复核</button>
+  </view>
+
+  <button wx:if="{{retry}}" class="btn btn-outline block-btn" bindtap="onRetry" disabled="{{busy || !view}}">原键重试未确认操作</button>
+
+  <view class="pager-info">第 {{page}} 页</view>
+  <view class="pager">
+    <button class="btn btn-outline pager-btn" data-delta="-1" bindtap="onPage" disabled="{{busy || retry || page === 1}}">上页应盘检查</button>
+    <button class="btn btn-outline pager-btn" data-delta="1" bindtap="onPage" disabled="{{busy || retry || page * 20 >= view.total}}">下页应盘检查</button>
+  </view>
+
+  <view wx:if="{{historyItem}}" class="panel">
+    <view class="inner-title">历次未盘原因</view>
+    <view wx:for="{{history}}" wx:key="id" class="record">
+      <view class="record-head">第 {{item.recheck_generation + 1}} 轮 · {{item.reason}}</view>
+      <view class="record-sub">{{item.evidence}}</view>
+      <view class="record-sub">{{item.actor_username}} · {{item.recorded_at}}</view>
+    </view>
+    <view class="pager">
+      <button class="btn btn-outline pager-btn" data-delta="-1" bindtap="onHistoryPage" disabled="{{busy || retry || historyPage === 1}}">上页历史</button>
+      <button class="btn btn-outline pager-btn" data-delta="1" bindtap="onHistoryPage" disabled="{{busy || retry || historyPage * 20 >= historyTotal}}">下页历史</button>
+    </view>
+  </view>
 </view>

@@ -1,118 +1,218 @@
+<wxs module="labels">
+function custody(v) { if (v === "STORAGE") return '仓库保管'; if (v === "PERSONAL") return '个人使用'; if (v === "SHARED") return '部门公用'; return '未知'; }
+module.exports = { custody: custody };
+</wxs>
 <view class="page">
-  <view class="card">
-    <text class="title">{{board.task.name || '盘点证据复核'}}</text>
-    <text>已采信 {{board.reviewedCount || 0}} / {{board.total || 0}}</text>
-    <text wx:if="{{error}}">{{error}}</text><text wx:if="{{notice}}">{{notice}}</text>
-    <text wx:if="{{conflict.processedBy}}">处理人：{{conflict.processedBy}}；时间：{{conflict.processedAt}}；结果：{{conflict.result}}</text>
-    <button bindtap="onRefresh" disabled="{{busy}}">刷新只读结果</button>
-    <button wx:if="{{retryable}}" bindtap="onRetry" disabled="{{busy}}">重试原操作（保留原请求）</button>
-    <button bindtap="onBack" disabled="{{busy || retryable}}">返回盘点任务</button>
-    <view wx:if="{{photoCleanupPending}}"><text>本机读取照片清理尚未完成，请重试清理。</text><button bindtap="onPhotoCleanup" disabled="{{busy}}">重试照片文件清理</button></view>
+  <view class="panel">
+    <view class="item-title">{{board.task.name || '盘点证据复核'}}</view>
+    <view class="item-line muted">已采信 {{board.reviewedCount || 0}} / {{board.total || 0}}</view>
+    <view wx:if="{{error}}" class="alert" role="alert">{{error}}</view>
+    <view wx:if="{{notice}}" class="notice">{{notice}}</view>
+    <view wx:if="{{conflict.processedBy}}" class="warn-note">处理人：{{conflict.processedBy}}；时间：{{conflict.processedAt}}；结果：{{conflict.result}}</view>
+    <button class="btn btn-outline action-btn" bindtap="onRefresh" disabled="{{busy}}">刷新只读结果</button>
+    <button wx:if="{{retryable}}" class="btn btn-outline action-btn" bindtap="onRetry" disabled="{{busy}}">重试原操作（保留原请求）</button>
+    <button class="btn btn-outline action-btn" bindtap="onBack" disabled="{{busy || retryable}}">返回盘点任务</button>
+    <view wx:if="{{photoCleanupPending}}" class="warn-note">本机读取照片清理尚未完成，请重试清理。
+      <view><button class="btn btn-outline action-btn" bindtap="onPhotoCleanup" disabled="{{busy}}">重试照片文件清理</button></view>
+    </view>
   </view>
-  <view wx:if="{{board}}" class="card">
+
+  <view wx:if="{{board}}" class="panel">
     <checkbox-group bindchange="onNormalSelection">
-      <view wx:for="{{board.items}}" wx:key="rowId">
-        <label wx:if="{{item.canAcceptNormal}}"><checkbox value="{{item.item.id}}" checked="{{item.normalChecked}}" disabled="{{busy || retryable}}"/>正常观察待采信</label>
-        <text>{{item.item.snapshot_json.assetCode}} {{item.item.snapshot_json.name}} · {{item.stateLabel}}</text>
-        <text wx:if="{{item.blockedReason}}">{{item.blockedReason}}</text>
-        <button data-id="{{item.item.id}}" bindtap="onOpenItem" disabled="{{busy || retryable}}">查看三栏与原始证据</button>
+      <view wx:for="{{board.items}}" wx:key="rowId" class="inner-card">
+        <label wx:if="{{item.canAcceptNormal}}" class="check-label"><checkbox value="{{item.item.id}}" checked="{{item.normalChecked}}" disabled="{{busy || retryable}}"/>正常观察待采信</label>
+        <view class="item-sub">{{item.item.snapshot_json.assetCode}} {{item.item.snapshot_json.name}} · {{item.stateLabel}}</view>
+        <view wx:if="{{item.blockedReason}}" class="item-line warn-text">{{item.blockedReason}}</view>
+        <button class="btn btn-outline action-btn" data-id="{{item.item.id}}" bindtap="onOpenItem" disabled="{{busy || retryable}}">查看三栏与原始证据</button>
       </view>
     </checkbox-group>
-    <button data-delta="-1" bindtap="onPage" disabled="{{busy || retryable || page === 1}}">上一页</button><text>第 {{page}} 页</text>
-    <button data-delta="1" bindtap="onPage" disabled="{{busy || retryable || page * 20 >= board.total}}">下一页</button>
-    <textarea placeholder="复核原因（至少3字）" value="{{reason}}" data-field="reason" bindinput="onField" disabled="{{busy || retryable}}"/>
-    <textarea placeholder="明确证据及核对依据（至少10字）" value="{{evidence}}" data-field="evidence" bindinput="onField" disabled="{{busy || retryable}}"/>
-    <button bindtap="onNormalAcceptance" disabled="{{busy || retryable || !normalIds.length || (board.task.task_status !== 'IN_PROGRESS' && board.task.task_status !== 'WAITING_REVIEW')}}">逐项采信勾选的正常观察</button>
-  </view>
-  <view wx:if="{{item}}" class="card">
-    <text class="title">{{item.item.snapshot_json.assetCode}} · 账面、当前与复核结论</text>
-    <text>发布账面：{{item.item.snapshot_json.name}} / {{item.item.snapshot_json.locationName || item.item.snapshot_json.locationId}} / {{item.item.snapshot_json.custodyType}}</text>
-    <text>当前实况：{{item.current.name}} / {{item.current.locationName || item.current.locationId}} / {{item.current.custodyType}}；版本 {{item.current.version}}</text>
-    <text>账面责任：{{item.item.snapshot_json.responsibleEmployeeName || item.item.snapshot_json.departmentResponsibleEmployeeName || '仓库保管或待核实'}}；当前责任：{{item.current.responsibleEmployeeName || item.current.departmentResponsibleEmployeeName || '仓库保管或待核实'}}</text>
-    <text>发布后实际流转 {{item.movementEvents.length || 0}} 项；观察时间按本机时区显示。</text>
-    <view wx:for="{{item.movementEvents}}" wx:for-item="movement" wx:key="id"><text>流转 {{movement.id}} · {{movement.type}} · {{movement.occurredAt}}</text></view>
-    <text>复核结论：{{selection.review.review_status || '未选择'}}；证据 {{selection.review.observation_id || '无'}}；复盘轮次 {{selection.recheckGeneration}}</text>
-    <button bindtap="onPrepare" disabled="{{busy || retryable || (board.task.task_status !== 'IN_PROGRESS' && board.task.task_status !== 'WAITING_REVIEW')}}">列入当前页原始证据的独立差异</button>
-    <view wx:for="{{observations}}" wx:for-item="raw" wx:key="id">
-      <text>证据 {{raw.id}} · {{raw.outcomeLabel}} · 第 {{raw.recheck_generation}} 轮</text>
-      <text>原始观察 {{raw.timeText}}；接收 {{raw.receivedText}}</text>
-      <text>位置 {{raw.facts_json.actual.locationHint || raw.facts_json.actual.locationId}}；使用方式 {{raw.facts_json.actual.custodyType}}；状况 {{raw.facts_json.actual.condition}}</text>
-      <text>{{raw.facts_json.actual.description}} {{raw.facts_json.actual.unknownReason}} {{raw.facts_json.actual.responsibilityHint}}</text>
-      <button wx:if="{{raw.eligible}}" data-id="{{raw.id}}" bindtap="onOpenObservation" disabled="{{busy || retryable}}">核对这条证据及关联业务</button>
-      <button wx:if="{{raw.facts_json.photoIds.length}}" data-id="{{raw.id}}" bindtap="onPhotos" disabled="{{busy || retryable}}">查看这条原始观察的照片（{{raw.facts_json.photoIds.length}}）</button>
+    <view class="pager-info">第 {{page}} 页</view>
+    <view class="pager">
+      <button class="btn btn-outline pager-btn" data-delta="-1" bindtap="onPage" disabled="{{busy || retryable || page === 1}}">上一页</button>
+      <button class="btn btn-outline pager-btn" data-delta="1" bindtap="onPage" disabled="{{busy || retryable || page * 20 >= board.total}}">下一页</button>
     </view>
-    <button data-delta="-1" bindtap="onObservationPage" disabled="{{busy || retryable || observationPage === 1}}">证据上一页</button>
-    <text>证据第 {{observationPage}} 页，共 {{observationTotal}} 条</text>
-    <button data-delta="1" bindtap="onObservationPage" disabled="{{busy || retryable || observationPage * 20 >= observationTotal}}">证据下一页</button>
-    <view wx:if="{{photoObservationId}}">
-      <text class="title">原始观察 {{photoObservationId}} 的照片</text><text>原始引用 {{photoTotal}} 张；未引用上传不计入本次观察。</text>
-      <text wx:if="{{photoError}}">{{photoError}}</text>
-      <view wx:for="{{photos}}" wx:for-item="reference" wx:key="key">
-        <text wx:if="{{reference.photo}}">{{reference.photo.filename}}</text>
-        <button wx:if="{{reference.readable}}" data-id="{{reference.objectId}}" bindtap="onReadPhoto" disabled="{{busy || retryable || photoCleanupPending}}">读取这张原始照片</button>
-        <text wx:elif="{{reference.photo}}">尚未通过扫描或格式不可读取，原始引用仍保留。</text>
-        <text wx:else>照片元数据暂不可读取，原始引用 {{reference.objectId}} 仍保留。</text>
+    <view class="field field-gap">
+      <textarea class="field-textarea" placeholder="复核原因（至少3字）" placeholder-class="field-ph" value="{{reason}}" data-field="reason" bindinput="onField" disabled="{{busy || retryable}}"/>
+    </view>
+    <view class="field">
+      <textarea class="field-textarea" placeholder="明确证据及核对依据（至少10字）" placeholder-class="field-ph" value="{{evidence}}" data-field="evidence" bindinput="onField" disabled="{{busy || retryable}}"/>
+    </view>
+    <button class="btn btn-primary" bindtap="onNormalAcceptance" disabled="{{busy || retryable || !normalIds.length || (board.task.task_status !== 'IN_PROGRESS' && board.task.task_status !== 'WAITING_REVIEW')}}">逐项采信勾选的正常观察</button>
+  </view>
+
+  <view wx:if="{{item}}" class="panel">
+    <view class="item-title">{{item.item.snapshot_json.assetCode}} · 账面、当前与复核结论</view>
+    <view class="kv"><view class="kv-key">发布账面</view><view class="kv-val">{{item.item.snapshot_json.name}} · {{item.item.snapshot_json.locationName || item.item.snapshot_json.locationId}} · {{labels.custody(item.item.snapshot_json.custodyType)}}</view></view>
+    <view class="kv"><view class="kv-key">当前实况</view><view class="kv-val">{{item.current.name}} · {{item.current.locationName || item.current.locationId}} · {{labels.custody(item.current.custodyType)}}；版本 {{item.current.version}}</view></view>
+    <view class="kv"><view class="kv-key">账面责任</view><view class="kv-val">{{item.item.snapshot_json.responsibleEmployeeName || item.item.snapshot_json.departmentResponsibleEmployeeName || '仓库保管或待核实'}}</view></view>
+    <view class="kv"><view class="kv-key">当前责任</view><view class="kv-val">{{item.current.responsibleEmployeeName || item.current.departmentResponsibleEmployeeName || '仓库保管或待核实'}}</view></view>
+    <view class="item-line muted">发布后实际流转 {{item.movementEvents.length || 0}} 项；观察时间按本机时区显示。</view>
+    <view wx:for="{{item.movementEvents}}" wx:for-item="movement" wx:key="id" class="record">流转 {{movement.id}} · {{movement.type}} · {{movement.occurredAt}}</view>
+    <view class="kv"><view class="kv-key">复核结论</view><view class="kv-val">{{selection.review.review_status || '未选择'}}</view></view>
+    <view class="kv"><view class="kv-key">证据</view><view class="kv-val">{{selection.review.observation_id || '无'}}</view></view>
+    <view class="kv"><view class="kv-key">复盘轮次</view><view class="kv-val">{{selection.recheckGeneration}}</view></view>
+
+    <button class="btn btn-primary action-btn" bindtap="onPrepare" disabled="{{busy || retryable || (board.task.task_status !== 'IN_PROGRESS' && board.task.task_status !== 'WAITING_REVIEW')}}">列入当前页原始证据的独立差异</button>
+
+    <view wx:for="{{observations}}" wx:for-item="raw" wx:key="id" class="inner-card">
+      <view class="item-sub">证据 {{raw.id}} · {{raw.outcomeLabel}} · 第 {{raw.recheck_generation}} 轮</view>
+      <view class="item-line muted">原始观察 {{raw.timeText}}；接收 {{raw.receivedText}}</view>
+      <view class="item-line muted">位置 {{raw.facts_json.actual.locationHint || raw.facts_json.actual.locationId}}；使用方式 {{raw.facts_json.actual.custodyType}}；状况 {{raw.facts_json.actual.condition}}</view>
+      <view class="item-line">{{raw.facts_json.actual.description}} {{raw.facts_json.actual.unknownReason}} {{raw.facts_json.actual.responsibilityHint}}</view>
+      <button wx:if="{{raw.eligible}}" class="btn btn-outline action-btn" data-id="{{raw.id}}" bindtap="onOpenObservation" disabled="{{busy || retryable}}">核对这条证据及关联业务</button>
+      <button wx:if="{{raw.facts_json.photoIds.length}}" class="btn btn-outline action-btn" data-id="{{raw.id}}" bindtap="onPhotos" disabled="{{busy || retryable}}">查看这条原始观察的照片（{{raw.facts_json.photoIds.length}}）</button>
+    </view>
+
+    <view class="pager-info">证据第 {{observationPage}} 页，共 {{observationTotal}} 条</view>
+    <view class="pager">
+      <button class="btn btn-outline pager-btn" data-delta="-1" bindtap="onObservationPage" disabled="{{busy || retryable || observationPage === 1}}">证据上一页</button>
+      <button class="btn btn-outline pager-btn" data-delta="1" bindtap="onObservationPage" disabled="{{busy || retryable || observationPage * 20 >= observationTotal}}">证据下一页</button>
+    </view>
+
+    <view wx:if="{{photoObservationId}}" class="inner-card">
+      <view class="inner-title">原始观察 {{photoObservationId}} 的照片</view>
+      <view class="item-line muted">原始引用 {{photoTotal}} 张；未引用上传不计入本次观察。</view>
+      <view wx:if="{{photoError}}" class="warn-note">{{photoError}}</view>
+      <view wx:for="{{photos}}" wx:for-item="reference" wx:key="key" class="photo-row">
+        <view wx:if="{{reference.photo}}" class="photo-name">{{reference.photo.filename}}</view>
+        <button wx:if="{{reference.readable}}" class="btn btn-outline action-btn" data-id="{{reference.objectId}}" bindtap="onReadPhoto" disabled="{{busy || retryable || photoCleanupPending}}">读取这张原始照片</button>
+        <view wx:elif="{{reference.photo}}" class="photo-name muted">尚未通过扫描或格式不可读取，原始引用仍保留。</view>
+        <view wx:else class="photo-name muted">照片元数据暂不可读取，原始引用 {{reference.objectId}} 仍保留。</view>
       </view>
-      <view wx:if="{{photoPath}}"><image src="{{photoPath}}" mode="widthFix"/><text>{{photoName}}</text><button bindtap="onClosePhoto" disabled="{{busy}}">关闭照片并清理本机文件</button></view>
+      <view wx:if="{{photoPath}}" class="photo-box">
+        <image class="photo-img" src="{{photoPath}}" mode="widthFix"/>
+        <text class="photo-name">{{photoName}}</text>
+        <button class="btn btn-outline action-btn" bindtap="onClosePhoto" disabled="{{busy}}">关闭照片并清理本机文件</button>
+      </view>
     </view>
   </view>
-  <view wx:if="{{observation}}" class="card">
-    <text class="title">正在核对证据 {{observation.id}}</text>
+
+  <view wx:if="{{observation}}" class="panel">
+    <view class="item-title">正在核对证据 {{observation.id}}</view>
     <view wx:if="{{observation.outcome === 'TIME_REVIEW'}}">
-      <text>核实时间按本机时区填写。原始首次持久化及72小时期限保持不变，无法还原时须补盘。</text>
-      <picker mode="date" value="{{verifiedDate}}" data-field="verifiedDate" bindchange="onField" disabled="{{busy || retryable}}"><text>核实日期 {{verifiedDate}}</text></picker>
-      <picker mode="time" value="{{verifiedTime}}" data-field="verifiedTime" bindchange="onField" disabled="{{busy || retryable}}"><text>时分 {{verifiedTime}}</text></picker>
-      <input value="{{verifiedSecond}}" data-field="verifiedSecond" bindinput="onField" placeholder="秒及毫秒，例如 08.125" disabled="{{busy || retryable}}"/>
+      <view class="warn-note">核实时间按本机时区填写。原始首次持久化及72小时期限保持不变，无法还原时须补盘。</view>
+      <view class="field field-gap">
+        <view class="field-row">
+          <picker class="field-half" mode="date" value="{{verifiedDate}}" data-field="verifiedDate" bindchange="onField" disabled="{{busy || retryable}}"><view class="field-picker">核实日期 {{verifiedDate}}</view></picker>
+          <picker class="field-half field-half-gap" mode="time" value="{{verifiedTime}}" data-field="verifiedTime" bindchange="onField" disabled="{{busy || retryable}}"><view class="field-picker">时分 {{verifiedTime}}</view></picker>
+        </view>
+      </view>
+      <view class="field">
+        <input class="field-input" value="{{verifiedSecond}}" data-field="verifiedSecond" bindinput="onField" placeholder="秒及毫秒，例如 08.125" placeholder-class="field-ph" disabled="{{busy || retryable}}"/>
+      </view>
     </view>
-    <button bindtap="onSelectEvidence" disabled="{{busy || retryable || (board.task.task_status !== 'IN_PROGRESS' && board.task.task_status !== 'WAITING_REVIEW') || selection.review.review_status === 'ACCEPTED'}}">明确保存为待采信选择</button>
-    <picker range="{{evidenceMethods}}" value="{{evidenceMethod}}" bindchange="onEvidenceMethod" disabled="{{busy || retryable}}"><text>{{evidenceMethods[evidenceMethod]}}</text></picker>
-    <button bindtap="onEvidenceDecision" disabled="{{busy || retryable || (board.task.task_status !== 'IN_PROGRESS' && board.task.task_status !== 'WAITING_REVIEW')}}">共同提交相关证据维度处置</button>
-    <checkbox-group bindchange="onDimensions">
-      <view wx:for="{{subjects}}" wx:for-item="subject" wx:key="dimension">
-        <label><checkbox value="{{subject.dimension}}" checked="{{subject.checked}}" disabled="{{busy || retryable || subject.subject_status === 'CLOSED' || subject.subject_status === 'TRANSFERRED'}}"/>{{subject.label}} · {{subject.stateLabel}} · 版本 {{subject.version}}</label>
-        <text>{{subject.reviewer_username}} {{subject.reason}} {{subject.evidence}}</text>
-        <view wx:for="{{subject.decisions}}" wx:for-item="decision" wx:key="after_version"><text>历史 {{decision.after_version}}：{{decision.actor_username}} / {{decision.method}} / {{decision.subject_status}} / {{decision.reason}} / {{decision.evidence}}</text></view>
-        <view wx:for="{{subject.repairLinks}}" wx:for-item="link" wx:key="decision_version"><button data-id="{{link.repair_id}}" bindtap="onViewRepair" disabled="{{busy || retryable}}">查看正式维修 {{link.repair_id}}</button></view>
-        <view wx:for="{{subject.links}}" wx:for-item="link" wx:key="decision_version"><button data-id="{{link.transfer_id}}" bindtap="onViewTransfer" disabled="{{busy || retryable}}">只读查看正式调拨 {{link.transfer_id}}</button></view>
+
+    <button class="btn btn-outline action-btn" bindtap="onSelectEvidence" disabled="{{busy || retryable || (board.task.task_status !== 'IN_PROGRESS' && board.task.task_status !== 'WAITING_REVIEW') || selection.review.review_status === 'ACCEPTED'}}">明确保存为待采信选择</button>
+    <picker class="picker-block picker-gap" range="{{evidenceMethods}}" value="{{evidenceMethod}}" bindchange="onEvidenceMethod" disabled="{{busy || retryable}}"><view class="field-picker">{{evidenceMethods[evidenceMethod]}}</view></picker>
+    <button class="btn btn-primary action-btn" bindtap="onEvidenceDecision" disabled="{{busy || retryable || (board.task.task_status !== 'IN_PROGRESS' && board.task.task_status !== 'WAITING_REVIEW')}}">共同提交相关证据维度处置</button>
+
+    <checkbox-group bindchange="onDimensions" class="check-group">
+      <view wx:for="{{subjects}}" wx:for-item="subject" wx:key="dimension" class="inner-card">
+        <label class="check-label"><checkbox value="{{subject.dimension}}" checked="{{subject.checked}}" disabled="{{busy || retryable || subject.subject_status === 'CLOSED' || subject.subject_status === 'TRANSFERRED'}}"/>{{subject.label}} · {{subject.stateLabel}} · 版本 {{subject.version}}</label>
+        <view class="record-sub">{{subject.reviewer_username}} {{subject.reason}} {{subject.evidence}}</view>
+        <view wx:for="{{subject.decisions}}" wx:for-item="decision" wx:key="after_version" class="record-sub">历史 {{decision.after_version}}：{{decision.actor_username}} / {{decision.method}} / {{decision.subject_status}} / {{decision.reason}} / {{decision.evidence}}</view>
+        <view wx:for="{{subject.repairLinks}}" wx:for-item="link" wx:key="decision_version"><button class="btn btn-outline action-btn" data-id="{{link.repair_id}}" bindtap="onViewRepair" disabled="{{busy || retryable}}">查看正式维修 {{link.repair_id}}</button></view>
+        <view wx:for="{{subject.links}}" wx:for-item="link" wx:key="decision_version"><button class="btn btn-outline action-btn" data-id="{{link.transfer_id}}" bindtap="onViewTransfer" disabled="{{busy || retryable}}">只读查看正式调拨 {{link.transfer_id}}</button></view>
       </view>
     </checkbox-group>
-    <picker range="{{physicalMethods}}" value="{{physicalMethod}}" bindchange="onPhysicalMethod" disabled="{{busy || retryable}}"><text>{{physicalMethods[physicalMethod]}}</text></picker>
-    <view wx:if="{{physicalMethod >= 4}}"><text>仅处理一条损坏维度。原始照片和设备时间保持不变，实际维修完成后才能关闭；其他差异继续独立核实。</text>
-      <view wx:if="{{physicalMethod !== 6}}"><text>独立核实的发现损坏时间（本机时区，不能直接采信异常设备时间）</text>
-        <picker mode="date" value="{{damageDate}}" data-field="damageDate" bindchange="onField" disabled="{{busy || retryable}}"><text>日期：{{damageDate || '请选择'}}</text></picker>
-        <picker mode="time" value="{{damageTime}}" data-field="damageTime" bindchange="onField" disabled="{{busy || retryable}}"><text>时分：{{damageTime || '请选择'}}</text></picker>
-        <input value="{{damageSecond}}" data-field="damageSecond" bindinput="onField" placeholder="秒和毫秒，例如00.000" disabled="{{busy || retryable}}" />
-        <checkbox-group bindchange="onDamageChecked"><label><checkbox value="physical" checked="{{damagePhysicalChecked}}" disabled="{{busy || retryable}}" />已按实物和原始证据核实损坏</label><label><checkbox value="time" checked="{{damageTimeChecked}}" disabled="{{busy || retryable}}" />已独立核实上述发现时间</label></checkbox-group>
-        <view wx:if="{{physicalMethod === 4}}"><textarea value="{{damageFault}}" data-field="damageFault" bindinput="onField" maxlength="2000" placeholder="实际故障" disabled="{{busy || retryable}}" /><radio-group data-field="damageImpact" bindchange="onField"><label><radio value="LOW" checked="{{damageImpact === 'LOW'}}" disabled="{{busy || retryable}}" />低影响</label><label><radio value="MEDIUM" checked="{{damageImpact === 'MEDIUM'}}" disabled="{{busy || retryable}}" />中影响</label><label><radio value="HIGH" checked="{{damageImpact === 'HIGH'}}" disabled="{{busy || retryable}}" />高影响</label></radio-group></view>
-        <view wx:if="{{physicalMethod === 5}}"><input value="{{damageRepairId}}" data-field="damageRepairId" bindinput="onField" placeholder="已有正式维修单编号" disabled="{{busy || retryable}}" /><button bindtap="onInspectDamageRepair" disabled="{{busy || retryable}}">核对同资产维修单</button><text wx:if="{{damageLinked}}">已核对维修 {{damageLinked.id}} · 第 {{damageLinked.version}} 版 · {{damageLinked.status}}</text></view>
+
+    <picker class="picker-block picker-gap" range="{{physicalMethods}}" value="{{physicalMethod}}" bindchange="onPhysicalMethod" disabled="{{busy || retryable}}"><view class="field-picker">{{physicalMethods[physicalMethod]}}</view></picker>
+
+    <view wx:if="{{physicalMethod >= 4}}" class="inner-card">
+      <view class="warn-note">仅处理一条损坏维度。原始照片和设备时间保持不变，实际维修完成后才能关闭；其他差异继续独立核实。</view>
+      <view wx:if="{{physicalMethod !== 6}}">
+        <view class="field-label field-gap">独立核实的发现损坏时间（本机时区，不能直接采信异常设备时间）</view>
+        <view class="field-row">
+          <picker class="field-half" mode="date" value="{{damageDate}}" data-field="damageDate" bindchange="onField" disabled="{{busy || retryable}}"><view class="field-picker">日期：{{damageDate || '请选择'}}</view></picker>
+          <picker class="field-half field-half-gap" mode="time" value="{{damageTime}}" data-field="damageTime" bindchange="onField" disabled="{{busy || retryable}}"><view class="field-picker">时分：{{damageTime || '请选择'}}</view></picker>
+        </view>
+        <view class="field field-gap">
+          <input class="field-input" value="{{damageSecond}}" data-field="damageSecond" bindinput="onField" placeholder="秒和毫秒，例如00.000" placeholder-class="field-ph" disabled="{{busy || retryable}}" />
+        </view>
+        <checkbox-group bindchange="onDamageChecked" class="check-group">
+          <label class="check-label"><checkbox value="physical" checked="{{damagePhysicalChecked}}" disabled="{{busy || retryable}}" />已按实物和原始证据核实损坏</label>
+          <label class="check-label"><checkbox value="time" checked="{{damageTimeChecked}}" disabled="{{busy || retryable}}" />已独立核实上述发现时间</label>
+        </checkbox-group>
+        <view wx:if="{{physicalMethod === 4}}">
+          <view class="field">
+            <textarea class="field-textarea" value="{{damageFault}}" data-field="damageFault" bindinput="onField" maxlength="2000" placeholder="实际故障" placeholder-class="field-ph" disabled="{{busy || retryable}}" />
+          </view>
+          <radio-group data-field="damageImpact" bindchange="onField" class="check-group">
+            <label class="check-label"><radio value="LOW" checked="{{damageImpact === 'LOW'}}" disabled="{{busy || retryable}}" />低影响</label>
+            <label class="check-label"><radio value="MEDIUM" checked="{{damageImpact === 'MEDIUM'}}" disabled="{{busy || retryable}}" />中影响</label>
+            <label class="check-label"><radio value="HIGH" checked="{{damageImpact === 'HIGH'}}" disabled="{{busy || retryable}}" />高影响</label>
+          </radio-group>
+        </view>
+        <view wx:if="{{physicalMethod === 5}}">
+          <view class="field">
+            <input class="field-input" value="{{damageRepairId}}" data-field="damageRepairId" bindinput="onField" placeholder="已有正式维修单编号" placeholder-class="field-ph" disabled="{{busy || retryable}}" />
+          </view>
+          <button class="btn btn-outline action-btn" bindtap="onInspectDamageRepair" disabled="{{busy || retryable}}">核对同资产维修单</button>
+          <view wx:if="{{damageLinked}}" class="item-line">已核对维修 {{damageLinked.id}} · 第 {{damageLinked.version}} 版 · {{damageLinked.status}}</view>
+        </view>
       </view>
     </view>
-    <view wx:if="{{physicalMethod === 2}}">
-      <text>正式调拨仍须原审批及库管实际执行。目标选择保留引用版本。</text>
-      <text>权属组织 {{owning.name || '保持现有'}}；使用部门 {{using.name || '未选'}}；责任人 {{employee.name || '未选'}}；仓库 {{warehouse.name || '未选'}}；位置 {{location.name || '未选'}}</text>
-      <button bindtap="onClearOwning" disabled="{{busy || retryable}}">保持现有权属组织</button>
-      <button data-kind="organization" bindtap="onCatalog" disabled="{{busy || retryable}}">选择组织与部门</button>
-      <button data-kind="warehouse" bindtap="onCatalog" disabled="{{busy || retryable}}">选择仓库</button>
-      <button data-kind="location" bindtap="onCatalog" disabled="{{busy || retryable}}">选择位置</button>
-      <button data-kind="employee" bindtap="onCatalog" disabled="{{busy || retryable}}">选择部门责任人</button>
-      <picker range="{{['个人使用','部门公用']}}" bindchange="onCustody" disabled="{{busy || retryable}}"><text>使用方式 {{custody === 'SHARED' ? '部门公用' : '个人使用'}}</text></picker>
-      <view wx:for="{{catalog.rows}}" wx:for-item="choice" wx:key="id">
-        <text>{{choice.name}}</text>
-        <view wx:if="{{catalog.kind === 'organization'}}"><button data-id="{{choice.id}}" data-field="owning" bindtap="onTargetChoice" disabled="{{busy || retryable}}">设为权属组织</button><button data-id="{{choice.id}}" data-field="using" bindtap="onTargetChoice" disabled="{{busy || retryable}}">设为使用部门</button></view>
-        <button wx:else data-id="{{choice.id}}" data-field="{{catalog.kind}}" bindtap="onTargetChoice" disabled="{{busy || retryable}}">选择此项</button>
+
+    <view wx:if="{{physicalMethod === 2}}" class="inner-card">
+      <view class="item-line muted">正式调拨仍须原审批及库管实际执行。目标选择保留引用版本。</view>
+      <view class="kv"><view class="kv-key">权属组织</view><view class="kv-val">{{owning.name || '保持现有'}}</view></view>
+      <view class="kv"><view class="kv-key">使用部门</view><view class="kv-val">{{using.name || '未选'}}</view></view>
+      <view class="kv"><view class="kv-key">责任人</view><view class="kv-val">{{employee.name || '未选'}}</view></view>
+      <view class="kv"><view class="kv-key">仓库</view><view class="kv-val">{{warehouse.name || '未选'}}</view></view>
+      <view class="kv"><view class="kv-key">位置</view><view class="kv-val">{{location.name || '未选'}}</view></view>
+      <button class="btn btn-outline action-btn" bindtap="onClearOwning" disabled="{{busy || retryable}}">保持现有权属组织</button>
+      <button class="btn btn-outline action-btn" data-kind="organization" bindtap="onCatalog" disabled="{{busy || retryable}}">选择组织与部门</button>
+      <button class="btn btn-outline action-btn" data-kind="warehouse" bindtap="onCatalog" disabled="{{busy || retryable}}">选择仓库</button>
+      <button class="btn btn-outline action-btn" data-kind="location" bindtap="onCatalog" disabled="{{busy || retryable}}">选择位置</button>
+      <button class="btn btn-outline action-btn" data-kind="employee" bindtap="onCatalog" disabled="{{busy || retryable}}">选择部门责任人</button>
+      <picker class="picker-block picker-gap" range="{{['个人使用','部门公用']}}" bindchange="onCustody" disabled="{{busy || retryable}}"><view class="field-picker">使用方式 {{custody === 'SHARED' ? '部门公用' : '个人使用'}}</view></picker>
+      <view wx:for="{{catalog.rows}}" wx:for-item="choice" wx:key="id" class="inner-card">
+        <view class="item-sub">{{choice.name}}</view>
+        <view wx:if="{{catalog.kind === 'organization'}}">
+          <button class="btn btn-outline action-btn" data-id="{{choice.id}}" data-field="owning" bindtap="onTargetChoice" disabled="{{busy || retryable}}">设为权属组织</button>
+          <button class="btn btn-outline action-btn" data-id="{{choice.id}}" data-field="using" bindtap="onTargetChoice" disabled="{{busy || retryable}}">设为使用部门</button>
+        </view>
+        <button wx:else class="btn btn-primary action-btn" data-id="{{choice.id}}" data-field="{{catalog.kind}}" bindtap="onTargetChoice" disabled="{{busy || retryable}}">选择此项</button>
       </view>
-      <button data-delta="-1" bindtap="onCatalogPage" disabled="{{busy || retryable || catalog.page === 1}}">目录上一页</button><text>目录第 {{catalog.page}} 页，共 {{catalog.total}} 项</text>
-      <button data-delta="1" bindtap="onCatalogPage" disabled="{{busy || retryable || catalog.page * 200 >= catalog.total}}">目录下一页</button>
+      <view class="pager-info">目录第 {{catalog.page}} 页，共 {{catalog.total}} 项</view>
+      <view class="pager">
+        <button class="btn btn-outline pager-btn" data-delta="-1" bindtap="onCatalogPage" disabled="{{busy || retryable || catalog.page === 1}}">目录上一页</button>
+        <button class="btn btn-outline pager-btn" data-delta="1" bindtap="onCatalogPage" disabled="{{busy || retryable || catalog.page * 200 >= catalog.total}}">目录下一页</button>
+      </view>
     </view>
-    <button bindtap="onPhysicalDecision" disabled="{{busy || retryable || !dimensions.length || (board.task.task_status !== 'IN_PROGRESS' && board.task.task_status !== 'WAITING_REVIEW')}}">共同提交勾选的独立差异</button>
+
+    <button class="btn btn-primary block-btn" bindtap="onPhysicalDecision" disabled="{{busy || retryable || !dimensions.length || (board.task.task_status !== 'IN_PROGRESS' && board.task.task_status !== 'WAITING_REVIEW')}}">共同提交勾选的独立差异</button>
   </view>
-  <view wx:if="{{linked}}" class="card"><text class="title">正式调拨 {{linked.id}} · {{linked.requestStatus}}</text><text>完成 {{linked.completedQuantity}} / {{linked.totalQuantity}}</text><view wx:for="{{linked.items}}" wx:for-item="transferItem" wx:key="id"><text>资产 {{transferItem.assetId}} · {{transferItem.itemStatus}}；目标位置 {{transferItem.targetSnapshot.locationId}}</text></view></view>
-  <view wx:if="{{selection}}" class="card">
-    <button bindtap="onFinalAcceptance" disabled="{{busy || retryable || selection.review.review_status !== 'SELECTED' || (board.task.task_status !== 'IN_PROGRESS' && board.task.task_status !== 'WAITING_REVIEW')}}">重新核对全部证据并最终采信</button>
-    <text class="title">选择与采信历史</text>
-    <view wx:for="{{selection.history}}" wx:for-item="history" wx:key="key"><text>第 {{history.recheck_generation}} 轮 / 版本 {{history.review_version}} / 证据 {{history.observation_id}} / {{history.review_status}}</text><text>{{history.actor_username}}；核实观察时间 {{history.timeText}}；{{history.reason}}；{{history.evidence}}</text></view>
-    <button data-delta="-1" bindtap="onHistoryPage" disabled="{{busy || retryable || historyPage === 1}}">历史上一页</button><text>历史第 {{historyPage}} 页，共 {{selection.total}} 条</text><button data-delta="1" bindtap="onHistoryPage" disabled="{{busy || retryable || historyPage * 20 >= selection.total}}">历史下一页</button>
-    <text class="title">未选证据处置历史</text><view wx:for="{{dispositions}}" wx:for-item="disposition" wx:key="observation_id"><text>证据 {{disposition.observation_id}} → 反证 {{disposition.counter_observation_id}} / {{disposition.disposition}}</text><text>{{disposition.actor_username}} / {{disposition.recorded_at}} / {{disposition.reason}} / {{disposition.evidence}}</text></view>
-    <button data-delta="-1" bindtap="onDispositionPage" disabled="{{busy || retryable || dispositionPage === 1}}">处置上一页</button><text>处置第 {{dispositionPage}} 页，共 {{dispositionTotal}} 条</text><button data-delta="1" bindtap="onDispositionPage" disabled="{{busy || retryable || dispositionPage * 20 >= dispositionTotal}}">处置下一页</button>
+
+  <view wx:if="{{linked}}" class="panel">
+    <view class="item-title">正式调拨 {{linked.id}} · {{linked.requestStatus}}</view>
+    <view class="item-line muted">完成 {{linked.completedQuantity}} / {{linked.totalQuantity}}</view>
+    <view wx:for="{{linked.items}}" wx:for-item="transferItem" wx:key="id" class="record">资产 {{transferItem.assetId}} · {{transferItem.itemStatus}}；目标位置 {{transferItem.targetSnapshot.locationId}}</view>
+  </view>
+
+  <view wx:if="{{selection}}" class="panel">
+    <button class="btn btn-primary" bindtap="onFinalAcceptance" disabled="{{busy || retryable || selection.review.review_status !== 'SELECTED' || (board.task.task_status !== 'IN_PROGRESS' && board.task.task_status !== 'WAITING_REVIEW')}}">重新核对全部证据并最终采信</button>
+
+    <view class="inner-title section-gap">选择与采信历史</view>
+    <view wx:for="{{selection.history}}" wx:for-item="history" wx:key="key" class="record">
+      <view class="record-head">第 {{history.recheck_generation}} 轮 / 版本 {{history.review_version}} / 证据 {{history.observation_id}} / {{history.review_status}}</view>
+      <view class="record-sub">{{history.actor_username}}；核实观察时间 {{history.timeText}}；{{history.reason}}；{{history.evidence}}</view>
+    </view>
+    <view class="pager-info">历史第 {{historyPage}} 页，共 {{selection.total}} 条</view>
+    <view class="pager">
+      <button class="btn btn-outline pager-btn" data-delta="-1" bindtap="onHistoryPage" disabled="{{busy || retryable || historyPage === 1}}">历史上一页</button>
+      <button class="btn btn-outline pager-btn" data-delta="1" bindtap="onHistoryPage" disabled="{{busy || retryable || historyPage * 20 >= selection.total}}">历史下一页</button>
+    </view>
+
+    <view class="inner-title section-gap">未选证据处置历史</view>
+    <view wx:for="{{dispositions}}" wx:for-item="disposition" wx:key="observation_id" class="record">
+      <view class="record-head">证据 {{disposition.observation_id}} → 反证 {{disposition.counter_observation_id}} / {{disposition.disposition}}</view>
+      <view class="record-sub">{{disposition.actor_username}} / {{disposition.recorded_at}} / {{disposition.reason}} / {{disposition.evidence}}</view>
+    </view>
+    <view class="pager-info">处置第 {{dispositionPage}} 页，共 {{dispositionTotal}} 条</view>
+    <view class="pager">
+      <button class="btn btn-outline pager-btn" data-delta="-1" bindtap="onDispositionPage" disabled="{{busy || retryable || dispositionPage === 1}}">处置上一页</button>
+      <button class="btn btn-outline pager-btn" data-delta="1" bindtap="onDispositionPage" disabled="{{busy || retryable || dispositionPage * 20 >= dispositionTotal}}">处置下一页</button>
+    </view>
   </view>
 </view>
