@@ -23,6 +23,6 @@ rtk proxy env FAMS_MINI_API_ORIGIN=https://your-corporate-api.example rtk npm ru
 
 离线存储：待上传事件存于主信封 `fams.identity.<accountId>.<bindingId>`，保存时按约 700KB 预算拦截并提示先同步；任务快照按 256KB 分块存放于 `<主键>.task.<taskId>.<generation>.<index>`，切换代次或清理身份时删除旧块与子键。采集页 `onShow` 30 秒内不重复查询，超过后以 `pageSize=1` 探测任务头版本，未变更则复用本机快照。`native/project.config.json` 固定基础库 `libVersion` 为 3.16.3，开发者工具本机使用值记录在 `project.private.config.json`，两者应一致。
 
-交互与诊断：登录页与「我的」之间使用 `wx.reLaunch` 重置页面栈（其余业务跳转仍为 `wx.redirectTo`），避免会话过期重登累积页面层数；打开原件时 `wx.openDocument` 关闭转发菜单（`showMenu: false`）。未捕获错误与未处理拒绝只把 240 字符内的脱敏摘要写入 `wx.getRealtimeLogManager`（API 缺失或失败静默降级）。本地离线文件按 `USER_DATA_PATH` 约 160MB 预算拦截（平台上限 200MB），上传/下载超时 120 秒；采集页未保存照片草稿在页面隐藏/卸载/放弃/保存/撤销时释放保护，进入页面仅清理无任何在用页引用的草稿。
+交互与诊断：登录页与「我的」之间使用 `wx.reLaunch` 重置页面栈（其余业务跳转仍为 `wx.redirectTo`），避免会话过期重登累积页面层数；打开原件时 `wx.openDocument` 关闭转发菜单（`showMenu: false`）。未捕获错误与未处理拒绝只把 240 字符内的脱敏摘要写入 `wx.getRealtimeLogManager`（API 缺失或失败静默降级）。本地离线文件按 `USER_DATA_PATH` 约 160MB 预算拦截（平台上限 200MB），上传/下载超时 120 秒；采集页未保存照片草稿在页面隐藏/卸载/放弃/保存/撤销时释放保护，进入页面仅清理无任何在用页引用的草稿。`App` 配置对象上的方法在开发者工具中会被运行时包装，内部抛错可能先进入 `onError` 再向调用方返回 `undefined`；因此 `getServices` 在 `onLaunch` 内重新绑定为实例上的普通函数（`loadServices`），保证构造失败能被页面 `try/catch` 捕获并显示“服务未就绪”。
 
 `test/binding.test.mjs` 验证同一原生页面处理器与 wx 端口；`test/runtime-binding-http.mjs` 只由真实 MySQL/HTTP 测试启动，驱动页面处理器访问真实 Spring 服务并核对持久化效果。该测试的微信身份、短信捕获和 loopback 传输均是明确替身，不是 WXML 渲染、真实短信、HTTPS 或真机证据。真实绑定按 D6-10B 验证，其余设备与通道检查见 [D6-27 交接单](../../docs/development/D6-27-handoff.md#版本与验证顺序)。
